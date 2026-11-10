@@ -1,0 +1,54 @@
+import type { RunEvent, RunView } from "@ensemble/core";
+
+const subject = (s: string | undefined): string => (s === undefined ? "" : ` ${s}`);
+
+/** One human-readable line per event, or null for events too chatty to print. */
+export function describe(event: RunEvent): string | null {
+  switch (event.type) {
+    case "run.started":
+      return `RUN    "${event.request.title}" with ${event.developers} developers`;
+    case "stage.started":
+      return `STAGE  ${event.stage}`;
+    case "stage.skipped":
+      return `STAGE  ${event.stage} skipped: ${event.reason}`;
+    case "agent.called":
+      return `  ${event.agent} -> ${event.kind}${subject(event.subject)}${event.attempt > 1 ? ` (attempt ${event.attempt})` : ""}`;
+    case "artifact.rejected":
+      return `  REJECTED ${event.kind}${subject(event.subject)} from ${event.agent}: ${event.errors.join("; ")}`;
+    case "task.assigned":
+      return `  ${event.taskId} assigned to ${event.agent}`;
+    case "gate.evaluated":
+      return `  GATE ${event.gate}${subject(event.subject)}: ${event.passed ? "pass" : "FAIL"} (${event.detail})`;
+    case "rework.requested":
+      return `  REWORK ${event.taskId} round ${event.round}, from ${event.source}: ${event.reasons.join(" | ")}`;
+    case "files.written":
+      return `  ${event.agent} wrote ${event.paths.join(", ")}`;
+    case "command.ran":
+      return `  RAN \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms`;
+    case "approval.requested":
+      return `  WAITING for your approval of the ${event.gate}`;
+    case "approval.resolved":
+      return `  ${event.approved ? "APPROVED" : "DECLINED"} by ${event.by}`;
+    case "run.finished":
+      return `DONE   ${event.status}${event.reason === undefined ? "" : `: ${event.reason}`}`;
+    default:
+      return null;
+  }
+}
+
+export function summarize(view: RunView): string {
+  const lines = [
+    `Status        ${view.status}${view.reason === undefined ? "" : ` (${view.reason})`}`,
+    `Model calls   ${view.modelCalls} (${view.rejectedArtifacts} rejected and retried)`,
+    `Cost          $${view.costUsd.toFixed(4)}`,
+  ];
+  for (const [role, cost] of Object.entries(view.costByRole).sort((a, b) => b[1] - a[1])) {
+    lines.push(`  ${role.padEnd(14)}$${cost.toFixed(4)}`);
+  }
+  lines.push(`Test runs     ${view.testRuns.map((t) => (t.passed ? "pass" : "fail")).join(" -> ") || "none"}`);
+  for (const [id, task] of Object.entries(view.tasks)) {
+    lines.push(`Task ${id}      ${task.status}, ${task.agent}, ${task.reworkRounds} rework round(s)`);
+  }
+  lines.push(`Files         ${view.filesWritten.join(", ") || "none"}`);
+  return lines.join("\n");
+}
