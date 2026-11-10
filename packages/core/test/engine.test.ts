@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { demoConfig, demoRequest, demoScript, projectRun, type RunEvent } from "../src/index.js";
+import { ScriptedProvider, demoConfig, demoRequest, demoScript, projectRun, runTeam, type RunEvent } from "../src/index.js";
 import { runDemo, tempWorkspace } from "./helpers.js";
 
 const ofType = <T extends RunEvent["type"]>(events: RunEvent[], type: T) =>
@@ -124,6 +124,46 @@ describe("gates", () => {
     // The correction reaches QA in words, since QA cannot see the code.
     const rewrite = provider.requests.filter((r) => r.kind === "test_suite").at(-1)?.prompt ?? "";
     expect(rewrite).toContain("AC-1 says hyphens; the test expects an underscore.");
+  });
+
+  it("passes each reply on as it is written, without putting it in the log", async () => {
+    const workspace = await tempWorkspace();
+    const heard = new Map<string, string>();
+    const provider = new ScriptedProvider(demoScript(), { chunkChars: 40, delayMs: 0 });
+    const result = await runTeam({
+      request: demoRequest,
+      workspace,
+      provider,
+      config: demoConfig,
+      approve: async () => ({ approved: true, by: "test" }),
+      onText: (call, chunk) => heard.set(`${call.agent}/${call.kind}`, (heard.get(`${call.agent}/${call.kind}`) ?? "") + chunk),
+    });
+    expect(result.status).toBe("succeeded");
+    expect(heard.get("product-owner/prd")).toContain('"acceptanceCriteria"');
+    expect([...heard.keys()]).toContain("reviewer/review");
+    expect(result.events.some((e) => (e.type as string) === "text")).toBe(false);
+    const started = result.events[0];
+    expect(started?.type === "run.started" && started.limits).toEqual({ maxModelCalls: 80, maxTokens: 2_000_000 });
+  });
+
+  it("stops when asked, without starting another model call", async () => {
+    const controller = new AbortController();
+    const workspace = await tempWorkspace();
+    const provider = new ScriptedProvider(demoScript());
+    const result = await runTeam({
+      request: demoRequest,
+      workspace,
+      provider,
+      config: demoConfig,
+      approve: async () => ({ approved: true, by: "test" }),
+      signal: controller.signal,
+      onEvent: (event) => {
+        if (event.type === "stage.started" && event.stage === "planning") controller.abort();
+      },
+    });
+    expect(result).toMatchObject({ status: "failed", reason: "stopped by you" });
+    expect(new Set(provider.requests.map((r) => r.kind))).toEqual(new Set(["prd", "architecture"]));
+    expect(await workspace.list()).toEqual([]);
   });
 
   it("gives a role its own model when one is set, and its tier's model otherwise", async () => {

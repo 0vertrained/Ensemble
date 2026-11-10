@@ -27,7 +27,27 @@ npm run typecheck
 node packages/cli/dist/main.js replay <path>/.ensemble/events.jsonl
 ```
 
-## Run it with a real model
+## Open the app
+
+```sh
+npm install
+npm run ui
+```
+
+This builds everything and opens the app at `http://localhost:4317`. Without a key, **Watch the demo** runs the scripted team so you can see the whole thing work. With `OLLAMA_API_KEY` set, **Start a run** points the team at the sample project or at a copy of a folder on your computer.
+
+- **A run is a case file.** The page is the document the team writes: the request, the requirements, the architecture, the plan, each task with every draft and what the reviewer said about it, the tests, the harness's own test runs, security and the release note.
+- **You watch it being written.** Each agent writes in its own ink, the reply appears as the model produces it, and the text settles to black once it is in.
+- **Nothing is written until you sign.** The plan waits for your signature. Declining takes a reason and ends the run.
+- **Every run can be replayed.** The page at any moment is a function of the events up to that moment, so a finished run plays back and scrubs like a recording. **Open a run log** loads one recorded elsewhere, such as on a GitHub runner.
+- **The team works on a copy.** The folder you choose is copied to a scratch workspace first and is never changed.
+- **It answers this computer only.** The server listens on localhost, refuses requests addressed to any other name, and needs the page's own token for anything that changes state.
+
+`node scripts/build-static.mjs "Label=path/to/events.jsonl"` builds one self-contained page that replays recorded runs with no server.
+
+To use it away from your computer, [`deploy/README.md`](deploy/README.md) puts it on a small private server that only your own devices can reach.
+
+## Run it from the command line
 
 Ensemble talks to [Ollama](https://ollama.com), either Ollama Cloud or a local server.
 
@@ -131,7 +151,9 @@ The rules the engine enforces:
 
 ```
 packages/core   the orchestrator: artifacts, roles, engine, event log, workspace
-packages/cli    the run, bench, check-reviewer, models, demo and replay commands
+packages/server the local server behind the app: runs, live stream, approvals
+packages/web    the app: a run shown as a case file, live or replayed
+packages/cli    the ui, run, bench, check-reviewer, models, demo and replay commands
 examples        a small existing project for the team to work on
 benchmarks      tasks with hidden checks and reference solutions
 ```
@@ -157,7 +179,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | M0 (done) | Orchestrator kernel, scripted provider, CLI, tests |
 | M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); other providers, container sandbox, git worktrees per developer, resume from the log |
 | M2 | GitHub App: issue in, draft pull request out |
-| M3 | Web UI: live run view, approvals, team settings |
+| M3 (started) | Web UI: live run view, signing and declining, replay, new-run form (done); benchmark results, team settings, a hosted version with sign-in |
 | M4 (started) | Evals: reviewer check and team benchmark with hidden checks (done); more and larger tasks, team versus single agent, role ablations |
 | M5 | Hardening, deployment, write-up |
 
@@ -165,6 +187,9 @@ benchmarks      tasks with hidden checks and reference solutions
 
 - Commands run on the host with a stripped environment, not in a container. Do not point it at code you do not trust.
 - Work in an existing repository has been tested with a scripted model and on small projects. How well a given model uses the tools on a large codebase is not measured yet.
+- The app has no sign-in. It runs on your own computer or on a private server reachable only over Tailscale, and refuses to listen anywhere wider. It is for one person.
+- Test runs are not sandboxed. On a server they run as an unprivileged account, but that account can read the model key.
+- Automated accessibility checks pass on every screen. They cover only part of what the standard asks; the app has not been tested by hand with a screen reader.
 - The benchmark is small: seven tasks, six of them on one project of about a hundred lines. It can tell a model that fails from one that copes, not rank models that both cope.
 - Agents cannot run commands, so a developer cannot try its change before review; the test run after implementation is the first execution.
 - A change cannot delete or rename a file, and QA cannot change an existing test, so a request that deliberately changes old behavior will fail its old tests.

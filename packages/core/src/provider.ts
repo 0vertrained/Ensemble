@@ -16,6 +16,11 @@ export interface ModelRequest {
   subject?: string;
   system: string;
   prompt: string;
+  /**
+   * Called with each piece of the reply as it is written, for providers that
+   * can stream. What the pieces add up to is still returned as `text`.
+   */
+  onText?: (chunk: string) => void;
 }
 
 export interface ModelResponse {
@@ -40,7 +45,14 @@ export class ScriptedProvider implements ModelProvider {
   readonly requests: ModelRequest[] = [];
   private readonly cursor = new Map<string, number>();
 
-  constructor(private readonly script: Record<string, ScriptedReply[]>) {}
+  /**
+   * `pace` makes replies arrive in pieces with a pause between them, the way
+   * a real model's do, so a demo run can be watched.
+   */
+  constructor(
+    private readonly script: Record<string, ScriptedReply[]>,
+    private readonly pace: { chunkChars: number; delayMs: number } | undefined = undefined,
+  ) {}
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
     this.requests.push(request);
@@ -54,6 +66,12 @@ export class ScriptedProvider implements ModelProvider {
     this.cursor.set(key, index + 1);
     const reply = queue[Math.min(index, queue.length - 1)] as ScriptedReply;
     const text = typeof reply === "string" ? reply : JSON.stringify(reply, null, 2);
+    if (this.pace !== undefined && request.onText !== undefined) {
+      for (let at = 0; at < text.length; at += this.pace.chunkChars) {
+        request.onText(text.slice(at, at + this.pace.chunkChars));
+        await new Promise<void>((resolve) => setTimeout(resolve, this.pace?.delayMs));
+      }
+    }
     // Yield so parallel agents really interleave, as they do with a network call.
     await new Promise<void>((resolve) => setImmediate(resolve));
     return { text, inputTokens: estimateTokens(request.system + request.prompt), outputTokens: estimateTokens(text) };

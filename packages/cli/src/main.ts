@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
@@ -29,6 +29,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
+import { RunManager, startUiServer } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 
 const DEFAULT_MODEL = "gemma4:31b";
@@ -67,6 +68,16 @@ const USAGE = `ensemble <command>
 
   models
         List the models the Ollama account can use.
+
+  ui [--port <n>] [--data <path>] [--listen <address>] [--allow-host <name>]
+        Open the web app on this computer: start runs, watch the team write,
+        sign or decline the plan, and replay past runs. Runs work on a copy
+        of the folder you choose. Without OLLAMA_API_KEY only the demo runs.
+        It listens on localhost unless --listen (or ENSEMBLE_LISTEN) gives
+        this machine's Tailscale address; it refuses any other address,
+        because it has no sign-in. --allow-host (or ENSEMBLE_ALLOW_HOSTS)
+        adds a name it may be addressed by, such as the name Tailscale
+        gives this machine.
 
   demo [dir]
         Run the scripted team end to end. No model or key needed: replies are
@@ -347,6 +358,43 @@ async function models(): Promise<number> {
   return 0;
 }
 
+async function ui(argv: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args: argv,
+    options: { port: { type: "string" }, data: { type: "string" }, listen: { type: "string" }, "allow-host": { type: "string", multiple: true } },
+  });
+  const allowHosts = [...(process.env["ENSEMBLE_ALLOW_HOSTS"] ?? "").split(","), ...(values["allow-host"] ?? [])]
+    .map((host) => host.trim())
+    .filter((host) => host !== "");
+  const root = path.resolve(import.meta.dirname, "../../..");
+  const env = process.env;
+  const canRunModels = Boolean(env["OLLAMA_API_KEY"]) || env["OLLAMA_HOST"] !== undefined;
+  const defaultModel = env["ENSEMBLE_MODEL"] ?? DEFAULT_MODEL;
+  const manager = new RunManager({
+    dataDir: path.resolve(values.data ?? path.join(homedir(), ".ensemble")),
+    samples: { tasklist: path.join(root, "examples", "tasklist") },
+    provider: () => ollama().provider,
+    defaultModel,
+  });
+  const server = await startUiServer({
+    manager,
+    webRoot: path.join(root, "packages", "web", "dist"),
+    port: positiveInt(values.port, "--port") ?? 4317,
+    listModels: () => ollama().provider.listModels(),
+    defaultModel,
+    canRunModels,
+    allowHosts,
+    ...(values.listen ?? process.env["ENSEMBLE_LISTEN"] ? { listen: (values.listen ?? process.env["ENSEMBLE_LISTEN"]) as string } : {}),
+  });
+  console.log(`Ensemble is open at ${server.url}`);
+  if (allowHosts.length > 0) console.log(`It also answers to ${allowHosts.join(", ")}, for a private network that forwards to it.`);
+  console.log(canRunModels ? `Models come from ${env["OLLAMA_HOST"] ?? OLLAMA_CLOUD_URL}.` : "No OLLAMA_API_KEY is set, so only the demo can run.");
+  console.log("It answers this computer only. Press Ctrl+C to close it.");
+  await new Promise<void>((resolve) => process.once("SIGINT", resolve));
+  await server.close();
+  return 0;
+}
+
 async function demo(dirArg: string | undefined): Promise<number> {
   const dir = dirArg ? path.resolve(dirArg) : await mkdtemp(path.join(tmpdir(), "ensemble-demo-"));
   const workspace = await Workspace.open(dir);
@@ -385,6 +433,9 @@ try {
       break;
     case "models":
       process.exitCode = await models();
+      break;
+    case "ui":
+      process.exitCode = await ui(rest);
       break;
     case "demo":
       process.exitCode = await demo(rest[0]);

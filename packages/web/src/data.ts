@@ -1,0 +1,175 @@
+/**
+ * Where runs come from. With a server behind the page, that is its API. In
+ * the static build there is no server: the runs are recorded ones that were
+ * written into the page, and nothing can be started.
+ */
+import type { RunEvent } from "@ensemble/core";
+
+export interface RunSummary {
+  id: string;
+  title: string;
+  source: string;
+  startedAt: string;
+  status: "running" | "awaiting_approval" | "succeeded" | "failed" | "escalated" | "rejected" | "interrupted";
+  reason?: string;
+  modelCalls: number;
+  tokens: number;
+  live: boolean;
+}
+
+export interface ServerState {
+  samples: string[];
+  canRunModels: boolean;
+  defaultModel: string;
+}
+
+export interface StartRequest {
+  source: "demo" | "sample" | "folder" | "github";
+  sample?: string;
+  folder?: string;
+  repo?: string;
+  title?: string;
+  body?: string;
+  setup?: string;
+  testCommand?: string;
+  testDir?: string;
+  models?: { strong?: string; fast?: string };
+}
+
+export interface FileChange {
+  path: string;
+  change: "added" | "modified" | "removed";
+  diff: string;
+}
+
+export interface TextChunk {
+  agent: string;
+  role: string;
+  kind: string;
+  subject?: string;
+  chunk: string;
+}
+
+interface Recorded {
+  summary: RunSummary;
+  events: RunEvent[];
+}
+
+function recorded(): Recorded[] | undefined {
+  const holder = document.getElementById("ensemble-runs");
+  if (holder === null) return undefined;
+  try {
+    return JSON.parse(holder.textContent ?? "[]") as Recorded[];
+  } catch {
+    return [];
+  }
+}
+
+const RECORDED = recorded();
+/** True when the page has no server and only replays recorded runs. */
+export const isStatic = RECORDED !== undefined;
+
+const token = document.querySelector<HTMLMetaElement>('meta[name="ensemble-token"]')?.content ?? "";
+
+export class ApiError extends Error {}
+
+async function call<T>(route: string, body?: unknown): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(route, {
+      ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }),
+      headers: { "content-type": "application/json", "x-ensemble-token": token },
+    });
+  } catch {
+    throw new ApiError("The app on this computer is not answering. Check that it is still running.");
+  }
+  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
+  if (!response.ok) throw new ApiError(data.error ?? "That did not work. Try again.");
+  return data;
+}
+
+export async function listRuns(): Promise<RunSummary[]> {
+  if (RECORDED) return RECORDED.map((r) => r.summary);
+  return (await call<{ runs: RunSummary[] }>("/api/runs")).runs;
+}
+
+export function getState(): Promise<ServerState> {
+  if (RECORDED) return Promise.resolve({ samples: [], canRunModels: false, defaultModel: "" });
+  return call<ServerState>("/api/state");
+}
+
+export async function getModels(): Promise<string[]> {
+  if (RECORDED) return [];
+  return (await call<{ models: string[] }>("/api/models")).models;
+}
+
+export const startRun = (request: StartRequest): Promise<RunSummary> => call<RunSummary>("/api/runs", request);
+export const decide = (id: string, approved: boolean, note?: string): Promise<unknown> =>
+  call(`/api/runs/${id}/approval`, { approved, ...(note ? { note } : {}) });
+export const stopRun = (id: string): Promise<unknown> => call(`/api/runs/${id}/stop`, {});
+export const importLog = (log: string, label: string): Promise<RunSummary> => call<RunSummary>("/api/import", { log, label });
+
+export async function getChanges(id: string): Promise<FileChange[]> {
+  if (RECORDED) return [];
+  return (await call<{ changes: FileChange[] }>(`/api/runs/${id}/changes`)).changes;
+}
+
+export async function getSummary(id: string): Promise<RunSummary | undefined> {
+  if (RECORDED) return RECORDED.find((r) => r.summary.id === id)?.summary;
+  return call<RunSummary>(`/api/runs/${id}`).catch(() => undefined);
+}
+
+export interface StreamHandlers {
+  onEvents: (events: RunEvent[]) => void;
+  onText: (chunk: TextChunk) => void;
+  /** The past has been delivered; anything after this is happening now. */
+  onCaughtUp: () => void;
+  onEnd: () => void;
+  onError: () => void;
+}
+
+/** Follow a run. Returns a function that stops following. */
+export function openStream(id: string, handlers: StreamHandlers): () => void {
+  if (RECORDED) {
+    const run = RECORDED.find((r) => r.summary.id === id);
+    queueMicrotask(() => {
+      if (run === undefined) return handlers.onError();
+      handlers.onEvents(run.events);
+      handlers.onCaughtUp();
+      handlers.onEnd();
+    });
+    return () => {};
+  }
+  const source = new EventSource(`/api/runs/${id}/stream`);
+  // Events arrive in a burst when a page opens on a long run; hand them over once per frame.
+  let pending: RunEvent[] = [];
+  let frame = 0;
+  const flush = (): void => {
+    frame = 0;
+    if (pending.length === 0) return;
+    const batch = pending;
+    pending = [];
+    handlers.onEvents(batch);
+  };
+  source.addEventListener("run-event", (message) => {
+    pending.push(JSON.parse((message as MessageEvent<string>).data) as RunEvent);
+    if (frame === 0) frame = requestAnimationFrame(flush);
+  });
+  source.addEventListener("text", (message) => handlers.onText(JSON.parse((message as MessageEvent<string>).data) as TextChunk));
+  source.addEventListener("caught-up", () => {
+    flush();
+    handlers.onCaughtUp();
+  });
+  source.addEventListener("end", () => {
+    flush();
+    source.close();
+    handlers.onEnd();
+  });
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED) handlers.onError();
+  };
+  return () => {
+    cancelAnimationFrame(frame);
+    source.close();
+  };
+}
