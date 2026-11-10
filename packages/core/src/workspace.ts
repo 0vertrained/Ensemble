@@ -1,0 +1,128 @@
+/**
+ * The directory a run works in. Every write goes through here so that no
+ * path produced by a model can escape the workspace, and every command runs
+ * with a stripped environment so secrets in the host process never reach
+ * model-written code.
+ *
+ * Milestone 0 runs commands directly on the host. Milestone 1 moves them
+ * into a container with no network; the interface stays the same.
+ */
+import { spawn } from "node:child_process";
+import { lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { isSafeRelativePath, type FileWrite } from "./artifacts.js";
+
+export interface CommandResult {
+  exitCode: number | null;
+  timedOut: boolean;
+  durationMs: number;
+  outputTail: string;
+}
+
+const OUTPUT_TAIL_BYTES = 16_000;
+const SKIPPED_DIRS = new Set([".git", "node_modules", "dist", ".ensemble"]);
+
+export class Workspace {
+  private constructor(readonly root: string) {}
+
+  static async open(dir: string): Promise<Workspace> {
+    await mkdir(dir, { recursive: true });
+    return new Workspace(await realpath(dir));
+  }
+
+  private inside(absolute: string): boolean {
+    return absolute === this.root || absolute.startsWith(this.root + path.sep);
+  }
+
+  private async resolve(relative: string, createParents: boolean): Promise<string> {
+    if (!isSafeRelativePath(relative)) throw new Error(`unsafe path: ${relative}`);
+    const absolute = path.join(this.root, ...relative.split("/"));
+    const parent = path.dirname(absolute);
+    if (createParents) await mkdir(parent, { recursive: true });
+    // A symlinked directory could point outside the root even when the text of the path looks fine.
+    const realParent = await realpath(parent).catch(() => null);
+    if (realParent !== null && !this.inside(realParent)) {
+      throw new Error(`path leaves the workspace through a link: ${relative}`);
+    }
+    const stat = await lstat(absolute).catch(() => null);
+    if (stat?.isSymbolicLink()) throw new Error(`refusing to follow a link: ${relative}`);
+    return absolute;
+  }
+
+  async write(files: readonly FileWrite[]): Promise<void> {
+    for (const file of files) {
+      await writeFile(await this.resolve(file.path, true), file.content, "utf8");
+    }
+  }
+
+  async remove(paths: readonly string[]): Promise<void> {
+    for (const p of paths) await rm(await this.resolve(p, false), { force: true });
+  }
+
+  /** File contents, or null when the file does not exist. */
+  async read(relative: string): Promise<string | null> {
+    const absolute = await this.resolve(relative, false);
+    return readFile(absolute, "utf8").catch(() => null);
+  }
+
+  /** Relative paths of every file, sorted, skipping dependency and VCS directories. */
+  async list(limit = 2000): Promise<string[]> {
+    const out: string[] = [];
+    const walk = async (dir: string, prefix: string): Promise<void> => {
+      const entries = await readdir(dir, { withFileTypes: true });
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        if (out.length >= limit) return;
+        const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+        if (entry.isDirectory()) {
+          if (!SKIPPED_DIRS.has(entry.name)) await walk(path.join(dir, entry.name), relative);
+        } else if (entry.isFile()) {
+          out.push(relative);
+        }
+      }
+    };
+    await walk(this.root, "");
+    return out;
+  }
+
+  /** Run a command from configuration (never from model output) inside the workspace. */
+  run(command: string, timeoutMs: number): Promise<CommandResult> {
+    const started = Date.now();
+    return new Promise((resolve) => {
+      const child = spawn("sh", ["-c", command], {
+        cwd: this.root,
+        env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: this.root, CI: "1", NODE_ENV: "test" },
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: true,
+      });
+      let tail = "";
+      const collect = (chunk: Buffer): void => {
+        tail = (tail + chunk.toString("utf8")).slice(-OUTPUT_TAIL_BYTES);
+      };
+      child.stdout.on("data", collect);
+      child.stderr.on("data", collect);
+
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        // The command is its own process group, so this also stops anything it started.
+        if (child.pid !== undefined) {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+          } catch {
+            child.kill("SIGKILL");
+          }
+        }
+      }, timeoutMs);
+
+      const finish = (exitCode: number | null): void => {
+        clearTimeout(timer);
+        resolve({ exitCode, timedOut, durationMs: Date.now() - started, outputTail: tail });
+      };
+      child.on("error", (error) => {
+        tail += `\n${error.message}`;
+        finish(null);
+      });
+      child.on("close", (code) => finish(code));
+    });
+  }
+}

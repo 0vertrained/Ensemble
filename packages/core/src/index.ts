@@ -6,3 +6,4 @@ export * from "./plan.js";
 export * from "./projection.js";
 export * from "./provider.js";
 export * from "./roles.js";
+export * from "./workspace.js";
