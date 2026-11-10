@@ -143,7 +143,7 @@ describe("limits on what agents can do", () => {
       },
     });
     expect(result.status).toBe("failed");
-    expect(result.reason).toContain("src/truncate.mjs is not owned by T-1");
+    expect(result.reason).toContain("src/truncate.mjs is not owned by T-1. Return only these files: src/slugify.mjs.");
     expect(await workspace.read("src/slugify.mjs")).toBeNull();
   });
 
@@ -163,7 +163,7 @@ describe("limits on what agents can do", () => {
       script: { test_suite: [{ ...suite, files: [{ path: "src/slugify.mjs", content: "export {};\n" }] }] },
     });
     expect(result.status).toBe("failed");
-    expect(result.reason).toContain("must be inside test/");
+    expect(result.reason).toContain("QA may only write test files under test/");
   });
 
   it("stops at the model-call budget", async () => {
@@ -196,6 +196,43 @@ describe("limits on what agents can do", () => {
   });
 });
 
+describe("recovering from a rejected artifact", () => {
+  // The first live run failed here: the tech lead planned test files three times in a row.
+  const withTestTask = (plan: { tasks: object[] }) => ({
+    tasks: [
+      ...plan.tasks,
+      { id: "T-4", title: "tests", description: "Write tests.", files: ["test/slugify.test.mjs"], dependsOn: ["T-3"], criteria: ["AC-1"] },
+    ],
+  });
+
+  it("shows the tech lead its own plan and what to change when it plans test files", async () => {
+    const plan = demoScript()["task_plan"]?.[0] as { tasks: object[] };
+    const { result, provider } = await runDemo({ script: { task_plan: [withTestTask(plan), plan] } });
+
+    expect(result.status).toBe("succeeded");
+    const [first, retry] = provider.requests.filter((r) => r.kind === "task_plan");
+    expect(first?.prompt).toContain("Do not create tasks for writing tests");
+    expect(retry?.prompt).toContain("## Your previous reply");
+    expect(retry?.prompt).toContain('"test/slugify.test.mjs"');
+    expect(retry?.prompt).toContain("belongs to QA: QA writes every test after implementation");
+
+    const rejected = ofType(result.events, "artifact.rejected").find((e) => e.kind === "task_plan");
+    expect(rejected?.reply).toContain("test/slugify.test.mjs");
+  });
+
+  it("rejects an architecture that lists test files", async () => {
+    const architecture = demoScript()["architecture"]?.[0] as { components: object[] };
+    const withTests = {
+      ...architecture,
+      components: [...architecture.components, { name: "tests", responsibility: "Unit tests", files: ["test/slugify.test.mjs"] }],
+    };
+    const { result } = await runDemo({ script: { architecture: [withTests] } });
+    expect(result.status).toBe("failed");
+    expect(result.reason).toContain("architect did not produce a valid architecture");
+    expect(result.reason).toContain("belongs to QA");
+  });
+});
+
 describe("working in an existing repository", () => {
   it("shows a developer the current contents of the files its task owns", async () => {
     const workspace = await tempWorkspace();
@@ -218,6 +255,7 @@ describe("the event log", () => {
     expect(view.modelCalls).toBe(result.modelCalls);
     expect(view.tokens).toBe(result.tokens);
     expect(view.tokens).toBeGreaterThan(0);
+    expect(Object.values(view.tokensByRole).reduce((a, b) => a + b, 0)).toBe(view.tokens);
     expect(view.costUsd).toBeCloseTo(result.costUsd, 10);
     expect(view.tasks["T-2"]).toEqual({ agent: expect.stringMatching(/^developer-\d$/), status: "done", reworkRounds: 1 });
     expect(view.testRuns.map((t) => t.passed)).toEqual([false, true]);

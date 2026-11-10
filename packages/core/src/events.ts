@@ -35,7 +35,16 @@ export type EventBody =
       outputTokens: number;
       costUsd: number;
     }
-  | { type: "artifact.rejected"; role: RoleId; agent: string; kind: ArtifactKind; subject?: string; errors: string[] }
+  | {
+      type: "artifact.rejected";
+      role: RoleId;
+      agent: string;
+      kind: ArtifactKind;
+      subject?: string;
+      errors: string[];
+      /** The start of the reply that was turned down, kept for debugging. */
+      reply: string;
+    }
   | { type: "artifact.accepted"; role: RoleId; agent: string; kind: ArtifactKind; subject?: string; artifact: unknown }
   | { type: "task.assigned"; taskId: string; agent: string }
   | { type: "task.completed"; taskId: string; agent: string }

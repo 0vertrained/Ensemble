@@ -35,6 +35,7 @@ const USAGE = `ensemble <command>
           --developers <n>                     Parallel developers (default: 2)
           --max-calls <n>, --max-tokens <n>    Budget for the run
           --yes                                Approve the plan without asking
+          --verbose                            Print each rejected reply
         Environment:
           OLLAMA_API_KEY         Required for Ollama Cloud
           OLLAMA_HOST            Server URL (default: ${OLLAMA_CLOUD_URL})
@@ -50,10 +51,21 @@ const USAGE = `ensemble <command>
         Print the timeline and summary of a recorded run.
 `;
 
+let verbose = false;
+
 const printEvent = (event: RunEvent): void => {
   const line = describe(event);
   if (line !== null) console.log(line);
+  if (verbose && event.type === "artifact.rejected") {
+    console.log(`    --- rejected reply (first 1500 characters) ---\n${indent(event.reply.slice(0, 1500))}\n    --- end ---`);
+  }
 };
+
+const indent = (text: string): string =>
+  text
+    .split("\n")
+    .map((l) => `    ${l}`)
+    .join("\n");
 
 async function report(result: RunResult, workspace: Workspace, log: string): Promise<number> {
   console.log(`\n${summarize(projectRun(result.events))}`);
@@ -114,9 +126,11 @@ async function run(argv: string[]): Promise<number> {
       "max-calls": { type: "string" },
       "max-tokens": { type: "string" },
       yes: { type: "boolean", default: false },
+      verbose: { type: "boolean", default: false },
     },
   });
   if (!values.dir || !values.title) throw new Error("run needs --dir and --title");
+  verbose = values.verbose;
 
   const env = process.env;
   const everyRole = env["ENSEMBLE_MODEL"] ?? DEFAULT_MODEL;

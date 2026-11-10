@@ -301,11 +301,18 @@ class TeamRun {
     const problems: string[] = [];
     for (const p of paths) {
       if (this.config.protectedPaths.some((prefix) => p.startsWith(prefix))) {
-        problems.push(`${p} is a protected path and cannot be written by an agent`);
+        problems.push(`${p} is a protected path that no agent may write. Remove it.`);
       }
       const inTests = p.startsWith(this.config.testDir);
-      if (area === "source" && inTests) problems.push(`${p} is inside ${this.config.testDir}, which only QA writes`);
-      if (area === "tests" && !inTests) problems.push(`${p} must be inside ${this.config.testDir}`);
+      if (area === "source" && inTests) {
+        problems.push(
+          `${p} is under ${this.config.testDir}, which belongs to QA: QA writes every test after implementation. ` +
+            `Remove this path, and remove anything that exists only to hold tests.`,
+        );
+      }
+      if (area === "tests" && !inTests) {
+        problems.push(`${p} is outside ${this.config.testDir}. QA may only write test files under ${this.config.testDir}.`);
+      }
     }
     return problems;
   }
@@ -340,6 +347,8 @@ class TeamRun {
         `Design the change. List every file to create or modify, and the contract of each public file. ` +
         `Tests live under ${this.config.testDir} and belong to QA, so do not list test files.`,
       context: [{ title: "Requirements (PRD)", body: json(this.must(this.prd)) }, await this.repoSection()],
+      validate: (a) =>
+        this.pathProblems([...new Set([...a.components.flatMap((c) => c.files), ...a.interfaces.map((i) => i.file)])], "source"),
     });
   }
 
@@ -364,7 +373,8 @@ class TeamRun {
       kind: "task_plan",
       instructions:
         `Split the work into tasks numbered T-1, T-2, and so on. ${this.config.developers} developers work in ` +
-        `parallel, so keep tasks independent where the design allows it.`,
+        `parallel, so keep tasks independent where the design allows it. Do not create tasks for writing tests ` +
+        `and do not list any file under ${this.config.testDir}: QA writes every test after implementation.`,
       context: this.specSections(),
       validate: (plan) => [
         ...planProblems(plan, prd),
@@ -456,7 +466,9 @@ class TeamRun {
         agent,
         kind: "change_set",
         subject: task.id,
-        instructions: `Implement task ${task.id}. Return the full contents of each file you own: ${task.files.join(", ")}.`,
+        instructions:
+          `Implement task ${task.id}. Return the full contents of each file you own: ${task.files.join(", ")}. ` +
+          `Do not write tests; QA does that.`,
         context,
         validate: (c) => this.changeProblems(c, task),
       });
@@ -515,7 +527,9 @@ class TeamRun {
     for (const file of change.files) {
       if (seen.has(file.path)) problems.push(`${file.path} appears twice`);
       seen.add(file.path);
-      if (!task.files.includes(file.path)) problems.push(`${file.path} is not owned by ${task.id}`);
+      if (!task.files.includes(file.path)) {
+        problems.push(`${file.path} is not owned by ${task.id}. Return only these files: ${task.files.join(", ")}.`);
+      }
     }
     return [...problems, ...this.pathProblems(change.files.map((f) => f.path), "source")];
   }
