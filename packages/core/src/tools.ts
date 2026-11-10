@@ -74,7 +74,15 @@ export interface RepoToolsOptions {
 
 const fail = (output: string): ToolResult => ({ ok: false, output });
 
-/** Models write "./src/" as often as "src". Accept both; reject anything that could leave the workspace. */
+/**
+ * Models write "./src/" as often as "src". Accept both; reject anything that
+ * could leave the workspace. Undefined means the repository root, null means
+ * the path is not allowed.
+ */
+export function normalizeRepoPath(raw: string | undefined): string | undefined | null {
+  return normalize(raw);
+}
+
 function normalize(raw: string | undefined): string | undefined | null {
   if (raw === undefined) return undefined;
   const trimmed = raw.trim().replace(/^(\.\/)+/, "").replace(/\/+$/, "");

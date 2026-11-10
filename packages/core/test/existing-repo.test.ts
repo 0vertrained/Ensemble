@@ -22,6 +22,8 @@ describe("a run in a repository that already has code", () => {
     const architect = provider.requests.filter((r) => r.role === "architect").map((r) => r.prompt);
     expect(architect).toHaveLength(2);
     expect(architect[0]).toContain("The repository already has code");
+    // Both roles looked for themselves, so nothing had to be read for them.
+    expect(result.events.filter((e) => e.type === "artifact.rejected")).toEqual([]);
     expect(architect[1]).toContain("1 | export function total(items) {");
   });
 
@@ -49,6 +51,31 @@ describe("a run in a repository that already has code", () => {
     const { provider } = await runShop();
     const review = provider.requests.find((r) => r.kind === "review")?.prompt ?? "";
     expect(review).toContain("The change has not been applied yet");
+  });
+
+  it("shows the architect the code when it designs without looking", async () => {
+    const design = shopScript()["architecture"]?.[1] as object;
+    const { result, provider } = await runShop({ architecture: [design, design] });
+
+    expect(result.status).toBe("succeeded");
+    expect(used(result.events).slice(0, 1)).toEqual(["architect read_file src/cart.js ok"]);
+    const [first, second] = provider.requests.filter((r) => r.role === "architect").map((r) => r.prompt);
+    expect(first).toContain("so far you have seen only its file names");
+    expect(second).toContain("Your reply relies on src/cart.js, which you had not read");
+    expect(second).toContain("1 | export function total(items) {");
+    // src/discount.js is new, so there was nothing to read for it.
+    expect(second).not.toContain("read_file src/discount.js");
+  });
+
+  it("shows QA an existing test when it writes tests without looking", async () => {
+    const suite = shopScript()["test_suite"]?.[1] as object;
+    const { result, provider } = await runShop({ test_suite: [suite, suite] });
+
+    expect(result.status).toBe("succeeded");
+    expect(used(result.events).filter((u) => u.startsWith("qa"))).toEqual(["qa read_file test/cart.test.js ok"]);
+    const second = provider.requests.filter((r) => r.kind === "test_suite")[1]?.prompt ?? "";
+    expect(second).toContain("Your reply relies on test/cart.test.js, which you had not read");
+    expect(second).toContain("total multiplies price by quantity");
   });
 
   it("will not plan a change to a file that holds secrets", async () => {

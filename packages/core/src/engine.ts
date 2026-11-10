@@ -186,6 +186,8 @@ class TeamRun {
   /** Set when the run starts in a repository that already has files. An empty one has nothing to look at. */
   private tools: ToolBox | undefined;
   private qaTools: ToolBox | undefined;
+  /** The files that were in the repository when the run started. */
+  private startFiles: readonly string[] = [];
   /** The latest change for each task that passed review. Only these are in the workspace. */
   private readonly approved = new Map<string, Change>();
   private readonly developerOf = new Map<string, string>();
@@ -258,7 +260,8 @@ class TeamRun {
   }
 
   private async pipeline(): Promise<void> {
-    if ((await this.workspace.list(1)).length > 0) {
+    this.startFiles = (await this.workspace.list(20_000)).filter((p) => !isSensitivePath(p));
+    if (this.startFiles.length > 0) {
       this.tools = new RepoTools(this.workspace);
       // QA tests what was required, not what was built, so the files this run changes stay closed to it.
       this.qaTools = new RepoTools(this.workspace, {
@@ -369,7 +372,8 @@ class TeamRun {
         "Give every capability in the request at least one criterion, including its edge cases. Do not write " +
         "criteria about file names or locations, tooling, dependencies, or about tests existing or passing: put " +
         "technical limits from the request in constraints, and leave testing to the team's process. " +
-        "Set hasUserInterface to true only if a person will see or interact with the result.",
+        "Set hasUserInterface to true only when the work adds or changes something a person looks at on a " +
+        "screen, such as a web page or an app view. A command line tool, a library or an API has no user interface.",
       context: [this.requestSection(), await this.repoSection()],
     });
   }
@@ -384,10 +388,17 @@ class TeamRun {
         `Tests live under ${this.config.testDir} and belong to QA, so do not list test files.` +
         (this.tools === undefined
           ? ""
-          : ` The repository already has code: read the files your design touches before you decide, reuse what ` +
-            `is there, and follow its structure and conventions.`),
+          : ` The repository already has code, and so far you have seen only its file names. Start by reading ` +
+            `the files you expect to change. A contract for a file that exists must describe that file as it ` +
+            `really is, with the names and signatures it already has, plus what this change adds to it. Reuse ` +
+            `what is there and follow its structure; do not invent functions the code does not have.`),
       context: [{ title: "Requirements (PRD)", body: json(this.must(this.prd)) }, await this.repoSection()],
       ...this.withTools(),
+      // A contract for a file the architect never opened is a guess, and QA writes its tests from contracts.
+      ground: (a) => {
+        const named = new Set([...a.components.flatMap((c) => c.files), ...a.interfaces.map((i) => i.file)]);
+        return this.startFiles.filter((p) => named.has(p));
+      },
       validate: (a) =>
         this.pathProblems([...new Set([...a.components.flatMap((c) => c.files), ...a.interfaces.map((i) => i.file)])], "source"),
     });
@@ -623,17 +634,23 @@ class TeamRun {
         throw new RunStopped("escalated", `tests were still failing after ${this.config.limits.testRounds} fix round(s)`);
       }
 
+      // QA wrote the tests and has never seen the code, so it is not the one to say which of the two is wrong.
+      const code = [...new Map([...this.approved.values()].flatMap((c) => c.files).map((f) => [f.path, f])).values()];
       const triage = await this.agents.produce({
-        role: "qa",
-        agent: "qa",
+        role: "tech_lead",
+        agent: "tech-lead",
         kind: "defect_report",
         instructions:
           'The test run failed. For each failure decide who owns the fix: the task whose code is wrong, or "qa" ' +
-          "when the test contradicts the requirements. Describe the expected and actual behavior.",
+          "when the test is wrong. A test is wrong when it contradicts the requirements, or when it uses the code " +
+          "in a way the contracts do not describe, such as importing a name that was never specified. Describe " +
+          "the expected and the actual behavior. For a wrong test, say exactly what it should do instead, because " +
+          "QA cannot see the code.",
         context: [
-          { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
+          ...this.specSections(),
           { title: "Task plan", body: json(plan) },
-          { title: "Your test suite", body: renderFiles(this.must(this.suite).files) },
+          { title: "The code", body: renderFiles(code), untrusted: true },
+          { title: "The test suite", body: renderFiles(this.must(this.suite).files), untrusted: true },
           { title: "Test output", body: report.outputTail, untrusted: true },
         ],
         validate: (d) =>
@@ -665,6 +682,16 @@ class TeamRun {
     const prd = this.must(this.prd);
     const owned = new Set(this.must(this.plan).tasks.flatMap((t) => t.files));
     const previous = this.suite;
+    // Up to two tests that were here before the run, preferring ones named after the files being changed.
+    const stems = [...owned].map((p) => p.slice(p.lastIndexOf("/") + 1).replace(/\.[^.]+$/, ""));
+    const about = (p: string): number => (stems.some((stem) => p.includes(stem)) ? 0 : 1);
+    const examples =
+      previous === undefined && this.qaTools !== undefined
+        ? this.startFiles
+            .filter((p) => p.startsWith(this.config.testDir))
+            .sort((a, b) => about(a) - about(b))
+            .slice(0, 2)
+        : [];
     const context: ContextSection[] = [...this.specSections(), await this.repoSection()];
     if (previous) context.push({ title: "Your previous suite", body: renderFiles(previous.files) });
     if (corrections.length > 0) {
@@ -680,12 +707,15 @@ class TeamRun {
         `\`${this.config.testCommand}\`. Give every criterion at least one named test that would fail if the ` +
         `criterion were violated. In covers, give the exact name of that test as it is written in the file; ` +
         `naming a file is not coverage.` +
-        (this.qaTools === undefined
+        (examples.length === 0
           ? ""
-          : ` If the repository already has tests, read one and write yours the same way. Leave existing test ` +
-            `files alone unless a requirement changes what they check.`),
+          : ` The repository already has tests. Start by reading one, and write yours the same way: the same ` +
+            `test framework, and the same way of importing and setting up the code. Leave existing test files ` +
+            `alone unless a requirement changes what they check.`),
       context,
       ...this.withTools(this.qaTools),
+      // QA never sees the implementation, so an existing test is its only example of how the code is called.
+      ground: (_, read) => ([...read].some((p) => p.startsWith(this.config.testDir)) ? [] : examples),
       validate: (s) => {
         const problems = this.pathProblems(s.files.map((f) => f.path), "tests");
         for (const f of s.files) if (owned.has(f.path)) problems.push(`${f.path} belongs to a development task`);

@@ -142,6 +142,42 @@ describe("an agent with repository tools", () => {
     expect(prompt.length).toBeLessThan(75_000);
   });
 
+  it("reads the files a reply relies on when its author did not, and asks once more", async () => {
+    const { runner, provider, budget, call, used, store } = await harness([review, review]);
+    const result = await runner.produce({ ...call, ground: () => ["src/price.js", "src/missing.js"] });
+
+    expect(result).toEqual(review);
+    expect(budget.modelCalls).toBe(2);
+    expect(used().map((e) => [e.target, e.ok])).toEqual([["src/price.js", true], ["src/missing.js", false]]);
+    const second = provider.requests[1]?.prompt ?? "";
+    expect(second).toContain("Your reply relies on src/price.js, src/missing.js, which you had not read");
+    expect(second).toContain("1 | export const price = (n) => n * 1.2;");
+    // Being sent back for this is not a failed attempt.
+    expect(store.read().flatMap((e) => (e.type === "agent.called" ? [e.attempt] : []))).toEqual([1, 1]);
+  });
+
+  it("accepts a reply at once when its author already read what it relies on", async () => {
+    const { runner, budget, call } = await harness([{ use_tools: [{ tool: "read_file", path: "./src/price.js" }] }, review]);
+    let seen: string[] = [];
+    await runner.produce({
+      ...call,
+      ground: (_, read) => {
+        seen = [...read];
+        return ["src/price.js"];
+      },
+    });
+    expect(budget.modelCalls).toBe(2);
+    expect(seen).toEqual(["src/price.js"]);
+  });
+
+  it("stops sending a reply back after two rounds", async () => {
+    const { runner, budget, call } = await harness([review]);
+    let n = 0;
+    const result = await runner.produce({ ...call, ground: () => [`src/file${n++}.js`] });
+    expect(result).toEqual(review);
+    expect(budget.modelCalls).toBe(3);
+  });
+
   it("leaves agents without tools exactly as they were", async () => {
     const { runner, provider, call } = await harness([review]);
     const { tools: _tools, ...plain } = call;

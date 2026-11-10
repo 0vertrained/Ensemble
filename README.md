@@ -58,6 +58,7 @@ It prints the plan and waits for you to approve it (`--yes` skips the question).
 Point `--dir` at a project that already has code and the team works on that code instead of starting from nothing.
 
 - **Looking.** The architect, developers, reviewer and QA can list files, read a file and search for text before they answer. Each agent turn gets at most four lookups, every lookup counts against the run's budget, and what comes back is marked as untrusted text.
+- **Grounding.** Asking a model to look first is not enough; in the first real run it never did, and the architect specified functions the code did not have. So the harness checks: an architecture that names existing files its author has not read is sent back with those files attached, and QA is shown an existing test before its suite is accepted.
 - **Editing.** A developer changes an existing file with edits: find this text, put that in its place. An edit applies only if its find text is in the file exactly once. Otherwise it goes back to the developer with the reason, and nothing is written.
 - **Reviewing.** The reviewer and the security reviewer see a diff of each file that already existed, and the whole of each new file.
 - **Staying independent.** QA can read the existing tests to match how they are written, but its tools refuse the files the run is changing.
@@ -95,6 +96,8 @@ The rules the engine enforces:
 - **Nothing lands unreviewed.** A developer's change reaches the workspace only after the review gate passes.
 - **Tests are run, not reported.** The harness executes the test command and reads the exit code. The command comes from configuration; a model never chooses what gets executed.
 - **QA is independent.** QA writes tests from the acceptance criteria and the architecture's contracts. The implementation is kept out of its context.
+- **Failures are judged by someone who sees both sides.** When the tests fail, the tech lead reads the tests, the code and the output and decides whether a task or the test is wrong. QA does not mark its own work.
+- **No contract for unread code.** If the architect describes a file that already exists without having read it, the harness reads the file for it and sends the design back to be checked. QA gets an existing test the same way.
 - **Least privilege.** Each role has capabilities checked in code. Developers write only the files their task owns, QA writes only under the test directory, and protected paths such as CI workflows are off limits to everyone.
 - **Read-only tools.** Agents can look at the repository but cannot run anything. Search takes plain text, not a pattern, so a model cannot hand the process an expression that stalls it.
 - **Every loop is bounded.** Rework and fix rounds have limits. Running out escalates to a human instead of looping.
