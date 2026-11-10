@@ -7,7 +7,7 @@
  * An agent that is given tools may first reply with a lookup, a request to
  * read or search the repository. The results are added to its context and it
  * is asked again. Lookups are bounded too, so a turn costs at most
- * (attempts + lookups) model calls.
+ * (attempts + lookups + grounding rounds) model calls.
  */
 import { z } from "zod";
 import { ArtifactSchemas, type ArtifactKind, type ArtifactOf } from "./artifacts.js";
@@ -16,7 +16,14 @@ import { RunStopped } from "./errors.js";
 import type { Recorder } from "./events.js";
 import type { ModelProvider } from "./provider.js";
 import { ROLES, can, type ModelTier, type Role, type RoleId } from "./roles.js";
-import { Lookup, MAX_REQUESTS_PER_LOOKUP, toolTarget, type ToolBox, type ToolRequest } from "./tools.js";
+import {
+  Lookup,
+  MAX_REQUESTS_PER_LOOKUP,
+  normalizeRepoPath,
+  toolTarget,
+  type ToolBox,
+  type ToolRequest,
+} from "./tools.js";
 
 export interface ContextSection {
   title: string;
@@ -41,6 +48,13 @@ export interface AgentCall<K extends ArtifactKind> {
   validate?: (artifact: ArtifactOf<K>) => string[];
   /** Lets the agent look at the repository before it answers. Needs the repo.read capability. */
   tools?: ToolBox;
+  /**
+   * The files a reply makes claims about, given the reply and the files the
+   * agent has read so far. Any it has not read are read for it, and the reply
+   * goes back once to be checked against them. An agent may be asked to look
+   * first, but this is what makes sure it has.
+   */
+  ground?: (artifact: ArtifactOf<K>, read: ReadonlySet<string>) => string[];
 }
 
 export interface AgentRunnerDeps {
@@ -69,6 +83,11 @@ export interface Rejection {
   errors: readonly string[];
   reply: string;
 }
+
+/** Times one turn may send a reply back to be checked against files its author had not read. */
+const GROUNDING_ROUNDS = 2;
+/** Most files read for an agent in one grounding round. */
+const GROUNDING_FILES = 6;
 
 /** What one tool request returned, as the agent will see it. */
 export interface Observation {
@@ -190,6 +209,9 @@ export class AgentRunner {
     let lookupsLeft = call.tools === undefined ? 0 : this.deps.lookups;
     let charsLeft = LOOKUP_CHAR_BUDGET;
     let rejection: Rejection | undefined;
+    /** Files this turn has been shown, whether the agent asked or the harness read them for it. */
+    const read = new Set<string>();
+    let groundings = 0;
 
     for (let attempt = 1; attempt <= attempts; ) {
       if (this.halted !== undefined) throw this.halted;
@@ -221,7 +243,7 @@ export class AgentRunner {
         if (lookupsLeft > 0) {
           // A lookup is not an attempt at the artifact, so it does not use one up.
           lookupsLeft -= 1;
-          charsLeft = await this.lookUp(call.tools, who, requested, observations, charsLeft);
+          charsLeft = await this.lookUp(call.tools, who, requested, observations, charsLeft, read);
           continue;
         }
         errors = ["You have no lookups left in this turn. Reply with the complete artifact, not a use_tools request."];
@@ -229,8 +251,36 @@ export class AgentRunner {
         const parsed = parseArtifact(call.kind, response.text);
         errors = parsed.ok ? (call.validate?.(parsed.value) ?? []) : parsed.errors;
         if (parsed.ok && errors.length === 0) {
-          recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: parsed.value });
-          return parsed.value;
+          const tools = call.tools;
+          const unread =
+            tools === undefined || call.ground === undefined || groundings >= GROUNDING_ROUNDS
+              ? []
+              : [...new Set(call.ground(parsed.value, read))].filter((p) => !read.has(p)).slice(0, GROUNDING_FILES);
+          if (tools === undefined || unread.length === 0) {
+            recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: parsed.value });
+            return parsed.value;
+          }
+          // The reply is well formed but describes code its author never saw. Show the code and ask again.
+          // This is not a failed attempt: the agent could not have got it right without the files.
+          groundings += 1;
+          const requests = unread.map((path): ToolRequest => ({ tool: "read_file", path }));
+          charsLeft = await this.lookUp(tools, who, { use_tools: requests }, observations, charsLeft, read);
+          for (const path of unread) read.add(path);
+          const sentBack = [
+            `Your reply relies on ${unread.join(", ")}, which you had not read. Their contents are now under ` +
+              `"What you have looked at so far". Check everything you wrote against that code, correct whatever ` +
+              `does not match it, and send the complete artifact again.`,
+          ];
+          recorder.emit({
+            type: "artifact.rejected",
+            ...who,
+            kind: call.kind,
+            ...subject,
+            errors: sentBack,
+            reply: response.text.slice(0, REPLY_EXCERPT_CHARS),
+          });
+          rejection = { errors: sentBack, reply: response.text };
+          continue;
         }
       }
       recorder.emit({
@@ -257,6 +307,7 @@ export class AgentRunner {
     requested: unknown,
     observations: Observation[],
     charsLeft: number,
+    read: Set<string>,
   ): Promise<number> {
     const all = (requested as { use_tools: unknown[] }).use_tools;
     const lookup = Lookup.safeParse({ use_tools: all.slice(0, MAX_REQUESTS_PER_LOOKUP) });
@@ -285,6 +336,10 @@ export class AgentRunner {
           ? `${result.output.slice(0, charsLeft)}\n[cut: this turn has read as much as it may]`
           : result.output;
       charsLeft -= output.length;
+      if (request.tool === "read_file" && result.ok) {
+        const path = normalizeRepoPath(request.path);
+        if (typeof path === "string") read.add(path);
+      }
       observations.push({ request: label, output });
       this.deps.recorder.emit({
         type: "tool.used",
