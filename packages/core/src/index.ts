@@ -9,6 +9,7 @@ export * from "./projection.js";
 export * from "./provider.js";
 export * from "./roles.js";
 export * from "./workspace.js";
+export * from "./tools.js";
 export * from "./demo/scenario.js";
 export * from "./providers/ollama.js";
 export * from "./calls.js";
