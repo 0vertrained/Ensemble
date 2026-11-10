@@ -19,11 +19,24 @@ export interface UiServerOptions {
   /** Folder holding the built web app. Without it only the API is served. */
   webRoot?: string;
   port?: number;
+  /**
+   * The address to listen on. Defaults to localhost. The only other kind accepted is a Tailscale address, which
+   * only devices on the owner's private network can reach: the app has no sign-in, so it must never be reachable
+   * from the internet or a shared network.
+   */
+  listen?: string;
   /** Model names offered in the new-run form. */
   listModels?: () => Promise<string[]>;
   defaultModel?: string;
   /** Whether real runs can start (a key is configured). */
   canRunModels?: boolean;
+  /**
+   * Other names this server may be addressed by, such as the name a private
+   * network gives this machine. The server still listens on localhost only;
+   * something on the machine, like a private-network proxy, has to carry
+   * requests to it. Never put a public name here.
+   */
+  allowHosts?: readonly string[];
 }
 
 export interface UiServer {
@@ -70,8 +83,19 @@ async function readJson<T>(req: IncomingMessage): Promise<T> {
   }
 }
 
+/** Loopback, or the address range Tailscale gives the devices on a private network (100.64.0.0/10). */
+export function isPrivateListenAddress(address: string): boolean {
+  if (address === "127.0.0.1" || address === "::1" || address === "localhost") return true;
+  const parts = address.split(".").map(Number);
+  return parts.length === 4 && parts.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) && parts[0] === 100 && (parts[1] as number) >= 64 && (parts[1] as number) <= 127;
+}
+
 export async function startUiServer(options: UiServerOptions): Promise<UiServer> {
   const { manager } = options;
+  const listen = options.listen ?? "127.0.0.1";
+  if (!isPrivateListenAddress(listen)) {
+    throw new Error(`${listen} is not localhost or a Tailscale address. This app has no sign-in, so it only listens where nobody else can reach it.`);
+  }
   const token = randomBytes(24).toString("hex");
   let allowedHosts = new Set<string>();
 
@@ -146,7 +170,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
     const method = req.method ?? "GET";
     if (method !== "GET") {
       const origin = req.headers.origin;
-      if (origin !== undefined && !allowedHosts.has(origin.replace(/^https?:\/\//, ""))) throw new RunError(403, "This request came from another site.");
+      if (origin !== undefined && !allowedHosts.has(origin.replace(/^https?:\/\//, "").toLowerCase())) throw new RunError(403, "This request came from another site.");
       if (!tokenMatches(req.headers["x-ensemble-token"] as string | undefined)) throw new RunError(403, "This page is out of date. Reload it and try again.");
     }
 
@@ -192,7 +216,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       try {
         // A page on another site can point a name it controls at this machine. Such a request arrives with that
         // name as its Host, so only requests addressed to localhost are answered.
-        if (!allowedHosts.has(req.headers.host ?? "")) throw new RunError(403, "This server answers only on localhost.");
+        if (!allowedHosts.has((req.headers.host ?? "").toLowerCase())) throw new RunError(403, "This server answers only on localhost.");
         const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
         if (url.pathname.startsWith("/api/")) await api(req, res, url);
         else if (req.method === "GET") await serveFile(res, url.pathname);
@@ -207,12 +231,12 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(options.port ?? 0, "127.0.0.1", resolve);
+    server.listen(options.port ?? 0, listen, resolve);
   });
   const { port } = server.address() as AddressInfo;
-  allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `${listen}:${port}`, ...(options.allowHosts ?? []).map((host) => host.toLowerCase())]);
   return {
-    url: `http://localhost:${port}`,
+    url: `http://${listen === "127.0.0.1" ? "localhost" : listen}:${port}`,
     token,
     close: () =>
       new Promise<void>((resolve) => {

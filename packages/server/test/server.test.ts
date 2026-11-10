@@ -1,11 +1,12 @@
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ScriptedProvider, type RunEvent } from "@ensemble/core";
 import { CART, CART_TEST, shopScript } from "../../core/test/shop.js";
-import { RunManager, startUiServer, type RunSummary, type UiServer } from "../src/index.js";
+import { RunManager, isPrivateListenAddress, startUiServer, type RunSummary, type UiServer } from "../src/index.js";
 
 let server: UiServer | undefined;
 afterEach(async () => {
@@ -94,7 +95,9 @@ describe("the UI server", () => {
     expect(asked).toBe(1);
     expect(heard.events.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
     expect(heard.events.map((e) => e.seq)).toEqual(heard.events.map((_, i) => i + 1));
-    expect(heard.text).toContain('"acceptanceCriteria"');
+    // Writing is passed on only while someone is listening, so what was written before this listener connected
+    // is not here. The reviews come after the signature, which this listener gave, so they must be.
+    expect(heard.text).toContain('"verdict"');
     const signed = heard.events.find((e) => e.type === "approval.resolved");
     expect(signed).toMatchObject({ approved: true, by: "you" });
 
@@ -199,6 +202,82 @@ describe("the UI server", () => {
       httpRequest({ host: "127.0.0.1", port, path: "/api/runs", headers: { host: "evil.example" } }, (res) => resolve(res.statusCode ?? 0)).end();
     });
     expect(status).toBe(403);
+  });
+
+  it("works on a copy of a public repository, fetched with no way to push back", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "ensemble-ui-test-"));
+    const origin = path.join(root, "origin");
+    await mkdir(path.join(origin, "src"), { recursive: true });
+    await mkdir(path.join(origin, "test"), { recursive: true });
+    await writeFile(path.join(origin, "package.json"), '{ "name": "shop", "type": "module" }\n');
+    await writeFile(path.join(origin, "src/cart.js"), CART);
+    await writeFile(path.join(origin, "test/cart.test.js"), CART_TEST);
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd: origin });
+    git("init", "--quiet");
+    git("add", "-A");
+    git("commit", "--quiet", "-m", "start");
+
+    const asked: string[] = [];
+    const manager = new RunManager({
+      dataDir: path.join(root, "data"),
+      provider: () => new ScriptedProvider(shopScript()),
+      cloneUrl: (repo) => {
+        asked.push(repo);
+        return repo === "acme/shop" ? origin : path.join(root, "nowhere");
+      },
+    });
+    server = await startUiServer({ manager, canRunModels: true });
+    const post = (route: string, body: unknown) =>
+      fetch(`${server?.url}${route}`, { method: "POST", headers: { "content-type": "application/json", "x-ensemble-token": server?.token ?? "" }, body: JSON.stringify(body) });
+
+    const created = await post("/api/runs", { source: "github", repo: "https://github.com/acme/shop.git", title: "Add discount codes", testCommand: "node --test" });
+    const run = (await created.json()) as RunSummary;
+    expect(run.source).toBe("copy of github.com/acme/shop");
+    const heard = await listen(server.url, run.id, async (event) => {
+      if (event.type === "approval.requested") await post(`/api/runs/${run.id}/approval`, { approved: true });
+    });
+    expect(heard.events.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
+    const workspace = path.join(root, "data/runs", run.id, "workspace");
+    expect(await readFile(path.join(workspace, "src/cart.js"), "utf8")).toContain("applyDiscount");
+    // The copy has no history and no remote, and the original is untouched.
+    await expect(readFile(path.join(workspace, ".git/config"))).rejects.toThrow();
+    expect(await readFile(path.join(origin, "src/cart.js"), "utf8")).toBe(CART);
+
+    const error = async (repo: string) => ((await (await post("/api/runs", { source: "github", repo, title: "x" })).json()) as { error: string }).error;
+    expect(await error("acme/missing")).toContain("could not be fetched");
+    expect(await error("not a repo")).toContain("owner/name");
+    expect(await error("acme/shop; rm -rf /")).toContain("owner/name");
+    expect(await error("--upload-pack=x/y")).toContain("owner/name");
+    expect(asked).toEqual(["acme/shop", "acme/missing"]);
+    expect(((await (await fetch(`${server.url}/api/runs`)).json()) as { runs: unknown[] }).runs).toHaveLength(1);
+  });
+
+  it("listens only on this machine or a private Tailscale address", async () => {
+    const manager = new RunManager({ dataDir: await mkdtemp(path.join(tmpdir(), "ensemble-ui-test-")) });
+    for (const address of ["0.0.0.0", "192.168.1.20", "10.0.0.5", "203.0.113.9", "100.63.0.1", "100.128.0.1", "::"]) {
+      await expect(startUiServer({ manager, listen: address }), address).rejects.toThrow(/no sign-in/);
+      expect(isPrivateListenAddress(address), address).toBe(false);
+    }
+    for (const address of ["127.0.0.1", "100.64.0.1", "100.101.102.103", "100.127.255.254"]) expect(isPrivateListenAddress(address), address).toBe(true);
+  });
+
+  it("answers to a private-network name only when it has been told that name", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "ensemble-ui-test-"));
+    const manager = new RunManager({ dataDir: path.join(root, "data"), demoPace: { chunkChars: 400, delayMs: 0 } });
+    server = await startUiServer({ manager, allowHosts: ["Ensemble.tail1234.ts.net"] });
+    const port = Number(new URL(server.url).port);
+    const ask = (host: string, method = "GET", headers: Record<string, string> = {}) =>
+      new Promise<number>((resolve) => {
+        httpRequest({ host: "127.0.0.1", port, path: "/api/runs", method, headers: { host, ...headers } }, (res) => resolve(res.statusCode ?? 0)).end(method === "POST" ? "{}" : undefined);
+      });
+
+    expect(await ask("ensemble.tail1234.ts.net")).toBe(200);
+    expect(await ask("other.tail1234.ts.net")).toBe(403);
+    expect(await ask("ensemble.tail1234.ts.net.evil.example")).toBe(403);
+    // A page served under the private name may change things; a page from anywhere else may not.
+    const token = { "x-ensemble-token": server.token, "content-type": "application/json" };
+    expect(await ask("ensemble.tail1234.ts.net", "POST", { ...token, origin: "https://ensemble.tail1234.ts.net" })).toBe(400);
+    expect(await ask("ensemble.tail1234.ts.net", "POST", { ...token, origin: "https://evil.example" })).toBe(403);
   });
 
   it("serves the app with its token and keeps requests inside the web folder", async () => {

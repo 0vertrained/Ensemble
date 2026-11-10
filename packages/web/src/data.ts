@@ -24,9 +24,10 @@ export interface ServerState {
 }
 
 export interface StartRequest {
-  source: "demo" | "sample" | "folder";
+  source: "demo" | "sample" | "folder" | "github";
   sample?: string;
   folder?: string;
+  repo?: string;
   title?: string;
   body?: string;
   setup?: string;

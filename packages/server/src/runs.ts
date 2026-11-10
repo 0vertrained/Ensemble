@@ -6,8 +6,9 @@
  * A run never touches the folder it was pointed at. The folder is copied to
  * a scratch workspace under the data directory and the team works there.
  */
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   JsonlEventStore,
@@ -33,10 +34,15 @@ import {
 } from "@ensemble/core";
 
 export interface StartRequest {
-  /** demo: scripted replies, no key needed. sample: a bundled project. folder: a copy of a folder on this machine. */
-  source: "demo" | "sample" | "folder";
+  /**
+   * demo: scripted replies, no key needed. sample: a bundled project. folder: a copy of a folder on this
+   * machine. github: a copy of a public repository, fetched without credentials, so it can only be read.
+   */
+  source: "demo" | "sample" | "folder" | "github";
   sample?: string;
   folder?: string;
+  /** owner/name of a public GitHub repository. */
+  repo?: string;
   title?: string;
   body?: string;
   setup?: string;
@@ -80,6 +86,8 @@ export interface RunManagerOptions {
   defaultModel?: string;
   /** How fast demo replies are written. */
   demoPace?: { chunkChars: number; delayMs: number };
+  /** Where a repository is fetched from. Replaced in tests. */
+  cloneUrl?: (repo: string) => string;
 }
 
 interface Meta {
@@ -204,6 +212,10 @@ export class RunManager {
       if (!(await stat(folder).then((s) => s.isDirectory(), () => false))) throw new RunError(400, `${folder} is not a folder on this machine.`);
       from = folder;
     }
+    const repo = request.repo?.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, "") ?? "";
+    if (request.source === "github" && !/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(repo)) {
+      throw new RunError(400, "Give the repository as owner/name, for example octocat/hello-world.");
+    }
     // Asked for before anything is created, so a missing key is an error message and not a broken run.
     let provider: ModelProvider;
     if (demo) provider = new ScriptedProvider(demoScript(), this.options.demoPace ?? { chunkChars: 14, delayMs: 30 });
@@ -216,10 +228,24 @@ export class RunManager {
       }
     }
 
-    const sourceLabel = demo ? "demo" : request.source === "sample" ? `sample: ${request.sample}` : `copy of ${from}`;
+    const sourceLabel = demo
+      ? "demo"
+      : request.source === "sample"
+        ? `sample: ${request.sample}`
+        : request.source === "github"
+          ? `copy of github.com/${repo}`
+          : `copy of ${from}`;
     const meta = await this.create(title, sourceLabel);
     const workspace = await Workspace.open(path.join(this.dir(meta.id), "workspace"));
     if (from !== undefined) await copyProject(from, workspace.root);
+    if (request.source === "github") {
+      try {
+        await this.clone(repo, workspace.root);
+      } catch (error) {
+        await rm(this.dir(meta.id), { recursive: true, force: true });
+        throw error;
+      }
+    }
 
     const run: ActiveRun = { events: [], listeners: new Set(), abort: new AbortController() };
     this.active.set(meta.id, run);
@@ -284,6 +310,23 @@ export class RunManager {
         say({ type: "end" });
       });
     return this.summary(meta.id);
+  }
+
+  /**
+   * Fetch a public repository into `dest`, with no credentials and no prompt, and drop its history. What lands
+   * in the workspace is a plain copy: there is nothing in it that could push anywhere.
+   */
+  private async clone(repo: string, dest: string): Promise<void> {
+    const url = (this.options.cloneUrl ?? ((r: string) => `https://github.com/${r}.git`))(repo);
+    await new Promise<void>((resolve, reject) => {
+      execFile(
+        "git",
+        ["clone", "--depth", "1", "--quiet", "--", url, dest],
+        { timeout: 180_000, env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", HOME: dest } },
+        (error) => (error ? reject(new RunError(400, `github.com/${repo} could not be fetched. Check the name, and that the repository is public.`)) : resolve()),
+      );
+    });
+    await rm(path.join(dest, ".git"), { recursive: true, force: true });
   }
 
   /** Sign or decline the plan a run is waiting on. */

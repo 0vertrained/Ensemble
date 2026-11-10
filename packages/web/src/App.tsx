@@ -184,7 +184,7 @@ function NewRun() {
   const [state, setState] = useState<ServerState | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [source, setSource] = useState<StartRequest["source"]>("sample");
-  const [values, setValues] = useState({ title: "", body: "", folder: "", setup: "", testCommand: "", testDir: "", strong: "", fast: "" });
+  const [values, setValues] = useState({ title: "", body: "", folder: "", repo: "", setup: "", testCommand: "", testDir: "", strong: "", fast: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
@@ -211,6 +211,7 @@ function NewRun() {
     const found: Record<string, string> = {};
     if (source !== "demo" && values.title.trim() === "") found["title"] = "Say what the team should do.";
     if (source === "folder" && values.folder.trim() === "") found["folder"] = "Give the folder the team should work on a copy of.";
+    if (source === "github" && values.repo.trim() === "") found["repo"] = "Give the repository as owner/name.";
     setErrors(found);
     setFailure("");
     if (Object.keys(found).length > 0) {
@@ -223,7 +224,7 @@ function NewRun() {
         ? { source }
         : {
             source,
-            ...(source === "sample" ? { sample: state?.samples[0] ?? "" } : { folder: values.folder.trim() }),
+            ...(source === "sample" ? { sample: state?.samples[0] ?? "" } : source === "github" ? { repo: values.repo.trim() } : { folder: values.folder.trim() }),
             title: values.title.trim(),
             body: values.body.trim(),
             ...(values.setup.trim() ? { setup: values.setup.trim() } : {}),
@@ -288,6 +289,15 @@ function NewRun() {
                   </span>
                 </label>
               )}
+              {state?.canRunModels && (
+                <label className="choice">
+                  <input type="radio" name="source" checked={source === "github"} onChange={() => setSource("github")} />
+                  <span>
+                    <strong>A copy of a public GitHub repository</strong>
+                    <span className="hint">Fetched without any sign-in, so it can only be read. Nothing is pushed back.</span>
+                  </span>
+                </label>
+              )}
               <label className="choice">
                 <input type="radio" name="source" checked={source === "demo"} onChange={() => setSource("demo")} />
                 <span>
@@ -307,6 +317,21 @@ function NewRun() {
                 {errors["folder"] && (
                   <p className="error" id={id("folder-error")} role="alert">
                     {errors["folder"]}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {source === "github" && (
+              <div className="field">
+                <label htmlFor={id("repo")}>Repository</label>
+                <p className="hint" id={id("repo-hint")}>
+                  As owner/name, for example octocat/hello-world. It has to be public.
+                </p>
+                <input id={id("repo")} type="text" value={values.repo} onChange={set("repo")} aria-describedby={describedBy("repo")} aria-invalid={Boolean(errors["repo"])} autoComplete="off" spellCheck={false} autoCapitalize="off" />
+                {errors["repo"] && (
+                  <p className="error" id={id("repo-error")} role="alert">
+                    {errors["repo"]}
                   </p>
                 )}
               </div>
@@ -340,7 +365,7 @@ function NewRun() {
                     <span className="by">Optional. The defaults suit the sample project.</span>
                   </summary>
                   <div className="inside">
-                    {source === "folder" && (
+                    {(source === "folder" || source === "github") && (
                       <>
                         <div className="field">
                           <label htmlFor={id("setup")}>Command that installs the project</label>
