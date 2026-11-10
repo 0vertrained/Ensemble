@@ -18,7 +18,8 @@ export function describe(event: RunEvent): string | null {
     case "artifact.rejected":
       return `  REJECTED ${event.kind}${subject(event.subject)} from ${event.agent}: ${event.errors.join("; ")}`;
     case "tool.used": {
-      return `  ${event.agent} ${TOOL_VERBS[event.tool] ?? "asked for"} ${event.target}${event.ok ? "" : " (nothing shown)"}`;
+      const target = event.tool === "list_files" && event.target === "." ? "the repository" : event.target;
+      return `  ${event.agent} ${TOOL_VERBS[event.tool] ?? "asked for"} ${target}${event.ok ? "" : " (nothing shown)"}`;
     }
     case "task.assigned":
       return `  ${event.taskId} assigned to ${event.agent}`;

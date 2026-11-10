@@ -258,7 +258,14 @@ export class AgentRunner {
     observations: Observation[],
     charsLeft: number,
   ): Promise<number> {
-    const lookup = Lookup.safeParse(requested);
+    const all = (requested as { use_tools: unknown[] }).use_tools;
+    const lookup = Lookup.safeParse({ use_tools: all.slice(0, MAX_REQUESTS_PER_LOOKUP) });
+    if (all.length > MAX_REQUESTS_PER_LOOKUP) {
+      observations.push({
+        request: "use_tools",
+        output: `Only the first ${MAX_REQUESTS_PER_LOOKUP} of your ${all.length} requests were run. Ask for the others again if you still need them.`,
+      });
+    }
     if (!lookup.success) {
       const problems = lookup.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
       observations.push({ request: "use_tools", output: `That request could not be run (${problems}). Nothing was looked up.` });
@@ -292,11 +299,17 @@ export class AgentRunner {
   }
 }
 
-/** The body of a lookup if the reply is one, otherwise undefined. An artifact never has a use_tools key. */
+/**
+ * The body of a lookup if the reply is one, otherwise undefined. No artifact
+ * has a use_tools or tool key, so either one means the agent wants to look.
+ * Models often send one request bare or outside a list; both are accepted.
+ */
 function lookupIn(text: string): unknown {
   const json = extractJson(text);
   if (!json.ok || typeof json.value !== "object" || json.value === null || Array.isArray(json.value)) return undefined;
-  return "use_tools" in json.value ? json.value : undefined;
+  const value = json.value as Record<string, unknown>;
+  if ("use_tools" in value) return { use_tools: Array.isArray(value["use_tools"]) ? value["use_tools"] : [value["use_tools"]] };
+  return typeof value["tool"] === "string" ? { use_tools: [value] } : undefined;
 }
 
 function describeRequest(request: ToolRequest): string {

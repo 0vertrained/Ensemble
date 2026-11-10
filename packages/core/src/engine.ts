@@ -72,7 +72,7 @@ export const DEFAULT_CONFIG: TeamConfig = {
   models: { fast: "fast", strong: "strong" },
   pricing: {},
   budget: { maxCostUsd: 5, maxModelCalls: 80, maxTokens: 2_000_000 },
-  limits: { schemaRetries: 2, reviewRounds: 2, testRounds: 2, lookups: 6 },
+  limits: { schemaRetries: 2, reviewRounds: 2, testRounds: 2, lookups: 4 },
   requirePlanApproval: true,
 };
 

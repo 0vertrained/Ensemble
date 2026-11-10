@@ -104,6 +104,21 @@ describe("an agent with repository tools", () => {
     expect(used().map((e) => [e.tool, e.ok])).toEqual([["invalid", false]]);
   });
 
+  it("accepts a single request sent bare or outside a list", async () => {
+    const bare = { tool: "read_file", path: "src/price.js" };
+    const { runner, call, used } = await harness([bare, { use_tools: bare }, "```json\n" + JSON.stringify({ use_tools: [bare] }) + "\n```", review]);
+    expect(await runner.produce(call)).toEqual(review);
+    expect(used().map((e) => e.ok)).toEqual([true, true, true]);
+  });
+
+  it("runs the first four requests when a lookup asks for more", async () => {
+    const many = { use_tools: Array.from({ length: 6 }, () => ({ tool: "list_files" })) };
+    const { runner, provider, call, used } = await harness([many, review]);
+    await runner.produce(call);
+    expect(used()).toHaveLength(4);
+    expect(provider.requests[1]?.prompt).toContain("Only the first 4 of your 6 requests were run");
+  });
+
   it("caps how much one turn may read", async () => {
     const workspace = await tempWorkspace();
     const big = Array.from({ length: 390 }, () => "x".repeat(60)).join("\n");
