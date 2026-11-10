@@ -1,0 +1,23 @@
+{
+  "id": "id-reuse",
+  "kind": "bugfix",
+  "title": "A new task can get an id that is already in use",
+  "body": "Bug report. After I remove a task, the next task I add can get the same id as a task that is still in the list. To reproduce: add three tasks, remove task 1, then add another. The new task gets id 3, so two tasks now have id 3 and \"done 3\" marks the wrong one. Expected: every task gets an id no task has had before, so the new task above gets id 4. Ids must never be reused, including after the most recent task is removed. Find the cause and fix it without changing anything else. Plain ES modules, no dependencies.",
+  "base": "examples/tasklist",
+  "testCommand": "node --test",
+  "testDir": "test/",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "node --test test/store.test.js test/cli.test.js"
+    },
+    {
+      "name": "a task added after a removal gets a new id",
+      "command": "node --test checks/unique.test.js"
+    },
+    {
+      "name": "an id is never reused, even the last one",
+      "command": "node --test checks/never-reused.test.js"
+    }
+  ]
+}

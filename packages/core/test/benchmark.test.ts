@@ -1,0 +1,142 @@
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  ScriptedProvider,
+  loadBenchmark,
+  runBenchmark,
+  summarizeBenchmark,
+  type BenchmarkTaskResult,
+  type ScriptedReply,
+} from "../src/index.js";
+import { CART, CART_TEST, shopScript } from "./shop.js";
+
+const HIDDEN = `import assert from "node:assert/strict";
+import { test } from "node:test";
+import { total } from "../src/cart.js";
+
+test("SAVE10 takes exactly ten percent off", () => {
+  assert.equal(total([{ price: 1000, quantity: 1 }], "SAVE10"), 900);
+});
+`;
+
+async function put(file: string, content: string): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, content, "utf8");
+}
+
+/** A repository with one starting project and one benchmark task on it. */
+async function fixture(task: object = {}) {
+  const root = await mkdtemp(path.join(tmpdir(), "ensemble-bench-test-"));
+  await put(path.join(root, "shop/package.json"), '{ "name": "shop", "type": "module" }\n');
+  await put(path.join(root, "shop/src/cart.js"), CART);
+  await put(path.join(root, "shop/test/cart.test.js"), CART_TEST);
+  await put(path.join(root, "shop/node_modules/dep/index.js"), "not copied\n");
+  await put(
+    path.join(root, "bench/discount/task.json"),
+    JSON.stringify({
+      id: "discount",
+      kind: "feature",
+      title: "Add discount codes",
+      body: "total should accept a discount code. SAVE10 takes 10% off.",
+      base: "shop",
+      testCommand: "node --test",
+      testDir: "test/",
+      checks: [
+        { name: "The original tests still pass", command: "node --test test/cart.test.js" },
+        { name: "SAVE10 takes ten percent off", command: "node --test checks/discount.test.js" },
+      ],
+      ...task,
+    }),
+  );
+  await put(path.join(root, "bench/discount/hidden/checks/discount.test.js"), HIDDEN);
+  return { root, tasks: await loadBenchmark(path.join(root, "bench"), root) };
+}
+
+async function run(script: Record<string, ScriptedReply[]> = {}, task: object = {}) {
+  const { tasks } = await fixture(task);
+  const results: { result: BenchmarkTaskResult; diff: string }[] = [];
+  const report = await runBenchmark({
+    tasks,
+    provider: new ScriptedProvider({ ...shopScript(), ...script }),
+    config: { models: { fast: "small", strong: "large" } },
+    onResult: (result, diff) => void results.push({ result, diff }),
+  });
+  return { report, result: report.tasks[0] as BenchmarkTaskResult, diff: results[0]?.diff ?? "" };
+}
+
+/** The team builds a 20% discount and its own QA writes tests that agree with it. */
+const wrongButSelfConsistent = (): Record<string, ScriptedReply[]> => {
+  const base = shopScript();
+  const change = structuredClone(base["change_set:T-1"]?.[0]) as { files: { content: string }[] };
+  change.files[0]!.content = change.files[0]!.content.replace("0.1", "0.2");
+  const suite = structuredClone(base["test_suite"]?.[1]) as { files: { content: string }[] };
+  suite.files[0]!.content = suite.files[0]!.content.replace("900", "800");
+  return { "change_set:T-1": [change], test_suite: [base["test_suite"]?.[0] as ScriptedReply, suite] };
+};
+
+describe("the benchmark", () => {
+  it("counts a task as solved when every hidden check passes", async () => {
+    const { report, result, diff } = await run();
+    expect(result.status).toBe("succeeded");
+    expect(result.checks).toEqual([
+      { name: "The original tests still pass", passed: true },
+      { name: "SAVE10 takes ten percent off", passed: true },
+    ]);
+    expect(result).toMatchObject({ solved: true, overclaimed: false, models: ["large", "small"] });
+    expect(result.filesChanged).toEqual(["src/cart.js", "src/discount.js"]);
+    expect(diff).toContain("### src/cart.js\n@@");
+    expect(diff).toContain("+export function total(items, code) {");
+    expect(report.summary).toMatchObject({ scored: 1, solved: 1, reportedSuccess: 1, overclaimed: 0, checksPassed: 2, checksTotal: 2 });
+    expect(result.modelCalls).toBeGreaterThan(8);
+  });
+
+  it("catches a run that passed its own tests and is still wrong", async () => {
+    const { report, result } = await run(wrongButSelfConsistent());
+    // The team's QA agreed with the team's code, so the run called itself a success.
+    expect(result.status).toBe("succeeded");
+    expect(result.checks.map((c) => c.passed)).toEqual([true, false]);
+    expect(result.checks[1]?.output).toContain("800");
+    expect(result).toMatchObject({ solved: false, overclaimed: true });
+    expect(report.summary).toMatchObject({ solved: 0, reportedSuccess: 1, overclaimed: 1 });
+    expect(summarizeBenchmark(report)).toContain("WRONG   discount: 1/2 checks, run succeeded");
+    expect(summarizeBenchmark(report)).toContain("failed: SAVE10 takes ten percent off");
+  });
+
+  it("scores against the original tests, not the team's", async () => {
+    const { tasks } = await fixture();
+    let seen: string[] = [];
+    const report = await runBenchmark({
+      tasks,
+      provider: new ScriptedProvider(shopScript()),
+      // Look at the workspace through the last event of the run, before scoring changes it.
+      onEvent: (_, event) => {
+        if (event.type === "files.written") seen = [...seen, ...event.paths];
+      },
+    });
+    expect(seen).toContain("test/discount.test.js");
+    expect(report.tasks[0]?.filesChanged).not.toContain("test/discount.test.js");
+    expect(report.tasks[0]?.solved).toBe(true);
+  });
+
+  it("leaves out a task whose starting project is missing, and says why", async () => {
+    const { report, result } = await run({}, { base: "not-checked-out" });
+    expect(result).toMatchObject({ status: "skipped", solved: false, checks: [] });
+    expect(result.reason).toContain("not-checked-out is not here");
+    expect(report.summary).toMatchObject({ scored: 0, solved: 0, modelCalls: 0 });
+    expect(summarizeBenchmark(report)).toContain("discount: skipped");
+  });
+
+  it("stops before the team starts when the project cannot be set up", async () => {
+    const { result } = await run({}, { setup: "echo no network >&2; exit 3" });
+    expect(result).toMatchObject({ status: "setup_failed", modelCalls: 0 });
+    expect(result.reason).toContain("no network");
+  });
+
+  it("refuses a task file that does not fit", async () => {
+    const { root } = await fixture();
+    await put(path.join(root, "bench/broken/task.json"), JSON.stringify({ id: "other", title: "x" }));
+    await expect(loadBenchmark(path.join(root, "bench"), root)).rejects.toThrow(/broken.*not a valid benchmark task/);
+  });
+});

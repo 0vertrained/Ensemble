@@ -48,6 +48,8 @@ export interface TeamConfig {
   /** Path prefixes no agent may write, e.g. CI workflows. */
   protectedPaths: string[];
   models: Record<ModelTier, string>;
+  /** A model for one role, overriding the model of its tier. Lets a stronger model do only the work that needs it. */
+  roleModels: Partial<Record<RoleId, string>>;
   pricing: Record<string, ModelPrice>;
   budget: BudgetLimits;
   limits: {
@@ -70,6 +72,7 @@ export const DEFAULT_CONFIG: TeamConfig = {
   testDir: "test/",
   protectedPaths: [".github/", ".git/"],
   models: { fast: "fast", strong: "strong" },
+  roleModels: {},
   pricing: {},
   budget: { maxCostUsd: 5, maxModelCalls: 80, maxTokens: 2_000_000 },
   limits: { schemaRetries: 2, reviewRounds: 2, testRounds: 2, lookups: 4 },
@@ -215,6 +218,7 @@ class TeamRun {
       recorder: this.recorder,
       budget: this.budget,
       models: this.config.models,
+      roleModels: this.config.roleModels,
       pricing: this.config.pricing,
       schemaRetries: this.config.limits.schemaRetries,
       lookups: this.config.limits.lookups,

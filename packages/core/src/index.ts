@@ -17,3 +17,4 @@ export * from "./providers/ollama.js";
 export * from "./calls.js";
 export * from "./evals/reviewer-cases.js";
 export * from "./evals/reviewer-check.js";
+export * from "./evals/benchmark.js";

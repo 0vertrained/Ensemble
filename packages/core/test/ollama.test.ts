@@ -99,4 +99,18 @@ describe("OllamaProvider", () => {
     const provider = new OllamaProvider({ apiKey: "k", fetch: impl });
     await expect(provider.complete(request)).rejects.toThrow(/does not know the model "gemma4:31b"/);
   });
+
+  it("lists the models the account can use", async () => {
+    const { impl, calls } = fakeFetch(ok({ models: [{ name: "kimi-k2.6:cloud" }, { model: "gemma4:31b" }, { name: "gemma4:31b" }, {}] }));
+    const provider = new OllamaProvider({ apiKey: "secret-key", fetch: impl });
+
+    expect(await provider.listModels()).toEqual(["gemma4:31b", "kimi-k2.6:cloud"]);
+    expect(calls[0]?.url).toBe("https://ollama.com/api/tags");
+    expect((calls[0]?.init.headers as Record<string, string>)["Authorization"]).toBe("Bearer secret-key");
+  });
+
+  it("says so when the models cannot be listed", async () => {
+    const { impl } = fakeFetch(new Response("nope", { status: 401 }));
+    await expect(new OllamaProvider({ apiKey: "k", fetch: impl }).listModels()).rejects.toThrow(/could not list models \(HTTP 401\)/);
+  });
 });

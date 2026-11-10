@@ -8,18 +8,23 @@ import {
   JsonlEventStore,
   OLLAMA_CLOUD_URL,
   OllamaProvider,
+  ROLES,
   ScriptedProvider,
   Workspace,
   demoConfig,
   demoRequest,
   demoScript,
+  loadBenchmark,
   projectRun,
   readJsonl,
+  runBenchmark,
   runReviewerCheck,
   runTeam,
+  summarizeBenchmark,
   summarizeReviewerReport,
   type ApprovalHandler,
   type PlanApprovalRequest,
+  type RoleId,
   type RunEvent,
   type RunResult,
   type TeamConfigInput,
@@ -40,17 +45,28 @@ const USAGE = `ensemble <command>
           --max-calls <n>, --max-tokens <n>    Budget for the run
           --yes                                Approve the plan without asking
           --verbose                            Print each rejected reply
+        Models (each flag also has an environment variable):
+          --model <name>           Every role                ENSEMBLE_MODEL (default: ${DEFAULT_MODEL})
+          --strong-model <name>    Architect, designer, tech lead, developers,
+                                   reviewer, QA, security    ENSEMBLE_MODEL_STRONG
+          --fast-model <name>      Product owner, release    ENSEMBLE_MODEL_FAST
+          --role-model <role=name> One role; repeat or separate with commas
+                                                             ENSEMBLE_ROLE_MODELS
         Environment:
           OLLAMA_API_KEY         Required for Ollama Cloud
           OLLAMA_HOST            Server URL (default: ${OLLAMA_CLOUD_URL})
-          ENSEMBLE_MODEL         Model for every role (default: ${DEFAULT_MODEL})
-          ENSEMBLE_MODEL_STRONG  Model for architect, developers, reviewer, QA, security
-          ENSEMBLE_MODEL_FAST    Model for product owner and release notes
 
   check-reviewer --dir <path> [--repeats <n>]
         Measure the reviewer with a real model: five changes with a planted
         defect and three correct ones. Reports defects caught and false alarms.
-        Uses the same environment variables as run.
+        Takes the same model flags as run.
+
+  bench --out <path> [--tasks <dir>] [--only <id,id>] [--parallel <n>] [--max-calls <n>]
+        Run the team on every benchmark task and score each result with checks
+        the team never sees. Takes the same model flags as run.
+
+  models
+        List the models the Ollama account can use.
 
   demo [dir]
         Run the scripted team end to end. No model or key needed: replies are
@@ -115,6 +131,58 @@ function approver(autoApprove: boolean): ApprovalHandler {
   };
 }
 
+const MODEL_FLAGS = {
+  model: { type: "string" },
+  "strong-model": { type: "string" },
+  "fast-model": { type: "string" },
+  "role-model": { type: "string", multiple: true },
+} as const;
+
+interface ModelFlags {
+  model?: string | undefined;
+  "strong-model"?: string | undefined;
+  "fast-model"?: string | undefined;
+  "role-model"?: string[] | undefined;
+}
+
+type ModelSettings = Required<Pick<TeamConfigInput, "roleModels">> & { models: { strong: string; fast: string } };
+
+/** Which model each role uses. A flag wins over its environment variable; a role's own model wins over its tier's. */
+function modelSettings(values: ModelFlags): ModelSettings {
+  const env = process.env;
+  const non = (value: string | undefined): string | undefined => (value === undefined || value.trim() === "" ? undefined : value.trim());
+  const everyRole = non(values.model) ?? non(env["ENSEMBLE_MODEL"]) ?? DEFAULT_MODEL;
+  const roleModels: Partial<Record<RoleId, string>> = {};
+  const pairs = [...(env["ENSEMBLE_ROLE_MODELS"] ?? "").split(","), ...(values["role-model"] ?? []).flatMap((v) => v.split(","))];
+  for (const pair of pairs.map((p) => p.trim()).filter((p) => p !== "")) {
+    const at = pair.indexOf("=");
+    const role = pair.slice(0, at).trim();
+    const model = pair.slice(at + 1).trim();
+    if (at < 1 || model === "" || !Object.hasOwn(ROLES, role)) {
+      throw new Error(`"${pair}" is not role=model. Roles: ${Object.keys(ROLES).join(", ")}`);
+    }
+    roleModels[role as RoleId] = model;
+  }
+  return {
+    models: {
+      strong: non(values["strong-model"]) ?? non(env["ENSEMBLE_MODEL_STRONG"]) ?? everyRole,
+      fast: non(values["fast-model"]) ?? non(env["ENSEMBLE_MODEL_FAST"]) ?? everyRole,
+    },
+    roleModels,
+  };
+}
+
+function describeModels(settings: ModelSettings): string {
+  const roles = Object.entries(settings.roleModels).map(([role, model]) => ` ${role}=${model}`);
+  return `strong=${settings.models.strong} fast=${settings.models.fast}${roles.join("")}`;
+}
+
+function ollama(): { provider: OllamaProvider; baseUrl: string } {
+  const baseUrl = process.env["OLLAMA_HOST"] ?? OLLAMA_CLOUD_URL;
+  const apiKey = process.env["OLLAMA_API_KEY"];
+  return { provider: new OllamaProvider({ baseUrl, ...(apiKey ? { apiKey } : {}) }), baseUrl };
+}
+
 function positiveInt(value: string | undefined, flag: string): number | undefined {
   if (value === undefined) return undefined;
   const n = Number(value);
@@ -138,24 +206,15 @@ async function run(argv: string[]): Promise<number> {
       "max-tokens": { type: "string" },
       yes: { type: "boolean", default: false },
       verbose: { type: "boolean", default: false },
+      ...MODEL_FLAGS,
     },
   });
   if (!values.dir || !values.title) throw new Error("run needs --dir and --title");
   verbose = values.verbose;
 
-  const env = process.env;
-  const everyRole = env["ENSEMBLE_MODEL"] ?? DEFAULT_MODEL;
-  const baseUrl = env["OLLAMA_HOST"] ?? OLLAMA_CLOUD_URL;
-  const apiKey = env["OLLAMA_API_KEY"];
-  const provider = new OllamaProvider({ baseUrl, ...(apiKey ? { apiKey } : {}) });
-
-  const config: TeamConfigInput = {
-    models: {
-      strong: env["ENSEMBLE_MODEL_STRONG"] ?? everyRole,
-      fast: env["ENSEMBLE_MODEL_FAST"] ?? everyRole,
-    },
-    budget: {},
-  };
+  const { provider, baseUrl } = ollama();
+  const settings = modelSettings(values);
+  const config: TeamConfigInput = { ...settings, budget: {} };
   if (values.test) config.testCommand = values.test;
   if (values["test-dir"]) config.testDir = values["test-dir"].endsWith("/") ? values["test-dir"] : `${values["test-dir"]}/`;
   const testTimeout = positiveInt(values["test-timeout"], "--test-timeout");
@@ -170,7 +229,7 @@ async function run(argv: string[]): Promise<number> {
   const body = values["body-file"] ? await readFile(path.resolve(values["body-file"]), "utf8") : (values.body ?? "");
   const workspace = await Workspace.open(path.resolve(values.dir));
   const log = path.join(workspace.root, ".ensemble", "events.jsonl");
-  console.log(`Provider   ollama at ${baseUrl}\nModels     strong=${config.models?.strong} fast=${config.models?.fast}\n`);
+  console.log(`Provider   ollama at ${baseUrl}\nModels     ${describeModels(settings)}\n`);
 
   const result = await runTeam({
     request: { title: values.title, body },
@@ -187,16 +246,14 @@ async function run(argv: string[]): Promise<number> {
 async function checkReviewer(argv: string[]): Promise<number> {
   const { values } = parseArgs({
     args: argv,
-    options: { dir: { type: "string" }, repeats: { type: "string" } },
+    options: { dir: { type: "string" }, repeats: { type: "string" }, ...MODEL_FLAGS },
   });
   if (!values.dir) throw new Error("check-reviewer needs --dir");
   const repeats = positiveInt(values.repeats, "--repeats") ?? 1;
 
-  const env = process.env;
-  const baseUrl = env["OLLAMA_HOST"] ?? OLLAMA_CLOUD_URL;
-  const apiKey = env["OLLAMA_API_KEY"];
-  const model = env["ENSEMBLE_MODEL_STRONG"] ?? env["ENSEMBLE_MODEL"] ?? DEFAULT_MODEL;
-  const provider = new OllamaProvider({ baseUrl, ...(apiKey ? { apiKey } : {}) });
+  const { provider, baseUrl } = ollama();
+  const settings = modelSettings(values);
+  const model = settings.roleModels.reviewer ?? settings.models.strong;
   console.log(`REVIEWER CHECK  model ${model} at ${baseUrl}, ${repeats} run(s) per case\n`);
 
   const report = await runReviewerCheck({
@@ -220,6 +277,73 @@ async function checkReviewer(argv: string[]): Promise<number> {
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify(report, null, 2) + "\n", "utf8");
   console.log(`\n${summarizeReviewerReport(report)}\n${report.modelCalls} model calls, ${report.tokens} tokens\nReport  ${file}`);
+  return 0;
+}
+
+async function bench(argv: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      tasks: { type: "string" },
+      out: { type: "string" },
+      only: { type: "string" },
+      parallel: { type: "string" },
+      "max-calls": { type: "string" },
+      ...MODEL_FLAGS,
+    },
+  });
+  if (!values.out) throw new Error("bench needs --out");
+  const root = process.cwd();
+  const out = path.resolve(values.out);
+  const only = (values.only ?? "").split(",").map((id) => id.trim()).filter((id) => id !== "");
+  const all = await loadBenchmark(path.resolve(values.tasks ?? "benchmarks"), root);
+  const unknown = only.filter((id) => !all.some((t) => t.task.id === id));
+  if (unknown.length > 0) throw new Error(`no benchmark task named ${unknown.join(", ")}. Tasks: ${all.map((t) => t.task.id).join(", ")}`);
+  const tasks = only.length === 0 ? all : all.filter((t) => only.includes(t.task.id));
+
+  const { provider, baseUrl } = ollama();
+  const settings = modelSettings(values);
+  const maxCalls = positiveInt(values["max-calls"], "--max-calls");
+  console.log(`BENCHMARK  ${tasks.length} task(s), models ${describeModels(settings)} at ${baseUrl}\n`);
+
+  const folder = async (id: string): Promise<string> => {
+    const dir = path.join(out, id);
+    await mkdir(dir, { recursive: true });
+    return dir;
+  };
+  for (const { task } of tasks) await folder(task.id);
+
+  const report = await runBenchmark({
+    tasks,
+    provider,
+    config: { ...settings, ...(maxCalls === undefined ? {} : { budget: { maxModelCalls: maxCalls } }) },
+    parallel: positiveInt(values.parallel, "--parallel") ?? 1,
+    storeFor: (task) => new JsonlEventStore(path.join(out, task.id, "events.jsonl")),
+    onEvent: (task, event) => {
+      // Tasks run side by side, so every line says which one it belongs to. Plans are long and are in the log.
+      const line = event.type === "approval.requested" ? null : describe(event);
+      if (line !== null) console.log(`[${task.id}] ${line}`);
+    },
+    // Saved as each task finishes, so a benchmark that is cut short still leaves what it had.
+    onResult: async (result, diff) => {
+      const dir = await folder(result.id);
+      await writeFile(path.join(dir, "result.json"), JSON.stringify(result, null, 2) + "\n", "utf8");
+      await writeFile(path.join(dir, "changes.diff"), diff === "" ? "" : `${diff}\n`, "utf8");
+      const passed = result.checks.filter((c) => c.passed).length;
+      console.log(`[${result.id}] SCORED ${passed}/${result.checks.length} hidden checks passed; the run itself ${result.status}`);
+    },
+  });
+
+  const file = path.join(out, "benchmark.json");
+  await writeFile(file, JSON.stringify(report, null, 2) + "\n", "utf8");
+  console.log(`\n${summarizeBenchmark(report)}\n\nReport  ${file}`);
+  return 0;
+}
+
+async function models(): Promise<number> {
+  const { provider, baseUrl } = ollama();
+  const names = await provider.listModels();
+  console.log(`${names.length} model(s) at ${baseUrl}\n${names.join("\n")}`);
   return 0;
 }
 
@@ -255,6 +379,12 @@ try {
       break;
     case "check-reviewer":
       process.exitCode = await checkReviewer(rest);
+      break;
+    case "bench":
+      process.exitCode = await bench(rest);
+      break;
+    case "models":
+      process.exitCode = await models();
       break;
     case "demo":
       process.exitCode = await demo(rest[0]);

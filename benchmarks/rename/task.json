@@ -1,0 +1,23 @@
+{
+  "id": "rename",
+  "kind": "feature",
+  "title": "Add a rename command",
+  "body": "Add a command, rename, that changes the title of a task: rename followed by the task id and the new title, for example: rename 2 Call Sam back. It replies \"Renamed 2: Call Sam back\". The new title is trimmed the same way as in add, and an empty new title is an error that leaves the task as it was. An id that does not exist is an error with the same message the other commands give (\"No task with id 7\"), and something that is not an id is an error with the message they give (\"Not a task id: abc\"). Renaming changes only the title: the task keeps its id, whether it is done, and its place in the list. Everything that works today must keep working. Plain ES modules, no dependencies.",
+  "base": "examples/tasklist",
+  "testCommand": "node --test",
+  "testDir": "test/",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "node --test test/store.test.js test/cli.test.js"
+    },
+    {
+      "name": "rename changes the title and nothing else",
+      "command": "node --test checks/rename.test.js"
+    },
+    {
+      "name": "rename refuses a bad id or an empty title and changes nothing",
+      "command": "node --test checks/errors.test.js"
+    }
+  ]
+}

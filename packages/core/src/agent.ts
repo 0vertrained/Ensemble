@@ -62,6 +62,8 @@ export interface AgentRunnerDeps {
   recorder: Recorder;
   budget: BudgetTracker;
   models: Record<ModelTier, string>;
+  /** Overrides the tier's model for the roles listed. */
+  roleModels?: Partial<Record<RoleId, string>>;
   pricing: Record<string, ModelPrice>;
   schemaRetries: number;
   /** Most lookups one agent turn may make. */
@@ -201,7 +203,7 @@ export class AgentRunner {
       throw new Error(`${role.title} lacks the repo.read capability`);
     }
     const { provider, recorder, budget } = this.deps;
-    const model = this.deps.models[role.tier];
+    const model = this.deps.roleModels?.[call.role] ?? this.deps.models[role.tier];
     const subject = call.subject === undefined ? {} : { subject: call.subject };
     const who = { role: call.role, agent: call.agent };
     const attempts = this.deps.schemaRetries + 1;

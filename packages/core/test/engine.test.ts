@@ -126,6 +126,23 @@ describe("gates", () => {
     expect(rewrite).toContain("AC-1 says hyphens; the test expects an underscore.");
   });
 
+  it("gives a role its own model when one is set, and its tier's model otherwise", async () => {
+    const { provider, result } = await runDemo({
+      options: {
+        config: { ...demoConfig, models: { fast: "small", strong: "medium" }, roleModels: { reviewer: "large", product_owner: "tiny" } },
+      },
+    });
+    const used = (role: string) => [...new Set(provider.requests.filter((r) => r.role === role).map((r) => r.model))];
+    expect(used("reviewer")).toEqual(["large"]);
+    expect(used("product_owner")).toEqual(["tiny"]);
+    expect(used("developer")).toEqual(["medium"]);
+    expect(used("release")).toEqual(["small"]);
+    // The log records the model that answered each call, so cost can be traced to it.
+    const logged = new Set(result.events.flatMap((e) => (e.type === "model.responded" ? [`${e.role}:${e.model}`] : [])));
+    expect(logged.has("reviewer:large")).toBe(true);
+    expect(logged.has("architect:medium")).toBe(true);
+  });
+
   it("has the tech lead, who sees both the tests and the code, decide whose fault a failure is", async () => {
     const { provider } = await runDemo();
     const triage = provider.requests.filter((r) => r.kind === "defect_report");

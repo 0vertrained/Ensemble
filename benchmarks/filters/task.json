@@ -1,0 +1,27 @@
+{
+  "id": "filters",
+  "kind": "feature",
+  "title": "Filter and search the list",
+  "body": "The list command accepts one optional filter. list --open shows only the tasks that are not done, and list --done shows only the tasks that are done. list on its own works as it does today. Any other argument to list is an error. Add a command, find, followed by some text, for example: find milk. It shows the tasks whose title contains that text, ignoring upper and lower case; the text may be several words, which are matched as one phrase. find with no text is an error. Both show tasks in the same format and order as list, and reply \"No tasks.\" when nothing matches. Everything that works today must keep working. Plain ES modules, no dependencies.",
+  "base": "examples/tasklist",
+  "testCommand": "node --test",
+  "testDir": "test/",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "node --test test/store.test.js test/cli.test.js"
+    },
+    {
+      "name": "list --open and list --done show the right tasks",
+      "command": "node --test checks/list.test.js"
+    },
+    {
+      "name": "find matches titles without regard to case",
+      "command": "node --test checks/find.test.js"
+    },
+    {
+      "name": "a filter list does not know, or find without text, is an error",
+      "command": "node --test checks/errors.test.js"
+    }
+  ]
+}

@@ -68,8 +68,12 @@ function makeCase(input: CaseInput): ReviewerCase {
   };
 }
 
+// The limit is stated to be at least 1 because the second criterion cannot be met at 0: a result cannot be
+// zero characters long and end with an ellipsis. Without that, a reviewer asked to name a failing input
+// correctly reported truncate("hello", 0) against the case that was meant to be clean.
 const truncateCriteria = [
-  "truncate(text, limit) returns text unchanged when it is at most limit characters long.",
+  "truncate(text, limit) takes a limit that is a whole number of at least 1.",
+  "truncate returns text unchanged when it is at most limit characters long.",
   "When text is longer than limit, the result is exactly limit characters long and ends with the ellipsis character.",
 ];
 
