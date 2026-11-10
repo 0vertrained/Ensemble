@@ -332,7 +332,11 @@ class TeamRun {
       agent: "product-owner",
       kind: "prd",
       instructions:
-        "Write the PRD for the request. Number the acceptance criteria AC-1, AC-2, and so on. " +
+        "Write the PRD for the request. Number the acceptance criteria AC-1, AC-2, and so on. Each criterion " +
+        "states behavior someone could observe by using the result: for a given input or action, what happens. " +
+        "Give every capability in the request at least one criterion, including its edge cases. Do not write " +
+        "criteria about file names or locations, tooling, dependencies, or about tests existing or passing: put " +
+        "technical limits from the request in constraints, and leave testing to the team's process. " +
         "Set hasUserInterface to true only if a person will see or interact with the result.",
       context: [this.requestSection(), await this.repoSection()],
     });
@@ -605,13 +609,24 @@ class TeamRun {
       kind: "test_suite",
       instructions:
         `Write tests under ${this.config.testDir} that prove each acceptance criterion. They will be run with ` +
-        `\`${this.config.testCommand}\`. List which test covers which criterion.`,
+        `\`${this.config.testCommand}\`. Give every criterion at least one named test that would fail if the ` +
+        `criterion were violated. In covers, give the exact name of that test as it is written in the file; ` +
+        `naming a file is not coverage.`,
       context,
       validate: (s) => {
         const problems = this.pathProblems(s.files.map((f) => f.path), "tests");
         for (const f of s.files) if (owned.has(f.path)) problems.push(`${f.path} belongs to a development task`);
         const covered = new Set(s.covers.map((c) => c.criterion));
         for (const c of prd.acceptanceCriteria) if (!covered.has(c.id)) problems.push(`no test covers ${c.id}`);
+        // Traceability that can be checked: the named test has to exist in the files.
+        for (const c of s.covers) {
+          if (!s.files.some((f) => f.content.includes(c.test))) {
+            problems.push(
+              `covers says "${c.test}" proves ${c.criterion}, but no test file contains that text. ` +
+                `Use the exact name of a test that appears in your files.`,
+            );
+          }
+        }
         return problems;
       },
     });
@@ -686,7 +701,8 @@ class TeamRun {
     lines.push(
       "",
       "## Run",
-      `- ${this.budget.modelCalls} model calls, ${this.budget.tokensUsed} tokens, $${this.budget.spentUsd.toFixed(4)}`,
+      `- ${this.budget.modelCalls} model calls, ${this.budget.tokensUsed} tokens` +
+        (this.budget.spentUsd > 0 ? `, $${this.budget.spentUsd.toFixed(4)}` : ""),
       `- Run id \`${this.recorder.runId}\``,
     );
     return { title: note.title, body: lines.join("\n") };

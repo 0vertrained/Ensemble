@@ -32,6 +32,8 @@ export const Prd = z.object({
   problem: Text,
   goals: z.array(Text).min(1),
   nonGoals: z.array(Text),
+  /** Technical limits from the request (language, layout, dependencies). Kept apart from behavior. */
+  constraints: z.array(Text).default([]),
   acceptanceCriteria: z
     .array(z.object({ id: CriterionId, statement: Text }))
     .min(1, "at least one testable acceptance criterion is required"),

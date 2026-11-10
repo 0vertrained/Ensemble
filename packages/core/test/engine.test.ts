@@ -233,6 +233,36 @@ describe("recovering from a rejected artifact", () => {
   });
 });
 
+describe("what the first successful live run let through", () => {
+  it("rejects coverage that names a file instead of a test", async () => {
+    const suite = demoScript()["test_suite"]?.[0] as { files: object[]; covers: { criterion: string; test: string }[] };
+    const vague = { ...suite, covers: suite.covers.map((c) => ({ ...c, test: "test/textkit.test.mjs (imports the module)" })) };
+    const { result, provider } = await runDemo({ script: { test_suite: [vague, suite] } });
+
+    expect(result.status).toBe("succeeded");
+    const rejected = ofType(result.events, "artifact.rejected").find((e) => e.kind === "test_suite");
+    expect(rejected?.errors[0]).toMatch(/no test file contains that text/);
+    expect(provider.requests.filter((r) => r.kind === "test_suite")).toHaveLength(2);
+  });
+
+  it("asks the product owner for behavior and keeps technical limits as constraints", async () => {
+    const prd = demoScript()["prd"]?.[1] as object;
+    const { result, provider } = await runDemo({
+      script: { prd: [{ ...prd, constraints: ["ES modules under src/", "No dependencies"] }] },
+    });
+    expect(provider.requests[0]?.prompt).toContain("Do not write criteria about file names or locations");
+    expect(result.prd?.constraints).toEqual(["ES modules under src/", "No dependencies"]);
+    // The architect only sees the PRD, so constraints have to travel inside it.
+    expect(provider.requests.find((r) => r.kind === "architecture")?.prompt).toContain("No dependencies");
+  });
+
+  it("leaves the price out of the pull request when the models have none", async () => {
+    const { result } = await runDemo({ options: { config: { ...demoConfig, pricing: {} } } });
+    expect(result.pullRequest?.body).toMatch(/model calls, \d+ tokens\n/);
+    expect(result.pullRequest?.body).not.toContain("$");
+  });
+});
+
 describe("working in an existing repository", () => {
   it("shows a developer the current contents of the files its task owns", async () => {
     const workspace = await tempWorkspace();
