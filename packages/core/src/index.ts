@@ -12,3 +12,5 @@ export * from "./workspace.js";
 export * from "./demo/scenario.js";
 export * from "./providers/ollama.js";
 export * from "./calls.js";
+export * from "./evals/reviewer-cases.js";
+export * from "./evals/reviewer-check.js";
