@@ -23,3 +23,6 @@ jobs:
       - run: npm test
       - name: Scripted end-to-end run
         run: node packages/cli/dist/main.js demo
+      - name: Sample project tests
+        working-directory: examples/tasklist
+        run: node --test

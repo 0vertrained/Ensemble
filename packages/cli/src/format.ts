@@ -2,6 +2,8 @@ import type { RunEvent, RunView } from "@ensemble/core";
 
 const subject = (s: string | undefined): string => (s === undefined ? "" : ` ${s}`);
 
+const TOOL_VERBS: Record<string, string> = { list_files: "listed", read_file: "read", search: "searched for" };
+
 /** One human-readable line per event, or null for events too chatty to print. */
 export function describe(event: RunEvent): string | null {
   switch (event.type) {
@@ -15,6 +17,10 @@ export function describe(event: RunEvent): string | null {
       return `  ${event.agent} -> ${event.kind}${subject(event.subject)}${event.attempt > 1 ? ` (attempt ${event.attempt})` : ""}`;
     case "artifact.rejected":
       return `  REJECTED ${event.kind}${subject(event.subject)} from ${event.agent}: ${event.errors.join("; ")}`;
+    case "tool.used": {
+      const target = event.tool === "list_files" && event.target === "." ? "the repository" : event.target;
+      return `  ${event.agent} ${TOOL_VERBS[event.tool] ?? "asked for"} ${target}${event.ok ? "" : " (nothing shown)"}`;
+    }
     case "task.assigned":
       return `  ${event.taskId} assigned to ${event.agent}`;
     case "gate.evaluated":
@@ -42,6 +48,7 @@ export function summarize(view: RunView): string {
     `Model calls   ${view.modelCalls} (${view.rejectedArtifacts} rejected and retried)`,
     `Tokens        ${view.tokens}`,
   ];
+  if (view.lookups > 0) lines.splice(2, 0, `Lookups       ${view.lookups} (files read, listed or searched)`);
   // Cost is shown only when the models have a price; flat-rate plans are tracked in tokens.
   const priced = view.costUsd > 0;
   if (priced) lines.push(`Cost          $${view.costUsd.toFixed(4)}`);

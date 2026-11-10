@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { AgentRunner, type ContextSection } from "./agent.js";
 import type {
   Architecture,
+  Change,
   ChangeSet,
   DesignSpec,
   FileWrite,
@@ -26,12 +27,15 @@ import type {
 } from "./artifacts.js";
 import { BudgetTracker, type BudgetLimits, type ModelPrice } from "./budget.js";
 import { json, renderFiles, reviewCall, specSections, type Spec } from "./calls.js";
+import { renderChange } from "./diff.js";
+import { resolveChange } from "./edits.js";
 import { RunStopped } from "./errors.js";
 import { MemoryEventStore, Recorder, type EventStore, type RunEvent, type RunStatus, type StageName } from "./events.js";
 import { computeWaves, planProblems } from "./plan.js";
 import type { ModelProvider } from "./provider.js";
 import { can, type Capability, type ModelTier, type RoleId } from "./roles.js";
-import type { Workspace } from "./workspace.js";
+import { RepoTools, type ToolBox } from "./tools.js";
+import { isSensitivePath, type Workspace } from "./workspace.js";
 
 export interface TeamConfig {
   /** How many developer agents work in parallel. */
@@ -53,6 +57,8 @@ export interface TeamConfig {
     reviewRounds: number;
     /** Fix rounds after a failing test run. */
     testRounds: number;
+    /** Times one agent turn may look at the repository before it has to answer. */
+    lookups: number;
   };
   requirePlanApproval: boolean;
 }
@@ -66,7 +72,7 @@ export const DEFAULT_CONFIG: TeamConfig = {
   models: { fast: "fast", strong: "strong" },
   pricing: {},
   budget: { maxCostUsd: 5, maxModelCalls: 80, maxTokens: 2_000_000 },
-  limits: { schemaRetries: 2, reviewRounds: 2, testRounds: 2 },
+  limits: { schemaRetries: 2, reviewRounds: 2, testRounds: 2, lookups: 4 },
   requirePlanApproval: true,
 };
 
@@ -138,6 +144,9 @@ export interface RunResult {
   events: RunEvent[];
 }
 
+/** Most paths shown in the repository listing every role receives. Larger repositories are explored with tools. */
+const REPO_LISTING_LIMIT = 300;
+
 export function runTeam(options: RunOptions): Promise<RunResult> {
   return new TeamRun(options).execute();
 }
@@ -174,9 +183,16 @@ class TeamRun {
   private suite: TestSuite | undefined;
   private testReport: TestReport | undefined;
   private releaseNote: ReleaseNote | undefined;
+  /** Set when the run starts in a repository that already has files. An empty one has nothing to look at. */
+  private tools: ToolBox | undefined;
+  private qaTools: ToolBox | undefined;
   /** The latest change for each task that passed review. Only these are in the workspace. */
-  private readonly approved = new Map<string, ChangeSet>();
+  private readonly approved = new Map<string, Change>();
   private readonly developerOf = new Map<string, string>();
+  /** What each task's files held when the task first started, for showing its change as a diff. */
+  private readonly beforeTask = new Map<string, Map<string, string>>();
+  /** What each file held before the run touched it; null for a file the run created. */
+  private readonly beforeRun = new Map<string, string | null>();
 
   constructor(private readonly options: RunOptions) {
     this.config = resolveConfig(options.config);
@@ -199,6 +215,7 @@ class TeamRun {
       models: this.config.models,
       pricing: this.config.pricing,
       schemaRetries: this.config.limits.schemaRetries,
+      lookups: this.config.limits.lookups,
     });
   }
 
@@ -241,6 +258,16 @@ class TeamRun {
   }
 
   private async pipeline(): Promise<void> {
+    if ((await this.workspace.list(1)).length > 0) {
+      this.tools = new RepoTools(this.workspace);
+      // QA tests what was required, not what was built, so the files this run changes stay closed to it.
+      this.qaTools = new RepoTools(this.workspace, {
+        hidden: (path) =>
+          this.plan?.tasks.some((t) => t.files.includes(path)) === true
+            ? `${path} is part of the change you are testing. Write tests from the requirements and contracts, not from the code.`
+            : undefined,
+      });
+    }
     await this.stage("requirements", () => this.requirements());
     await this.stage("architecture", () => this.architect());
     if (this.must(this.prd).hasUserInterface) {
@@ -275,11 +302,18 @@ class TeamRun {
 
   private async repoSection(): Promise<ContextSection> {
     const files = await this.workspace.list();
+    const shown = files.slice(0, REPO_LISTING_LIMIT);
+    if (files.length > shown.length) shown.push(`(and more files; list a directory to see the rest)`);
     return {
       title: "Files in the repository",
-      body: files.length > 0 ? files.join("\n") : "(the repository is empty)",
+      body: files.length > 0 ? shown.join("\n") : "(the repository is empty)",
       untrusted: true,
     };
+  }
+
+  /** Spread into an agent call to give it repository tools when the run has a repository to look at. */
+  private withTools(tools: ToolBox | undefined = this.tools): { tools?: ToolBox } {
+    return tools === undefined ? {} : { tools };
   }
 
   private spec(): Spec {
@@ -297,6 +331,9 @@ class TeamRun {
     for (const p of paths) {
       if (this.config.protectedPaths.some((prefix) => p.startsWith(prefix))) {
         problems.push(`${p} is a protected path that no agent may write. Remove it.`);
+      }
+      if (isSensitivePath(p)) {
+        problems.push(`${p} is a kind of file that holds secrets, and no agent may read or write those. Remove it.`);
       }
       const inTests = p.startsWith(this.config.testDir);
       if (area === "source" && inTests) {
@@ -344,8 +381,13 @@ class TeamRun {
       kind: "architecture",
       instructions:
         `Design the change. List every file to create or modify, and the contract of each public file. ` +
-        `Tests live under ${this.config.testDir} and belong to QA, so do not list test files.`,
+        `Tests live under ${this.config.testDir} and belong to QA, so do not list test files.` +
+        (this.tools === undefined
+          ? ""
+          : ` The repository already has code: read the files your design touches before you decide, reuse what ` +
+            `is there, and follow its structure and conventions.`),
       context: [{ title: "Requirements (PRD)", body: json(this.must(this.prd)) }, await this.repoSection()],
+      ...this.withTools(),
       validate: (a) =>
         this.pathProblems([...new Set([...a.components.flatMap((c) => c.files), ...a.interfaces.map((i) => i.file)])], "source"),
     });
@@ -440,41 +482,78 @@ class TeamRun {
     const agent = this.must(this.developerOf.get(task.id));
     const plan = this.must(this.plan);
     const dependencies = plan.tasks.filter((t) => task.dependsOn.includes(t.id));
-    let previous = this.approved.get(task.id);
+    // What the developer's files hold right now. Edits apply to this text, and a rejected version replaces it
+    // for the next round so the developer keeps working on what it last wrote.
+    const base = new Map((await this.existingFiles(task.files)).map((f) => [f.path, f.content]));
+    let before = this.beforeTask.get(task.id);
+    if (before === undefined) {
+      before = new Map(base);
+      this.beforeTask.set(task.id, before);
+      for (const path of task.files) if (!this.beforeRun.has(path)) this.beforeRun.set(path, base.get(path) ?? null);
+    }
+    // Everything this task has changed so far. A later round may touch one file only; the others still count.
+    const pending = new Map((this.approved.get(task.id)?.files ?? []).map((f) => [f.path, f.content]));
+    let reworking = pending.size > 0;
     let reasons = [...feedback];
 
     for (let round = 0; ; round++) {
       const context: ContextSection[] = [...this.specSections(), { title: "Your task", body: json(task) }];
       const upstream = dependencies.flatMap((d) => this.approved.get(d.id)?.files ?? []);
       if (upstream.length > 0) context.push({ title: "Code your task depends on", body: renderFiles(upstream) });
-      if (previous) {
-        context.push({ title: "Your previous version", body: renderFiles(previous.files) });
-      } else {
-        // First attempt on an existing repository: show what is already in the files this task owns.
-        const existing = await this.existingFiles(task.files);
-        if (existing.length > 0) {
-          context.push({ title: "Current contents of your files", body: renderFiles(existing), untrusted: true });
-        }
+      if (base.size > 0) {
+        context.push({
+          title: reworking ? "Your previous version" : "Current contents of your files",
+          body: renderFiles([...base].map(([path, content]) => ({ path, content }))),
+          untrusted: true,
+        });
       }
       if (reasons.length > 0) {
         context.push({ title: "What must change", body: reasons.map((r) => `- ${r}`).join("\n"), untrusted: true });
       }
 
-      const change = await this.agents.produce({
+      const missing = task.files.filter((f) => !base.has(f));
+      const submitted = await this.agents.produce({
         role: "developer",
         agent,
         kind: "change_set",
         subject: task.id,
         instructions:
-          `Implement task ${task.id}. Return the full contents of each file you own: ${task.files.join(", ")}. ` +
+          `Implement task ${task.id}. You own these files and may change no others: ${task.files.join(", ")}. ` +
+          (base.size === 0
+            ? `Put the complete contents of each one in files. `
+            : `To change a file that already exists, use edits: each edit names the file, the exact text to find ` +
+              `(it must appear in the file once) and the text to put in its place. Keep each edit small and leave ` +
+              `the rest of the file as it is. Use files, with complete contents, only for ` +
+              (missing.length > 0 ? `files that do not exist yet (${missing.join(", ")})` : `a file you are rewriting from top to bottom`) +
+              `. `) +
           `Implement only what this task describes; other tasks cover the rest. Do not write tests; QA does that.`,
         context,
-        validate: (c) => this.changeProblems(c, task),
+        validate: (c) => {
+          const problems = this.changeProblems(c, task);
+          if (problems.length > 0) return problems;
+          const resolved = resolveChange(c, base);
+          return resolved.ok ? [] : resolved.problems;
+        },
+        ...this.withTools(),
       });
+      const resolved = resolveChange(submitted, base);
+      if (!resolved.ok) throw new Error(`a change passed validation but could not be applied: ${resolved.problems.join("; ")}`);
+      for (const file of resolved.change.files) {
+        base.set(file.path, file.content);
+        pending.set(file.path, file.content);
+      }
+      const change: Change = {
+        ...resolved.change,
+        files: [...pending].map(([path, content]) => ({ path, content })),
+      };
 
-      const review = await this.agents.produce(
-        reviewCall(this.spec(), task, change, plan.tasks.filter((t) => t.id !== task.id)),
-      );
+      const review = await this.agents.produce({
+        ...reviewCall(this.spec(), task, change, plan.tasks.filter((t) => t.id !== task.id), {
+          inRepository: this.tools !== undefined,
+          before,
+        }),
+        ...this.withTools(),
+      });
       const passed = review.verdict === "approve";
       this.recorder.emit({
         type: "gate.evaluated",
@@ -496,7 +575,7 @@ class TeamRun {
         );
       }
       reasons = review.findings.map((f) => `[${f.severity}]${f.file ? ` ${f.file}:` : ""} ${f.comment}`);
-      previous = change;
+      reworking = true;
       this.recorder.emit({ type: "rework.requested", taskId: task.id, source: "review", round: round + 1, reasons });
     }
   }
@@ -515,13 +594,16 @@ class TeamRun {
     if (change.taskId !== task.id) problems.push(`taskId must be ${task.id}`);
     const seen = new Set<string>();
     for (const file of change.files) {
-      if (seen.has(file.path)) problems.push(`${file.path} appears twice`);
+      if (seen.has(file.path)) problems.push(`${file.path} appears twice in files`);
       seen.add(file.path);
-      if (!task.files.includes(file.path)) {
-        problems.push(`${file.path} is not owned by ${task.id}. Return only these files: ${task.files.join(", ")}.`);
+    }
+    const touched = [...new Set([...change.files, ...change.edits].map((f) => f.path))];
+    for (const path of touched) {
+      if (!task.files.includes(path)) {
+        problems.push(`${path} is not owned by ${task.id}. Change only these files: ${task.files.join(", ")}.`);
       }
     }
-    return [...problems, ...this.pathProblems(change.files.map((f) => f.path), "source")];
+    return [...problems, ...this.pathProblems(touched, "source")];
   }
 
   private async verification(): Promise<void> {
@@ -597,8 +679,13 @@ class TeamRun {
         `Write tests under ${this.config.testDir} that prove each acceptance criterion. They will be run with ` +
         `\`${this.config.testCommand}\`. Give every criterion at least one named test that would fail if the ` +
         `criterion were violated. In covers, give the exact name of that test as it is written in the file; ` +
-        `naming a file is not coverage.`,
+        `naming a file is not coverage.` +
+        (this.qaTools === undefined
+          ? ""
+          : ` If the repository already has tests, read one and write yours the same way. Leave existing test ` +
+            `files alone unless a requirement changes what they check.`),
       context,
+      ...this.withTools(this.qaTools),
       validate: (s) => {
         const problems = this.pathProblems(s.files.map((f) => f.path), "tests");
         for (const f of s.files) if (owned.has(f.path)) problems.push(`${f.path} belongs to a development task`);
@@ -632,15 +719,22 @@ class TeamRun {
   }
 
   private async securityReview(): Promise<void> {
-    const files = [...[...this.approved.values()].flatMap((c) => c.files), ...this.must(this.suite).files];
+    // A file two tasks changed appears once, as the later task left it.
+    const latest = new Map([...this.approved.values()].flatMap((c) => c.files).map((f) => [f.path, f]));
+    const files = [...latest.values(), ...this.must(this.suite).files];
+    const existing = new Map([...this.beforeRun].flatMap(([path, content]) => (content === null ? [] : [[path, content] as const])));
     const review = await this.agents.produce({
       role: "security",
       agent: "security",
       kind: "security_review",
-      instructions: "Review the combined change for security problems.",
+      instructions:
+        "Review the combined change for security problems." +
+        (existing.size > 0
+          ? " Files that already existed are shown as a diff: lines starting with - were removed and lines starting with + were added."
+          : ""),
       context: [
         { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
-        { title: "The combined change", body: renderFiles(files), untrusted: true },
+        { title: "The combined change", body: renderChange(files, existing), untrusted: true },
       ],
     });
     const passed = review.verdict === "pass";

@@ -1,10 +1,12 @@
 /**
  * Agent calls that are built in more than one place. The engine and the
- * evals both import from here, so an eval always measures the exact prompt
- * the engine sends.
+ * evals both import from here, so an eval measures the same instructions
+ * the engine sends. The engine adds repository tools on top when a run
+ * starts in an existing repository; the evals review standalone changes.
  */
 import type { AgentCall, ContextSection } from "./agent.js";
-import type { Architecture, ChangeSet, DesignSpec, FileWrite, Prd, Task } from "./artifacts.js";
+import type { Architecture, Change, DesignSpec, FileWrite, Prd, Task } from "./artifacts.js";
+import { renderChange } from "./diff.js";
 
 export interface Spec {
   prd: Prd;
@@ -29,9 +31,17 @@ export function specSections(spec: Spec): ContextSection[] {
 export function reviewCall(
   spec: Spec,
   task: Task,
-  change: ChangeSet,
+  change: Pick<Change, "files">,
   otherTasks: readonly Task[] = [],
+  options: {
+    /** The run started in a repository that already had code. */
+    inRepository?: boolean;
+    /** What the task's files held before the task began. Files listed here are shown as diffs. */
+    before?: ReadonlyMap<string, string>;
+  } = {},
 ): AgentCall<"review"> {
+  const before = options.before ?? new Map<string, string>();
+  const hasDiff = change.files.some((f) => before.has(f.path));
   const context: ContextSection[] = [...specSections(spec), { title: "The task under review", body: json(task) }];
   if (otherTasks.length > 0) {
     // Without this the reviewer holds one task responsible for the whole PRD and sends it back for work it does not own.
@@ -40,7 +50,7 @@ export function reviewCall(
       body: json(otherTasks.map((t) => ({ id: t.id, title: t.title, files: t.files, criteria: t.criteria }))),
     });
   }
-  context.push({ title: "The change under review", body: renderFiles(change.files), untrusted: true });
+  context.push({ title: "The change under review", body: renderChange(change.files, before), untrusted: true });
   return {
     role: "reviewer",
     agent: "reviewer",
@@ -49,7 +59,15 @@ export function reviewCall(
     instructions:
       `Review the change for task ${task.id} against the acceptance criteria it serves (${task.criteria.join(", ")}) ` +
       `and the architecture's contracts. Judge only this task's scope: work that belongs to another task is not ` +
-      `missing from this one, so do not ask for it.`,
+      `missing from this one, so do not ask for it.` +
+      (hasDiff
+        ? ` Files that already existed are shown as a diff: lines starting with - were removed and lines ` +
+          `starting with + were added.`
+        : "") +
+      (options.inRepository === true
+        ? ` The change has not been applied yet, so the repository still holds the code as it was before it. ` +
+          `Read the code around the change when you need to know how it is used.`
+        : ""),
     context,
   };
 }

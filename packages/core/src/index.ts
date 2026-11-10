@@ -1,6 +1,8 @@
 export * from "./artifacts.js";
 export * from "./agent.js";
 export * from "./budget.js";
+export * from "./diff.js";
+export * from "./edits.js";
 export * from "./engine.js";
 export * from "./errors.js";
 export * from "./events.js";
@@ -9,6 +11,7 @@ export * from "./projection.js";
 export * from "./provider.js";
 export * from "./roles.js";
 export * from "./workspace.js";
+export * from "./tools.js";
 export * from "./demo/scenario.js";
 export * from "./providers/ollama.js";
 export * from "./calls.js";

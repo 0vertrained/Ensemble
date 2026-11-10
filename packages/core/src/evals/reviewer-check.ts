@@ -63,6 +63,7 @@ export async function runReviewerCheck(options: ReviewerCheckOptions): Promise<R
     models: { fast: options.model, strong: options.model },
     pricing: {},
     schemaRetries: 2,
+    lookups: 0,
   });
 
   const report: ReviewerReport = {

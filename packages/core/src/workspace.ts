@@ -21,6 +21,31 @@ export interface CommandResult {
 
 const OUTPUT_TAIL_BYTES = 16_000;
 const SKIPPED_DIRS = new Set([".git", "node_modules", "dist", ".ensemble"]);
+const BINARY_SNIFF_BYTES = 8_000;
+
+/** True when a path runs through a directory the team never works in (dependencies, build output, VCS data). */
+export function isIgnoredPath(relative: string): boolean {
+  return relative.split("/").some((segment) => SKIPPED_DIRS.has(segment));
+}
+
+const SECRET_FILES = [
+  /(^|\/)\.env(\.[^/]*)?$/,
+  /\.(pem|key|p12|pfx|jks|keystore)$/i,
+  /(^|\/)id_(rsa|dsa|ecdsa|ed25519)[^/]*$/,
+  /(^|\/)\.(npmrc|netrc|pypirc)$/,
+  /(^|\/)(credentials|secrets?)(\.[^/]*)?$/i,
+];
+const SECRET_FILE_EXAMPLES = /\.(example|sample|template)$/i;
+
+/**
+ * True for files that usually hold credentials. No agent is shown one or
+ * allowed to write one: whatever a model reads can end up in its output.
+ */
+export function isSensitivePath(relative: string): boolean {
+  return !SECRET_FILE_EXAMPLES.test(relative) && SECRET_FILES.some((pattern) => pattern.test(relative));
+}
+
+export type TextRead = { text: string } | { skipped: "missing" | "too_large" | "binary" };
 
 export class Workspace {
   private constructor(readonly root: string) {}
@@ -63,6 +88,18 @@ export class Workspace {
   async read(relative: string): Promise<string | null> {
     const absolute = await this.resolve(relative, false);
     return readFile(absolute, "utf8").catch(() => null);
+  }
+
+  /** A file as text, or the reason it cannot be shown. Reads nothing larger than `maxBytes`. */
+  async readText(relative: string, maxBytes = 512_000): Promise<TextRead> {
+    const absolute = await this.resolve(relative, false);
+    const stat = await lstat(absolute).catch(() => null);
+    if (stat === null || !stat.isFile()) return { skipped: "missing" };
+    if (stat.size > maxBytes) return { skipped: "too_large" };
+    const bytes = await readFile(absolute).catch(() => null);
+    if (bytes === null) return { skipped: "missing" };
+    if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return { skipped: "binary" };
+    return { text: bytes.toString("utf8") };
   }
 
   /** Relative paths of every file, sorted, skipping dependency and VCS directories. */

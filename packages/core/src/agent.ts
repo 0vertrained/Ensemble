@@ -3,6 +3,11 @@
  * reply only if it parses, matches the artifact schema, and passes the
  * caller's own checks. A rejected reply goes back to the same agent with the
  * exact errors, a bounded number of times.
+ *
+ * An agent that is given tools may first reply with a lookup, a request to
+ * read or search the repository. The results are added to its context and it
+ * is asked again. Lookups are bounded too, so a turn costs at most
+ * (attempts + lookups) model calls.
  */
 import { z } from "zod";
 import { ArtifactSchemas, type ArtifactKind, type ArtifactOf } from "./artifacts.js";
@@ -10,7 +15,8 @@ import { priceOf, type BudgetTracker, type ModelPrice } from "./budget.js";
 import { RunStopped } from "./errors.js";
 import type { Recorder } from "./events.js";
 import type { ModelProvider } from "./provider.js";
-import { ROLES, type ModelTier, type Role, type RoleId } from "./roles.js";
+import { ROLES, can, type ModelTier, type Role, type RoleId } from "./roles.js";
+import { Lookup, MAX_REQUESTS_PER_LOOKUP, toolTarget, type ToolBox, type ToolRequest } from "./tools.js";
 
 export interface ContextSection {
   title: string;
@@ -33,6 +39,8 @@ export interface AgentCall<K extends ArtifactKind> {
   context: ContextSection[];
   /** Checks beyond the schema. Return every problem found; empty means accepted. */
   validate?: (artifact: ArtifactOf<K>) => string[];
+  /** Lets the agent look at the repository before it answers. Needs the repo.read capability. */
+  tools?: ToolBox;
 }
 
 export interface AgentRunnerDeps {
@@ -42,6 +50,8 @@ export interface AgentRunnerDeps {
   models: Record<ModelTier, string>;
   pricing: Record<string, ModelPrice>;
   schemaRetries: number;
+  /** Most lookups one agent turn may make. */
+  lookups: number;
 }
 
 const GROUND_RULES = [
@@ -52,27 +62,64 @@ const GROUND_RULES = [
 
 /** How much of a rejected reply is shown back to its author and kept in the log. */
 const REPLY_EXCERPT_CHARS = 6_000;
+/** How much tool output one agent turn may collect. Past this the agent has to answer with what it has. */
+const LOOKUP_CHAR_BUDGET = 60_000;
 
 export interface Rejection {
   errors: readonly string[];
   reply: string;
 }
 
+/** What one tool request returned, as the agent will see it. */
+export interface Observation {
+  request: string;
+  output: string;
+}
+
+export interface LookupState {
+  observations: readonly Observation[];
+  left: number;
+}
+
+const fence = (body: string): string => `<untrusted>\n${body.replaceAll("</untrusted>", "<\\/untrusted>")}\n</untrusted>`;
+
+function lookupSections(tools: ToolBox, state: LookupState): string[] {
+  const parts = [
+    `## Looking at the repository\nYou can look at the repository before you answer. To do that, reply with only ` +
+      `this JSON object in place of the artifact:\n` +
+      `{"use_tools": [{"tool": "read_file", "path": "src/app.js"}, {"tool": "search", "query": "exact text"}]}\n` +
+      `The requests you can make:\n${tools.describe()}\n` +
+      `One reply may carry up to ${MAX_REQUESTS_PER_LOOKUP} requests, so ask for everything you need together. ` +
+      `Look only at what the job needs, then reply with the artifact.`,
+  ];
+  if (state.observations.length > 0) {
+    parts.push(
+      `## What you have looked at so far\n${fence(state.observations.map((o) => `### ${o.request}\n${o.output}`).join("\n\n"))}`,
+    );
+  }
+  parts.push(
+    state.left > 0
+      ? `You have ${state.left} lookup(s) left in this turn.`
+      : `You have no lookups left in this turn. Reply with the artifact now.`,
+  );
+  return parts;
+}
+
 export function buildPrompt<K extends ArtifactKind>(
   role: Role,
   call: AgentCall<K>,
   rejection?: Rejection,
+  lookups?: LookupState,
 ): { system: string; prompt: string } {
   const sections = call.context.map((s) =>
-    s.untrusted === true
-      ? `## ${s.title}\n<untrusted>\n${s.body.replaceAll("</untrusted>", "<\\/untrusted>")}\n</untrusted>`
-      : `## ${s.title}\n${s.body}`,
+    s.untrusted === true ? `## ${s.title}\n${fence(s.body)}` : `## ${s.title}\n${s.body}`,
   );
   const parts = [
     ...sections,
     `## Your job\n${call.instructions}`,
     `## Output schema (${call.kind})\n${JSON.stringify(z.toJSONSchema(ArtifactSchemas[call.kind]), null, 2)}`,
   ];
+  if (call.tools !== undefined) parts.push(...lookupSections(call.tools, lookups ?? { observations: [], left: 0 }));
   if (rejection !== undefined) {
     // Showing the model its own reply next to the errors lets it edit rather than start over and repeat itself.
     parts.push(
@@ -131,19 +178,25 @@ export class AgentRunner {
     if (!role.produces.includes(call.kind)) {
       throw new Error(`${role.title} is not allowed to produce ${call.kind}`);
     }
+    if (call.tools !== undefined && !can(call.role, "repo.read")) {
+      throw new Error(`${role.title} lacks the repo.read capability`);
+    }
     const { provider, recorder, budget } = this.deps;
     const model = this.deps.models[role.tier];
     const subject = call.subject === undefined ? {} : { subject: call.subject };
     const who = { role: call.role, agent: call.agent };
     const attempts = this.deps.schemaRetries + 1;
+    const observations: Observation[] = [];
+    let lookupsLeft = call.tools === undefined ? 0 : this.deps.lookups;
+    let charsLeft = LOOKUP_CHAR_BUDGET;
     let rejection: Rejection | undefined;
 
-    for (let attempt = 1; attempt <= attempts; attempt++) {
+    for (let attempt = 1; attempt <= attempts; ) {
       if (this.halted !== undefined) throw this.halted;
       budget.reserveCall();
       recorder.emit({ type: "agent.called", ...who, kind: call.kind, ...subject, attempt });
 
-      const { system, prompt } = buildPrompt(role, call, rejection);
+      const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft });
       let response;
       try {
         response = await provider.complete({ ...who, model, kind: call.kind, ...subject, system, prompt });
@@ -162,11 +215,23 @@ export class AgentRunner {
         costUsd,
       });
 
-      const parsed = parseArtifact(call.kind, response.text);
-      const errors = parsed.ok ? (call.validate?.(parsed.value) ?? []) : parsed.errors;
-      if (parsed.ok && errors.length === 0) {
-        recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: parsed.value });
-        return parsed.value;
+      let errors: string[];
+      const requested = call.tools === undefined ? undefined : lookupIn(response.text);
+      if (call.tools !== undefined && requested !== undefined) {
+        if (lookupsLeft > 0) {
+          // A lookup is not an attempt at the artifact, so it does not use one up.
+          lookupsLeft -= 1;
+          charsLeft = await this.lookUp(call.tools, who, requested, observations, charsLeft);
+          continue;
+        }
+        errors = ["You have no lookups left in this turn. Reply with the complete artifact, not a use_tools request."];
+      } else {
+        const parsed = parseArtifact(call.kind, response.text);
+        errors = parsed.ok ? (call.validate?.(parsed.value) ?? []) : parsed.errors;
+        if (parsed.ok && errors.length === 0) {
+          recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: parsed.value });
+          return parsed.value;
+        }
       }
       recorder.emit({
         type: "artifact.rejected",
@@ -177,10 +242,83 @@ export class AgentRunner {
         reply: response.text.slice(0, REPLY_EXCERPT_CHARS),
       });
       rejection = { errors, reply: response.text };
+      attempt += 1;
     }
     throw new RunStopped(
       "failed",
       `${call.agent} did not produce a valid ${call.kind} in ${attempts} attempts: ${(rejection?.errors ?? []).join("; ")}`,
     );
+  }
+
+  /** Run one lookup's requests and add what they returned to the agent's context. Returns the reading budget left. */
+  private async lookUp(
+    tools: ToolBox,
+    who: { role: RoleId; agent: string },
+    requested: unknown,
+    observations: Observation[],
+    charsLeft: number,
+  ): Promise<number> {
+    const all = (requested as { use_tools: unknown[] }).use_tools;
+    const lookup = Lookup.safeParse({ use_tools: all.slice(0, MAX_REQUESTS_PER_LOOKUP) });
+    if (all.length > MAX_REQUESTS_PER_LOOKUP) {
+      observations.push({
+        request: "use_tools",
+        output: `Only the first ${MAX_REQUESTS_PER_LOOKUP} of your ${all.length} requests were run. Ask for the others again if you still need them.`,
+      });
+    }
+    if (!lookup.success) {
+      const problems = lookup.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+      observations.push({ request: "use_tools", output: `That request could not be run (${problems}). Nothing was looked up.` });
+      this.deps.recorder.emit({ type: "tool.used", ...who, tool: "invalid", target: problems.slice(0, 200), ok: false, chars: 0 });
+      return charsLeft;
+    }
+    for (const request of lookup.data.use_tools) {
+      const label = describeRequest(request);
+      if (charsLeft <= 0) {
+        observations.push({ request: label, output: "Not shown: this turn has read as much as it may. Answer with what you have." });
+        this.deps.recorder.emit({ type: "tool.used", ...who, tool: request.tool, target: toolTarget(request), ok: false, chars: 0 });
+        continue;
+      }
+      const result = await tools.run(request);
+      const output =
+        result.output.length > charsLeft
+          ? `${result.output.slice(0, charsLeft)}\n[cut: this turn has read as much as it may]`
+          : result.output;
+      charsLeft -= output.length;
+      observations.push({ request: label, output });
+      this.deps.recorder.emit({
+        type: "tool.used",
+        ...who,
+        tool: request.tool,
+        target: toolTarget(request),
+        ok: result.ok,
+        chars: output.length,
+      });
+    }
+    return charsLeft;
+  }
+}
+
+/**
+ * The body of a lookup if the reply is one, otherwise undefined. No artifact
+ * has a use_tools or tool key, so either one means the agent wants to look.
+ * Models often send one request bare or outside a list; both are accepted.
+ */
+function lookupIn(text: string): unknown {
+  const json = extractJson(text);
+  if (!json.ok || typeof json.value !== "object" || json.value === null || Array.isArray(json.value)) return undefined;
+  const value = json.value as Record<string, unknown>;
+  if ("use_tools" in value) return { use_tools: Array.isArray(value["use_tools"]) ? value["use_tools"] : [value["use_tools"]] };
+  return typeof value["tool"] === "string" ? { use_tools: [value] } : undefined;
+}
+
+function describeRequest(request: ToolRequest): string {
+  switch (request.tool) {
+    case "list_files":
+      return `list_files ${request.dir ?? "."}`;
+    case "read_file":
+      return `read_file ${request.path}${request.startLine === undefined ? "" : ` from line ${request.startLine}`}`;
+    case "search":
+      return `search "${request.query}"${request.dir === undefined ? "" : ` in ${request.dir}`}`;
   }
 }

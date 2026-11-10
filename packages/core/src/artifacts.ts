@@ -77,12 +77,31 @@ export type Task = z.infer<typeof Task>;
 export const TaskPlan = z.object({ tasks: z.array(Task).min(1) });
 export type TaskPlan = z.infer<typeof TaskPlan>;
 
-export const ChangeSet = z.object({
-  taskId: TaskId,
-  summary: Text,
-  files: z.array(FileWrite).min(1),
+/** One targeted change to a file that already exists. */
+export const Edit = z.object({
+  path: RepoPath,
+  find: z.string().min(1).describe("Text that appears exactly once in the file, copied character for character"),
+  replace: z.string().describe("What to put in its place"),
 });
+export type Edit = z.infer<typeof Edit>;
+
+export const ChangeSet = z
+  .object({
+    taskId: TaskId,
+    summary: Text,
+    files: z.array(FileWrite).default([]).describe("Complete contents, for new files and full rewrites"),
+    /** So a small change to a large file does not mean retyping the file. */
+    edits: z.array(Edit).default([]).describe("Find-and-replace changes to files that already exist"),
+  })
+  .refine((c) => c.files.length + c.edits.length > 0, { message: "a change needs at least one file or one edit" });
 export type ChangeSet = z.infer<typeof ChangeSet>;
+
+/** A change set with its edits applied: the complete new contents of every file it touches. */
+export interface Change {
+  taskId: string;
+  summary: string;
+  files: FileWrite[];
+}
 
 const Finding = z.object({
   severity: z.enum(["blocker", "major", "minor"]),

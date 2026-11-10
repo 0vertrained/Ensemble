@@ -143,7 +143,7 @@ describe("limits on what agents can do", () => {
       },
     });
     expect(result.status).toBe("failed");
-    expect(result.reason).toContain("src/truncate.mjs is not owned by T-1. Return only these files: src/slugify.mjs.");
+    expect(result.reason).toContain("src/truncate.mjs is not owned by T-1. Change only these files: src/slugify.mjs.");
     expect(await workspace.read("src/slugify.mjs")).toBeNull();
   });
 
