@@ -438,7 +438,15 @@ class TeamRun {
       const context: ContextSection[] = [...this.specSections(), { title: "Your task", body: json(task) }];
       const upstream = dependencies.flatMap((d) => this.approved.get(d.id)?.files ?? []);
       if (upstream.length > 0) context.push({ title: "Code your task depends on", body: renderFiles(upstream) });
-      if (previous) context.push({ title: "Your previous version", body: renderFiles(previous.files) });
+      if (previous) {
+        context.push({ title: "Your previous version", body: renderFiles(previous.files) });
+      } else {
+        // First attempt on an existing repository: show what is already in the files this task owns.
+        const existing = await this.existingFiles(task.files);
+        if (existing.length > 0) {
+          context.push({ title: "Current contents of your files", body: renderFiles(existing), untrusted: true });
+        }
+      }
       if (reasons.length > 0) {
         context.push({ title: "What must change", body: reasons.map((r) => `- ${r}`).join("\n"), untrusted: true });
       }
@@ -489,6 +497,15 @@ class TeamRun {
       previous = change;
       this.recorder.emit({ type: "rework.requested", taskId: task.id, source: "review", round: round + 1, reasons });
     }
+  }
+
+  private async existingFiles(paths: readonly string[]): Promise<FileWrite[]> {
+    const files: FileWrite[] = [];
+    for (const path of paths) {
+      const content = await this.workspace.read(path);
+      if (content !== null) files.push({ path, content });
+    }
+    return files;
   }
 
   private changeProblems(change: ChangeSet, task: Task): string[] {
