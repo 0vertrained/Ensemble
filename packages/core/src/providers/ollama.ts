@@ -34,6 +34,7 @@ interface ChatReply {
 export class OllamaProvider implements ModelProvider {
   readonly name = "ollama";
   private readonly url: string;
+  private readonly base: string;
   private readonly apiKey: string | undefined;
   private readonly timeoutMs: number;
   private readonly maxRetries: number;
@@ -42,6 +43,7 @@ export class OllamaProvider implements ModelProvider {
 
   constructor(options: OllamaOptions = {}) {
     const base = (options.baseUrl ?? OLLAMA_CLOUD_URL).replace(/\/+$/, "");
+    this.base = base;
     this.url = `${base}/api/chat`;
     this.apiKey = options.apiKey;
     this.timeoutMs = options.timeoutMs ?? 300_000;
@@ -51,6 +53,20 @@ export class OllamaProvider implements ModelProvider {
     if (base === OLLAMA_CLOUD_URL && !this.apiKey) {
       throw new Error("Ollama Cloud needs an API key: set OLLAMA_API_KEY (create one at ollama.com/settings/keys)");
     }
+  }
+
+  /** The model names this server offers to the account, sorted. */
+  async listModels(): Promise<string[]> {
+    const headers: Record<string, string> = {};
+    if (this.apiKey) headers["Authorization"] = `Bearer ${this.apiKey}`;
+    const response = await this.fetchImpl(`${this.base}/api/tags`, { headers, signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error(`Ollama could not list models (HTTP ${response.status})`);
+    const reply = (await response.json()) as { models?: { name?: unknown; model?: unknown }[] };
+    const names = (reply.models ?? []).flatMap((m) => {
+      const name = typeof m.name === "string" ? m.name : m.model;
+      return typeof name === "string" ? [name] : [];
+    });
+    return [...new Set(names)].sort();
   }
 
   async complete(request: ModelRequest): Promise<ModelResponse> {
