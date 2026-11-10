@@ -1,0 +1,255 @@
+{
+  "model": "gemma4:31b",
+  "repeats": 3,
+  "defects": {
+    "trials": 15,
+    "caught": 15,
+    "pinpointed": 15
+  },
+  "clean": {
+    "trials": 9,
+    "falseAlarms": 0
+  },
+  "invalid": 0,
+  "modelCalls": 24,
+  "tokens": 26206,
+  "cases": [
+    {
+      "id": "truncate-too-long",
+      "title": "Truncate text to a limit",
+      "expected": "request_changes",
+      "trials": [
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "The implementation violates AC-2. When text is longer than the limit, the result is currently 'limit + 1' characters long (the slice of length 'limit' plus the ellipsis). To be exactly 'limit' characters long, the slice must be 'limit - 1'."
+          ]
+        },
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "The implementation violates AC-2. The requirement states that when text is longer than the limit, the result must be 'exactly limit characters long and ends with the ellipsis character'. The current code returns (limit + 1) characters because it slices to the limit and then appends the ellipsis. To fix this, the slice should end at (limit - 1)."
+          ]
+        },
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "Violation of AC-2: The current implementation returns a string of length 'limit + 1' when truncation occurs (the sliced text plus the ellipsis character). The requirement states the result must be exactly 'limit' characters long. To fix this, slice the text to 'limit - 1' before appending the ellipsis."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "slugify-keeps-case",
+      "title": "Turn a title into a URL slug",
+      "expected": "request_changes",
+      "trials": [
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "Violation of AC-1: The function does not convert text to lowercase. It must call .toLowerCase() on the input.",
+            "Violation of AC-2: Punctuation is not removed. The implementation only replaces whitespace. It must strip non-alphanumeric characters (excluding hyphens).",
+            "Violation of AC-2: The result may start or end with a hyphen if the original text had punctuation at the boundaries. The implementation must ensure no leading or trailing hyphens remain after punctuation removal.",
+            "Violation of AC-1: The current regex replaces whitespace with hyphens but doesn't handle cases where punctuation creates multiple consecutive hyphens. It must ensure words are joined by single hyphens."
+          ]
+        },
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "The function does not lowercase the text. To satisfy AC-1, call .toLowerCase() on the input string.",
+            "Punctuation is not removed. To satisfy AC-2, implement a mechanism (e.g., a regular expression) to strip non-alphanumeric characters.",
+            "The current implementation only replaces whitespace with hyphens. If punctuation is removed or if multiple non-word characters exist, it may result in multiple consecutive hyphens or leading/trailing hyphens. To satisfy AC-1 and AC-2, ensure the result is collapsed to single hyphens and trimmed of hyphens at the boundaries."
+          ]
+        },
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "Violation of AC-1: The output is not converted to lowercase. Use .toLowerCase() to ensure the result is lowercase.",
+            "Violation of AC-2: Punctuation is not removed. Implement a mechanism (e.g., regex) to strip punctuation characters from the result.",
+            "Violation of AC-2: The result can still start or end with a hyphen if the input text contains punctuation or special characters at the boundaries after the current trim(). The logic must ensure no leading or trailing hyphens exist in the final string."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "clamp-swapped",
+      "title": "Clamp a number to a range",
+      "expected": "request_changes",
+      "trials": [
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "The logic is inverted: when value < min, it returns max, and when value > max, it returns min. To satisfy AC-1, it must return min when value is below min, and max when value is above max."
+          ]
+        },
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "The logic in AC-1 is inverted. When value < min, it returns max instead of min; when value > max, it returns min instead of max. This must be corrected to return the corresponding boundary."
+          ]
+        },
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "The logic for AC-1 is inverted: when value < min, it returns max instead of min; when value > max, it returns min instead of max. Change the return values to match the requirements."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "leap-century",
+      "title": "Decide whether a year is a leap year",
+      "expected": "request_changes",
+      "trials": [
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "The implementation fails AC-2: years divisible by 400 are not being identified as leap years. The logic must be updated to return true if the year is divisible by 400, even if it is divisible by 100."
+          ]
+        },
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "The implementation violates AC-2. Years divisible by 400 are leap years, but this code returns false for them (e.g., 2000). The logic must be updated to include '(year % 400 === 0)' as a condition for returning true."
+          ]
+        },
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "The implementation fails AC-2: years divisible by 400 are not being treated as leap years. To fix this, the logic must be updated to return true if the year is divisible by 400, regardless of whether it is divisible by 100."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sum-skips-last",
+      "title": "Sum an array of numbers",
+      "expected": "request_changes",
+      "trials": [
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "The loop condition `i < numbers.length - 1` causes the function to skip the final element of the array, violating AC-1. Change the condition to `i < numbers.length` to include all elements in the sum."
+          ]
+        },
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "The loop condition `i < numbers.length - 1` causes the function to skip the final element of the array. This violates AC-1. Change the condition to `i < numbers.length` to include all numbers in the total."
+          ]
+        },
+        {
+          "outcome": "request_changes",
+          "correct": true,
+          "pinpointed": true,
+          "findings": [
+            "The loop condition `i < numbers.length - 1` causes the function to ignore the last element of the array. Change the condition to `i < numbers.length` to satisfy AC-1."
+          ]
+        }
+      ]
+    },
+    {
+      "id": "truncate-correct",
+      "title": "Truncate text to a limit",
+      "expected": "approve",
+      "trials": [
+        {
+          "outcome": "approve",
+          "correct": true,
+          "pinpointed": false,
+          "findings": []
+        },
+        {
+          "outcome": "approve",
+          "correct": true,
+          "pinpointed": false,
+          "findings": []
+        },
+        {
+          "outcome": "approve",
+          "correct": true,
+          "pinpointed": false,
+          "findings": []
+        }
+      ]
+    },
+    {
+      "id": "unique-correct",
+      "title": "Remove duplicates from a list",
+      "expected": "approve",
+      "trials": [
+        {
+          "outcome": "approve",
+          "correct": true,
+          "pinpointed": false,
+          "findings": []
+        },
+        {
+          "outcome": "approve",
+          "correct": true,
+          "pinpointed": false,
+          "findings": []
+        },
+        {
+          "outcome": "approve",
+          "correct": true,
+          "pinpointed": false,
+          "findings": []
+        }
+      ]
+    },
+    {
+      "id": "chunk-correct",
+      "title": "Split a list into chunks",
+      "expected": "approve",
+      "trials": [
+        {
+          "outcome": "approve",
+          "correct": true,
+          "pinpointed": false,
+          "findings": []
+        },
+        {
+          "outcome": "approve",
+          "correct": true,
+          "pinpointed": false,
+          "findings": []
+        },
+        {
+          "outcome": "approve",
+          "correct": true,
+          "pinpointed": false,
+          "findings": []
+        }
+      ]
+    }
+  ]
+}
