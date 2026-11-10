@@ -48,8 +48,11 @@ It prints the plan and waits for you to approve it (`--yes` skips the question).
 | `OLLAMA_API_KEY` | Key for Ollama Cloud | none |
 | `OLLAMA_HOST` | Server URL; use `http://localhost:11434` for a local server | `https://ollama.com` |
 | `ENSEMBLE_MODEL` | Model for every role | `gemma4:31b` |
-| `ENSEMBLE_MODEL_STRONG` | Model for architect, developers, reviewer, QA and security | `ENSEMBLE_MODEL` |
+| `ENSEMBLE_MODEL_STRONG` | Model for the architect, designer, tech lead, developers, reviewer, QA and security | `ENSEMBLE_MODEL` |
 | `ENSEMBLE_MODEL_FAST` | Model for the product owner and release notes | `ENSEMBLE_MODEL` |
+| `ENSEMBLE_ROLE_MODELS` | A model for single roles, as `reviewer=name,qa=name` | none |
+
+Each of the four model settings is also a flag (`--model`, `--strong-model`, `--fast-model`, `--role-model reviewer=name`), and a role's own model wins over its tier's. `node packages/cli/dist/main.js models` lists the models the account can use.
 
 `--max-calls` and `--max-tokens` cap a run; the defaults are 80 calls and 2,000,000 tokens.
 
@@ -78,7 +81,22 @@ node packages/cli/dist/main.js check-reviewer --dir ./out --repeats 3
 
 The answer key is verified by a test that executes every case.
 
-The **Live run**, **Live run on the sample project**, **Live run on one of your projects** and **Reviewer check** workflows under the Actions tab do all of this on a GitHub runner, using a repository secret named `OLLAMA_API_KEY`, and save each result to the `live-runs` branch.
+### Measure the whole team
+
+A run that passes its own tests has shown that the team agrees with itself. `bench` measures something harder: it runs the team on each task under `benchmarks/` and scores the result with checks the team never sees.
+
+```sh
+node packages/cli/dist/main.js bench --out ./bench-out --strong-model <name>
+```
+
+- **Tasks.** Six on the sample project (five features and a bug fix with a planted bug) and one on a copy of a real application at a fixed commit. Each request pins down the behavior a user would see, so a check can test it without knowing how the team built it.
+- **Scoring.** After the run, tests the team added are removed, the project's original tests are put back exactly as they were, the hidden checks are copied in, and each check passes or fails on its exit code. A task is solved when every check passes.
+- **What the report shows.** Tasks solved, checks passed, cost, and how often the team called a run a success when a hidden check said otherwise.
+- **Answer key.** A test runs every task's checks against the starting project, where they must fail, and against a reference solution, where they must pass.
+
+Run the same benchmark with different models to compare them on identical work.
+
+The **Live run**, **Live run on the sample project**, **Live run on one of your projects**, **Reviewer check** and **Benchmark** workflows under the Actions tab do all of this on a GitHub runner, using a repository secret named `OLLAMA_API_KEY`, and save each result to the `live-runs` branch.
 
 ## How it works
 
@@ -113,8 +131,9 @@ The rules the engine enforces:
 
 ```
 packages/core   the orchestrator: artifacts, roles, engine, event log, workspace
-packages/cli    the run, check-reviewer, demo and replay commands
+packages/cli    the run, bench, check-reviewer, models, demo and replay commands
 examples        a small existing project for the team to work on
+benchmarks      tasks with hidden checks and reference solutions
 ```
 
 | File | What it holds |
@@ -136,16 +155,17 @@ examples        a small existing project for the team to work on
 | Milestone | Scope |
 | --- | --- |
 | M0 (done) | Orchestrator kernel, scripted provider, CLI, tests |
-| M1 (in progress) | Ollama provider, `run` command, repository tools and targeted edits (done); provider selection, container sandbox, git worktrees per developer, resume from the log |
+| M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); other providers, container sandbox, git worktrees per developer, resume from the log |
 | M2 | GitHub App: issue in, draft pull request out |
 | M3 | Web UI: live run view, approvals, team settings |
-| M4 | Evals: team versus single agent, role ablations |
+| M4 (started) | Evals: reviewer check and team benchmark with hidden checks (done); more and larger tasks, team versus single agent, role ablations |
 | M5 | Hardening, deployment, write-up |
 
 ## Known limits
 
 - Commands run on the host with a stripped environment, not in a container. Do not point it at code you do not trust.
 - Work in an existing repository has been tested with a scripted model and on small projects. How well a given model uses the tools on a large codebase is not measured yet.
+- The benchmark is small: seven tasks, six of them on one project of about a hundred lines. It can tell a model that fails from one that copes, not rank models that both cope.
 - Agents cannot run commands, so a developer cannot try its change before review; the test run after implementation is the first execution.
 - A change cannot delete or rename a file, and QA cannot change an existing test, so a request that deliberately changes old behavior will fail its old tests.
 - Each lookup resends the agent's whole context, which costs tokens on long turns.
