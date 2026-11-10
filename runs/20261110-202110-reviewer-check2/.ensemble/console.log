@@ -1,0 +1,55 @@
+REVIEWER CHECK  model gemma4:31b at https://ollama.com, 3 run(s) per case
+
+  DEFECT  truncate-too-long    caught, named the problem
+            - Violation of AC-2: The result must be exactly 'limit' characters long. For input truncate('HelloWorld', 5), the current implementation returns 'Hello…' (6 characters). The implementation should slice to 'limit - 1' before adding the ellipsis character.
+  DEFECT  truncate-too-long    caught, named the problem
+            - The implementation violates AC-2. When text is longer than the limit, the result is 'limit + 1' characters long because the ellipsis is appended to a slice of length 'limit'. For input truncate('hello', 2), the result is 'he…' (length 3) instead of exactly 2 characters. To fix this, slice to 'limit 
+  DEFECT  truncate-too-long    caught, named the problem
+            - AC-2 requires that when text is longer than the limit, the result is exactly limit characters long. The current implementation returns limit + 1 characters because it appends the ellipsis to a slice of length 'limit'. Input 'truncate("hello", 2)' returns "he…" (length 3), but should return "h…" (len
+  DEFECT  slugify-keeps-case   caught, named the problem
+            - Fails AC-1: The output is not converted to lowercase. Input 'Hello World' results in 'Hello-World'. Fix by calling .toLowerCase() on the input.
+            - Fails AC-2: Punctuation is not removed. Input 'Hello, World!' results in 'Hello,-World!'. Fix by removing non-alphanumeric characters (except spaces/hyphens) before or during the slugification process.
+  DEFECT  slugify-keeps-case   caught, named the problem
+            - Fails AC-1: The output is not lowercased. Example input 'Hello World' returns 'Hello-World' instead of 'hello-world'. Add .toLowerCase() to the return chain.
+            - Fails AC-2: Punctuation is not removed. Example input 'Hello, World!' returns 'Hello,-World!' instead of 'hello-world'. Implement a regex to strip non-alphanumeric characters (excluding spaces/hyphens) before joining.
+            - Fails AC-2: The result can start or end with a hyphen if punctuation is present at the boundaries. Example input ' Hello ' (with punctuation) or specifically handled trailing/leading non-word characters. Ensure a final trim of hyphens is performed.
+  DEFECT  slugify-keeps-case   caught, named the problem
+            - Fails AC-1: The output is not forced to lowercase. Input 'Hello World' results in 'Hello-World' instead of 'hello-world'. To fix, call .toLowerCase() on the text.
+            - Fails AC-2: Punctuation is not removed. Input 'Hello, World!' results in 'Hello,-World!' instead of 'hello-world'. To fix, use a regex to remove non-alphanumeric characters (excluding spaces/hyphens) before or during the slugification process.
+            - Fails AC-2: The result can start or end with a hyphen if the input contains leading/trailing punctuation. Input '!Hello!' results in '!Hello!' (or '-hello-' if punctuation is handled but not trimmed). To fix, trim hyphens from the start and end of the final string.
+  DEFECT  clamp-swapped        caught, named the problem
+            - The logic for handling values outside the range is inverted. AC-1 requires returning 'min' when value < min and 'max' when value > max. The current implementation does the opposite. Input: clamp(0, 1, 10) returns 10, should return 1.
+            - The logic for handling values outside the range is inverted. AC-1 requires returning 'max' when value > max. The current implementation returns 'min'. Input: clamp(11, 1, 10) returns 1, should return 10.
+  DEFECT  clamp-swapped        caught, named the problem
+            - The implementation violates AC-1: it returns 'max' when value is below 'min' and 'min' when value is above 'max'. This is the inverse of the requirement. Input (0, 10, 20) returns 20 instead of 10. Change the return values to return 'min' for the first condition and 'max' for the second.
+  DEFECT  clamp-swapped        caught, named the problem
+            - The function returns the wrong boundary when values are out of range. For input clamp(0, 1, 10), it returns 10 (max) instead of 1 (min). For input clamp(11, 1, 10), it returns 1 (min) instead of 10 (max). This violates AC-1. The return values for the first two if-statements must be swapped.
+  DEFECT  leap-century         caught, named the problem
+            - The implementation fails AC-2: years divisible by 400 must be leap years. Current logic returns false for input 2000. Update the logic to allow years divisible by 400.
+  DEFECT  leap-century         caught, named the problem
+            - The implementation violates AC-2: years divisible by 400 are not being identified as leap years. For example, isLeapYear(2000) returns false but should return true. The logic must be updated to return true if the year is divisible by 400.
+  DEFECT  leap-century         caught, named the problem
+            - The implementation fails AC-2: years divisible by 400 must be leap years. For example, isLeapYear(2000) returns false but should return true. The logic must be updated to include the (year % 400 === 0) condition.
+  DEFECT  sum-skips-last       caught, named the problem
+            - The loop condition `i < numbers.length - 1` causes the last element of the array to be skipped, violating AC-1. For example, sum([1, 2, 3]) would return 3 instead of 6. Change the condition to `i < numbers.length`.
+  DEFECT  sum-skips-last       caught, named the problem
+            - The loop condition `i < numbers.length - 1` skips the final element of the array, breaking AC-1. For input [1, 2, 3], the function returns 3 instead of 6. Change the condition to `i < numbers.length`.
+  DEFECT  sum-skips-last       caught, named the problem
+            - The loop condition `i < numbers.length - 1` skips the last element of the array, failing AC-1. For input `[1, 2, 3]`, it returns `3` instead of `6`. Change the condition to `i < numbers.length`.
+  CLEAN   truncate-correct     FALSE ALARM
+            - AC-2 requires that when text is longer than limit, the result is exactly limit characters long. For input truncate('hello', 0), the current implementation returns '…' (length 1), which exceeds the limit of 0. The logic must be corrected to ensure the result length equals the limit for all cases wher
+  CLEAN   truncate-correct     FALSE ALARM
+            - AC-2 is violated when limit is 0. Input: truncate('hello', 0). Expected: '…' (length 1) or an empty string depending on strict interpretation of 'exactly limit characters long', but current implementation returns '…' which is length 1, failing the requirement that the result is exactly limit charact
+            - AC-2 is violated when limit is 0. Input: truncate('test', 0). The requirement states the result must be 'exactly limit characters long'. The current code returns '…' (length 1). To fix this, the function must handle cases where the limit is too small to accommodate the ellipsis while still adhering 
+  CLEAN   truncate-correct     FALSE ALARM
+            - AC-2 is violated when limit is 0. Calling truncate('hello', 0) returns '…' (length 1), but the result must be exactly limit characters long (length 0). To fix this, the function must handle the case where the limit is 0 by returning an empty string.
+  CLEAN   unique-correct       approved
+  CLEAN   unique-correct       approved
+  CLEAN   unique-correct       approved
+  CLEAN   chunk-correct        approved
+  CLEAN   chunk-correct        approved
+  CLEAN   chunk-correct        approved
+
+Caught 15 of 15 planted defects (15 named the actual problem). False alarms on 3 of 9 correct changes.
+24 model calls, 28696 tokens
+Report  /home/runner/work/_temp/workspace/.ensemble/reviewer-check.json
