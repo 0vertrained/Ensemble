@@ -263,6 +263,18 @@ describe("what the first successful live run let through", () => {
   });
 });
 
+describe("review scope", () => {
+  // Live run 4: the reviewer sent T-1 back for not implementing a function that belonged to T-2.
+  it("tells the reviewer which criteria the task serves and what other tasks own", async () => {
+    const { provider } = await runDemo();
+    const prompt = provider.requests.find((r) => r.kind === "review" && r.subject === "T-1")?.prompt ?? "";
+    expect(prompt).toContain("the acceptance criteria it serves (AC-1)");
+    expect(prompt).toContain("work that belongs to another task is not missing from this one");
+    expect(prompt).toContain("## Other tasks (not under review)");
+    expect(prompt).toContain('"src/truncate.mjs"');
+  });
+});
+
 describe("working in an existing repository", () => {
   it("shows a developer the current contents of the files its task owns", async () => {
     const workspace = await tempWorkspace();
