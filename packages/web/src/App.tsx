@@ -13,13 +13,20 @@ import {
 } from "./data.js";
 import { RunView } from "./RunView.js";
 
+/**
+ * The view named by the address: "runs", "new" or "run-<id>". Plain names, because that is all a hosted page is
+ * allowed to keep in its address. A link to a section of a case file changes the address too; those names are
+ * not views, so the view stays as it was.
+ */
 function useRoute(): string {
-  const [route, setRoute] = useState(() => window.location.hash.replace(/^#/, "") || "/");
+  const read = (previous: string): string => {
+    const name = window.location.hash.replace(/^#/, "");
+    if (name === "" || name === "runs") return "runs";
+    return name === "new" || name.startsWith("run-") ? name : previous;
+  };
+  const [route, setRoute] = useState(() => read("runs"));
   useEffect(() => {
-    const onChange = (): void => {
-      setRoute(window.location.hash.replace(/^#/, "") || "/");
-      // A link to a section of the case file is a hash too; leave those to the browser.
-    };
+    const onChange = (): void => setRoute(read);
     window.addEventListener("hashchange", onChange);
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
@@ -70,7 +77,7 @@ function Shelf() {
     setError("");
     try {
       const run = await startRun({ source: "demo" });
-      window.location.hash = `#/run/${run.id}`;
+      window.location.hash = `#run-${run.id}`;
     } catch (problem) {
       setError(problem instanceof ApiError ? problem.message : "The demo could not start.");
       setBusy(false);
@@ -82,7 +89,7 @@ function Shelf() {
     setError("");
     try {
       const run = await importLog(await file.text(), file.name);
-      window.location.hash = `#/run/${run.id}`;
+      window.location.hash = `#run-${run.id}`;
     } catch (problem) {
       setError(problem instanceof ApiError ? problem.message : "That file could not be opened.");
     }
@@ -100,7 +107,7 @@ function Shelf() {
         </div>
         {!isStatic && (
           <div className="controls">
-            <a className="btn light" href="#/new">
+            <a className="btn light" href="#new">
               Start a run
             </a>
             <button type="button" className="btn" onClick={() => void demo()} disabled={busy}>
@@ -153,7 +160,7 @@ function Shelf() {
           <ul className="files">
             {runs.map((run) => (
               <li key={run.id}>
-                <a className="file-card" href={`#/run/${run.id}`}>
+                <a className="file-card" href={`#run-${run.id}`}>
                   <span className={`tab tab-${run.status}`}>{STATUS_WORDS[run.status]}</span>
                   <span className="card-title">{run.title}</span>
                   <span className="card-meta">
@@ -226,7 +233,7 @@ function NewRun() {
           };
     try {
       const run = await startRun(request);
-      window.location.hash = `#/run/${run.id}`;
+      window.location.hash = `#run-${run.id}`;
     } catch (problem) {
       setFailure(problem instanceof ApiError ? problem.message : "The run could not start.");
       setBusy(false);
@@ -242,7 +249,7 @@ function NewRun() {
       </a>
       <header className="bar desk">
         <div className="bar-title">
-          <a className="back" href="#/">
+          <a className="back" href="#runs">
             All runs
           </a>
           <p className="bar-name">Start a run</p>
@@ -391,7 +398,7 @@ function NewRun() {
               <button type="submit" className="btn solid" disabled={busy}>
                 {source === "demo" ? "Watch the demo" : "Start the run"}
               </button>
-              <a className="btn plain" href="#/">
+              <a className="btn plain" href="#runs">
                 Cancel
               </a>
             </div>
@@ -404,14 +411,10 @@ function NewRun() {
 
 export function App() {
   const route = useRoute();
-  const run = /^\/run\/([a-z0-9-]+)/.exec(route)?.[1];
-  // Section links inside a case file change the hash; stay on the run they belong to.
-  const lastRun = useRef<string | undefined>(undefined);
-  if (run) lastRun.current = run;
-  else if (route.startsWith("/")) lastRun.current = undefined;
-  const showing = run ?? lastRun.current;
-
-  if (showing) return <RunView id={showing} key={showing} />;
-  if (route === "/new" && !isStatic) return <NewRun />;
+  if (route.startsWith("run-")) {
+    const id = route.slice(4);
+    return <RunView id={id} key={id} />;
+  }
+  if (route === "new" && !isStatic) return <NewRun />;
   return <Shelf />;
 }

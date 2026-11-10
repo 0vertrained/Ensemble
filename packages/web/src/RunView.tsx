@@ -32,6 +32,13 @@ const plural = (n: number, one: string, many = `${one}s`): string => `${number(n
 const clock = (iso: string | undefined): string =>
   iso === undefined ? "" : new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
+/** A plan signed by a person says so. One let through by a flag or a script says that instead. */
+const signedBy = (by: string | undefined): string => (by === undefined || by === "you" ? "Signed by you" : `Approved automatically (${by})`);
+const sentence = (text: string): string => {
+  const trimmed = text.trim();
+  return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}${/[.!?]$/.test(trimmed) ? "" : "."}`;
+};
+
 function Badge({ ink }: { ink: Ink }) {
   return (
     <span className={`badge bg-${ink}`} aria-hidden="true">
@@ -295,7 +302,7 @@ function Approval({ doc, runId, canAct }: { doc: RunDocument; runId: string; can
   if (doc.approval.state === "signed") {
     return (
       <p className="stamp-line">
-        <span className="stamp">Signed by {doc.approval.by ?? "you"}</span>
+        <span className="stamp">{signedBy(doc.approval.by)}</span>
         <span className="note"> at {clock(doc.approval.at)}</span>
       </p>
     );
@@ -406,7 +413,7 @@ function Spine({ doc }: { doc: RunDocument }) {
         doc.approval.state === "waiting"
           ? "Waiting for you"
           : doc.approval.state === "signed"
-            ? `Signed by ${doc.approval.by ?? "you"}`
+            ? signedBy(doc.approval.by)
             : doc.approval.state === "declined"
               ? "Declined"
               : STAGE_WORDS[doc.stages.planning],
@@ -572,13 +579,30 @@ export function RunView({ id }: { id: string }) {
     document.title = doc.title ? `${doc.title} · Ensemble` : "Ensemble";
   }, [doc.title]);
 
+  // While a run plays, keep the part being written in view. It moves only when the action moves to another
+  // part of the page, so it does not fight someone who is reading.
+  const moving = run.playing || (run.live && run.following);
+  const lastAnchor = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!moving) {
+      lastAnchor.current = undefined;
+      return;
+    }
+    if (run.anchor === undefined || run.anchor === lastAnchor.current) return;
+    lastAnchor.current = run.anchor;
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Wait a frame so the part exists before it is scrolled to.
+    const frame = requestAnimationFrame(() => document.getElementById(run.anchor ?? "")?.scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" }));
+    return () => cancelAnimationFrame(frame);
+  }, [moving, run.anchor]);
+
   if (run.missing) {
     return (
       <div className="app">
         <main className="sheet lone" id="main">
           <h1>That run is not here</h1>
           <p className="lead">It may have been recorded on another computer, or the link is out of date.</p>
-          <a className="btn solid" href="#/">
+          <a className="btn solid" href="#runs">
             See all runs
           </a>
         </main>
@@ -595,7 +619,7 @@ export function RunView({ id }: { id: string }) {
       </a>
       <header className="bar desk">
         <div className="bar-title">
-          <a className="back" href="#/">
+          <a className="back" href="#runs">
             All runs
           </a>
           <p className="bar-name">{doc.title || "Opening the run"}</p>
@@ -676,7 +700,7 @@ export function RunView({ id }: { id: string }) {
           {(doc.status === "failed" || doc.status === "escalated") && (
             <div className="stopped" role="status">
               <h2>{doc.status === "escalated" ? "The team stopped and asked for help" : "The run stopped"}</h2>
-              <p>{doc.reason ?? "No reason was recorded."}</p>
+              <p>{sentence(doc.reason ?? "No reason was recorded.")}</p>
             </div>
           )}
 

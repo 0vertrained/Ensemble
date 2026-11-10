@@ -25,6 +25,7 @@
 }
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; scroll-padding-top: 16px; }
+[id^="sec-"], [id^="task-"] { scroll-margin-top: 16px; }
 body { margin: 0; background: var(--desk); }
 .app {
   min-height: 100vh;
@@ -318,7 +319,10 @@ a { color: var(--link); }
   .controls { flex: 1 1 100%; }
 }
 @media (max-width: 520px) {
-  .controls .btn { flex: 1 1 auto; }
+  .controls .btn { flex: 1 1 0; min-width: 0; padding: 0 12px; }
+  .controls .scrub { order: 2; }
+  .bar { padding-top: 14px; padding-bottom: 14px; gap: 10px 16px; }
+  .scrub label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .seal { transform: none; }
   .code { font-size: 13px; line-height: 20px; padding: 12px; }
 }

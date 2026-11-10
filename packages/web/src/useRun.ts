@@ -1,7 +1,7 @@
 import type { RunEvent } from "@ensemble/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isStatic, openStream } from "./data.js";
-import { buildDocument, kindWords, type RunDocument } from "./model/document.js";
+import { buildDocument, inkOf, kindWords, type RunDocument } from "./model/document.js";
 
 export interface LiveText {
   agent: string;
@@ -26,6 +26,8 @@ export interface RunState {
   liveText: Map<string, LiveText>;
   /** A sentence describing the event at the current position, for the scrubber. */
   positionLabel: string;
+  /** The id of the part of the page the current step is about. */
+  anchor: string | undefined;
   play: () => void;
   pause: () => void;
   seek: (position: number) => void;
@@ -44,33 +46,78 @@ function restAfter(events: readonly RunEvent[], index: number): number {
   return Math.min(thinking ? 1500 : 500, Math.max(thinking ? 500 : 70, gap / 25));
 }
 
+const NAMES: Record<string, string> = {
+  po: "The product owner", ar: "The architect", de: "The designer", tl: "The tech lead", d1: "Developer 1",
+  d2: "Developer 2", rv: "The reviewer", qa: "QA", se: "Security", re: "Release",
+};
+const who = (role: string, agent: string): string => NAMES[inkOf(role, agent)] ?? agent;
+const GATES: Record<string, string> = { review: "The review", tests: "The test run", security: "The security check", plan_approval: "The plan" };
+
+/** What happened at one step of a run, as a sentence. */
 function describe(event: RunEvent | undefined): string {
   if (!event) return "The start";
   switch (event.type) {
     case "run.started":
       return "The request arrives";
+    case "stage.started":
+      return `${event.stage.charAt(0).toUpperCase()}${event.stage.slice(1)} begins`;
+    case "stage.completed":
+      return `${event.stage.charAt(0).toUpperCase()}${event.stage.slice(1)} is done`;
+    case "stage.skipped":
+      return `${event.stage.charAt(0).toUpperCase()}${event.stage.slice(1)} is skipped`;
     case "agent.called":
-      return `${event.agent} starts ${kindWords(event.kind, event.subject)}`;
+      return `${who(event.role, event.agent)} starts ${kindWords(event.kind, event.subject)}`;
+    case "model.responded":
+      return `${who(event.role, event.agent)} hands in a reply`;
     case "artifact.accepted":
-      return `${event.agent} finishes ${kindWords(event.kind, event.subject)}`;
+      return `${who(event.role, event.agent)} finishes ${kindWords(event.kind, event.subject)}`;
     case "artifact.rejected":
       return `The harness sends back ${kindWords(event.kind, event.subject)}`;
+    case "tool.used":
+      return `${who(event.role, event.agent)} looks at ${event.target}`;
+    case "task.assigned":
+      return `${event.taskId} goes to ${who("developer", event.agent)}`;
+    case "task.completed":
+      return `${event.taskId} is in place`;
+    case "rework.requested":
+      return `${event.taskId} is sent back by the ${event.source === "tests" ? "tests" : "reviewer"}`;
     case "gate.evaluated":
-      return `${event.gate.replace("_", " ")} ${event.passed ? "passes" : "does not pass"}`;
+      return `${GATES[event.gate] ?? event.gate}${event.subject ? ` of ${event.subject}` : ""} ${event.passed ? "passes" : "does not pass"}`;
     case "command.ran":
-      return `The tests ${event.exitCode === 0 ? "pass" : "fail"}`;
+      return `The harness runs the tests: they ${event.exitCode === 0 ? "pass" : "fail"}`;
     case "approval.requested":
       return "The plan waits for a signature";
     case "approval.resolved":
       return event.approved ? "The plan is signed" : "The plan is declined";
     case "files.written":
-      return `${event.agent} writes ${event.paths.length} file${event.paths.length === 1 ? "" : "s"}`;
+      return `${who("", event.agent)} puts ${event.paths.length} file${event.paths.length === 1 ? "" : "s"} in place`;
     case "run.finished":
       return "The run ends";
-    case "stage.started":
-      return `${event.stage} begins`;
+  }
+}
+
+/** The part of the page a step is about, so the page can keep it in view while a run plays. */
+export function anchorOf(event: RunEvent | undefined): string | undefined {
+  if (!event) return undefined;
+  const byKind: Record<string, string> = {
+    prd: "sec-requirements", architecture: "sec-architecture", design_spec: "sec-design", task_plan: "sec-plan",
+    test_suite: "sec-tests", defect_report: "sec-tests", security_review: "sec-security", release_note: "sec-release",
+  };
+  switch (event.type) {
+    case "agent.called":
+    case "artifact.accepted":
+      return event.kind === "change_set" || event.kind === "review" ? `task-${event.subject}` : byKind[event.kind];
+    case "rework.requested":
+      return `task-${event.taskId}`;
+    case "command.ran":
+      return "sec-tests";
+    case "approval.requested":
+    case "approval.resolved":
+      return "sec-plan";
+    case "run.finished":
+      return "sec-release";
     default:
-      return event.type.replace(".", " ");
+      return undefined;
   }
 }
 
@@ -188,6 +235,7 @@ export function useRun(id: string): RunState {
     missing,
     liveText: following ? liveText : new Map(),
     positionLabel: `Step ${shown} of ${events.length}: ${describe(events[shown - 1])}`,
+    anchor: anchorOf(events[shown - 1]),
     play,
     pause,
     seek,
