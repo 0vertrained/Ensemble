@@ -467,7 +467,7 @@ class TeamRun {
         subject: task.id,
         instructions:
           `Implement task ${task.id}. Return the full contents of each file you own: ${task.files.join(", ")}. ` +
-          `Do not write tests; QA does that.`,
+          `Implement only what this task describes; other tasks cover the rest. Do not write tests; QA does that.`,
         context,
         validate: (c) => this.changeProblems(c, task),
       });
