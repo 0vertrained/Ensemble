@@ -708,8 +708,8 @@ class TeamRun {
         (examples.length === 0
           ? ""
           : ` The repository already has tests. Start by reading one, and write yours the same way: the same ` +
-            `test framework, and the same way of importing and setting up the code. Leave existing test files ` +
-            `alone unless a requirement changes what they check.`),
+            `test framework, and the same way of importing and setting up the code. Put your tests in new ` +
+            `files; you may not replace a test file that is already there.`),
       context,
       ...this.withTools(this.qaTools),
       // QA never sees the implementation, so an existing test is its only example of how the code is called.
@@ -717,6 +717,14 @@ class TeamRun {
       validate: (s) => {
         const problems = this.pathProblems(s.files.map((f) => f.path), "tests");
         for (const f of s.files) if (owned.has(f.path)) problems.push(`${f.path} belongs to a development task`);
+        for (const f of s.files) {
+          if (this.startFiles.includes(f.path)) {
+            problems.push(
+              `${f.path} was already in the repository, and replacing it would delete the tests it holds. ` +
+                `Leave it as it is and put your tests in a new file under ${this.config.testDir}.`,
+            );
+          }
+        }
         const covered = new Set(s.covers.map((c) => c.criterion));
         for (const c of prd.acceptanceCriteria) if (!covered.has(c.id)) problems.push(`no test covers ${c.id}`);
         // Traceability that can be checked: the named test has to exist in the files.
