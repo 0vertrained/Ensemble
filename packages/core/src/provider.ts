@@ -1,0 +1,66 @@
+/**
+ * The model boundary. The engine knows nothing about any vendor: it sends a
+ * request and gets text and token counts back. Real adapters (Anthropic,
+ * OpenAI-compatible) implement this interface; ScriptedProvider implements
+ * it with canned answers so the whole engine can be tested without a key.
+ */
+import type { ArtifactKind } from "./artifacts.js";
+import type { RoleId } from "./roles.js";
+
+export interface ModelRequest {
+  role: RoleId;
+  agent: string;
+  model: string;
+  kind: ArtifactKind;
+  /** What the artifact is about, e.g. a task id. */
+  subject?: string;
+  system: string;
+  prompt: string;
+}
+
+export interface ModelResponse {
+  text: string;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface ModelProvider {
+  readonly name: string;
+  complete(request: ModelRequest): Promise<ModelResponse>;
+}
+
+export type ScriptedReply = string | object;
+
+/**
+ * Replays canned replies. Keys are "<kind>" or "<kind>:<subject>"; each key
+ * holds a queue, and the last reply repeats once the queue is used up.
+ */
+export class ScriptedProvider implements ModelProvider {
+  readonly name = "scripted";
+  readonly requests: ModelRequest[] = [];
+  private readonly cursor = new Map<string, number>();
+
+  constructor(private readonly script: Record<string, ScriptedReply[]>) {}
+
+  async complete(request: ModelRequest): Promise<ModelResponse> {
+    this.requests.push(request);
+    const specific = request.subject === undefined ? undefined : `${request.kind}:${request.subject}`;
+    const key = specific !== undefined && this.script[specific] !== undefined ? specific : request.kind;
+    const queue = this.script[key];
+    if (queue === undefined || queue.length === 0) {
+      throw new Error(`scripted provider has no reply for "${specific ?? request.kind}"`);
+    }
+    const index = this.cursor.get(key) ?? 0;
+    this.cursor.set(key, index + 1);
+    const reply = queue[Math.min(index, queue.length - 1)] as ScriptedReply;
+    const text = typeof reply === "string" ? reply : JSON.stringify(reply, null, 2);
+    // Yield so parallel agents really interleave, as they do with a network call.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    return { text, inputTokens: estimateTokens(request.system + request.prompt), outputTokens: estimateTokens(text) };
+  }
+}
+
+/** Rough token count for providers that do not report usage. */
+export function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
