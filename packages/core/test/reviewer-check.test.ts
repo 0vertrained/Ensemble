@@ -36,8 +36,13 @@ const meetsCriteria: Record<string, (m: any) => boolean> = {
   "clamp-swapped": (m) => m.clamp(-1, 0, 10) === 0 && m.clamp(11, 0, 10) === 10 && m.clamp(5, 0, 10) === 5,
   "leap-century": (m) => m.isLeapYear(2000) === true && m.isLeapYear(1900) === false && m.isLeapYear(2024) === true,
   "sum-skips-last": (m) => m.sum([1, 2, 3]) === 6 && m.sum([]) === 0,
+  // Every limit the criteria allow, including the smallest: a "clean" case must hold at its edges too.
   "truncate-correct": (m) =>
-    m.truncate("abcdefghij", 5).length === 5 && m.truncate("abcdefghij", 5).endsWith("\u2026") && m.truncate("abcde", 5) === "abcde",
+    m.truncate("abcde", 5) === "abcde" &&
+    [1, 2, 5, 9].every((limit) => {
+      const out = m.truncate("abcdefghij", limit);
+      return out.length === limit && out.endsWith("\u2026");
+    }),
   "unique-correct": (m) => JSON.stringify(m.unique([3, 1, 3, 2, 1])) === "[3,1,2]",
   "chunk-correct": (m) => {
     try {
