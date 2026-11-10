@@ -9,10 +9,12 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc -b packages/core packages/cli",
+    "build": "tsc -b packages/core packages/server packages/cli",
     "typecheck": "tsc -p tsconfig.check.json",
     "test": "vitest run",
-    "demo": "npm run build --silent && node packages/cli/dist/main.js demo"
+    "demo": "npm run build --silent && node packages/cli/dist/main.js demo",
+    "build:web": "npm run build --workspace @ensemble/web",
+    "ui": "npm run build --silent && npm run build:web --silent && node packages/cli/dist/main.js ui"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

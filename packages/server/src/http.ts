@@ -1,0 +1,223 @@
+/**
+ * The local web server for the UI: a small JSON API over the run manager, a
+ * live stream per run, and the built web app.
+ *
+ * It starts runs that execute commands, so it answers this machine only.
+ * Requests must be addressed to localhost, and anything that changes state
+ * must carry the token the page was served with. A page on another site
+ * cannot guess that token, and cannot read it.
+ */
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import { RunError, type RunManager, type StartRequest } from "./runs.js";
+
+export interface UiServerOptions {
+  manager: RunManager;
+  /** Folder holding the built web app. Without it only the API is served. */
+  webRoot?: string;
+  port?: number;
+  /** Model names offered in the new-run form. */
+  listModels?: () => Promise<string[]>;
+  defaultModel?: string;
+  /** Whether real runs can start (a key is configured). */
+  canRunModels?: boolean;
+}
+
+export interface UiServer {
+  url: string;
+  token: string;
+  close(): Promise<void>;
+}
+
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+  ".json": "application/json",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+};
+const BODY_LIMIT = 30_000_000;
+
+function send(res: ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body);
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.end(text);
+}
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > BODY_LIMIT) throw new RunError(413, "That is too large to accept.");
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function readJson<T>(req: IncomingMessage): Promise<T> {
+  try {
+    return JSON.parse(await readBody(req)) as T;
+  } catch (error) {
+    if (error instanceof RunError) throw error;
+    throw new RunError(400, "The request was not valid JSON.");
+  }
+}
+
+export async function startUiServer(options: UiServerOptions): Promise<UiServer> {
+  const { manager } = options;
+  const token = randomBytes(24).toString("hex");
+  let allowedHosts = new Set<string>();
+
+  const tokenMatches = (given: string | undefined): boolean => {
+    const a = Buffer.from(given ?? "");
+    const b = Buffer.from(token);
+    return a.length === b.length && timingSafeEqual(a, b);
+  };
+
+  async function serveFile(res: ServerResponse, pathname: string): Promise<void> {
+    if (options.webRoot === undefined) return send(res, 404, { error: "The web app has not been built." });
+    const root = path.resolve(options.webRoot);
+    const wanted = path.resolve(root, `.${pathname}`);
+    // Anything that is not a real file inside the web folder gets the app, which does its own routing.
+    const inside = wanted === root || wanted.startsWith(root + path.sep);
+    let file = inside && path.extname(wanted) !== "" ? wanted : path.join(root, "index.html");
+    let bytes = await readFile(file).catch(() => null);
+    if (bytes === null) {
+      file = path.join(root, "index.html");
+      bytes = await readFile(file).catch(() => null);
+    }
+    if (bytes === null) return send(res, 404, { error: "The web app has not been built." });
+    const isPage = path.extname(file) === ".html";
+    const body = isPage ? bytes.toString("utf8").replace("__ENSEMBLE_TOKEN__", token) : bytes;
+    res.writeHead(200, {
+      "content-type": TYPES[path.extname(file)] ?? "application/octet-stream",
+      "cache-control": isPage ? "no-store" : "public, max-age=31536000, immutable",
+      "x-content-type-options": "nosniff",
+      "referrer-policy": "no-referrer",
+      ...(isPage ? { "content-security-policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'" } : {}),
+    });
+    res.end(body);
+  }
+
+  async function stream(req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
+    const past = await manager.events(id);
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+    const write = (event: string, data: unknown): void => void res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    // Subscribe before replaying, and drop anything the replay already covers, so no event is lost or doubled.
+    let replayed = 0;
+    const waiting: (() => void)[] = [];
+    let ready = false;
+    const unsubscribe = manager.subscribe(id, (message) => {
+      const deliver = (): void => {
+        if (message.type === "event") {
+          if (message.event.seq > replayed) write("run-event", message.event);
+        } else if (message.type === "text") write("text", message);
+        else {
+          write("end", {});
+          res.end();
+        }
+      };
+      if (ready) deliver();
+      else waiting.push(deliver);
+    });
+    for (const event of past) {
+      write("run-event", event);
+      replayed = Math.max(replayed, event.seq);
+    }
+    write("caught-up", { events: past.length });
+    ready = true;
+    waiting.forEach((deliver) => deliver());
+    const beat = setInterval(() => void res.write(": still here\n\n"), 20_000);
+    req.on("close", () => {
+      clearInterval(beat);
+      unsubscribe();
+    });
+  }
+
+  async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    const parts = url.pathname.split("/").filter(Boolean).slice(1);
+    const method = req.method ?? "GET";
+    if (method !== "GET") {
+      const origin = req.headers.origin;
+      if (origin !== undefined && !allowedHosts.has(origin.replace(/^https?:\/\//, ""))) throw new RunError(403, "This request came from another site.");
+      if (!tokenMatches(req.headers["x-ensemble-token"] as string | undefined)) throw new RunError(403, "This page is out of date. Reload it and try again.");
+    }
+
+    if (parts[0] === "state" && method === "GET") {
+      return send(res, 200, {
+        samples: manager.samples,
+        canRunModels: options.canRunModels ?? false,
+        defaultModel: options.defaultModel ?? "",
+      });
+    }
+    if (parts[0] === "models" && method === "GET") {
+      const models = await (options.listModels?.() ?? Promise.resolve([])).catch(() => [] as string[]);
+      return send(res, 200, { models });
+    }
+    if (parts[0] === "import" && method === "POST") {
+      const body = await readJson<{ log?: string; label?: string }>(req);
+      return send(res, 201, await manager.import(body.log ?? "", body.label));
+    }
+    if (parts[0] === "runs") {
+      const id = parts[1];
+      if (id === undefined) {
+        if (method === "GET") return send(res, 200, { runs: await manager.list() });
+        if (method === "POST") return send(res, 201, await manager.start(await readJson<StartRequest>(req)));
+      } else if (parts[2] === undefined && method === "GET") {
+        return send(res, 200, await manager.summary(id));
+      } else if (parts[2] === "stream" && method === "GET") {
+        return stream(req, res, id);
+      } else if (parts[2] === "changes" && method === "GET") {
+        return send(res, 200, { changes: await manager.changes(id) });
+      } else if (parts[2] === "approval" && method === "POST") {
+        manager.approve(id, await readJson<{ approved: boolean; note?: string }>(req));
+        return send(res, 200, { ok: true });
+      } else if (parts[2] === "stop" && method === "POST") {
+        manager.stop(id);
+        return send(res, 200, { ok: true });
+      }
+    }
+    throw new RunError(404, "There is nothing at that address.");
+  }
+
+  const server: Server = createServer((req, res) => {
+    void (async () => {
+      try {
+        // A page on another site can point a name it controls at this machine. Such a request arrives with that
+        // name as its Host, so only requests addressed to localhost are answered.
+        if (!allowedHosts.has(req.headers.host ?? "")) throw new RunError(403, "This server answers only on localhost.");
+        const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
+        if (url.pathname.startsWith("/api/")) await api(req, res, url);
+        else if (req.method === "GET") await serveFile(res, url.pathname);
+        else throw new RunError(405, "That is not allowed here.");
+      } catch (error) {
+        if (res.headersSent) return void res.end();
+        if (error instanceof RunError) send(res, error.status, { error: error.message });
+        else send(res, 500, { error: "Something went wrong on the server." });
+      }
+    })();
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(options.port ?? 0, "127.0.0.1", resolve);
+  });
+  const { port } = server.address() as AddressInfo;
+  allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  return {
+    url: `http://localhost:${port}`,
+    token,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}

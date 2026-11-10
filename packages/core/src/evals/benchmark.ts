@@ -122,6 +122,10 @@ export async function loadBenchmark(dir: string, root: string): Promise<LoadedTa
 }
 
 /** Copy a folder's files over `dest`, leaving out version control data and installed dependencies. */
+export async function copyProject(source: string, dest: string): Promise<void> {
+  return copyInto(source, dest);
+}
+
 async function copyInto(source: string, dest: string): Promise<void> {
   await cp(source, dest, {
     recursive: true,
@@ -150,6 +154,10 @@ export async function prepareTask(loaded: LoadedTask, dest: string): Promise<Wor
 }
 
 /** The text files of a workspace, as a map from path to contents. */
+export function snapshotWorkspace(workspace: Workspace): Promise<Map<string, string>> {
+  return snapshot(workspace);
+}
+
 async function snapshot(workspace: Workspace): Promise<Map<string, string>> {
   const files = new Map<string, string>();
   for (const file of await workspace.list(20_000)) {

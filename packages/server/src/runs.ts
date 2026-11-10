@@ -1,0 +1,359 @@
+/**
+ * Runs the team in the background for the web UI and keeps what a viewer
+ * needs: the event log, the reply being written right now, and the plan
+ * waiting for a signature.
+ *
+ * A run never touches the folder it was pointed at. The folder is copied to
+ * a scratch workspace under the data directory and the team works there.
+ */
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import {
+  JsonlEventStore,
+  Recorder,
+  ScriptedProvider,
+  Workspace,
+  copyProject,
+  demoConfig,
+  demoRequest,
+  demoScript,
+  projectRun,
+  readJsonl,
+  runTeam,
+  snapshotWorkspace,
+  unifiedDiff,
+  type ApprovalDecision,
+  type ArtifactKind,
+  type ModelProvider,
+  type RoleId,
+  type RunEvent,
+  type RunStatus,
+  type TeamConfigInput,
+} from "@ensemble/core";
+
+export interface StartRequest {
+  /** demo: scripted replies, no key needed. sample: a bundled project. folder: a copy of a folder on this machine. */
+  source: "demo" | "sample" | "folder";
+  sample?: string;
+  folder?: string;
+  title?: string;
+  body?: string;
+  setup?: string;
+  testCommand?: string;
+  testDir?: string;
+  models?: { strong?: string; fast?: string; roles?: Partial<Record<RoleId, string>> };
+  maxModelCalls?: number;
+}
+
+export interface RunSummary {
+  id: string;
+  title: string;
+  source: string;
+  startedAt: string;
+  /** "interrupted" is a run that was still going when the server last stopped. */
+  status: RunStatus | "running" | "awaiting_approval" | "interrupted";
+  reason?: string;
+  modelCalls: number;
+  tokens: number;
+  /** Still running in this server, so its stream can deliver more. */
+  live: boolean;
+}
+
+export type RunMessage =
+  | { type: "event"; event: RunEvent }
+  | { type: "text"; agent: string; role: RoleId; kind: ArtifactKind; subject?: string; chunk: string }
+  | { type: "end" };
+
+export interface FileChange {
+  path: string;
+  change: "added" | "modified" | "removed";
+  diff: string;
+}
+
+export interface RunManagerOptions {
+  dataDir: string;
+  /** Bundled starting projects, by name. */
+  samples?: Record<string, string>;
+  /** The provider for real runs. Called once per run, so a missing key is reported when a run is started. */
+  provider?: () => ModelProvider;
+  defaultModel?: string;
+  /** How fast demo replies are written. */
+  demoPace?: { chunkChars: number; delayMs: number };
+}
+
+interface Meta {
+  id: string;
+  title: string;
+  source: string;
+  startedAt: string;
+}
+
+interface ActiveRun {
+  events: RunEvent[];
+  listeners: Set<(message: RunMessage) => void>;
+  abort: AbortController;
+  decide?: (decision: ApprovalDecision) => void;
+}
+
+const exists = (target: string): Promise<boolean> =>
+  stat(target).then(
+    () => true,
+    () => false,
+  );
+
+export class RunError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export class RunManager {
+  private readonly active = new Map<string, ActiveRun>();
+
+  constructor(private readonly options: RunManagerOptions) {}
+
+  get samples(): string[] {
+    return Object.keys(this.options.samples ?? {});
+  }
+
+  private dir(id: string): string {
+    if (!/^[a-z0-9-]+$/.test(id)) throw new RunError(404, "no such run");
+    return path.join(this.options.dataDir, "runs", id);
+  }
+
+  private async meta(id: string): Promise<Meta> {
+    try {
+      return JSON.parse(await readFile(path.join(this.dir(id), "meta.json"), "utf8")) as Meta;
+    } catch {
+      throw new RunError(404, "no such run");
+    }
+  }
+
+  /** Every event of a run so far. */
+  async events(id: string): Promise<RunEvent[]> {
+    const live = this.active.get(id);
+    if (live !== undefined) return [...live.events];
+    await this.meta(id);
+    const file = path.join(this.dir(id), "events.jsonl");
+    return (await exists(file)) ? readJsonl(file) : [];
+  }
+
+  async summary(id: string): Promise<RunSummary> {
+    const meta = await this.meta(id);
+    const view = projectRun(await this.events(id));
+    const live = this.active.has(id);
+    const unfinished = view.status === "running" || view.status === "awaiting_approval";
+    return {
+      id,
+      title: meta.title,
+      source: meta.source,
+      startedAt: meta.startedAt,
+      status: unfinished && !live ? "interrupted" : view.status,
+      ...(view.reason === undefined ? {} : { reason: view.reason }),
+      modelCalls: view.modelCalls,
+      tokens: view.tokens,
+      live,
+    };
+  }
+
+  /** Every run, newest first. */
+  async list(): Promise<RunSummary[]> {
+    const root = path.join(this.options.dataDir, "runs");
+    if (!(await exists(root))) return [];
+    const ids = (await readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+    const all = await Promise.all(ids.map((id) => this.summary(id).catch(() => null)));
+    return all.filter((s): s is RunSummary => s !== null).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  }
+
+  /** Listen to a run. The listener hears nothing about the past; read `events` first. */
+  subscribe(id: string, listener: (message: RunMessage) => void): () => void {
+    const run = this.active.get(id);
+    if (run === undefined) {
+      listener({ type: "end" });
+      return () => {};
+    }
+    run.listeners.add(listener);
+    return () => run.listeners.delete(listener);
+  }
+
+  private async create(title: string, source: string): Promise<Meta> {
+    const startedAt = new Date().toISOString();
+    const id = `${startedAt.slice(0, 19).replace(/[-:T]/g, "")}-${randomBytes(3).toString("hex")}`;
+    const meta: Meta = { id, title, source, startedAt };
+    await mkdir(this.dir(id), { recursive: true });
+    await writeFile(path.join(this.dir(id), "meta.json"), JSON.stringify(meta, null, 2), "utf8");
+    return meta;
+  }
+
+  async start(request: StartRequest): Promise<RunSummary> {
+    const demo = request.source === "demo";
+    const title = (demo ? demoRequest.title : request.title)?.trim() ?? "";
+    if (title === "") throw new RunError(400, "A run needs a title: what should the team do?");
+
+    let from: string | undefined;
+    if (request.source === "sample") {
+      from = this.options.samples?.[request.sample ?? ""];
+      if (from === undefined) throw new RunError(400, `There is no sample project named "${request.sample ?? ""}".`);
+    } else if (request.source === "folder") {
+      const folder = request.folder?.trim() ?? "";
+      if (!path.isAbsolute(folder)) throw new RunError(400, "Give the folder as a full path, starting from the root of the disk.");
+      if (!(await stat(folder).then((s) => s.isDirectory(), () => false))) throw new RunError(400, `${folder} is not a folder on this machine.`);
+      from = folder;
+    }
+    // Asked for before anything is created, so a missing key is an error message and not a broken run.
+    let provider: ModelProvider;
+    if (demo) provider = new ScriptedProvider(demoScript(), this.options.demoPace ?? { chunkChars: 14, delayMs: 30 });
+    else {
+      if (this.options.provider === undefined) throw new RunError(400, "This server has no model provider. Only the demo can run.");
+      try {
+        provider = this.options.provider();
+      } catch (error) {
+        throw new RunError(400, error instanceof Error ? error.message : String(error));
+      }
+    }
+
+    const sourceLabel = demo ? "demo" : request.source === "sample" ? `sample: ${request.sample}` : `copy of ${from}`;
+    const meta = await this.create(title, sourceLabel);
+    const workspace = await Workspace.open(path.join(this.dir(meta.id), "workspace"));
+    if (from !== undefined) await copyProject(from, workspace.root);
+
+    const run: ActiveRun = { events: [], listeners: new Set(), abort: new AbortController() };
+    this.active.set(meta.id, run);
+    const say = (message: RunMessage): void => {
+      for (const listener of run.listeners) listener(message);
+    };
+    const onEvent = (event: RunEvent): void => {
+      run.events.push(event);
+      say({ type: "event", event });
+    };
+    const store = new JsonlEventStore(path.join(this.dir(meta.id), "events.jsonl"));
+
+    const model = this.options.defaultModel ?? "strong";
+    const config: TeamConfigInput = demo
+      ? demoConfig
+      : {
+          models: { strong: request.models?.strong || request.models?.fast || model, fast: request.models?.fast || request.models?.strong || model },
+          roleModels: request.models?.roles ?? {},
+          ...(request.testCommand ? { testCommand: request.testCommand } : {}),
+          ...(request.testDir ? { testDir: request.testDir.endsWith("/") ? request.testDir : `${request.testDir}/` } : {}),
+          testTimeoutMs: 900_000,
+          ...(request.maxModelCalls ? { budget: { maxModelCalls: request.maxModelCalls } } : {}),
+        };
+
+    const work = async (): Promise<void> => {
+      const body = demo ? demoRequest.body : (request.body ?? "");
+      if (request.setup && !demo) {
+        const setup = await workspace.run(request.setup, 900_000);
+        if (setup.exitCode !== 0) {
+          // Recorded as a run that failed at once, so the viewer has one shape to deal with.
+          const recorder = new Recorder(meta.id, store, () => new Date(), onEvent);
+          recorder.emit({ type: "run.started", request: { title, body }, developers: 0 });
+          recorder.emit({ type: "run.finished", status: "failed", reason: `setup failed: \`${request.setup}\`: ${setup.outputTail.slice(-600)}` });
+          return;
+        }
+      }
+      const before = await snapshotWorkspace(workspace);
+      await writeFile(path.join(this.dir(meta.id), "before.json"), JSON.stringify([...before]), "utf8");
+      await runTeam({
+        request: { title, body },
+        workspace,
+        provider,
+        config,
+        store,
+        runId: meta.id,
+        onEvent,
+        onText: (call, chunk) => say({ type: "text", ...call, chunk }),
+        signal: run.abort.signal,
+        approve: () =>
+          new Promise<ApprovalDecision>((resolve) => {
+            run.decide = resolve;
+          }),
+      });
+    };
+    void work()
+      .catch((error: unknown) => {
+        const recorder = new Recorder(meta.id, store, () => new Date(), onEvent);
+        recorder.emit({ type: "run.finished", status: "failed", reason: `internal error: ${error instanceof Error ? error.message : String(error)}` });
+      })
+      .finally(() => {
+        this.active.delete(meta.id);
+        say({ type: "end" });
+      });
+    return this.summary(meta.id);
+  }
+
+  /** Sign or decline the plan a run is waiting on. */
+  approve(id: string, decision: { approved: boolean; note?: string }): void {
+    this.dir(id);
+    const run = this.active.get(id);
+    if (run?.decide === undefined) throw new RunError(409, "This run is not waiting for a signature.");
+    const note = decision.note?.trim() ?? "";
+    if (!decision.approved && note === "") throw new RunError(400, "Say what should change, so the team knows why the plan was declined.");
+    const decide = run.decide;
+    delete run.decide;
+    decide({ approved: decision.approved, by: "you", ...(note === "" ? {} : { note }) });
+  }
+
+  stop(id: string): void {
+    this.dir(id);
+    const run = this.active.get(id);
+    if (run === undefined) throw new RunError(409, "This run has already finished.");
+    run.abort.abort();
+    // A run waiting for a signature would wait forever; stopping it declines the plan.
+    if (run.decide !== undefined) {
+      const decide = run.decide;
+      delete run.decide;
+      decide({ approved: false, by: "you", note: "stopped before the plan was signed" });
+    }
+  }
+
+  /** Keep a run recorded somewhere else, such as a GitHub runner, so it can be read here. */
+  async import(text: string, label = "imported log"): Promise<RunSummary> {
+    const events: RunEvent[] = [];
+    for (const line of text.split("\n")) {
+      if (line.trim() === "") continue;
+      let event: unknown;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        throw new RunError(400, "That is not a run log: every line has to be one JSON event.");
+      }
+      if (typeof event !== "object" || event === null || typeof (event as { type?: unknown }).type !== "string") {
+        throw new RunError(400, "That is not a run log: an event has no type.");
+      }
+      events.push(event as RunEvent);
+    }
+    const first = events[0];
+    if (first?.type !== "run.started") throw new RunError(400, "That is not a run log: it does not begin with the start of a run.");
+    const meta = await this.create(first.request.title, label);
+    await writeFile(path.join(this.dir(meta.id), "meta.json"), JSON.stringify({ ...meta, startedAt: first.at }, null, 2), "utf8");
+    await writeFile(path.join(this.dir(meta.id), "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
+    return this.summary(meta.id);
+  }
+
+  /** What the run has changed in its workspace, compared with how the workspace started. */
+  async changes(id: string): Promise<FileChange[]> {
+    await this.meta(id);
+    const beforeFile = path.join(this.dir(id), "before.json");
+    const root = path.join(this.dir(id), "workspace");
+    if (!(await exists(beforeFile)) || !(await exists(root))) return [];
+    const before = new Map(JSON.parse(await readFile(beforeFile, "utf8")) as [string, string][]);
+    const after = await snapshotWorkspace(await Workspace.open(root));
+    const changes: FileChange[] = [];
+    for (const file of [...new Set([...before.keys(), ...after.keys()])].sort()) {
+      const was = before.get(file);
+      const is = after.get(file);
+      if (was === is) continue;
+      changes.push({
+        path: file,
+        change: was === undefined ? "added" : is === undefined ? "removed" : "modified",
+        diff: unifiedDiff(was ?? "", is ?? "", 3),
+      });
+    }
+    return changes;
+  }
+}
