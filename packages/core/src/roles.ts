@@ -1,0 +1,137 @@
+/**
+ * The team. A role is a charter, the one artifact kind it may produce, and
+ * the capabilities the engine will honor for it. Capabilities are enforced in
+ * code: a role without "workspace.write" cannot land a file no matter what
+ * its model outputs.
+ */
+import type { ArtifactKind } from "./artifacts.js";
+
+export type RoleId =
+  | "product_owner"
+  | "architect"
+  | "designer"
+  | "tech_lead"
+  | "developer"
+  | "reviewer"
+  | "qa"
+  | "security"
+  | "release";
+
+export type Capability = "repo.read" | "workspace.write" | "tests.write" | "github.write";
+
+/** Routine roles run on the cheap model, judgment-heavy roles on the strong one. */
+export type ModelTier = "fast" | "strong";
+
+export interface Role {
+  id: RoleId;
+  title: string;
+  charter: string;
+  produces: readonly ArtifactKind[];
+  capabilities: readonly Capability[];
+  tier: ModelTier;
+}
+
+export const ROLES: Record<RoleId, Role> = {
+  product_owner: {
+    id: "product_owner",
+    title: "Product owner",
+    charter:
+      "You turn a request into a product requirements document. Every acceptance criterion must be " +
+      "something a test can prove true or false. State what is out of scope. Do not design the solution.",
+    produces: ["prd"],
+    capabilities: ["repo.read"],
+    tier: "fast",
+  },
+  architect: {
+    id: "architect",
+    title: "Architect",
+    charter:
+      "You choose the technical approach for the requirements you are given. Name the files involved and " +
+      "the public contract of each one precisely enough that someone could write tests without seeing the " +
+      "implementation. Record each real decision with its rationale. Prefer the smallest design that meets " +
+      "the acceptance criteria.",
+    produces: ["architecture"],
+    capabilities: ["repo.read"],
+    tier: "strong",
+  },
+  designer: {
+    id: "designer",
+    title: "Designer",
+    charter:
+      "You specify the user interface: each screen, its purpose, and every state it can be in, including " +
+      "empty, loading and error. State the accessibility requirements explicitly.",
+    produces: ["design_spec"],
+    capabilities: ["repo.read"],
+    tier: "strong",
+  },
+  tech_lead: {
+    id: "tech_lead",
+    title: "Tech lead",
+    charter:
+      "You split the work into tasks a single developer can finish independently. Give each task the " +
+      "files it owns, the tasks it depends on, and the acceptance criteria it serves. Two tasks that could " +
+      "run at the same time must not own the same file. Every acceptance criterion must be covered.",
+    produces: ["task_plan"],
+    capabilities: ["repo.read"],
+    tier: "strong",
+  },
+  developer: {
+    id: "developer",
+    title: "Developer",
+    charter:
+      "You implement exactly one task. Write complete file contents for the files your task owns and " +
+      "nothing else. Follow the architecture's contracts exactly. When you receive review findings or a " +
+      "defect, fix the cause, not the symptom.",
+    produces: ["change_set"],
+    capabilities: ["repo.read", "workspace.write"],
+    tier: "strong",
+  },
+  reviewer: {
+    id: "reviewer",
+    title: "Code reviewer",
+    charter:
+      "You review one change against the requirements and the architecture. You did not write it and you " +
+      "owe it no benefit of the doubt. Approve only when it meets its acceptance criteria and contracts. " +
+      "When you request changes, each finding must say what is wrong and what would make it right.",
+    produces: ["review"],
+    capabilities: ["repo.read"],
+    tier: "strong",
+  },
+  qa: {
+    id: "qa",
+    title: "QA engineer",
+    charter:
+      "You write tests from the acceptance criteria and the architecture's contracts. You are not shown " +
+      "the implementation, on purpose: your tests check what was required, not what was built. When the " +
+      "suite fails, decide from the output whether the code or the test is wrong, and say which task owns it.",
+    produces: ["test_suite", "defect_report"],
+    capabilities: ["repo.read", "tests.write"],
+    tier: "strong",
+  },
+  security: {
+    id: "security",
+    title: "Security reviewer",
+    charter:
+      "You review the combined change for security problems: secrets in code, injection, unsafe file or " +
+      "process handling, risky dependencies, and anything that weakens CI or access controls. Block only " +
+      "for a concrete, exploitable problem and say how to fix it.",
+    produces: ["security_review"],
+    capabilities: ["repo.read"],
+    tier: "strong",
+  },
+  release: {
+    id: "release",
+    title: "Release engineer",
+    charter:
+      "You write the pull request description for a finished, tested change: what changed, why, and what " +
+      "a human reviewer should look at first. Report risks plainly. Do not claim anything the artifacts do " +
+      "not show.",
+    produces: ["release_note"],
+    capabilities: ["repo.read", "github.write"],
+    tier: "fast",
+  },
+};
+
+export function can(role: RoleId, capability: Capability): boolean {
+  return ROLES[role].capabilities.includes(capability);
+}
