@@ -1,0 +1,141 @@
+diff -ruN -x .ensemble -x node_modules original/src/__tests__/runPacesKmSupport.test.js workspace/src/__tests__/runPacesKmSupport.test.js
+--- original/src/__tests__/runPacesKmSupport.test.js	1970-01-01 00:00:00.000000000 +0000
++++ workspace/src/__tests__/runPacesKmSupport.test.js	2026-11-10 20:14:11.974667373 +0000
+@@ -0,0 +1,67 @@
++import { describe, expect, it } from "vitest";
++import { secPerKm, formatPace, paceTarget, buildPaceZones } from "../runPaces";
++
++describe("Running Pace Kilometre Support", () => {
++  describe("secPerKm", () => {
++    it("AC-7: should return equivalent seconds per kilometre for positive seconds per mile", () => {
++      // 483 sec/mi is approx 300 sec/km (5:00/km)
++      const result = secPerKm(483);
++      expect(result).toBeCloseTo(300, 0);
++      expect(typeof result).toBe("number");
++    });
++
++    it("AC-8: should return null for zero or negative values", () => {
++      expect(secPerKm(0)).toBeNull();
++      expect(secPerKm(-100)).toBeNull();
++    });
++
++    it("AC-8: should return null for non-number values", () => {
++      expect(secPerKm("483")).toBeNull();
++      expect(secPerKm(null)).toBeNull();
++      expect(secPerKm(undefined)).toBeNull();
++      expect(secPerKm({})).toBeNull();
++    });
++  });
++
++  describe("formatPace", () => {
++    it("AC-1: should return '5:00' when 483 sec/mi is formatted as km", () => {
++      expect(formatPace(483, 'km')).toBe('5:00');
++    });
++
++    it("AC-2: should return pace formatted as minutes per mile when no unit is provided", () => {
++      // 483 sec/mi = 8:03/mi
++      expect(formatPace(483)).toBe('8:03');
++    });
++
++    it("AC-2: should return pace formatted as minutes per mile when unit is 'mi'", () => {
++      expect(formatPace(483, 'mi')).toBe('8:03');
++    });
++
++    it("AC-3: should treat unknown units as 'mi' and return minutes per mile", () => {
++      expect(formatPace(483, 'unknown')).toBe('8:03');
++      expect(formatPace(483, 'meters')).toBe('8:03');
++    });
++  });
++
++  describe("paceTarget", () => {
++    // Use buildPaceZones to get a valid zones object as paceTarget expects
++    const zones = buildPaceZones({ distance: "5k", seconds: 19 * 60 + 57 });
++    const intensity = "threshold";
++
++    it("AC-4: should return label containing kilometre paces and ending with '/km' when unit is 'km'", () => {
++      const result = paceTarget(zones, intensity, 'km');
++      expect(result.label).toMatch(/\d+:\d{2}\/km$/);
++    });
++
++    it("AC-5: should maintain numeric value in seconds per mile when unit is 'km'", () => {
++      const result = paceTarget(zones, intensity, 'km');
++      // Result should still be in secPerMile (e.g., thresholds for a 19:57 5k are significantly higher than 300)
++      expect(result.secPerMile).toBe(zones.threshold);
++    });
++
++    it("AC-6: should use mile-based formatting in label when no unit is provided", () => {
++      const result = paceTarget(zones, intensity);
++      expect(result.label).toMatch(/\d+:\d{2}\/mi$/);
++    });
++  });
++});
+\ No newline at end of file
+diff -ruN -x .ensemble -x node_modules original/src/runPaces.js workspace/src/runPaces.js
+--- original/src/runPaces.js	2026-11-10 20:13:44.313906683 +0000
++++ workspace/src/runPaces.js	2026-11-10 20:15:53.201874387 +0000
+@@ -21,6 +21,14 @@
+ 
+ export const METERS_PER_MILE = 1609.344;
+ 
++/** Returns the equivalent seconds per kilometre given seconds per mile. Returns null for non-positive or non-number values. */
++export function secPerKm(secPerMile) {
++  if (typeof secPerMile !== 'number') return null;
++  const s = finitePositive(secPerMile);
++  if (!s) return null;
++  return s / (METERS_PER_MILE / 1000);
++}
++
+ export const RACE_DISTANCES = {
+   "1mi":      { id: "1mi",      meters: 1609.344, label: "1 mile" },
+   "5k":       { id: "5k",       meters: 5000,     label: "5K" },
+@@ -141,10 +149,18 @@
+ }
+ 
+ /** 494 → "8:14" (sec/mi, no unit suffix). */
+-export function formatPace(secPerMile) {
++export function formatPace(secPerMile, unit = 'mi') {
+   const s = finitePositive(secPerMile);
+   if (!s) return "";
+-  const total = Math.round(s);
++
++  let value = s;
++  if (unit === 'km') {
++    const converted = secPerKm(s);
++    if (converted === null) return "";
++    value = converted;
++  }
++
++  const total = Math.round(value);
+   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+ }
+ 
+@@ -195,20 +211,25 @@
+  * Display target for a workout intensity: "easy" | "threshold" | "interval" |
+  * "race:<distanceId>". Returns { secPerMile, label } or null without zones.
+  */
+-export function paceTarget(zones, intensity) {
++export function paceTarget(zones, intensity, unit = 'mi') {
+   if (!zones || !intensity) return null;
++  const suffix = unit === 'km' ? '/km' : '/mi';
++
+   if (intensity === "easy") {
+     const { fast, slow } = zones.easy || {};
+     if (!fast || !slow) return null;
+-    return { secPerMile: Math.round((fast + slow) / 2), label: `${formatPace(fast)}–${formatPace(slow)}/mi` };
++    return {
++      secPerMile: Math.round((fast + slow) / 2),
++      label: `${formatPace(fast, unit)}–${formatPace(slow, unit)}${suffix}`
++    };
+   }
+   if (intensity === "threshold" || intensity === "interval" || intensity === "repetition") {
+     const s = zones[intensity];
+-    return s ? { secPerMile: s, label: `${formatPace(s)}/mi` } : null;
++    return s ? { secPerMile: s, label: `${formatPace(s, unit)}${suffix}` } : null;
+   }
+   if (intensity.startsWith("race:")) {
+     const s = zones.race?.[intensity.slice(5)];
+-    return s ? { secPerMile: s, label: `${formatPace(s)}/mi` } : null;
++    return s ? { secPerMile: s, label: `${formatPace(s, unit)}${suffix}` } : null;
+   }
+   return null;
+ }
