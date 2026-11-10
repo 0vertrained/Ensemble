@@ -36,8 +36,9 @@ export const ROLES: Record<RoleId, Role> = {
     id: "product_owner",
     title: "Product owner",
     charter:
-      "You turn a request into a product requirements document. Every acceptance criterion must be " +
-      "something a test can prove true or false. State what is out of scope. Do not design the solution.",
+      "You turn a request into a product requirements document. Every acceptance criterion describes " +
+      "behavior a test can prove true or false by using the result. State what is out of scope. Do not " +
+      "design the solution.",
     produces: ["prd"],
     capabilities: ["repo.read"],
     tier: "fast",

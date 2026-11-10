@@ -6,6 +6,7 @@ const prd: Prd = {
   problem: "p",
   goals: ["g"],
   nonGoals: [],
+  constraints: [],
   acceptanceCriteria: [
     { id: "AC-1", statement: "a" },
     { id: "AC-2", statement: "b" },
