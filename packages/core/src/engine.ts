@@ -1,0 +1,661 @@
+/**
+ * The orchestrator. The process is a fixed pipeline written in code:
+ *
+ *   requirements -> architecture -> design? -> planning -> [you approve]
+ *     -> implementation (parallel, each change reviewed)
+ *     -> verification (real tests, defects routed back to their owners)
+ *     -> security -> release
+ *
+ * Agents fill in the stages; they never decide what happens next. Every
+ * loop is bounded, and a loop that runs out of rounds escalates to a human
+ * instead of spinning.
+ */
+import { randomUUID } from "node:crypto";
+import { AgentRunner, type ContextSection } from "./agent.js";
+import type {
+  Architecture,
+  ChangeSet,
+  DesignSpec,
+  FileWrite,
+  Prd,
+  ReleaseNote,
+  Task,
+  TaskPlan,
+  TestReport,
+  TestSuite,
+} from "./artifacts.js";
+import { BudgetTracker, type BudgetLimits, type ModelPrice } from "./budget.js";
+import { RunStopped } from "./errors.js";
+import { MemoryEventStore, Recorder, type EventStore, type RunEvent, type RunStatus, type StageName } from "./events.js";
+import { computeWaves, planProblems } from "./plan.js";
+import type { ModelProvider } from "./provider.js";
+import { can, type Capability, type ModelTier, type RoleId } from "./roles.js";
+import type { Workspace } from "./workspace.js";
+
+export interface TeamConfig {
+  /** How many developer agents work in parallel. */
+  developers: number;
+  /** Comes from repository configuration. A model never chooses what gets executed. */
+  testCommand: string;
+  testTimeoutMs: number;
+  /** Directory QA owns. Developers may not write here; QA may not write anywhere else. */
+  testDir: string;
+  /** Path prefixes no agent may write, e.g. CI workflows. */
+  protectedPaths: string[];
+  models: Record<ModelTier, string>;
+  pricing: Record<string, ModelPrice>;
+  budget: BudgetLimits;
+  limits: {
+    /** Extra attempts an agent gets when its artifact is rejected. */
+    schemaRetries: number;
+    /** Rework rounds per task after a review requests changes. */
+    reviewRounds: number;
+    /** Fix rounds after a failing test run. */
+    testRounds: number;
+  };
+  requirePlanApproval: boolean;
+}
+
+export const DEFAULT_CONFIG: TeamConfig = {
+  developers: 2,
+  testCommand: "npm test",
+  testTimeoutMs: 120_000,
+  testDir: "test/",
+  protectedPaths: [".github/", ".git/"],
+  models: { fast: "fast", strong: "strong" },
+  pricing: {},
+  budget: { maxCostUsd: 5, maxModelCalls: 80 },
+  limits: { schemaRetries: 2, reviewRounds: 2, testRounds: 2 },
+  requirePlanApproval: true,
+};
+
+export type TeamConfigInput = Partial<Omit<TeamConfig, "budget" | "limits" | "models">> & {
+  budget?: Partial<TeamConfig["budget"]>;
+  limits?: Partial<TeamConfig["limits"]>;
+  models?: Partial<TeamConfig["models"]>;
+};
+
+export function resolveConfig(input: TeamConfigInput = {}): TeamConfig {
+  const config: TeamConfig = {
+    ...DEFAULT_CONFIG,
+    ...input,
+    budget: { ...DEFAULT_CONFIG.budget, ...input.budget },
+    limits: { ...DEFAULT_CONFIG.limits, ...input.limits },
+    models: { ...DEFAULT_CONFIG.models, ...input.models },
+  };
+  if (!Number.isInteger(config.developers) || config.developers < 1) {
+    throw new Error("config.developers must be a whole number of at least 1");
+  }
+  if (!config.testDir.endsWith("/")) throw new Error('config.testDir must end with "/"');
+  return config;
+}
+
+export interface PlanApprovalRequest {
+  runId: string;
+  prd: Prd;
+  architecture: Architecture;
+  design: DesignSpec | undefined;
+  plan: TaskPlan;
+}
+
+export interface ApprovalDecision {
+  approved: boolean;
+  by: string;
+  note?: string;
+}
+
+export type ApprovalHandler = (request: PlanApprovalRequest) => Promise<ApprovalDecision>;
+
+export interface RunOptions {
+  request: { title: string; body: string };
+  workspace: Workspace;
+  provider: ModelProvider;
+  /** Decides the plan gate. Required unless config.requirePlanApproval is false. */
+  approve?: ApprovalHandler;
+  config?: TeamConfigInput;
+  store?: EventStore;
+  onEvent?: (event: RunEvent) => void;
+  now?: () => Date;
+  runId?: string;
+}
+
+export interface RunResult {
+  runId: string;
+  status: RunStatus;
+  reason?: string;
+  prd?: Prd;
+  architecture?: Architecture;
+  design?: DesignSpec;
+  plan?: TaskPlan;
+  testReport?: TestReport;
+  releaseNote?: ReleaseNote;
+  /** What the release engineer would open as a draft pull request. */
+  pullRequest?: { title: string; body: string };
+  costUsd: number;
+  modelCalls: number;
+  events: RunEvent[];
+}
+
+export function runTeam(options: RunOptions): Promise<RunResult> {
+  return new TeamRun(options).execute();
+}
+
+const json = (value: unknown): string => JSON.stringify(value, null, 2);
+
+const renderFiles = (files: readonly FileWrite[]): string =>
+  files.map((f) => `### ${f.path}\n\`\`\`\n${f.content}\n\`\`\``).join("\n\n");
+
+/** Run `work` over `items` with at most `width` in flight. Each worker keeps a stable slot number. */
+async function pool<T>(items: readonly T[], width: number, work: (item: T, slot: number) => Promise<void>): Promise<void> {
+  const queue = [...items];
+  let failure: unknown;
+  const worker = async (slot: number): Promise<void> => {
+    for (let item = queue.shift(); item !== undefined && failure === undefined; item = queue.shift()) {
+      try {
+        await work(item, slot);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, (_, slot) => worker(slot)));
+  if (failure !== undefined) throw failure;
+}
+
+class TeamRun {
+  private readonly config: TeamConfig;
+  private readonly store: EventStore;
+  private readonly recorder: Recorder;
+  private readonly budget: BudgetTracker;
+  private readonly agents: AgentRunner;
+  private readonly workspace: Workspace;
+
+  private prd: Prd | undefined;
+  private architecture: Architecture | undefined;
+  private design: DesignSpec | undefined;
+  private plan: TaskPlan | undefined;
+  private suite: TestSuite | undefined;
+  private testReport: TestReport | undefined;
+  private releaseNote: ReleaseNote | undefined;
+  /** The latest change for each task that passed review. Only these are in the workspace. */
+  private readonly approved = new Map<string, ChangeSet>();
+  private readonly developerOf = new Map<string, string>();
+
+  constructor(private readonly options: RunOptions) {
+    this.config = resolveConfig(options.config);
+    if (this.config.requirePlanApproval && options.approve === undefined) {
+      throw new Error("an approve handler is required when requirePlanApproval is on");
+    }
+    this.workspace = options.workspace;
+    this.store = options.store ?? new MemoryEventStore();
+    this.recorder = new Recorder(
+      options.runId ?? randomUUID(),
+      this.store,
+      options.now ?? (() => new Date()),
+      options.onEvent,
+    );
+    this.budget = new BudgetTracker(this.config.budget);
+    this.agents = new AgentRunner({
+      provider: options.provider,
+      recorder: this.recorder,
+      budget: this.budget,
+      models: this.config.models,
+      pricing: this.config.pricing,
+      schemaRetries: this.config.limits.schemaRetries,
+    });
+  }
+
+  async execute(): Promise<RunResult> {
+    this.recorder.emit({ type: "run.started", request: this.options.request, developers: this.config.developers });
+    let status: RunStatus = "succeeded";
+    let reason: string | undefined;
+    try {
+      await this.pipeline();
+    } catch (error) {
+      if (error instanceof RunStopped) {
+        status = error.status;
+        reason = error.reason;
+      } else {
+        status = "failed";
+        reason = `internal error: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }
+    this.recorder.emit({ type: "run.finished", status, ...(reason === undefined ? {} : { reason }) });
+
+    const result: RunResult = {
+      runId: this.recorder.runId,
+      status,
+      costUsd: this.budget.spentUsd,
+      modelCalls: this.budget.modelCalls,
+      events: this.store.read(),
+    };
+    if (reason !== undefined) result.reason = reason;
+    if (this.prd) result.prd = this.prd;
+    if (this.architecture) result.architecture = this.architecture;
+    if (this.design) result.design = this.design;
+    if (this.plan) result.plan = this.plan;
+    if (this.testReport) result.testReport = this.testReport;
+    if (this.releaseNote) {
+      result.releaseNote = this.releaseNote;
+      if (status === "succeeded") result.pullRequest = this.pullRequest(this.releaseNote);
+    }
+    return result;
+  }
+
+  private async pipeline(): Promise<void> {
+    await this.stage("requirements", () => this.requirements());
+    await this.stage("architecture", () => this.architect());
+    if (this.must(this.prd).hasUserInterface) {
+      await this.stage("design", () => this.designUi());
+    } else {
+      this.recorder.emit({ type: "stage.skipped", stage: "design", reason: "the work has no user interface" });
+    }
+    await this.stage("planning", () => this.planning());
+    await this.stage("implementation", () => this.implementation());
+    await this.stage("verification", () => this.verification());
+    await this.stage("security", () => this.securityReview());
+    await this.stage("release", () => this.release());
+  }
+
+  private async stage(stage: StageName, work: () => Promise<void>): Promise<void> {
+    this.recorder.emit({ type: "stage.started", stage });
+    await work();
+    this.recorder.emit({ type: "stage.completed", stage });
+  }
+
+  private must<T>(value: T | undefined): T {
+    if (value === undefined) throw new Error("pipeline ran a stage before its inputs existed");
+    return value;
+  }
+
+  // ---- context shared by several roles -------------------------------------------------
+
+  private requestSection(): ContextSection {
+    const { title, body } = this.options.request;
+    return { title: "The request", body: `${title}\n\n${body}`, untrusted: true };
+  }
+
+  private async repoSection(): Promise<ContextSection> {
+    const files = await this.workspace.list();
+    return {
+      title: "Files in the repository",
+      body: files.length > 0 ? files.join("\n") : "(the repository is empty)",
+      untrusted: true,
+    };
+  }
+
+  private specSections(): ContextSection[] {
+    const sections: ContextSection[] = [
+      { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
+      { title: "Architecture", body: json(this.must(this.architecture)) },
+    ];
+    if (this.design) sections.push({ title: "Design spec", body: json(this.design) });
+    return sections;
+  }
+
+  // ---- write access --------------------------------------------------------------------
+
+  private pathProblems(paths: readonly string[], area: "source" | "tests"): string[] {
+    const problems: string[] = [];
+    for (const p of paths) {
+      if (this.config.protectedPaths.some((prefix) => p.startsWith(prefix))) {
+        problems.push(`${p} is a protected path and cannot be written by an agent`);
+      }
+      const inTests = p.startsWith(this.config.testDir);
+      if (area === "source" && inTests) problems.push(`${p} is inside ${this.config.testDir}, which only QA writes`);
+      if (area === "tests" && !inTests) problems.push(`${p} must be inside ${this.config.testDir}`);
+    }
+    return problems;
+  }
+
+  /** The single place files reach the workspace. Capability is checked here, in code. */
+  private async land(role: RoleId, agent: string, capability: Capability, files: readonly FileWrite[]): Promise<void> {
+    if (!can(role, capability)) throw new Error(`${role} lacks the ${capability} capability`);
+    await this.workspace.write(files);
+    this.recorder.emit({ type: "files.written", agent, paths: files.map((f) => f.path) });
+  }
+
+  // ---- stages --------------------------------------------------------------------------
+
+  private async requirements(): Promise<void> {
+    this.prd = await this.agents.produce({
+      role: "product_owner",
+      agent: "product-owner",
+      kind: "prd",
+      instructions:
+        "Write the PRD for the request. Number the acceptance criteria AC-1, AC-2, and so on. " +
+        "Set hasUserInterface to true only if a person will see or interact with the result.",
+      context: [this.requestSection(), await this.repoSection()],
+    });
+  }
+
+  private async architect(): Promise<void> {
+    this.architecture = await this.agents.produce({
+      role: "architect",
+      agent: "architect",
+      kind: "architecture",
+      instructions:
+        `Design the change. List every file to create or modify, and the contract of each public file. ` +
+        `Tests live under ${this.config.testDir} and belong to QA, so do not list test files.`,
+      context: [{ title: "Requirements (PRD)", body: json(this.must(this.prd)) }, await this.repoSection()],
+    });
+  }
+
+  private async designUi(): Promise<void> {
+    this.design = await this.agents.produce({
+      role: "designer",
+      agent: "designer",
+      kind: "design_spec",
+      instructions: "Specify the user interface this change needs.",
+      context: [
+        { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
+        { title: "Architecture", body: json(this.must(this.architecture)) },
+      ],
+    });
+  }
+
+  private async planning(): Promise<void> {
+    const prd = this.must(this.prd);
+    this.plan = await this.agents.produce({
+      role: "tech_lead",
+      agent: "tech-lead",
+      kind: "task_plan",
+      instructions:
+        `Split the work into tasks numbered T-1, T-2, and so on. ${this.config.developers} developers work in ` +
+        `parallel, so keep tasks independent where the design allows it.`,
+      context: this.specSections(),
+      validate: (plan) => [
+        ...planProblems(plan, prd),
+        ...this.pathProblems(plan.tasks.flatMap((t) => t.files), "source"),
+      ],
+    });
+
+    if (!this.config.requirePlanApproval) return;
+    this.recorder.emit({ type: "approval.requested", gate: "plan" });
+    const decision = await this.must(this.options.approve)({
+      runId: this.recorder.runId,
+      prd,
+      architecture: this.must(this.architecture),
+      design: this.design,
+      plan: this.plan,
+    });
+    this.recorder.emit({
+      type: "approval.resolved",
+      gate: "plan",
+      approved: decision.approved,
+      by: decision.by,
+      ...(decision.note === undefined ? {} : { note: decision.note }),
+    });
+    this.recorder.emit({
+      type: "gate.evaluated",
+      gate: "plan_approval",
+      passed: decision.approved,
+      detail: decision.approved ? `approved by ${decision.by}` : `declined by ${decision.by}`,
+    });
+    if (!decision.approved) throw new RunStopped("rejected", decision.note ?? "the plan was not approved");
+  }
+
+  private async implementation(): Promise<void> {
+    const waves = this.must(computeWaves(this.must(this.plan)) ?? undefined);
+    for (const wave of waves) {
+      await this.inParallel(wave, async (task, slot) => {
+        const agent = `developer-${slot + 1}`;
+        this.developerOf.set(task.id, agent);
+        this.recorder.emit({ type: "task.assigned", taskId: task.id, agent });
+        await this.implementTask(task, []);
+        this.recorder.emit({ type: "task.completed", taskId: task.id, agent });
+      });
+    }
+  }
+
+  /** Run tasks side by side; if one ends the run, stop the others at their next step. */
+  private async inParallel(tasks: readonly Task[], work: (task: Task, slot: number) => Promise<void>): Promise<void> {
+    await pool(tasks, this.config.developers, async (task, slot) => {
+      try {
+        await work(task, slot);
+      } catch (error) {
+        this.agents.halt(error instanceof RunStopped ? error : new RunStopped("failed", String(error)));
+        throw error;
+      }
+    });
+  }
+
+  /**
+   * Developer writes, reviewer judges, and nothing reaches the workspace until
+   * the review gate passes. `feedback` carries the reason for a redo, either
+   * review findings or a defect found by the tests.
+   */
+  private async implementTask(task: Task, feedback: readonly string[]): Promise<void> {
+    const agent = this.must(this.developerOf.get(task.id));
+    const plan = this.must(this.plan);
+    const dependencies = plan.tasks.filter((t) => task.dependsOn.includes(t.id));
+    let previous = this.approved.get(task.id);
+    let reasons = [...feedback];
+
+    for (let round = 0; ; round++) {
+      const context: ContextSection[] = [...this.specSections(), { title: "Your task", body: json(task) }];
+      const upstream = dependencies.flatMap((d) => this.approved.get(d.id)?.files ?? []);
+      if (upstream.length > 0) context.push({ title: "Code your task depends on", body: renderFiles(upstream) });
+      if (previous) context.push({ title: "Your previous version", body: renderFiles(previous.files) });
+      if (reasons.length > 0) {
+        context.push({ title: "What must change", body: reasons.map((r) => `- ${r}`).join("\n"), untrusted: true });
+      }
+
+      const change = await this.agents.produce({
+        role: "developer",
+        agent,
+        kind: "change_set",
+        subject: task.id,
+        instructions: `Implement task ${task.id}. Return the full contents of each file you own: ${task.files.join(", ")}.`,
+        context,
+        validate: (c) => this.changeProblems(c, task),
+      });
+
+      const review = await this.agents.produce({
+        role: "reviewer",
+        agent: "reviewer",
+        kind: "review",
+        subject: task.id,
+        instructions: `Review the change for task ${task.id} against the acceptance criteria it serves and the architecture's contracts.`,
+        context: [
+          ...this.specSections(),
+          { title: "The task", body: json(task) },
+          { title: "The change under review", body: renderFiles(change.files), untrusted: true },
+        ],
+      });
+      const passed = review.verdict === "approve";
+      this.recorder.emit({
+        type: "gate.evaluated",
+        gate: "review",
+        subject: task.id,
+        passed,
+        detail: passed ? "approved" : `${review.findings.length} finding(s)`,
+      });
+
+      if (passed) {
+        await this.land("developer", agent, "workspace.write", change.files);
+        this.approved.set(task.id, change);
+        return;
+      }
+      if (round >= this.config.limits.reviewRounds) {
+        throw new RunStopped(
+          "escalated",
+          `${task.id} was still not approved after ${this.config.limits.reviewRounds} rework round(s)`,
+        );
+      }
+      reasons = review.findings.map((f) => `[${f.severity}]${f.file ? ` ${f.file}:` : ""} ${f.comment}`);
+      previous = change;
+      this.recorder.emit({ type: "rework.requested", taskId: task.id, source: "review", round: round + 1, reasons });
+    }
+  }
+
+  private changeProblems(change: ChangeSet, task: Task): string[] {
+    const problems: string[] = [];
+    if (change.taskId !== task.id) problems.push(`taskId must be ${task.id}`);
+    const seen = new Set<string>();
+    for (const file of change.files) {
+      if (seen.has(file.path)) problems.push(`${file.path} appears twice`);
+      seen.add(file.path);
+      if (!task.files.includes(file.path)) problems.push(`${file.path} is not owned by ${task.id}`);
+    }
+    return [...problems, ...this.pathProblems(change.files.map((f) => f.path), "source")];
+  }
+
+  private async verification(): Promise<void> {
+    const plan = this.must(this.plan);
+    await this.writeSuite([]);
+
+    for (let round = 0; ; round++) {
+      const report = await this.runTests();
+      this.recorder.emit({
+        type: "gate.evaluated",
+        gate: "tests",
+        passed: report.passed,
+        detail: report.timedOut ? "timed out" : `exit code ${report.exitCode}`,
+      });
+      if (report.passed) return;
+      if (round >= this.config.limits.testRounds) {
+        throw new RunStopped("escalated", `tests were still failing after ${this.config.limits.testRounds} fix round(s)`);
+      }
+
+      const triage = await this.agents.produce({
+        role: "qa",
+        agent: "qa",
+        kind: "defect_report",
+        instructions:
+          'The test run failed. For each failure decide who owns the fix: the task whose code is wrong, or "qa" ' +
+          "when the test contradicts the requirements. Describe the expected and actual behavior.",
+        context: [
+          { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
+          { title: "Task plan", body: json(plan) },
+          { title: "Your test suite", body: renderFiles(this.must(this.suite).files) },
+          { title: "Test output", body: report.outputTail, untrusted: true },
+        ],
+        validate: (d) =>
+          d.defects
+            .filter((x) => x.owner !== "qa" && !plan.tasks.some((t) => t.id === x.owner))
+            .map((x) => `unknown task ${x.owner}`),
+      });
+
+      const byTask = new Map<string, string[]>();
+      const forQa: string[] = [];
+      for (const defect of triage.defects) {
+        if (defect.owner === "qa") forQa.push(defect.description);
+        else byTask.set(defect.owner, [...(byTask.get(defect.owner) ?? []), defect.description]);
+      }
+      await this.inParallel(
+        plan.tasks.filter((t) => byTask.has(t.id)),
+        async (task) => {
+          const reasons = byTask.get(task.id) ?? [];
+          this.recorder.emit({ type: "rework.requested", taskId: task.id, source: "tests", round: round + 1, reasons });
+          await this.implementTask(task, reasons);
+        },
+      );
+      if (forQa.length > 0) await this.writeSuite(forQa);
+    }
+  }
+
+  /** QA writes tests from the requirements and contracts. The implementation is deliberately not in its context. */
+  private async writeSuite(corrections: readonly string[]): Promise<void> {
+    const prd = this.must(this.prd);
+    const owned = new Set(this.must(this.plan).tasks.flatMap((t) => t.files));
+    const previous = this.suite;
+    const context: ContextSection[] = [...this.specSections(), await this.repoSection()];
+    if (previous) context.push({ title: "Your previous suite", body: renderFiles(previous.files) });
+    if (corrections.length > 0) {
+      context.push({ title: "What must change", body: corrections.map((c) => `- ${c}`).join("\n") });
+    }
+
+    const suite = await this.agents.produce({
+      role: "qa",
+      agent: "qa",
+      kind: "test_suite",
+      instructions:
+        `Write tests under ${this.config.testDir} that prove each acceptance criterion. They will be run with ` +
+        `\`${this.config.testCommand}\`. List which test covers which criterion.`,
+      context,
+      validate: (s) => {
+        const problems = this.pathProblems(s.files.map((f) => f.path), "tests");
+        for (const f of s.files) if (owned.has(f.path)) problems.push(`${f.path} belongs to a development task`);
+        const covered = new Set(s.covers.map((c) => c.criterion));
+        for (const c of prd.acceptanceCriteria) if (!covered.has(c.id)) problems.push(`no test covers ${c.id}`);
+        return problems;
+      },
+    });
+
+    const kept = new Set(suite.files.map((f) => f.path));
+    const stale = (previous?.files ?? []).map((f) => f.path).filter((p) => !kept.has(p));
+    if (stale.length > 0) await this.workspace.remove(stale);
+    await this.land("qa", "qa", "tests.write", suite.files);
+    this.suite = suite;
+  }
+
+  private async runTests(): Promise<TestReport> {
+    const result = await this.workspace.run(this.config.testCommand, this.config.testTimeoutMs);
+    this.recorder.emit({ type: "command.ran", command: this.config.testCommand, ...result });
+    this.testReport = { passed: result.exitCode === 0 && !result.timedOut, ...result };
+    return this.testReport;
+  }
+
+  private async securityReview(): Promise<void> {
+    const files = [...[...this.approved.values()].flatMap((c) => c.files), ...this.must(this.suite).files];
+    const review = await this.agents.produce({
+      role: "security",
+      agent: "security",
+      kind: "security_review",
+      instructions: "Review the combined change for security problems.",
+      context: [
+        { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
+        { title: "The combined change", body: renderFiles(files), untrusted: true },
+      ],
+    });
+    const passed = review.verdict === "pass";
+    this.recorder.emit({
+      type: "gate.evaluated",
+      gate: "security",
+      passed,
+      detail: passed ? "no blocking findings" : `${review.findings.length} blocking finding(s)`,
+    });
+    if (!passed) {
+      throw new RunStopped("escalated", `security review blocked the change: ${review.findings.map((f) => f.comment).join("; ")}`);
+    }
+  }
+
+  private async release(): Promise<void> {
+    const changes = [...this.approved.values()].map((c) => ({ taskId: c.taskId, summary: c.summary, files: c.files.map((f) => f.path) }));
+    this.releaseNote = await this.agents.produce({
+      role: "release",
+      agent: "release",
+      kind: "release_note",
+      instructions: "Write the pull request title and description for this change.",
+      context: [
+        { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
+        { title: "Approved changes", body: json(changes) },
+        { title: "Test coverage", body: json(this.must(this.suite).covers) },
+      ],
+    });
+  }
+
+  /** The PR body mixes the release engineer's words with facts the engine observed itself. */
+  private pullRequest(note: ReleaseNote): { title: string; body: string } {
+    const report = this.must(this.testReport);
+    const lines = [
+      note.summary,
+      "",
+      "## Changes",
+      ...note.changes.map((c) => `- ${c}`),
+      "",
+      "## Verification",
+      `- \`${this.config.testCommand}\` passed in ${report.durationMs} ms (run by the harness, not reported by an agent)`,
+      ...this.must(this.suite).covers.map((c) => `- ${c.criterion}: ${c.test}`),
+    ];
+    if (note.risks.length > 0) lines.push("", "## Risks", ...note.risks.map((r) => `- ${r}`));
+    lines.push(
+      "",
+      "## Run",
+      `- ${this.budget.modelCalls} model calls, $${this.budget.spentUsd.toFixed(4)}`,
+      `- Run id \`${this.recorder.runId}\``,
+    );
+    return { title: note.title, body: lines.join("\n") };
+  }
+}
