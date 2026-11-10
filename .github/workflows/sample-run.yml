@@ -1,0 +1,128 @@
+name: Live run on the sample project
+
+# Started by hand from the Actions tab. Copies the small project in
+# examples/tasklist into a scratch folder and runs the team on it with a real
+# Ollama model, so the agents have existing code to read, search and edit.
+# Nothing in this repository is changed. The result, with a diff of what the
+# team changed, is saved to the live-runs branch.
+# Needs a repository secret named OLLAMA_API_KEY.
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: What should the team change in the sample project?
+        required: true
+        default: "Add priorities to tasks"
+      body:
+        description: Details of the request
+        required: false
+        default: >-
+          Every task has a priority: low, normal or high. It is normal unless the user says otherwise.
+          The add command accepts --priority followed by a level after the title, for example
+          add Pay rent --priority high. An unknown level is an error and nothing is added. The list
+          command shows high priority tasks first, then normal, then low, keeping the order they were
+          added in within each level. A task whose priority is not normal shows it in brackets after
+          the title, for example "[ ] 2 Pay rent (high)". Everything that works today must keep working,
+          and the existing tests must still pass. Plain ES modules, no dependencies.
+      model:
+        description: Ollama model used for every role
+        required: true
+        default: "gemma4:31b"
+      max_calls:
+        description: Most model calls the run may make
+        required: true
+        default: "90"
+
+permissions:
+  contents: read
+
+jobs:
+  # This job executes tests written by a model, so it gets read-only access
+  # and does not keep the checkout token on disk.
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Run the team
+        env:
+          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          ENSEMBLE_MODEL: ${{ inputs.model }}
+          TITLE: ${{ inputs.title }}
+          BODY: ${{ inputs.body }}
+          MAX_CALLS: ${{ inputs.max_calls }}
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/workspace/.ensemble"
+          cp -R examples/tasklist/. "$RUNNER_TEMP/workspace/"
+          node packages/cli/dist/main.js run \
+            --dir "$RUNNER_TEMP/workspace" \
+            --title "$TITLE" \
+            --body "$BODY" \
+            --test "node --test" \
+            --max-calls "$MAX_CALLS" \
+            --verbose \
+            --yes 2>&1 | tee "$RUNNER_TEMP/workspace/.ensemble/console.log"
+      - name: Record what the team changed
+        if: always()
+        run: |
+          diff -ruN -x .ensemble examples/tasklist "$RUNNER_TEMP/workspace" \
+            > "$RUNNER_TEMP/workspace/.ensemble/changes.diff" || true
+      - name: Keep the workspace and event log
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ensemble-run
+          path: ${{ runner.temp }}/workspace
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  # This job can write to the repository. It only copies the files the run
+  # produced onto the live-runs branch and never executes any of them.
+  publish:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency: live-runs-branch
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ensemble-run
+          path: out
+      - name: Save the run to the live-runs branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          status=$(jq -r 'select(.type == "run.finished") | .status' out/.ensemble/events.jsonl 2>/dev/null | tail -n 1)
+          dest="runs/$(date -u +%Y%m%d-%H%M%S)-sample${GITHUB_RUN_NUMBER}"
+
+          git init -q repo
+          cd repo
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth 1 origin live-runs; then
+            git checkout -q -b live-runs FETCH_HEAD
+          else
+            git checkout -q --orphan live-runs
+          fi
+
+          mkdir -p "$dest"
+          cp -R ../out/. "$dest"/
+          git add -A
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Sample project run ${GITHUB_RUN_NUMBER}: ${status:-unknown} (${MODEL})"
+          git push -q origin live-runs
+          echo "Saved to ${dest} on the live-runs branch"
