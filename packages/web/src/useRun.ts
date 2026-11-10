@@ -1,0 +1,196 @@
+import type { RunEvent } from "@ensemble/core";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isStatic, openStream } from "./data.js";
+import { buildDocument, kindWords, type RunDocument } from "./model/document.js";
+
+export interface LiveText {
+  agent: string;
+  kind: string;
+  subject?: string;
+  text: string;
+}
+
+export interface RunState {
+  doc: RunDocument;
+  events: RunEvent[];
+  /** How many events the page is showing. Less than events.length while replaying. */
+  position: number;
+  /** Showing the newest event as it arrives. */
+  following: boolean;
+  playing: boolean;
+  /** The run can still produce events. */
+  live: boolean;
+  loaded: boolean;
+  missing: boolean;
+  /** What each agent is writing right now, as far as it has got. Only while following a live run. */
+  liveText: Map<string, LiveText>;
+  /** A sentence describing the event at the current position, for the scrubber. */
+  positionLabel: string;
+  play: () => void;
+  pause: () => void;
+  seek: (position: number) => void;
+  follow: () => void;
+}
+
+const reducedMotion = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** How long replay rests on an event: real gaps, squeezed, so a twenty minute run plays in about a minute. */
+function restAfter(events: readonly RunEvent[], index: number): number {
+  const here = events[index];
+  const next = events[index + 1];
+  if (!here || !next) return 0;
+  const gap = Date.parse(next.at) - Date.parse(here.at);
+  const thinking = here.type === "agent.called";
+  return Math.min(thinking ? 1500 : 500, Math.max(thinking ? 500 : 70, gap / 25));
+}
+
+function describe(event: RunEvent | undefined): string {
+  if (!event) return "The start";
+  switch (event.type) {
+    case "run.started":
+      return "The request arrives";
+    case "agent.called":
+      return `${event.agent} starts ${kindWords(event.kind, event.subject)}`;
+    case "artifact.accepted":
+      return `${event.agent} finishes ${kindWords(event.kind, event.subject)}`;
+    case "artifact.rejected":
+      return `The harness sends back ${kindWords(event.kind, event.subject)}`;
+    case "gate.evaluated":
+      return `${event.gate.replace("_", " ")} ${event.passed ? "passes" : "does not pass"}`;
+    case "command.ran":
+      return `The tests ${event.exitCode === 0 ? "pass" : "fail"}`;
+    case "approval.requested":
+      return "The plan waits for a signature";
+    case "approval.resolved":
+      return event.approved ? "The plan is signed" : "The plan is declined";
+    case "files.written":
+      return `${event.agent} writes ${event.paths.length} file${event.paths.length === 1 ? "" : "s"}`;
+    case "run.finished":
+      return "The run ends";
+    case "stage.started":
+      return `${event.stage} begins`;
+    default:
+      return event.type.replace(".", " ");
+  }
+}
+
+export function useRun(id: string): RunState {
+  const [events, setEvents] = useState<RunEvent[]>([]);
+  const [position, setPosition] = useState(0);
+  const [following, setFollowing] = useState(true);
+  const [playing, setPlaying] = useState(false);
+  const [live, setLive] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const [liveText, setLiveText] = useState<Map<string, LiveText>>(new Map());
+  const caughtUp = useRef(false);
+
+  useEffect(() => {
+    setEvents([]);
+    setLoaded(false);
+    setMissing(false);
+    setLive(true);
+    setFollowing(true);
+    setPlaying(false);
+    setLiveText(new Map());
+    caughtUp.current = false;
+    let ended = false;
+    const close = openStream(id, {
+      onEvents: (batch) => {
+        setEvents((all) => [...all, ...batch]);
+        // A reply that has been answered or rejected is no longer being written.
+        const done = batch.flatMap((e) => (e.type === "model.responded" || e.type === "agent.called" ? [e.agent] : []));
+        if (done.length > 0) {
+          setLiveText((current) => {
+            const next = new Map(current);
+            done.forEach((agent) => next.delete(agent));
+            return next;
+          });
+        }
+      },
+      onText: (chunk) => {
+        if (!caughtUp.current) return;
+        setLiveText((current) => {
+          const next = new Map(current);
+          const text = (next.get(chunk.agent)?.text ?? "") + chunk.chunk;
+          next.set(chunk.agent, { agent: chunk.agent, kind: chunk.kind, ...(chunk.subject === undefined ? {} : { subject: chunk.subject }), text });
+          return next;
+        });
+      },
+      onCaughtUp: () => {
+        caughtUp.current = true;
+        setLoaded(true);
+      },
+      onEnd: () => {
+        ended = true;
+        setLive(false);
+        setLiveText(new Map());
+        // A recorded run opened on a page with no server plays itself, unless motion is unwelcome.
+        if (isStatic && !reducedMotion()) {
+          setFollowing(false);
+          setPosition(1);
+          setPlaying(true);
+        }
+      },
+      onError: () => {
+        if (!ended) {
+          setMissing(!caughtUp.current);
+          setLive(false);
+          setLoaded(true);
+        }
+      },
+    });
+    return close;
+  }, [id]);
+
+  const shown = following ? events.length : Math.min(position, events.length);
+
+  useEffect(() => {
+    if (!playing || following) return;
+    if (shown >= events.length) {
+      setPlaying(false);
+      setFollowing(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setPosition(shown + 1), restAfter(events, shown - 1));
+    return () => window.clearTimeout(timer);
+  }, [playing, following, shown, events]);
+
+  const doc = useMemo(() => buildDocument(following ? events : events.slice(0, shown)), [events, following, shown]);
+
+  const play = useCallback(() => {
+    setFollowing(false);
+    setPosition((current) => (following || current >= events.length ? 1 : current));
+    setPlaying(true);
+  }, [following, events.length]);
+  const pause = useCallback(() => setPlaying(false), []);
+  const seek = useCallback(
+    (to: number) => {
+      setPlaying(false);
+      setFollowing(to >= events.length);
+      setPosition(to);
+    },
+    [events.length],
+  );
+  const follow = useCallback(() => {
+    setPlaying(false);
+    setFollowing(true);
+  }, []);
+
+  return {
+    doc,
+    events,
+    position: shown,
+    following,
+    playing,
+    live,
+    loaded,
+    missing,
+    liveText: following ? liveText : new Map(),
+    positionLabel: `Step ${shown} of ${events.length}: ${describe(events[shown - 1])}`,
+    play,
+    pause,
+    seek,
+    follow,
+  };
+}

@@ -4,3 +4,4 @@ dist/
 .ensemble/
 .env
 external/
+dist-static/

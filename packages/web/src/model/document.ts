@@ -1,0 +1,371 @@
+/**
+ * Turns a run's event log into the case file the page shows.
+ *
+ * This is a pure function of the events up to some point, which is what
+ * makes replay work: the page at any moment of a run is this function
+ * applied to the events before that moment.
+ */
+import type { RunEvent } from "@ensemble/core";
+
+export type Ink = "po" | "ar" | "de" | "tl" | "d1" | "d2" | "rv" | "qa" | "se" | "re";
+export type StageKey = "requirements" | "architecture" | "design" | "planning" | "implementation" | "verification" | "security" | "release";
+export type StageState = "pending" | "running" | "done" | "skipped";
+
+export interface Finding {
+  severity: "blocker" | "major" | "minor";
+  file?: string;
+  comment: string;
+}
+
+export interface Draft {
+  n: number;
+  seq: number;
+  summary: string;
+  edits: { path: string; find: string; replace: string }[];
+  files: { path: string; content: string }[];
+  /** undefined while the reviewer has not answered. */
+  verdict?: "approved" | "sent_back";
+  findings: Finding[];
+}
+
+export interface TaskView {
+  id: string;
+  title: string;
+  description: string;
+  files: string[];
+  dependsOn: string[];
+  criteria: string[];
+  agent?: string;
+  ink: Ink;
+  state: "waiting" | "writing" | "in_review" | "reworking" | "landed";
+  drafts: Draft[];
+  /** What a failed test run said about this task, newest last. */
+  reopened: string[][];
+}
+
+export interface TestRun {
+  seq: number;
+  command: string;
+  passed: boolean;
+  exitCode: number | null;
+  timedOut: boolean;
+  durationMs: number;
+  output: string;
+}
+
+export interface SentBack {
+  seq: number;
+  agent: string;
+  ink: Ink;
+  kind: string;
+  subject?: string;
+  errors: string[];
+}
+
+export interface Member {
+  ink: Ink;
+  badge: string;
+  name: string;
+  /** What they are writing right now, if anything. */
+  writing?: string;
+}
+
+export interface Prd {
+  title: string;
+  problem: string;
+  goals: string[];
+  nonGoals: string[];
+  constraints?: string[];
+  acceptanceCriteria: { id: string; statement: string }[];
+}
+export interface Architecture {
+  approach: string;
+  components: { name: string; responsibility: string; files: string[] }[];
+  interfaces: { file: string; contract: string }[];
+  decisions: { title: string; decision: string; rationale: string }[];
+  risks: string[];
+}
+export interface DesignSpec {
+  screens: { name: string; purpose: string; states: string[] }[];
+  components: string[];
+  accessibility: string[];
+}
+
+export interface RunDocument {
+  title: string;
+  body: string;
+  startedAt?: string;
+  status: "running" | "awaiting_approval" | "succeeded" | "failed" | "escalated" | "rejected";
+  reason?: string;
+  limits?: { maxModelCalls: number; maxTokens: number };
+  models?: { strong: string; fast: string; roles: Record<string, string | undefined> };
+  modelCalls: number;
+  tokens: number;
+  stages: Record<StageKey, StageState>;
+  designSkipped?: string;
+  prd?: Prd;
+  architecture?: Architecture;
+  design?: DesignSpec;
+  approval: { state: "none" | "waiting" | "signed" | "declined"; by?: string; note?: string; at?: string };
+  tasks: TaskView[];
+  suite?: { files: { path: string; content: string }[]; covers: { criterion: string; test: string }[]; version: number };
+  testRuns: TestRun[];
+  triage: { seq: number; defects: { owner: string; description: string }[] }[];
+  security?: { verdict: "pass" | "block"; findings: Finding[] };
+  release?: { title: string; summary: string; changes: string[]; risks: string[] };
+  sentBack: SentBack[];
+  lookups: { seq: number; agent: string; ink: Ink; tool: string; target: string; ok: boolean }[];
+  members: Member[];
+  /** Calls a model has not answered yet. */
+  writing: { agent: string; ink: Ink; kind: string; subject?: string }[];
+  /** The newest event folded in, for telling new content from old. */
+  seq: number;
+}
+
+const STAGES: StageKey[] = ["requirements", "architecture", "design", "planning", "implementation", "verification", "security", "release"];
+
+const ROLE_INK: Record<string, Ink> = {
+  product_owner: "po",
+  architect: "ar",
+  designer: "de",
+  tech_lead: "tl",
+  reviewer: "rv",
+  qa: "qa",
+  security: "se",
+  release: "re",
+};
+const NAMES: Record<Ink, [badge: string, name: string]> = {
+  po: ["PO", "Product owner"],
+  ar: ["Ar", "Architect"],
+  de: ["De", "Designer"],
+  tl: ["TL", "Tech lead"],
+  d1: ["D1", "Developer 1"],
+  d2: ["D2", "Developer 2"],
+  rv: ["Rv", "Reviewer"],
+  qa: ["QA", "QA"],
+  se: ["Se", "Security"],
+  re: ["Re", "Release"],
+};
+
+/** The ink an agent writes in. Developers alternate between two; everyone else has their own. */
+export function inkOf(role: string, agent: string): Ink {
+  if (role === "developer" || agent.startsWith("developer")) {
+    const n = Number(/(\d+)$/.exec(agent)?.[1] ?? "1");
+    return n % 2 === 0 ? "d2" : "d1";
+  }
+  return ROLE_INK[role] ?? ROLE_INK[agent.replace("-", "_")] ?? "re";
+}
+
+const KIND_WORDS: Record<string, string> = {
+  prd: "the requirements",
+  architecture: "the architecture",
+  design_spec: "the design",
+  task_plan: "the plan",
+  change_set: "a change",
+  review: "a review",
+  test_suite: "the tests",
+  defect_report: "a verdict on the failing tests",
+  security_review: "the security review",
+  release_note: "the release note",
+};
+export const kindWords = (kind: string, subject?: string): string =>
+  `${KIND_WORDS[kind] ?? kind}${subject === undefined ? "" : ` for ${subject}`}`;
+
+export function buildDocument(events: readonly RunEvent[]): RunDocument {
+  const doc: RunDocument = {
+    title: "",
+    body: "",
+    status: "running",
+    modelCalls: 0,
+    tokens: 0,
+    stages: Object.fromEntries(STAGES.map((s) => [s, "pending"])) as Record<StageKey, StageState>,
+    approval: { state: "none" },
+    tasks: [],
+    testRuns: [],
+    triage: [],
+    sentBack: [],
+    lookups: [],
+    members: [],
+    writing: [],
+    seq: 0,
+  };
+  const seen = new Set<Ink>();
+  const inFlight = new Map<string, { agent: string; ink: Ink; kind: string; subject?: string }>();
+  const task = (id: string | undefined): TaskView | undefined => doc.tasks.find((t) => t.id === id);
+
+  for (const event of events) {
+    doc.seq = event.seq;
+    switch (event.type) {
+      case "run.started":
+        doc.title = event.request.title;
+        doc.body = event.request.body;
+        doc.startedAt = event.at;
+        if (event.limits) doc.limits = event.limits;
+        if (event.models) doc.models = event.models;
+        break;
+      case "stage.started":
+        doc.stages[event.stage as StageKey] = "running";
+        break;
+      case "stage.completed":
+        doc.stages[event.stage as StageKey] = "done";
+        break;
+      case "stage.skipped":
+        doc.stages[event.stage as StageKey] = "skipped";
+        if (event.stage === "design") doc.designSkipped = event.reason;
+        break;
+      case "agent.called": {
+        const ink = inkOf(event.role, event.agent);
+        seen.add(ink);
+        inFlight.set(event.agent, { agent: event.agent, ink, kind: event.kind, ...(event.subject === undefined ? {} : { subject: event.subject }) });
+        const t = event.kind === "change_set" ? task(event.subject) : undefined;
+        if (t && t.state !== "landed") t.state = t.drafts.length > 0 || t.reopened.length > 0 ? "reworking" : "writing";
+        if (t && t.state === "landed" && t.reopened.length > 0) t.state = "reworking";
+        break;
+      }
+      case "model.responded":
+        doc.modelCalls += 1;
+        doc.tokens += event.inputTokens + event.outputTokens;
+        inFlight.delete(event.agent);
+        break;
+      case "artifact.rejected":
+        doc.sentBack.push({
+          seq: event.seq,
+          agent: event.agent,
+          ink: inkOf(event.role, event.agent),
+          kind: event.kind,
+          ...(event.subject === undefined ? {} : { subject: event.subject }),
+          errors: event.errors,
+        });
+        break;
+      case "tool.used":
+        doc.lookups.push({ seq: event.seq, agent: event.agent, ink: inkOf(event.role, event.agent), tool: event.tool, target: event.target, ok: event.ok });
+        break;
+      case "artifact.accepted": {
+        const a = event.artifact as Record<string, unknown>;
+        if (event.kind === "prd") doc.prd = a as unknown as Prd;
+        else if (event.kind === "architecture") doc.architecture = a as unknown as Architecture;
+        else if (event.kind === "design_spec") doc.design = a as unknown as DesignSpec;
+        else if (event.kind === "task_plan") {
+          const tasks = (a["tasks"] ?? []) as Omit<TaskView, "ink" | "state" | "drafts" | "reopened">[];
+          doc.tasks = tasks.map((t) => ({ ...t, ink: "d1", state: "waiting", drafts: [], reopened: [] }));
+        } else if (event.kind === "change_set") {
+          const t = task(event.subject);
+          if (t) {
+            t.drafts.push({
+              n: t.drafts.length + 1,
+              seq: event.seq,
+              summary: String(a["summary"] ?? ""),
+              edits: (a["edits"] ?? []) as Draft["edits"],
+              files: (a["files"] ?? []) as Draft["files"],
+              findings: [],
+            });
+            t.state = "in_review";
+          }
+        } else if (event.kind === "review") {
+          const draft = task(event.subject)?.drafts.at(-1);
+          if (draft) draft.findings = (a["findings"] ?? []) as Finding[];
+        } else if (event.kind === "test_suite") {
+          doc.suite = { files: (a["files"] ?? []) as { path: string; content: string }[], covers: (a["covers"] ?? []) as { criterion: string; test: string }[], version: (doc.suite?.version ?? 0) + 1 };
+        } else if (event.kind === "defect_report") {
+          doc.triage.push({ seq: event.seq, defects: (a["defects"] ?? []) as { owner: string; description: string }[] });
+        } else if (event.kind === "security_review") {
+          doc.security = { verdict: a["verdict"] as "pass" | "block", findings: (a["findings"] ?? []) as Finding[] };
+        } else if (event.kind === "release_note") {
+          doc.release = a as unknown as NonNullable<RunDocument["release"]>;
+        }
+        break;
+      }
+      case "task.assigned": {
+        const t = task(event.taskId);
+        if (t) {
+          t.agent = event.agent;
+          t.ink = inkOf("developer", event.agent);
+          seen.add(t.ink);
+        }
+        break;
+      }
+      case "gate.evaluated": {
+        if (event.gate !== "review") break;
+        const draft = task(event.subject)?.drafts.at(-1);
+        if (draft) draft.verdict = event.passed ? "approved" : "sent_back";
+        break;
+      }
+      case "rework.requested": {
+        const t = task(event.taskId);
+        if (!t) break;
+        if (event.source === "tests") t.reopened.push(event.reasons);
+        t.state = "reworking";
+        break;
+      }
+      case "files.written": {
+        for (const t of doc.tasks) {
+          if (t.agent === event.agent && t.state === "in_review" && event.paths.some((p) => t.files.includes(p))) t.state = "landed";
+        }
+        break;
+      }
+      case "command.ran":
+        doc.testRuns.push({
+          seq: event.seq,
+          command: event.command,
+          passed: event.exitCode === 0 && !event.timedOut,
+          exitCode: event.exitCode,
+          timedOut: event.timedOut,
+          durationMs: event.durationMs,
+          output: event.outputTail,
+        });
+        break;
+      case "approval.requested":
+        doc.approval = { state: "waiting" };
+        doc.status = "awaiting_approval";
+        break;
+      case "approval.resolved":
+        doc.approval = {
+          state: event.approved ? "signed" : "declined",
+          by: event.by,
+          at: event.at,
+          ...(event.note === undefined ? {} : { note: event.note }),
+        };
+        doc.status = "running";
+        break;
+      case "run.finished":
+        doc.status = event.status;
+        if (event.reason !== undefined) doc.reason = event.reason;
+        inFlight.clear();
+        break;
+      default:
+        break;
+    }
+  }
+
+  doc.writing = [...inFlight.values()];
+  const order: Ink[] = ["po", "ar", "de", "tl", "d1", "d2", "rv", "qa", "se", "re"];
+  doc.members = order
+    .filter((ink) => seen.has(ink))
+    .map((ink) => {
+      const busy = doc.writing.find((w) => w.ink === ink);
+      return { ink, badge: NAMES[ink][0], name: NAMES[ink][1], ...(busy ? { writing: kindWords(busy.kind, busy.subject) } : {}) };
+    });
+  return doc;
+}
+
+/** One line on where the run stands, for the header and for screen readers. */
+export function statusLine(doc: RunDocument): string {
+  if (doc.status === "succeeded") return "Finished. Every check passed.";
+  if (doc.status === "rejected") return "Stopped. The plan was declined.";
+  if (doc.status === "failed" || doc.status === "escalated") return `Stopped. ${sentence(doc.reason ?? "The run did not finish.")}`;
+  if (doc.status === "awaiting_approval") return "Waiting for you to sign the plan.";
+  const busy = doc.writing[0];
+  if (busy) {
+    const who = NAMES[busy.ink][1];
+    const others = doc.writing.length - 1;
+    return `${who} is writing ${kindWords(busy.kind, busy.subject)}${others > 0 ? `, and ${others} more ${others === 1 ? "is" : "are"} at work` : ""}.`;
+  }
+  if (doc.stages.verification === "running") return "The harness is running the tests.";
+  return "Working.";
+}
+
+const sentence = (text: string): string => {
+  const trimmed = text.trim();
+  const capital = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  return /[.!?]$/.test(capital) ? capital : `${capital}.`;
+};
