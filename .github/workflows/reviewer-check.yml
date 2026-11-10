@@ -1,0 +1,95 @@
+name: Reviewer check
+
+# Started by hand from the Actions tab. Gives the reviewer five changes with a
+# planted defect and three correct ones, using a real Ollama model, and saves
+# the scores to the live-runs branch.
+# Needs a repository secret named OLLAMA_API_KEY.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Ollama model to test as the reviewer
+        required: true
+        default: "gemma4:31b"
+      repeats:
+        description: Runs per case
+        required: true
+        default: "3"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Check the reviewer
+        env:
+          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          ENSEMBLE_MODEL: ${{ inputs.model }}
+          REPEATS: ${{ inputs.repeats }}
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/workspace/.ensemble"
+          node packages/cli/dist/main.js check-reviewer \
+            --dir "$RUNNER_TEMP/workspace" \
+            --repeats "$REPEATS" 2>&1 | tee "$RUNNER_TEMP/workspace/.ensemble/console.log"
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: reviewer-check
+          path: ${{ runner.temp }}/workspace
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  # Write access lives here, apart from the job that calls the model. This job only copies files.
+  publish:
+    needs: check
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency: live-runs-branch
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: reviewer-check
+          path: out
+      - name: Save the report to the live-runs branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          status=$(jq -r '"caught \(.defects.caught)/\(.defects.trials), false alarms \(.clean.falseAlarms)/\(.clean.trials)"' out/.ensemble/reviewer-check.json 2>/dev/null || true)
+          dest="runs/$(date -u +%Y%m%d-%H%M%S)-reviewer-check${GITHUB_RUN_NUMBER}"
+
+          git init -q repo
+          cd repo
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth 1 origin live-runs; then
+            git checkout -q -b live-runs FETCH_HEAD
+          else
+            git checkout -q --orphan live-runs
+          fi
+
+          mkdir -p "$dest"
+          cp -R ../out/. "$dest"/
+          git add -A
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Reviewer check ${GITHUB_RUN_NUMBER}: ${status:-no report} (${MODEL})"
+          git push -q origin live-runs
+          echo "Saved to ${dest} on the live-runs branch"
