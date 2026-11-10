@@ -34,6 +34,8 @@ const USAGE = `ensemble <command>
         Run the team on a directory with a real model (Ollama).
           --body <text> | --body-file <path>   Details of the request
           --test <command>                     Test command (default: npm test)
+          --test-dir <path>                    Where tests live (default: test/)
+          --test-timeout <seconds>             Time limit for one test run (default: 120)
           --developers <n>                     Parallel developers (default: 2)
           --max-calls <n>, --max-tokens <n>    Budget for the run
           --yes                                Approve the plan without asking
@@ -129,6 +131,8 @@ async function run(argv: string[]): Promise<number> {
       body: { type: "string" },
       "body-file": { type: "string" },
       test: { type: "string" },
+      "test-dir": { type: "string" },
+      "test-timeout": { type: "string" },
       developers: { type: "string" },
       "max-calls": { type: "string" },
       "max-tokens": { type: "string" },
@@ -153,6 +157,9 @@ async function run(argv: string[]): Promise<number> {
     budget: {},
   };
   if (values.test) config.testCommand = values.test;
+  if (values["test-dir"]) config.testDir = values["test-dir"].endsWith("/") ? values["test-dir"] : `${values["test-dir"]}/`;
+  const testTimeout = positiveInt(values["test-timeout"], "--test-timeout");
+  if (testTimeout !== undefined) config.testTimeoutMs = testTimeout * 1000;
   const developers = positiveInt(values.developers, "--developers");
   if (developers !== undefined) config.developers = developers;
   const maxCalls = positiveInt(values["max-calls"], "--max-calls");
