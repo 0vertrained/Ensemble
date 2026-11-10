@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { AgentRunner, type ContextSection } from "./agent.js";
 import type {
   Architecture,
+  Change,
   ChangeSet,
   DesignSpec,
   FileWrite,
@@ -26,6 +27,7 @@ import type {
 } from "./artifacts.js";
 import { BudgetTracker, type BudgetLimits, type ModelPrice } from "./budget.js";
 import { json, renderFiles, reviewCall, specSections, type Spec } from "./calls.js";
+import { resolveChange } from "./edits.js";
 import { RunStopped } from "./errors.js";
 import { MemoryEventStore, Recorder, type EventStore, type RunEvent, type RunStatus, type StageName } from "./events.js";
 import { computeWaves, planProblems } from "./plan.js";
@@ -184,7 +186,7 @@ class TeamRun {
   private tools: ToolBox | undefined;
   private qaTools: ToolBox | undefined;
   /** The latest change for each task that passed review. Only these are in the workspace. */
-  private readonly approved = new Map<string, ChangeSet>();
+  private readonly approved = new Map<string, Change>();
   private readonly developerOf = new Map<string, string>();
 
   constructor(private readonly options: RunOptions) {
@@ -475,38 +477,64 @@ class TeamRun {
     const agent = this.must(this.developerOf.get(task.id));
     const plan = this.must(this.plan);
     const dependencies = plan.tasks.filter((t) => task.dependsOn.includes(t.id));
-    let previous = this.approved.get(task.id);
+    // What the developer's files hold right now. Edits apply to this text, and a rejected version replaces it
+    // for the next round so the developer keeps working on what it last wrote.
+    const base = new Map((await this.existingFiles(task.files)).map((f) => [f.path, f.content]));
+    // Everything this task has changed so far. A later round may touch one file only; the others still count.
+    const pending = new Map((this.approved.get(task.id)?.files ?? []).map((f) => [f.path, f.content]));
+    let reworking = pending.size > 0;
     let reasons = [...feedback];
 
     for (let round = 0; ; round++) {
       const context: ContextSection[] = [...this.specSections(), { title: "Your task", body: json(task) }];
       const upstream = dependencies.flatMap((d) => this.approved.get(d.id)?.files ?? []);
       if (upstream.length > 0) context.push({ title: "Code your task depends on", body: renderFiles(upstream) });
-      if (previous) {
-        context.push({ title: "Your previous version", body: renderFiles(previous.files) });
-      } else {
-        // First attempt on an existing repository: show what is already in the files this task owns.
-        const existing = await this.existingFiles(task.files);
-        if (existing.length > 0) {
-          context.push({ title: "Current contents of your files", body: renderFiles(existing), untrusted: true });
-        }
+      if (base.size > 0) {
+        context.push({
+          title: reworking ? "Your previous version" : "Current contents of your files",
+          body: renderFiles([...base].map(([path, content]) => ({ path, content }))),
+          untrusted: true,
+        });
       }
       if (reasons.length > 0) {
         context.push({ title: "What must change", body: reasons.map((r) => `- ${r}`).join("\n"), untrusted: true });
       }
 
-      const change = await this.agents.produce({
+      const missing = task.files.filter((f) => !base.has(f));
+      const submitted = await this.agents.produce({
         role: "developer",
         agent,
         kind: "change_set",
         subject: task.id,
         instructions:
-          `Implement task ${task.id}. Return the full contents of each file you own: ${task.files.join(", ")}. ` +
+          `Implement task ${task.id}. You own these files and may change no others: ${task.files.join(", ")}. ` +
+          (base.size === 0
+            ? `Put the complete contents of each one in files. `
+            : `To change a file that already exists, use edits: each edit names the file, the exact text to find ` +
+              `(it must appear in the file once) and the text to put in its place. Keep each edit small and leave ` +
+              `the rest of the file as it is. Use files, with complete contents, only for ` +
+              (missing.length > 0 ? `files that do not exist yet (${missing.join(", ")})` : `a file you are rewriting from top to bottom`) +
+              `. `) +
           `Implement only what this task describes; other tasks cover the rest. Do not write tests; QA does that.`,
         context,
-        validate: (c) => this.changeProblems(c, task),
+        validate: (c) => {
+          const problems = this.changeProblems(c, task);
+          if (problems.length > 0) return problems;
+          const resolved = resolveChange(c, base);
+          return resolved.ok ? [] : resolved.problems;
+        },
         ...this.withTools(),
       });
+      const resolved = resolveChange(submitted, base);
+      if (!resolved.ok) throw new Error(`a change passed validation but could not be applied: ${resolved.problems.join("; ")}`);
+      for (const file of resolved.change.files) {
+        base.set(file.path, file.content);
+        pending.set(file.path, file.content);
+      }
+      const change: Change = {
+        ...resolved.change,
+        files: [...pending].map(([path, content]) => ({ path, content })),
+      };
 
       const review = await this.agents.produce({
         ...reviewCall(this.spec(), task, change, plan.tasks.filter((t) => t.id !== task.id), {
@@ -535,7 +563,7 @@ class TeamRun {
         );
       }
       reasons = review.findings.map((f) => `[${f.severity}]${f.file ? ` ${f.file}:` : ""} ${f.comment}`);
-      previous = change;
+      reworking = true;
       this.recorder.emit({ type: "rework.requested", taskId: task.id, source: "review", round: round + 1, reasons });
     }
   }
@@ -554,13 +582,16 @@ class TeamRun {
     if (change.taskId !== task.id) problems.push(`taskId must be ${task.id}`);
     const seen = new Set<string>();
     for (const file of change.files) {
-      if (seen.has(file.path)) problems.push(`${file.path} appears twice`);
+      if (seen.has(file.path)) problems.push(`${file.path} appears twice in files`);
       seen.add(file.path);
-      if (!task.files.includes(file.path)) {
-        problems.push(`${file.path} is not owned by ${task.id}. Return only these files: ${task.files.join(", ")}.`);
+    }
+    const touched = [...new Set([...change.files, ...change.edits].map((f) => f.path))];
+    for (const path of touched) {
+      if (!task.files.includes(path)) {
+        problems.push(`${path} is not owned by ${task.id}. Change only these files: ${task.files.join(", ")}.`);
       }
     }
-    return [...problems, ...this.pathProblems(change.files.map((f) => f.path), "source")];
+    return [...problems, ...this.pathProblems(touched, "source")];
   }
 
   private async verification(): Promise<void> {

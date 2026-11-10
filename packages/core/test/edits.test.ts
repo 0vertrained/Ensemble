@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { ChangeSet, resolveChange } from "../src/index.js";
+
+const FILE = `function area(w, h) {
+  return w * h;
+}
+
+function perimeter(w, h) {
+  return w + h;
+}
+`;
+const base = new Map([["src/shape.js", FILE]]);
+const change = (parts: object) => ChangeSet.parse({ taskId: "T-1", summary: "s", ...parts });
+const problemsOf = (parts: object, files = base) => {
+  const resolved = resolveChange(change(parts), files);
+  return resolved.ok ? [] : resolved.problems;
+};
+
+describe("targeted edits", () => {
+  it("changes one place and leaves the rest of the file alone", () => {
+    const resolved = resolveChange(
+      change({ edits: [{ path: "src/shape.js", find: "  return w + h;", replace: "  return 2 * (w + h);" }] }),
+      base,
+    );
+    expect(resolved.ok && resolved.change.files).toEqual([
+      { path: "src/shape.js", content: FILE.replace("return w + h;", "return 2 * (w + h);") },
+    ]);
+  });
+
+  it("applies several edits to one file in order, alongside whole new files", () => {
+    const resolved = resolveChange(
+      change({
+        files: [{ path: "src/new.js", content: "export {};\n" }],
+        edits: [
+          { path: "src/shape.js", find: "function area(w, h)", replace: "export function area(w, h)" },
+          { path: "src/shape.js", find: "function perimeter(w, h)", replace: "export function perimeter(w, h)" },
+        ],
+      }),
+      base,
+    );
+    if (!resolved.ok) throw new Error(resolved.problems.join("; "));
+    expect(resolved.change.files.map((f) => f.path)).toEqual(["src/new.js", "src/shape.js"]);
+    expect(resolved.change.files[1]?.content).toContain("export function area");
+    expect(resolved.change.files[1]?.content).toContain("export function perimeter");
+  });
+
+  it("refuses find text that is not in the file", () => {
+    const problems = problemsOf({ edits: [{ path: "src/shape.js", find: "5 |   return w + h;", replace: "x" }] });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("the find text is not in the file");
+    expect(problems[0]).toContain("must not include the line numbers");
+  });
+
+  it("refuses find text that matches more than one place", () => {
+    const problems = problemsOf({ edits: [{ path: "src/shape.js", find: "(w, h)", replace: "(width, height)" }] });
+    expect(problems[0]).toContain("appears 2 times");
+  });
+
+  it("refuses to edit a file that does not exist", () => {
+    const problems = problemsOf({ edits: [{ path: "src/missing.js", find: "a", replace: "b" }] });
+    expect(problems[0]).toContain("does not exist yet");
+  });
+
+  it("refuses a file that is both rewritten and edited, and an edit that changes nothing", () => {
+    const problems = problemsOf({
+      files: [{ path: "src/shape.js", content: "x" }],
+      edits: [{ path: "src/shape.js", find: "area", replace: "size" }],
+    });
+    expect(problems[0]).toContain("also in files");
+    expect(problemsOf({ edits: [{ path: "src/shape.js", find: "area", replace: "area" }] })[0]).toContain("changes nothing");
+  });
+
+  it("reports every bad edit at once", () => {
+    const problems = problemsOf({
+      edits: [
+        { path: "src/shape.js", find: "nope", replace: "x" },
+        { path: "src/shape.js", find: "(w, h)", replace: "x" },
+      ],
+    });
+    expect(problems).toHaveLength(2);
+  });
+
+  it("treats replacement text literally", () => {
+    const resolved = resolveChange(change({ edits: [{ path: "src/shape.js", find: "w * h", replace: "$& $1 $$" }] }), base);
+    expect(resolved.ok && resolved.change.files[0]?.content).toContain("return $& $1 $$;");
+  });
+
+  it("matches a file with Windows line endings", () => {
+    const windows = new Map([["a.txt", "one\r\ntwo\r\nthree\r\n"]]);
+    const resolved = resolveChange(change({ edits: [{ path: "a.txt", find: "one\ntwo", replace: "1\n2" }] }), windows);
+    expect(resolved.ok && resolved.change.files[0]?.content).toBe("1\r\n2\r\nthree\r\n");
+  });
+
+  it("needs a change set to change something", () => {
+    expect(ChangeSet.safeParse({ taskId: "T-1", summary: "s" }).success).toBe(false);
+    expect(ChangeSet.safeParse({ taskId: "T-1", summary: "s", edits: [{ path: "a", find: "", replace: "b" }] }).success).toBe(false);
+  });
+});

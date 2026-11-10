@@ -5,7 +5,7 @@
  * starts in an existing repository; the evals review standalone changes.
  */
 import type { AgentCall, ContextSection } from "./agent.js";
-import type { Architecture, ChangeSet, DesignSpec, FileWrite, Prd, Task } from "./artifacts.js";
+import type { Architecture, Change, DesignSpec, FileWrite, Prd, Task } from "./artifacts.js";
 
 export interface Spec {
   prd: Prd;
@@ -30,7 +30,7 @@ export function specSections(spec: Spec): ContextSection[] {
 export function reviewCall(
   spec: Spec,
   task: Task,
-  change: ChangeSet,
+  change: Pick<Change, "files">,
   otherTasks: readonly Task[] = [],
   options: { inRepository?: boolean } = {},
 ): AgentCall<"review"> {

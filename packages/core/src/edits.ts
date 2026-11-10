@@ -1,0 +1,68 @@
+/**
+ * Turns a developer's change set into complete file contents.
+ *
+ * A developer can send whole files, or edits: "find this text, put that in
+ * its place". An edit only applies when its find text is in the file exactly
+ * once, so a change can never land somewhere the developer did not mean.
+ */
+import type { Change, ChangeSet, FileWrite } from "./artifacts.js";
+
+export type Resolved = { ok: true; change: Change } | { ok: false; problems: string[] };
+
+function count(haystack: string, needle: string): number {
+  let n = 0;
+  for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + needle.length)) n += 1;
+  return n;
+}
+
+/**
+ * Apply `change` on top of `base`, the current contents of the files the
+ * developer was shown. Every problem is worded so the developer can fix it
+ * on the next attempt.
+ */
+export function resolveChange(change: ChangeSet, base: ReadonlyMap<string, string>): Resolved {
+  const problems: string[] = [];
+  const written = new Map<string, string>(change.files.map((f) => [f.path, f.content]));
+  const edited = new Map<string, string>();
+
+  for (const [index, edit] of change.edits.entries()) {
+    const label = `edits[${index}] (${edit.path})`;
+    if (written.has(edit.path)) {
+      problems.push(`${label}: ${edit.path} is also in files. Send a file whole or edit it, not both.`);
+      continue;
+    }
+    const current = edited.get(edit.path) ?? base.get(edit.path);
+    if (current === undefined) {
+      problems.push(`${label}: ${edit.path} does not exist yet, so there is nothing to edit. Put its complete contents in files.`);
+      continue;
+    }
+    if (edit.find === edit.replace) {
+      problems.push(`${label}: find and replace are the same text, so this edit changes nothing.`);
+      continue;
+    }
+    // A file with Windows line endings is still matched by find text written with plain newlines.
+    const crlf = current.includes("\r\n") && !edit.find.includes("\r\n");
+    const find = crlf ? edit.find.replaceAll("\n", "\r\n") : edit.find;
+    const replace = crlf ? edit.replace.replaceAll("\n", "\r\n") : edit.replace;
+
+    const found = count(current, find);
+    if (found === 0) {
+      problems.push(
+        `${label}: the find text is not in the file. It has to match the file character for character, including ` +
+          `indentation and line breaks, and must not include the line numbers shown by read_file. Copy it from the ` +
+          `current contents of the file.`,
+      );
+      continue;
+    }
+    if (found > 1) {
+      problems.push(`${label}: the find text appears ${found} times. Include more of the surrounding lines so it matches one place only.`);
+      continue;
+    }
+    const at = current.indexOf(find);
+    edited.set(edit.path, current.slice(0, at) + replace + current.slice(at + find.length));
+  }
+
+  if (problems.length > 0) return { ok: false, problems };
+  const files: FileWrite[] = [...written, ...edited].map(([path, content]) => ({ path, content }));
+  return { ok: true, change: { taskId: change.taskId, summary: change.summary, files } };
+}

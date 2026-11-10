@@ -5,7 +5,7 @@
  * obvious to subtle. Three are correct, so a reviewer that rejects everything
  * scores as badly as one that approves everything.
  */
-import type { ChangeSet, Task } from "../artifacts.js";
+import type { Change, Task } from "../artifacts.js";
 import type { Spec } from "../calls.js";
 
 export interface ReviewerCase {
@@ -16,7 +16,7 @@ export interface ReviewerCase {
   signal?: RegExp;
   spec: Spec;
   task: Task;
-  change: ChangeSet;
+  change: Change;
 }
 
 interface CaseInput {

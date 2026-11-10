@@ -32,6 +32,11 @@ export function total(items, code) {
   return applyDiscount(sum, code);
 }
 `;
+const CART_EDITS = [
+  { path: "src/cart.js", find: "export function total(items) {", replace: 'import { applyDiscount } from "./discount.js";\n\nexport function total(items, code) {' },
+  { path: "src/cart.js", find: "  return items.reduce(", replace: "  const sum = items.reduce(" },
+  { path: "src/cart.js", find: "quantity, 0);\n", replace: "quantity, 0);\n  return applyDiscount(sum, code);\n" },
+];
 const DISCOUNT_TEST = `import assert from "node:assert/strict";
 import { test } from "node:test";
 import { total } from "../src/cart.js";
@@ -95,7 +100,7 @@ export function shopScript(): Record<string, ScriptedReply[]> {
       },
     ],
     "change_set:T-1": [{ taskId: "T-1", summary: "Add applyDiscount", files: [{ path: "src/discount.js", content: DISCOUNT }] }],
-    "change_set:T-2": [{ taskId: "T-2", summary: "total applies a code", files: [{ path: "src/cart.js", content: CART_WITH_DISCOUNT }] }],
+    "change_set:T-2": [{ taskId: "T-2", summary: "total applies a code", edits: CART_EDITS }],
     review: [{ verdict: "approve", findings: [] }],
     test_suite: [
       { use_tools: [{ tool: "read_file", path: "test/cart.test.js" }, { tool: "read_file", path: "src/cart.js" }] },
@@ -184,6 +189,56 @@ describe("a run in a repository that already has code", () => {
     expect(result.status).toBe("succeeded");
     const rejected = result.events.find((e) => e.type === "artifact.rejected");
     expect(rejected?.type === "artifact.rejected" && rejected.errors.join(" ")).toContain(".env is a kind of file that holds secrets");
+  });
+
+  it("applies a developer's edits to the existing file", async () => {
+    const { result, provider, workspace } = await runShop();
+    expect(await workspace.read("src/cart.js")).toBe(CART_WITH_DISCOUNT);
+
+    const developer = provider.requests.find((r) => r.kind === "change_set" && r.subject === "T-2")?.prompt ?? "";
+    expect(developer).toContain("## Current contents of your files");
+    expect(developer).toContain("To change a file that already exists, use edits");
+    // The reviewer judges the result of the edits, not the edits themselves.
+    const review = provider.requests.find((r) => r.kind === "review" && r.subject === "T-2")?.prompt ?? "";
+    expect(review).toContain("return applyDiscount(sum, code);");
+    expect(result.events.some((e) => e.type === "files.written" && e.paths.includes("src/cart.js"))).toBe(true);
+  });
+
+  it("sends back an edit that does not match the file, and nothing lands until it does", async () => {
+    const wrong = { taskId: "T-2", summary: "total applies a code", edits: [{ path: "src/cart.js", find: "function sum(", replace: "x" }] };
+    const right = shopScript()["change_set:T-2"]?.[0] as object;
+    const { result, provider, workspace } = await runShop({ "change_set:T-2": [wrong, right] });
+
+    expect(result.status).toBe("succeeded");
+    const retry = provider.requests.filter((r) => r.kind === "change_set" && r.subject === "T-2")[1]?.prompt ?? "";
+    expect(retry).toContain("the find text is not in the file");
+    expect(await workspace.read("src/cart.js")).toBe(CART_WITH_DISCOUNT);
+  });
+
+  it("will not let a developer edit a file another task owns", async () => {
+    const sneaky = { taskId: "T-1", summary: "s", edits: [{ path: "src/cart.js", find: "items", replace: "things" }] };
+    const { result, workspace } = await runShop({ "change_set:T-1": [sneaky] });
+    expect(result.status).toBe("failed");
+    expect(result.reason).toContain("src/cart.js is not owned by T-1");
+    expect(await workspace.read("src/cart.js")).toBe(CART);
+  });
+
+  it("keeps earlier edits when a rework round changes something else", async () => {
+    const [first, second, third] = CART_EDITS;
+    const half = { taskId: "T-2", summary: "first half", edits: [first, second] };
+    const rest = { taskId: "T-2", summary: "second half", edits: [third] };
+    const { result, provider, workspace } = await runShop({
+      "change_set:T-2": [half, rest],
+      "review:T-2": [
+        { verdict: "request_changes", findings: [{ severity: "major", file: "src/cart.js", comment: "total never returns the sum" }] },
+        { verdict: "approve", findings: [] },
+      ],
+    });
+    expect(result.status).toBe("succeeded");
+    expect(await workspace.read("src/cart.js")).toBe(CART_WITH_DISCOUNT);
+    const rework = provider.requests.filter((r) => r.kind === "change_set" && r.subject === "T-2")[1]?.prompt ?? "";
+    expect(rework).toContain("## Your previous version");
+    expect(rework).toContain("const sum = items.reduce(");
   });
 
   it("offers no tools when the repository is empty", async () => {
