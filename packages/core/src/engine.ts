@@ -369,7 +369,8 @@ class TeamRun {
         "Give every capability in the request at least one criterion, including its edge cases. Do not write " +
         "criteria about file names or locations, tooling, dependencies, or about tests existing or passing: put " +
         "technical limits from the request in constraints, and leave testing to the team's process. " +
-        "Set hasUserInterface to true only if a person will see or interact with the result.",
+        "Set hasUserInterface to true only when the work adds or changes something a person looks at on a " +
+        "screen, such as a web page or an app view. A command line tool, a library or an API has no user interface.",
       context: [this.requestSection(), await this.repoSection()],
     });
   }
