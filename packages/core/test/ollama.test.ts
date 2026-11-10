@@ -1,0 +1,102 @@
+import { describe, expect, it } from "vitest";
+import { OllamaProvider, type ModelRequest } from "../src/index.js";
+
+const request: ModelRequest = {
+  role: "developer",
+  agent: "developer-1",
+  model: "gemma4:31b",
+  kind: "change_set",
+  system: "You are the Developer.",
+  prompt: "Implement T-1.",
+};
+
+type Call = { url: string; init: RequestInit };
+
+/** A fetch stand-in that replays canned responses and records what was sent. */
+function fakeFetch(...replies: (Response | Error)[]) {
+  const calls: Call[] = [];
+  const impl = (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    const reply = replies[Math.min(calls.length - 1, replies.length - 1)];
+    if (reply instanceof Error) throw reply;
+    return (reply as Response).clone();
+  }) as typeof fetch;
+  return { impl, calls };
+}
+
+const ok = (body: object) => new Response(JSON.stringify(body), { status: 200 });
+const noSleep = async () => {};
+
+describe("OllamaProvider", () => {
+  it("posts a non-streaming chat request with the key as a bearer token", async () => {
+    const { impl, calls } = fakeFetch(ok({ message: { content: '{"a":1}' }, prompt_eval_count: 120, eval_count: 30 }));
+    const provider = new OllamaProvider({ apiKey: "secret-key", fetch: impl });
+
+    const response = await provider.complete(request);
+
+    expect(response).toEqual({ text: '{"a":1}', inputTokens: 120, outputTokens: 30 });
+    expect(calls[0]?.url).toBe("https://ollama.com/api/chat");
+    expect((calls[0]?.init.headers as Record<string, string>)["Authorization"]).toBe("Bearer secret-key");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      model: "gemma4:31b",
+      stream: false,
+      messages: [
+        { role: "system", content: "You are the Developer." },
+        { role: "user", content: "Implement T-1." },
+      ],
+    });
+  });
+
+  it("talks to a local server without a key", async () => {
+    const { impl, calls } = fakeFetch(ok({ message: { content: "hi" } }));
+    const provider = new OllamaProvider({ baseUrl: "http://localhost:11434/", fetch: impl });
+
+    const response = await provider.complete(request);
+
+    expect(calls[0]?.url).toBe("http://localhost:11434/api/chat");
+    expect((calls[0]?.init.headers as Record<string, string>)["Authorization"]).toBeUndefined();
+    // No counts in the reply, so both sides are estimated rather than reported as zero.
+    expect(response.inputTokens).toBeGreaterThan(0);
+    expect(response.outputTokens).toBeGreaterThan(0);
+  });
+
+  it("refuses to target the cloud without a key", () => {
+    expect(() => new OllamaProvider()).toThrow(/OLLAMA_API_KEY/);
+  });
+
+  it("retries a rate limit and a dropped connection, then succeeds", async () => {
+    const { impl, calls } = fakeFetch(
+      new Response("slow down", { status: 429 }),
+      new Error("socket hang up"),
+      ok({ message: { content: "done" }, prompt_eval_count: 1, eval_count: 1 }),
+    );
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl, sleep: noSleep });
+
+    expect((await provider.complete(request)).text).toBe("done");
+    expect(calls).toHaveLength(3);
+  });
+
+  it("gives up after its retries with the last failure in the message", async () => {
+    const { impl, calls } = fakeFetch(new Response("overloaded", { status: 503 }));
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl, sleep: noSleep, maxRetries: 1 });
+
+    await expect(provider.complete(request)).rejects.toThrow(/failed after 2 attempts \(HTTP 503: overloaded\)/);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("does not retry a rejected key, and never echoes the key", async () => {
+    const { impl, calls } = fakeFetch(new Response("unauthorized", { status: 401 }));
+    const provider = new OllamaProvider({ apiKey: "secret-key", fetch: impl, sleep: noSleep });
+
+    const error = await provider.complete(request).catch((e: Error) => e);
+    expect((error as Error).message).toMatch(/rejected the API key/);
+    expect((error as Error).message).not.toContain("secret-key");
+    expect(calls).toHaveLength(1);
+  });
+
+  it("names the model when the server does not have it", async () => {
+    const { impl } = fakeFetch(new Response("model not found", { status: 404 }));
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl });
+    await expect(provider.complete(request)).rejects.toThrow(/does not know the model "gemma4:31b"/);
+  });
+});

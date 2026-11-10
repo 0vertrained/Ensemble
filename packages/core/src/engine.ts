@@ -64,7 +64,7 @@ export const DEFAULT_CONFIG: TeamConfig = {
   protectedPaths: [".github/", ".git/"],
   models: { fast: "fast", strong: "strong" },
   pricing: {},
-  budget: { maxCostUsd: 5, maxModelCalls: 80 },
+  budget: { maxCostUsd: 5, maxModelCalls: 80, maxTokens: 2_000_000 },
   limits: { schemaRetries: 2, reviewRounds: 2, testRounds: 2 },
   requirePlanApproval: true,
 };
@@ -133,6 +133,7 @@ export interface RunResult {
   pullRequest?: { title: string; body: string };
   costUsd: number;
   modelCalls: number;
+  tokens: number;
   events: RunEvent[];
 }
 
@@ -227,6 +228,7 @@ class TeamRun {
       status,
       costUsd: this.budget.spentUsd,
       modelCalls: this.budget.modelCalls,
+      tokens: this.budget.tokensUsed,
       events: this.store.read(),
     };
     if (reason !== undefined) result.reason = reason;
@@ -436,7 +438,15 @@ class TeamRun {
       const context: ContextSection[] = [...this.specSections(), { title: "Your task", body: json(task) }];
       const upstream = dependencies.flatMap((d) => this.approved.get(d.id)?.files ?? []);
       if (upstream.length > 0) context.push({ title: "Code your task depends on", body: renderFiles(upstream) });
-      if (previous) context.push({ title: "Your previous version", body: renderFiles(previous.files) });
+      if (previous) {
+        context.push({ title: "Your previous version", body: renderFiles(previous.files) });
+      } else {
+        // First attempt on an existing repository: show what is already in the files this task owns.
+        const existing = await this.existingFiles(task.files);
+        if (existing.length > 0) {
+          context.push({ title: "Current contents of your files", body: renderFiles(existing), untrusted: true });
+        }
+      }
       if (reasons.length > 0) {
         context.push({ title: "What must change", body: reasons.map((r) => `- ${r}`).join("\n"), untrusted: true });
       }
@@ -487,6 +497,15 @@ class TeamRun {
       previous = change;
       this.recorder.emit({ type: "rework.requested", taskId: task.id, source: "review", round: round + 1, reasons });
     }
+  }
+
+  private async existingFiles(paths: readonly string[]): Promise<FileWrite[]> {
+    const files: FileWrite[] = [];
+    for (const path of paths) {
+      const content = await this.workspace.read(path);
+      if (content !== null) files.push({ path, content });
+    }
+    return files;
   }
 
   private changeProblems(change: ChangeSet, task: Task): string[] {
@@ -653,7 +672,7 @@ class TeamRun {
     lines.push(
       "",
       "## Run",
-      `- ${this.budget.modelCalls} model calls, $${this.budget.spentUsd.toFixed(4)}`,
+      `- ${this.budget.modelCalls} model calls, ${this.budget.tokensUsed} tokens, $${this.budget.spentUsd.toFixed(4)}`,
       `- Run id \`${this.recorder.runId}\``,
     );
     return { title: note.title, body: lines.join("\n") };

@@ -14,6 +14,7 @@ export interface RunView {
   stages: { stage: StageName; status: "running" | "completed" | "skipped" }[];
   tasks: Record<string, { agent: string; status: "in_progress" | "done"; reworkRounds: number }>;
   modelCalls: number;
+  tokens: number;
   costUsd: number;
   costByRole: Partial<Record<RoleId, number>>;
   rejectedArtifacts: number;
@@ -29,6 +30,7 @@ export function projectRun(events: readonly RunEvent[]): RunView {
     stages: [],
     tasks: {},
     modelCalls: 0,
+    tokens: 0,
     costUsd: 0,
     costByRole: {},
     rejectedArtifacts: 0,
@@ -55,6 +57,7 @@ export function projectRun(events: readonly RunEvent[]): RunView {
         break;
       case "model.responded":
         view.modelCalls += 1;
+        view.tokens += event.inputTokens + event.outputTokens;
         view.costUsd += event.costUsd;
         view.costByRole[event.role] = (view.costByRole[event.role] ?? 0) + event.costUsd;
         break;

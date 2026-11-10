@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { demoConfig, demoRequest, demoScript, projectRun, type RunEvent } from "../src/index.js";
-import { runDemo } from "./helpers.js";
+import { runDemo, tempWorkspace } from "./helpers.js";
 
 const ofType = <T extends RunEvent["type"]>(events: RunEvent[], type: T) =>
   events.filter((e): e is Extract<RunEvent, { type: T }> => e.type === type);
@@ -173,6 +173,12 @@ describe("limits on what agents can do", () => {
     expect(result.modelCalls).toBe(3);
   });
 
+  it("stops at the token budget", async () => {
+    const { result } = await runDemo({ options: { config: { ...demoConfig, budget: { maxTokens: 1_000 } } } });
+    expect(result.status).toBe("failed");
+    expect(result.reason).toMatch(/budget: used \d+ of 1000 tokens/);
+  });
+
   it("stops at the cost budget", async () => {
     const { result } = await runDemo({ options: { config: { ...demoConfig, budget: { maxCostUsd: 0.01 } } } });
     expect(result.status).toBe("failed");
@@ -190,12 +196,28 @@ describe("limits on what agents can do", () => {
   });
 });
 
+describe("working in an existing repository", () => {
+  it("shows a developer the current contents of the files its task owns", async () => {
+    const workspace = await tempWorkspace();
+    await workspace.write([{ path: "src/slugify.mjs", content: "// legacy slugify, to be replaced\n" }]);
+    const { provider, result } = await runDemo({ options: { workspace } });
+
+    expect(result.status).toBe("succeeded");
+    const first = provider.requests.find((r) => r.kind === "change_set" && r.subject === "T-1");
+    expect(first?.prompt).toContain("legacy slugify, to be replaced");
+    const other = provider.requests.find((r) => r.kind === "change_set" && r.subject === "T-2");
+    expect(other?.prompt).not.toContain("legacy slugify");
+  });
+});
+
 describe("the event log", () => {
   it("rebuilds the run's state from events alone", async () => {
     const { result } = await runDemo();
     const view = projectRun(result.events);
     expect(view.status).toBe("succeeded");
     expect(view.modelCalls).toBe(result.modelCalls);
+    expect(view.tokens).toBe(result.tokens);
+    expect(view.tokens).toBeGreaterThan(0);
     expect(view.costUsd).toBeCloseTo(result.costUsd, 10);
     expect(view.tasks["T-2"]).toEqual({ agent: expect.stringMatching(/^developer-\d$/), status: "done", reworkRounds: 1 });
     expect(view.testRuns.map((t) => t.passed)).toEqual([false, true]);

@@ -1,9 +1,13 @@
 #!/usr/bin/env node
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline/promises";
+import { parseArgs } from "node:util";
 import {
   JsonlEventStore,
+  OLLAMA_CLOUD_URL,
+  OllamaProvider,
   ScriptedProvider,
   Workspace,
   demoConfig,
@@ -12,22 +16,150 @@ import {
   projectRun,
   readJsonl,
   runTeam,
+  type ApprovalHandler,
+  type PlanApprovalRequest,
+  type RunEvent,
+  type RunResult,
+  type TeamConfigInput,
 } from "@ensemble/core";
 import { describe, summarize } from "./format.js";
 
+const DEFAULT_MODEL = "gemma4:31b";
+
 const USAGE = `ensemble <command>
 
-  demo [dir]            Run the scripted team end to end. No model key needed:
-                        replies are canned, but validation, file writes and the
-                        test run are real. Uses a temp directory unless dir is given.
-  replay <events.jsonl> Print the timeline and summary of a recorded run.
+  run --dir <path> --title <text> [options]
+        Run the team on a directory with a real model (Ollama).
+          --body <text> | --body-file <path>   Details of the request
+          --test <command>                     Test command (default: npm test)
+          --developers <n>                     Parallel developers (default: 2)
+          --max-calls <n>, --max-tokens <n>    Budget for the run
+          --yes                                Approve the plan without asking
+        Environment:
+          OLLAMA_API_KEY         Required for Ollama Cloud
+          OLLAMA_HOST            Server URL (default: ${OLLAMA_CLOUD_URL})
+          ENSEMBLE_MODEL         Model for every role (default: ${DEFAULT_MODEL})
+          ENSEMBLE_MODEL_STRONG  Model for architect, developers, reviewer, QA, security
+          ENSEMBLE_MODEL_FAST    Model for product owner and release notes
+
+  demo [dir]
+        Run the scripted team end to end. No model or key needed: replies are
+        canned, but validation, file writes and the test run are real.
+
+  replay <events.jsonl>
+        Print the timeline and summary of a recorded run.
 `;
+
+const printEvent = (event: RunEvent): void => {
+  const line = describe(event);
+  if (line !== null) console.log(line);
+};
+
+async function report(result: RunResult, workspace: Workspace, log: string): Promise<number> {
+  console.log(`\n${summarize(projectRun(result.events))}`);
+  if (result.pullRequest) {
+    const file = path.join(workspace.root, ".ensemble", "pull-request.md");
+    const text = `# ${result.pullRequest.title}\n\n${result.pullRequest.body}\n`;
+    await writeFile(file, text, "utf8");
+    console.log(`\n--- Draft pull request ---\n${text}`);
+  }
+  console.log(`Workspace  ${workspace.root}\nEvent log  ${log}`);
+  return result.status === "succeeded" ? 0 : 1;
+}
+
+function describePlan(request: PlanApprovalRequest): string {
+  const lines = [`\nPLAN FOR APPROVAL: ${request.prd.title}`, "", "Acceptance criteria"];
+  for (const c of request.prd.acceptanceCriteria) lines.push(`  ${c.id}  ${c.statement}`);
+  lines.push("", `Approach: ${request.architecture.approach}`, "", "Tasks");
+  for (const t of request.plan.tasks) {
+    const after = t.dependsOn.length > 0 ? ` (after ${t.dependsOn.join(", ")})` : "";
+    lines.push(`  ${t.id}  ${t.title}${after}`, `        ${t.files.join(", ")}`);
+  }
+  return lines.join("\n");
+}
+
+function approver(autoApprove: boolean): ApprovalHandler {
+  return async (request) => {
+    console.log(describePlan(request));
+    if (autoApprove) return { approved: true, by: "--yes flag" };
+    if (!process.stdin.isTTY) {
+      return { approved: false, by: "cli", note: "no terminal to ask for approval; pass --yes to approve automatically" };
+    }
+    const prompt = createInterface({ input: process.stdin, output: process.stdout });
+    const answer = (await prompt.question("\nApprove this plan? [y/N] ")).trim().toLowerCase();
+    prompt.close();
+    return answer === "y" || answer === "yes"
+      ? { approved: true, by: "you" }
+      : { approved: false, by: "you", note: "declined at the terminal" };
+  };
+}
+
+function positiveInt(value: string | undefined, flag: string): number | undefined {
+  if (value === undefined) return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw new Error(`${flag} must be a whole number of at least 1`);
+  return n;
+}
+
+async function run(argv: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      dir: { type: "string" },
+      title: { type: "string" },
+      body: { type: "string" },
+      "body-file": { type: "string" },
+      test: { type: "string" },
+      developers: { type: "string" },
+      "max-calls": { type: "string" },
+      "max-tokens": { type: "string" },
+      yes: { type: "boolean", default: false },
+    },
+  });
+  if (!values.dir || !values.title) throw new Error("run needs --dir and --title");
+
+  const env = process.env;
+  const everyRole = env["ENSEMBLE_MODEL"] ?? DEFAULT_MODEL;
+  const baseUrl = env["OLLAMA_HOST"] ?? OLLAMA_CLOUD_URL;
+  const apiKey = env["OLLAMA_API_KEY"];
+  const provider = new OllamaProvider({ baseUrl, ...(apiKey ? { apiKey } : {}) });
+
+  const config: TeamConfigInput = {
+    models: {
+      strong: env["ENSEMBLE_MODEL_STRONG"] ?? everyRole,
+      fast: env["ENSEMBLE_MODEL_FAST"] ?? everyRole,
+    },
+    budget: {},
+  };
+  if (values.test) config.testCommand = values.test;
+  const developers = positiveInt(values.developers, "--developers");
+  if (developers !== undefined) config.developers = developers;
+  const maxCalls = positiveInt(values["max-calls"], "--max-calls");
+  if (maxCalls !== undefined) config.budget = { ...config.budget, maxModelCalls: maxCalls };
+  const maxTokens = positiveInt(values["max-tokens"], "--max-tokens");
+  if (maxTokens !== undefined) config.budget = { ...config.budget, maxTokens };
+
+  const body = values["body-file"] ? await readFile(path.resolve(values["body-file"]), "utf8") : (values.body ?? "");
+  const workspace = await Workspace.open(path.resolve(values.dir));
+  const log = path.join(workspace.root, ".ensemble", "events.jsonl");
+  console.log(`Provider   ollama at ${baseUrl}\nModels     strong=${config.models?.strong} fast=${config.models?.fast}\n`);
+
+  const result = await runTeam({
+    request: { title: values.title, body },
+    workspace,
+    provider,
+    config,
+    store: new JsonlEventStore(log),
+    approve: approver(values.yes),
+    onEvent: printEvent,
+  });
+  return report(result, workspace, log);
+}
 
 async function demo(dirArg: string | undefined): Promise<number> {
   const dir = dirArg ? path.resolve(dirArg) : await mkdtemp(path.join(tmpdir(), "ensemble-demo-"));
   const workspace = await Workspace.open(dir);
   const log = path.join(workspace.root, ".ensemble", "events.jsonl");
-
   const result = await runTeam({
     request: demoRequest,
     workspace,
@@ -35,43 +167,36 @@ async function demo(dirArg: string | undefined): Promise<number> {
     config: demoConfig,
     store: new JsonlEventStore(log),
     approve: async () => ({ approved: true, by: "demo (auto-approve)" }),
-    onEvent: (event) => {
-      const line = describe(event);
-      if (line !== null) console.log(line);
-    },
+    onEvent: printEvent,
   });
-
-  console.log(`\n${summarize(projectRun(result.events))}`);
-  if (result.pullRequest) {
-    console.log(`\n--- Draft pull request ---\n# ${result.pullRequest.title}\n\n${result.pullRequest.body}`);
-  }
-  console.log(`\nWorkspace  ${workspace.root}\nEvent log  ${log}`);
-  return result.status === "succeeded" ? 0 : 1;
+  return report(result, workspace, log);
 }
 
 function replay(file: string | undefined): number {
-  if (!file) {
-    console.error("replay needs the path to an events.jsonl file");
-    return 2;
-  }
+  if (!file) throw new Error("replay needs the path to an events.jsonl file");
   const events = readJsonl(path.resolve(file));
-  for (const event of events) {
-    const line = describe(event);
-    if (line !== null) console.log(line);
-  }
+  events.forEach(printEvent);
   console.log(`\n${summarize(projectRun(events))}`);
   return 0;
 }
 
-const [command, arg] = process.argv.slice(2);
-switch (command) {
-  case "demo":
-    process.exitCode = await demo(arg);
-    break;
-  case "replay":
-    process.exitCode = replay(arg);
-    break;
-  default:
-    console.log(USAGE);
-    process.exitCode = command === undefined || command === "help" ? 0 : 2;
+const [command, ...rest] = process.argv.slice(2);
+try {
+  switch (command) {
+    case "run":
+      process.exitCode = await run(rest);
+      break;
+    case "demo":
+      process.exitCode = await demo(rest[0]);
+      break;
+    case "replay":
+      process.exitCode = replay(rest[0]);
+      break;
+    default:
+      console.log(USAGE);
+      process.exitCode = command === undefined || command === "help" ? 0 : 2;
+  }
+} catch (error) {
+  console.error(`ensemble: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 2;
 }

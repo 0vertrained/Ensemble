@@ -26,7 +26,7 @@ export async function runDemo(
     options?: Partial<RunOptions>;
   } = {},
 ): Promise<{ result: RunResult; provider: ScriptedProvider; workspace: Workspace }> {
-  const workspace = await tempWorkspace();
+  const workspace = overrides.options?.workspace ?? (await tempWorkspace());
   const provider = new ScriptedProvider({ ...demoScript(), ...overrides.script });
   const result = await runTeam({
     request: demoRequest,

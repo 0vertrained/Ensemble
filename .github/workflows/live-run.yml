@@ -1,0 +1,67 @@
+name: Live run
+
+# Started by hand from the Actions tab. Runs the team with a real Ollama model
+# on an empty workspace and keeps the result as a downloadable artifact.
+# Needs a repository secret named OLLAMA_API_KEY.
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: What should the team build?
+        required: true
+        default: "Add text utilities: slugify and truncate"
+      body:
+        description: Details of the request
+        required: false
+        default: >-
+          slugify turns a title into a URL slug. truncate shortens text to a character limit and must never
+          return more characters than the limit. Use plain ES modules with the .mjs extension under src/ and
+          no dependencies. Tests run with node --test and live under test/ with names ending in .test.mjs.
+      model:
+        description: Ollama model used for every role
+        required: true
+        default: "gemma4:31b"
+      max_calls:
+        description: Most model calls the run may make
+        required: true
+        default: "60"
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Run the team
+        env:
+          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          ENSEMBLE_MODEL: ${{ inputs.model }}
+          TITLE: ${{ inputs.title }}
+          BODY: ${{ inputs.body }}
+          MAX_CALLS: ${{ inputs.max_calls }}
+        run: >-
+          node packages/cli/dist/main.js run
+          --dir "$RUNNER_TEMP/workspace"
+          --title "$TITLE"
+          --body "$BODY"
+          --test "node --test"
+          --max-calls "$MAX_CALLS"
+          --yes
+      - name: Keep the workspace and event log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ensemble-run
+          path: ${{ runner.temp }}/workspace
+          include-hidden-files: true
+          if-no-files-found: ignore
