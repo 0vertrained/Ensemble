@@ -50,10 +50,18 @@ const GROUND_RULES = [
   "If the material is not enough to do the job properly, say so inside the artifact instead of inventing detail.",
 ].join("\n");
 
+/** How much of a rejected reply is shown back to its author and kept in the log. */
+const REPLY_EXCERPT_CHARS = 6_000;
+
+export interface Rejection {
+  errors: readonly string[];
+  reply: string;
+}
+
 export function buildPrompt<K extends ArtifactKind>(
   role: Role,
   call: AgentCall<K>,
-  rejection: readonly string[],
+  rejection?: Rejection,
 ): { system: string; prompt: string } {
   const sections = call.context.map((s) =>
     s.untrusted === true
@@ -65,11 +73,14 @@ export function buildPrompt<K extends ArtifactKind>(
     `## Your job\n${call.instructions}`,
     `## Output schema (${call.kind})\n${JSON.stringify(z.toJSONSchema(ArtifactSchemas[call.kind]), null, 2)}`,
   ];
-  if (rejection.length > 0) {
+  if (rejection !== undefined) {
+    // Showing the model its own reply next to the errors lets it edit rather than start over and repeat itself.
     parts.push(
-      `## Your previous reply was rejected\nFix every item and send the complete artifact again.\n${rejection
-        .map((e) => `- ${e}`)
-        .join("\n")}`,
+      `## Your previous reply\n${rejection.reply.slice(0, REPLY_EXCERPT_CHARS)}`,
+      `## Why it was rejected\nChange your previous reply so that every item below is fixed, then send the ` +
+        `complete artifact again. Sending the same reply again will be rejected again.\n${rejection.errors
+          .map((e) => `- ${e}`)
+          .join("\n")}`,
     );
   }
   return { system: `You are the ${role.title} on a software team.\n${role.charter}\n\n${GROUND_RULES}`, prompt: parts.join("\n\n") };
@@ -125,7 +136,7 @@ export class AgentRunner {
     const subject = call.subject === undefined ? {} : { subject: call.subject };
     const who = { role: call.role, agent: call.agent };
     const attempts = this.deps.schemaRetries + 1;
-    let rejection: string[] = [];
+    let rejection: Rejection | undefined;
 
     for (let attempt = 1; attempt <= attempts; attempt++) {
       if (this.halted !== undefined) throw this.halted;
@@ -157,12 +168,19 @@ export class AgentRunner {
         recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: parsed.value });
         return parsed.value;
       }
-      recorder.emit({ type: "artifact.rejected", ...who, kind: call.kind, ...subject, errors });
-      rejection = errors;
+      recorder.emit({
+        type: "artifact.rejected",
+        ...who,
+        kind: call.kind,
+        ...subject,
+        errors,
+        reply: response.text.slice(0, REPLY_EXCERPT_CHARS),
+      });
+      rejection = { errors, reply: response.text };
     }
     throw new RunStopped(
       "failed",
-      `${call.agent} did not produce a valid ${call.kind} in ${attempts} attempts: ${rejection.join("; ")}`,
+      `${call.agent} did not produce a valid ${call.kind} in ${attempts} attempts: ${(rejection?.errors ?? []).join("; ")}`,
     );
   }
 }
