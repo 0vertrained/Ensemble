@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
@@ -29,6 +29,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
+import { RunManager, startUiServer } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 
 const DEFAULT_MODEL = "gemma4:31b";
@@ -67,6 +68,11 @@ const USAGE = `ensemble <command>
 
   models
         List the models the Ollama account can use.
+
+  ui [--port <n>] [--data <path>]
+        Open the web app on this computer: start runs, watch the team write,
+        sign or decline the plan, and replay past runs. Runs work on a copy
+        of the folder you choose. Without OLLAMA_API_KEY only the demo runs.
 
   demo [dir]
         Run the scripted team end to end. No model or key needed: replies are
@@ -347,6 +353,34 @@ async function models(): Promise<number> {
   return 0;
 }
 
+async function ui(argv: string[]): Promise<number> {
+  const { values } = parseArgs({ args: argv, options: { port: { type: "string" }, data: { type: "string" } } });
+  const root = path.resolve(import.meta.dirname, "../../..");
+  const env = process.env;
+  const canRunModels = Boolean(env["OLLAMA_API_KEY"]) || env["OLLAMA_HOST"] !== undefined;
+  const defaultModel = env["ENSEMBLE_MODEL"] ?? DEFAULT_MODEL;
+  const manager = new RunManager({
+    dataDir: path.resolve(values.data ?? path.join(homedir(), ".ensemble")),
+    samples: { tasklist: path.join(root, "examples", "tasklist") },
+    provider: () => ollama().provider,
+    defaultModel,
+  });
+  const server = await startUiServer({
+    manager,
+    webRoot: path.join(root, "packages", "web", "dist"),
+    port: positiveInt(values.port, "--port") ?? 4317,
+    listModels: () => ollama().provider.listModels(),
+    defaultModel,
+    canRunModels,
+  });
+  console.log(`Ensemble is open at ${server.url}`);
+  console.log(canRunModels ? `Models come from ${env["OLLAMA_HOST"] ?? OLLAMA_CLOUD_URL}.` : "No OLLAMA_API_KEY is set, so only the demo can run.");
+  console.log("It answers this computer only. Press Ctrl+C to close it.");
+  await new Promise<void>((resolve) => process.once("SIGINT", resolve));
+  await server.close();
+  return 0;
+}
+
 async function demo(dirArg: string | undefined): Promise<number> {
   const dir = dirArg ? path.resolve(dirArg) : await mkdtemp(path.join(tmpdir(), "ensemble-demo-"));
   const workspace = await Workspace.open(dir);
@@ -385,6 +419,9 @@ try {
       break;
     case "models":
       process.exitCode = await models();
+      break;
+    case "ui":
+      process.exitCode = await ui(rest);
       break;
     case "demo":
       process.exitCode = await demo(rest[0]);

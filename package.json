@@ -10,7 +10,7 @@
   },
   "scripts": {
     "build": "tsc -b packages/core packages/server packages/cli",
-    "typecheck": "tsc -p tsconfig.check.json",
+    "typecheck": "tsc -p tsconfig.check.json && tsc -p packages/web/tsconfig.json",
     "test": "vitest run",
     "demo": "npm run build --silent && node packages/cli/dist/main.js demo",
     "build:web": "npm run build --workspace @ensemble/web",
