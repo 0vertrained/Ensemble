@@ -68,6 +68,8 @@ export interface AgentRunnerDeps {
   schemaRetries: number;
   /** Most lookups one agent turn may make. */
   lookups: number;
+  /** Receives each reply as it is written. Not part of the event log: it is for watching, not for the record. */
+  onText?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }, chunk: string) => void;
 }
 
 const GROUND_RULES = [
@@ -223,7 +225,16 @@ export class AgentRunner {
       const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft });
       let response;
       try {
-        response = await provider.complete({ ...who, model, kind: call.kind, ...subject, system, prompt });
+        const onText = this.deps.onText;
+        response = await provider.complete({
+          ...who,
+          model,
+          kind: call.kind,
+          ...subject,
+          system,
+          prompt,
+          ...(onText === undefined ? {} : { onText: (chunk: string) => onText({ ...who, kind: call.kind, ...subject }, chunk) }),
+        });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         throw new RunStopped("failed", `model provider error for ${call.agent}: ${message}`);

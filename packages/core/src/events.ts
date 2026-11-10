@@ -21,7 +21,14 @@ export type StageName =
 export type RunStatus = "succeeded" | "failed" | "escalated" | "rejected";
 
 export type EventBody =
-  | { type: "run.started"; request: { title: string; body: string }; developers: number }
+  | {
+      type: "run.started";
+      request: { title: string; body: string };
+      developers: number;
+      /** What the run may spend and which models it uses. Absent from logs written before these were recorded. */
+      limits?: { maxModelCalls: number; maxTokens: number };
+      models?: { strong: string; fast: string; roles: Partial<Record<RoleId, string>> };
+    }
   | { type: "stage.started"; stage: StageName }
   | { type: "stage.completed"; stage: StageName }
   | { type: "stage.skipped"; stage: StageName; reason: string }

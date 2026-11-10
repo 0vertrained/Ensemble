@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { AgentRunner, type ContextSection } from "./agent.js";
 import type {
   Architecture,
+  ArtifactKind,
   Change,
   ChangeSet,
   DesignSpec,
@@ -125,6 +126,10 @@ export interface RunOptions {
   config?: TeamConfigInput;
   store?: EventStore;
   onEvent?: (event: RunEvent) => void;
+  /** Receives each model reply as it is written, for a live view. */
+  onText?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }, chunk: string) => void;
+  /** Stops the run when aborted. The agents finish the call they are in and start no other. */
+  signal?: AbortSignal;
   now?: () => Date;
   runId?: string;
 }
@@ -219,6 +224,7 @@ class TeamRun {
       budget: this.budget,
       models: this.config.models,
       roleModels: this.config.roleModels,
+      ...(options.onText === undefined ? {} : { onText: options.onText }),
       pricing: this.config.pricing,
       schemaRetries: this.config.limits.schemaRetries,
       lookups: this.config.limits.lookups,
@@ -226,7 +232,16 @@ class TeamRun {
   }
 
   async execute(): Promise<RunResult> {
-    this.recorder.emit({ type: "run.started", request: this.options.request, developers: this.config.developers });
+    this.recorder.emit({
+      type: "run.started",
+      request: this.options.request,
+      developers: this.config.developers,
+      limits: { maxModelCalls: this.config.budget.maxModelCalls, maxTokens: this.config.budget.maxTokens },
+      models: { ...this.config.models, roles: this.config.roleModels },
+    });
+    const stop = (): void => this.agents.halt(new RunStopped("failed", "stopped by you"));
+    if (this.options.signal?.aborted === true) stop();
+    this.options.signal?.addEventListener("abort", stop, { once: true });
     let status: RunStatus = "succeeded";
     let reason: string | undefined;
     try {

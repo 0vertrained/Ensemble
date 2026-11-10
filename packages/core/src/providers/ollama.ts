@@ -31,6 +31,44 @@ interface ChatReply {
   error?: unknown;
 }
 
+/**
+ * Read a streamed reply: one JSON object per line, each carrying the next
+ * piece of text, the last one carrying the token counts.
+ */
+async function readStream(response: Response, onText: (chunk: string) => void): Promise<ChatReply> {
+  if (response.body === null) throw new Error("Ollama sent an empty reply");
+  const decoder = new TextDecoder();
+  let pending = "";
+  let text = "";
+  let last: ChatReply = {};
+  const take = (line: string): void => {
+    if (line.trim() === "") return;
+    const part = JSON.parse(line) as ChatReply;
+    if (part.error !== undefined) throw new Error(`Ollama returned an error: ${String(part.error).slice(0, 300)}`);
+    const piece = typeof part.message?.content === "string" ? part.message.content : "";
+    if (piece !== "") {
+      text += piece;
+      onText(piece);
+    }
+    last = part;
+  };
+  const reader = response.body.getReader();
+  try {
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      pending += decoder.decode(part.value, { stream: true });
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      lines.forEach(take);
+    }
+    take(pending + decoder.decode());
+  } catch (error) {
+    // Let go of the connection without waiting on it; the error is what matters now.
+    void reader.cancel().catch(() => {});
+    throw error;
+  }
+  return { ...last, message: { content: text } };
+}
+
 export class OllamaProvider implements ModelProvider {
   readonly name = "ollama";
   private readonly url: string;
@@ -72,7 +110,7 @@ export class OllamaProvider implements ModelProvider {
   async complete(request: ModelRequest): Promise<ModelResponse> {
     const body = JSON.stringify({
       model: request.model,
-      stream: false,
+      stream: request.onText !== undefined,
       messages: [
         { role: "system", content: request.system },
         { role: "user", content: request.prompt },
@@ -110,7 +148,9 @@ export class OllamaProvider implements ModelProvider {
         throw new Error(`Ollama request failed (${lastError})`);
       }
 
-      const reply = (await response.json()) as ChatReply;
+      // Once pieces of a streamed reply have been shown, a failure is not retried: the reader has seen them.
+      const reply =
+        request.onText === undefined ? ((await response.json()) as ChatReply) : await readStream(response, request.onText);
       if (reply.error !== undefined) throw new Error(`Ollama returned an error: ${String(reply.error).slice(0, 300)}`);
       const text = typeof reply.message?.content === "string" ? reply.message.content : "";
       return {

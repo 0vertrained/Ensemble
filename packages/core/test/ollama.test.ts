@@ -113,4 +113,38 @@ describe("OllamaProvider", () => {
     const { impl } = fakeFetch(new Response("nope", { status: 401 }));
     await expect(new OllamaProvider({ apiKey: "k", fetch: impl }).listModels()).rejects.toThrow(/could not list models \(HTTP 401\)/);
   });
+
+  it("streams a reply piece by piece when someone is watching", async () => {
+    const lines = [
+      { message: { content: '{"a"' } },
+      { message: { content: ":1}" } },
+      { message: { content: "" }, done: true, prompt_eval_count: 40, eval_count: 6 },
+    ].map((l) => JSON.stringify(l));
+    // Split mid-line, the way a network does.
+    const raw = lines.join("\n") + "\n";
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const bytes = new TextEncoder().encode(raw);
+        controller.enqueue(bytes.slice(0, 17));
+        controller.enqueue(bytes.slice(17));
+        controller.close();
+      },
+    });
+    const { impl, calls } = fakeFetch(new Response(body, { status: 200 }));
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl });
+    const seen: string[] = [];
+
+    const response = await provider.complete({ ...request, onText: (chunk) => seen.push(chunk) });
+
+    expect(seen).toEqual(['{"a"', ":1}"]);
+    expect(response).toEqual({ text: '{"a":1}', inputTokens: 40, outputTokens: 6 });
+    expect(JSON.parse(String(calls[0]?.init.body)).stream).toBe(true);
+  });
+
+  it("reports an error that arrives in the middle of a stream", async () => {
+    const raw = JSON.stringify({ message: { content: "par" } }) + "\n" + JSON.stringify({ error: "model overloaded" }) + "\n";
+    const { impl } = fakeFetch(new Response(raw, { status: 200 }));
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl });
+    await expect(provider.complete({ ...request, onText: () => {} })).rejects.toThrow(/model overloaded/);
+  });
 });
