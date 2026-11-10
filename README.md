@@ -45,6 +45,8 @@ This builds everything and opens the app at `http://localhost:4317`. Without a k
 
 `node scripts/build-static.mjs "Label=path/to/events.jsonl"` builds one self-contained page that replays recorded runs with no server.
 
+To use it away from your computer, [`deploy/README.md`](deploy/README.md) puts it on a small private server that only your own devices can reach.
+
 ## Run it from the command line
 
 Ensemble talks to [Ollama](https://ollama.com), either Ollama Cloud or a local server.
@@ -185,7 +187,8 @@ benchmarks      tasks with hidden checks and reference solutions
 
 - Commands run on the host with a stripped environment, not in a container. Do not point it at code you do not trust.
 - Work in an existing repository has been tested with a scripted model and on small projects. How well a given model uses the tools on a large codebase is not measured yet.
-- The app runs on your own computer. There is no hosted version and no sign-in, so it is for one person at a time.
+- The app has no sign-in. It runs on your own computer or on a private server reachable only over Tailscale, and refuses to listen anywhere wider. It is for one person.
+- Test runs are not sandboxed. On a server they run as an unprivileged account, but that account can read the model key.
 - Automated accessibility checks pass on every screen. They cover only part of what the standard asks; the app has not been tested by hand with a screen reader.
 - The benchmark is small: seven tasks, six of them on one project of about a hundred lines. It can tell a model that fails from one that copes, not rank models that both cope.
 - Agents cannot run commands, so a developer cannot try its change before review; the test run after implementation is the first execution.
