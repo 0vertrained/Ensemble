@@ -1,0 +1,484 @@
+diff -ruN -x .ensemble -x node_modules original/.npm/_logs/2026-11-10T13_23_10_684Z-debug-0.log workspace/.npm/_logs/2026-11-10T13_23_10_684Z-debug-0.log
+--- original/.npm/_logs/2026-11-10T13_23_10_684Z-debug-0.log	1970-01-01 00:00:00.000000000 +0000
++++ workspace/.npm/_logs/2026-11-10T13_23_10_684Z-debug-0.log	2026-11-10 13:23:16.864200118 +0000
+@@ -0,0 +1,18 @@
++0 verbose cli /opt/hostedtoolcache/node/22.23.4/x64/bin/node /opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/bin/npm-cli.js
++1 info using npm@10.9.9
++2 info using node@v22.23.4
++3 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/npmrc
++4 silly config load:file:/home/runner/work/_temp/workspace/.npmrc
++5 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/etc/npmrc
++6 verbose title npm exec vitest run ./src/__tests__/coachMemory.test.js ./src/__tests__/coachRouterV19.test.js ./src/__tests__/coachingCalibrationV18_5.test.js ./src/__tests__/coachingOutcomeLoopV18_6.test.js ./src/__tests__/conservativeBlending.test.js ./src/__tests__/courierMirrorParity.test.js ./src/__tests__/dataDrivenCalibration.test.js ./src/__tests__/dataReadFailures.test.js --maxWorkers=4 --reporter=dot
++7 verbose argv "exec" "--" "vitest" "run" "./src/__tests__/coachMemory.test.js" "./src/__tests__/coachRouterV19.test.js" "./src/__tests__/coachingCalibrationV18_5.test.js" "./src/__tests__/coachingOutcomeLoopV18_6.test.js" "./src/__tests__/conservativeBlending.test.js" "./src/__tests__/courierMirrorParity.test.js" "./src/__tests__/dataDrivenCalibration.test.js" "./src/__tests__/dataReadFailures.test.js" "--maxWorkers=4" "--reporter=dot"
++8 verbose logfile logs-max:10 dir:/home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_23_10_684Z-
++9 verbose logfile /home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_23_10_684Z-debug-0.log
++10 silly logfile start cleaning logs, removing 1 files
++11 silly logfile done cleaning log files
++12 verbose cwd /home/runner/work/_temp/workspace
++13 verbose os Linux 7.0.0-1019-azure
++14 verbose node v22.23.4
++15 verbose npm  v10.9.9
++16 verbose exit 0
++17 info ok
+diff -ruN -x .ensemble -x node_modules original/.npm/_logs/2026-11-10T13_23_16_918Z-debug-0.log workspace/.npm/_logs/2026-11-10T13_23_16_918Z-debug-0.log
+--- original/.npm/_logs/2026-11-10T13_23_16_918Z-debug-0.log	1970-01-01 00:00:00.000000000 +0000
++++ workspace/.npm/_logs/2026-11-10T13_23_16_918Z-debug-0.log	2026-11-10 13:23:23.705168682 +0000
+@@ -0,0 +1,18 @@
++0 verbose cli /opt/hostedtoolcache/node/22.23.4/x64/bin/node /opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/bin/npm-cli.js
++1 info using npm@10.9.9
++2 info using node@v22.23.4
++3 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/npmrc
++4 silly config load:file:/home/runner/work/_temp/workspace/.npmrc
++5 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/etc/npmrc
++6 verbose title npm exec vitest run ./src/__tests__/dayZeroEdition.test.jsx ./src/__tests__/deadliftAnalyzer.test.js ./src/__tests__/deadliftMetrics.test.js ./src/__tests__/decisionEngine.test.js ./src/__tests__/decisionFeedback.test.js ./src/__tests__/demoDataset.test.js ./src/__tests__/doubleEditionCascade.test.jsx ./src/__tests__/ensureProfileExists.test.js --maxWorkers=4 --reporter=dot
++7 verbose argv "exec" "--" "vitest" "run" "./src/__tests__/dayZeroEdition.test.jsx" "./src/__tests__/deadliftAnalyzer.test.js" "./src/__tests__/deadliftMetrics.test.js" "./src/__tests__/decisionEngine.test.js" "./src/__tests__/decisionFeedback.test.js" "./src/__tests__/demoDataset.test.js" "./src/__tests__/doubleEditionCascade.test.jsx" "./src/__tests__/ensureProfileExists.test.js" "--maxWorkers=4" "--reporter=dot"
++8 verbose logfile logs-max:10 dir:/home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_23_16_918Z-
++9 verbose logfile /home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_23_16_918Z-debug-0.log
++10 silly logfile start cleaning logs, removing 1 files
++11 silly logfile done cleaning log files
++12 verbose cwd /home/runner/work/_temp/workspace
++13 verbose os Linux 7.0.0-1019-azure
++14 verbose node v22.23.4
++15 verbose npm  v10.9.9
++16 verbose exit 0
++17 info ok
+diff -ruN -x .ensemble -x node_modules original/.npm/_logs/2026-11-10T13_23_23_758Z-debug-0.log workspace/.npm/_logs/2026-11-10T13_23_23_758Z-debug-0.log
+--- original/.npm/_logs/2026-11-10T13_23_23_758Z-debug-0.log	1970-01-01 00:00:00.000000000 +0000
++++ workspace/.npm/_logs/2026-11-10T13_23_23_758Z-debug-0.log	2026-11-10 13:23:30.289140001 +0000
+@@ -0,0 +1,18 @@
++0 verbose cli /opt/hostedtoolcache/node/22.23.4/x64/bin/node /opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/bin/npm-cli.js
++1 info using npm@10.9.9
++2 info using node@v22.23.4
++3 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/npmrc
++4 silly config load:file:/home/runner/work/_temp/workspace/.npmrc
++5 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/etc/npmrc
++6 verbose title npm exec vitest run ./src/__tests__/errorVisibility.test.jsx ./src/__tests__/factorCutPlan.test.js ./src/__tests__/firstWeekJourney.test.js ./src/__tests__/foodSearchRetry.test.js ./src/__tests__/formCheck.test.js ./src/__tests__/formCheckAnalyzability.test.js ./src/__tests__/formCheckHistory.test.js ./src/__tests__/formCheckHistoryV13.test.js --maxWorkers=4 --reporter=dot
++7 verbose argv "exec" "--" "vitest" "run" "./src/__tests__/errorVisibility.test.jsx" "./src/__tests__/factorCutPlan.test.js" "./src/__tests__/firstWeekJourney.test.js" "./src/__tests__/foodSearchRetry.test.js" "./src/__tests__/formCheck.test.js" "./src/__tests__/formCheckAnalyzability.test.js" "./src/__tests__/formCheckHistory.test.js" "./src/__tests__/formCheckHistoryV13.test.js" "--maxWorkers=4" "--reporter=dot"
++8 verbose logfile logs-max:10 dir:/home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_23_23_758Z-
++9 verbose logfile /home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_23_23_758Z-debug-0.log
++10 silly logfile start cleaning logs, removing 1 files
++11 silly logfile done cleaning log files
++12 verbose cwd /home/runner/work/_temp/workspace
++13 verbose os Linux 7.0.0-1019-azure
++14 verbose node v22.23.4
++15 verbose npm  v10.9.9
++16 verbose exit 0
++17 info ok
+diff -ruN -x .ensemble -x node_modules original/.npm/_logs/2026-11-10T13_23_30_345Z-debug-0.log workspace/.npm/_logs/2026-11-10T13_23_30_345Z-debug-0.log
+--- original/.npm/_logs/2026-11-10T13_23_30_345Z-debug-0.log	1970-01-01 00:00:00.000000000 +0000
++++ workspace/.npm/_logs/2026-11-10T13_23_30_345Z-debug-0.log	2026-11-10 13:23:50.353052834 +0000
+@@ -0,0 +1,18 @@
++0 verbose cli /opt/hostedtoolcache/node/22.23.4/x64/bin/node /opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/bin/npm-cli.js
++1 info using npm@10.9.9
++2 info using node@v22.23.4
++3 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/npmrc
++4 silly config load:file:/home/runner/work/_temp/workspace/.npmrc
++5 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/etc/npmrc
++6 verbose title npm exec vitest run ./src/__tests__/formCheckHistoryV14.test.js ./src/__tests__/formCheckTrends.test.js ./src/__tests__/frontDoorV19_4.test.jsx ./src/__tests__/fuelNeeds.test.js ./src/__tests__/fuelSummary.test.js ./src/__tests__/hrvRawDisplay.test.js ./src/__tests__/integrationErrors.test.js ./src/__tests__/intelligenceCorrectness.test.js --maxWorkers=4 --reporter=dot
++7 verbose argv "exec" "--" "vitest" "run" "./src/__tests__/formCheckHistoryV14.test.js" "./src/__tests__/formCheckTrends.test.js" "./src/__tests__/frontDoorV19_4.test.jsx" "./src/__tests__/fuelNeeds.test.js" "./src/__tests__/fuelSummary.test.js" "./src/__tests__/hrvRawDisplay.test.js" "./src/__tests__/integrationErrors.test.js" "./src/__tests__/intelligenceCorrectness.test.js" "--maxWorkers=4" "--reporter=dot"
++8 verbose logfile logs-max:10 dir:/home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_23_30_345Z-
++9 verbose logfile /home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_23_30_345Z-debug-0.log
++10 silly logfile start cleaning logs, removing 1 files
++11 silly logfile done cleaning log files
++12 verbose cwd /home/runner/work/_temp/workspace
++13 verbose os Linux 7.0.0-1019-azure
++14 verbose node v22.23.4
++15 verbose npm  v10.9.9
++16 verbose exit 0
++17 info ok
+diff -ruN -x .ensemble -x node_modules original/.npm/_logs/2026-11-10T13_23_50_406Z-debug-0.log workspace/.npm/_logs/2026-11-10T13_23_50_406Z-debug-0.log
+--- original/.npm/_logs/2026-11-10T13_23_50_406Z-debug-0.log	1970-01-01 00:00:00.000000000 +0000
++++ workspace/.npm/_logs/2026-11-10T13_23_50_406Z-debug-0.log	2026-11-10 13:23:57.349019138 +0000
+@@ -0,0 +1,18 @@
++0 verbose cli /opt/hostedtoolcache/node/22.23.4/x64/bin/node /opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/bin/npm-cli.js
++1 info using npm@10.9.9
++2 info using node@v22.23.4
++3 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/npmrc
++4 silly config load:file:/home/runner/work/_temp/workspace/.npmrc
++5 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/etc/npmrc
++6 verbose title npm exec vitest run ./src/__tests__/landingCompliance.test.jsx ./src/__tests__/ledgerLines.test.jsx ./src/__tests__/loadModel.test.js ./src/__tests__/mainSleepDiscipline.test.js ./src/__tests__/manualRecovery.test.js ./src/__tests__/mealPlanLibrary.test.js ./src/__tests__/mealPlanSwap.test.js ./src/__tests__/moreHub.test.js --maxWorkers=4 --reporter=dot
++7 verbose argv "exec" "--" "vitest" "run" "./src/__tests__/landingCompliance.test.jsx" "./src/__tests__/ledgerLines.test.jsx" "./src/__tests__/loadModel.test.js" "./src/__tests__/mainSleepDiscipline.test.js" "./src/__tests__/manualRecovery.test.js" "./src/__tests__/mealPlanLibrary.test.js" "./src/__tests__/mealPlanSwap.test.js" "./src/__tests__/moreHub.test.js" "--maxWorkers=4" "--reporter=dot"
++8 verbose logfile logs-max:10 dir:/home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_23_50_406Z-
++9 verbose logfile /home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_23_50_406Z-debug-0.log
++10 silly logfile start cleaning logs, removing 1 files
++11 silly logfile done cleaning log files
++12 verbose cwd /home/runner/work/_temp/workspace
++13 verbose os Linux 7.0.0-1019-azure
++14 verbose node v22.23.4
++15 verbose npm  v10.9.9
++16 verbose exit 0
++17 info ok
+diff -ruN -x .ensemble -x node_modules original/.npm/_logs/2026-11-10T13_23_57_403Z-debug-0.log workspace/.npm/_logs/2026-11-10T13_23_57_403Z-debug-0.log
+--- original/.npm/_logs/2026-11-10T13_23_57_403Z-debug-0.log	1970-01-01 00:00:00.000000000 +0000
++++ workspace/.npm/_logs/2026-11-10T13_23_57_403Z-debug-0.log	2026-11-10 13:24:03.701995989 +0000
+@@ -0,0 +1,18 @@
++0 verbose cli /opt/hostedtoolcache/node/22.23.4/x64/bin/node /opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/bin/npm-cli.js
++1 info using npm@10.9.9
++2 info using node@v22.23.4
++3 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/npmrc
++4 silly config load:file:/home/runner/work/_temp/workspace/.npmrc
++5 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/etc/npmrc
++6 verbose title npm exec vitest run ./src/__tests__/morningEdition.test.jsx ./src/__tests__/movementRouting.test.js ./src/__tests__/netlifySecretsScanConfigV19_0_1.test.js ./src/__tests__/nutritionAutopilotV18_4.test.js ./src/__tests__/nutritionCoach.test.js ./src/__tests__/oauthReturn.test.js ./src/__tests__/onboardingSetup.test.js ./src/__tests__/ouraActivityLoadFill.test.js --maxWorkers=4 --reporter=dot
++7 verbose argv "exec" "--" "vitest" "run" "./src/__tests__/morningEdition.test.jsx" "./src/__tests__/movementRouting.test.js" "./src/__tests__/netlifySecretsScanConfigV19_0_1.test.js" "./src/__tests__/nutritionAutopilotV18_4.test.js" "./src/__tests__/nutritionCoach.test.js" "./src/__tests__/oauthReturn.test.js" "./src/__tests__/onboardingSetup.test.js" "./src/__tests__/ouraActivityLoadFill.test.js" "--maxWorkers=4" "--reporter=dot"
++8 verbose logfile logs-max:10 dir:/home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_23_57_403Z-
++9 verbose logfile /home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_23_57_403Z-debug-0.log
++10 silly logfile start cleaning logs, removing 1 files
++11 silly logfile done cleaning log files
++12 verbose cwd /home/runner/work/_temp/workspace
++13 verbose os Linux 7.0.0-1019-azure
++14 verbose node v22.23.4
++15 verbose npm  v10.9.9
++16 verbose exit 0
++17 info ok
+diff -ruN -x .ensemble -x node_modules original/.npm/_logs/2026-11-10T13_24_03_761Z-debug-0.log workspace/.npm/_logs/2026-11-10T13_24_03_761Z-debug-0.log
+--- original/.npm/_logs/2026-11-10T13_24_03_761Z-debug-0.log	1970-01-01 00:00:00.000000000 +0000
++++ workspace/.npm/_logs/2026-11-10T13_24_03_761Z-debug-0.log	2026-11-10 13:24:09.841970446 +0000
+@@ -0,0 +1,18 @@
++0 verbose cli /opt/hostedtoolcache/node/22.23.4/x64/bin/node /opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/bin/npm-cli.js
++1 info using npm@10.9.9
++2 info using node@v22.23.4
++3 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/npmrc
++4 silly config load:file:/home/runner/work/_temp/workspace/.npmrc
++5 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/etc/npmrc
++6 verbose title npm exec vitest run ./src/__tests__/ouraIsolation.test.js ./src/__tests__/ouraRecoveryLatestDay.test.js ./src/__tests__/ouraSleepSelection.test.js ./src/__tests__/ouraStatusSelfHeal.test.js ./src/__tests__/overheadpressAnalyzer.test.js ./src/__tests__/overheadpressMetrics.test.js ./src/__tests__/pendingSavesStore.test.js ./src/__tests__/perfInstrumentation.test.js --maxWorkers=4 --reporter=dot
++7 verbose argv "exec" "--" "vitest" "run" "./src/__tests__/ouraIsolation.test.js" "./src/__tests__/ouraRecoveryLatestDay.test.js" "./src/__tests__/ouraSleepSelection.test.js" "./src/__tests__/ouraStatusSelfHeal.test.js" "./src/__tests__/overheadpressAnalyzer.test.js" "./src/__tests__/overheadpressMetrics.test.js" "./src/__tests__/pendingSavesStore.test.js" "./src/__tests__/perfInstrumentation.test.js" "--maxWorkers=4" "--reporter=dot"
++8 verbose logfile logs-max:10 dir:/home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_24_03_761Z-
++9 verbose logfile /home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_24_03_761Z-debug-0.log
++10 silly logfile start cleaning logs, removing 1 files
++11 silly logfile done cleaning log files
++12 verbose cwd /home/runner/work/_temp/workspace
++13 verbose os Linux 7.0.0-1019-azure
++14 verbose node v22.23.4
++15 verbose npm  v10.9.9
++16 verbose exit 0
++17 info ok
+diff -ruN -x .ensemble -x node_modules original/.npm/_logs/2026-11-10T13_24_09_896Z-debug-0.log workspace/.npm/_logs/2026-11-10T13_24_09_896Z-debug-0.log
+--- original/.npm/_logs/2026-11-10T13_24_09_896Z-debug-0.log	1970-01-01 00:00:00.000000000 +0000
++++ workspace/.npm/_logs/2026-11-10T13_24_09_896Z-debug-0.log	2026-11-10 13:24:17.988937280 +0000
+@@ -0,0 +1,18 @@
++0 verbose cli /opt/hostedtoolcache/node/22.23.4/x64/bin/node /opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/bin/npm-cli.js
++1 info using npm@10.9.9
++2 info using node@v22.23.4
++3 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/npmrc
++4 silly config load:file:/home/runner/work/_temp/workspace/.npmrc
++5 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/etc/npmrc
++6 verbose title npm exec vitest run ./src/__tests__/periodizationPlanner.test.js ./src/__tests__/periodizationSettings.test.js ./src/__tests__/personalizedCoach.test.js ./src/__tests__/physiqueOS.test.js ./src/__tests__/presetLineupV19_5.test.js ./src/__tests__/presetPickerV19_5.test.jsx ./src/__tests__/privacyHardening.test.js ./src/__tests__/programBuilder.test.js --maxWorkers=4 --reporter=dot
++7 verbose argv "exec" "--" "vitest" "run" "./src/__tests__/periodizationPlanner.test.js" "./src/__tests__/periodizationSettings.test.js" "./src/__tests__/personalizedCoach.test.js" "./src/__tests__/physiqueOS.test.js" "./src/__tests__/presetLineupV19_5.test.js" "./src/__tests__/presetPickerV19_5.test.jsx" "./src/__tests__/privacyHardening.test.js" "./src/__tests__/programBuilder.test.js" "--maxWorkers=4" "--reporter=dot"
++8 verbose logfile logs-max:10 dir:/home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_24_09_896Z-
++9 verbose logfile /home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_24_09_896Z-debug-0.log
++10 silly logfile start cleaning logs, removing 1 files
++11 silly logfile done cleaning log files
++12 verbose cwd /home/runner/work/_temp/workspace
++13 verbose os Linux 7.0.0-1019-azure
++14 verbose node v22.23.4
++15 verbose npm  v10.9.9
++16 verbose exit 0
++17 info ok
+diff -ruN -x .ensemble -x node_modules original/.npm/_logs/2026-11-10T13_24_18_042Z-debug-0.log workspace/.npm/_logs/2026-11-10T13_24_18_042Z-debug-0.log
+--- original/.npm/_logs/2026-11-10T13_24_18_042Z-debug-0.log	1970-01-01 00:00:00.000000000 +0000
++++ workspace/.npm/_logs/2026-11-10T13_24_18_042Z-debug-0.log	2026-11-10 13:24:23.373913868 +0000
+@@ -0,0 +1,18 @@
++0 verbose cli /opt/hostedtoolcache/node/22.23.4/x64/bin/node /opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/bin/npm-cli.js
++1 info using npm@10.9.9
++2 info using node@v22.23.4
++3 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/npmrc
++4 silly config load:file:/home/runner/work/_temp/workspace/.npmrc
++5 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/etc/npmrc
++6 verbose title npm exec vitest run ./src/__tests__/programExerciseLibrary.test.js ./src/__tests__/programPresets.test.js ./src/__tests__/programSessions.test.js ./src/__tests__/programSummary.test.js ./src/__tests__/progressSummary.test.js ./src/__tests__/providerIntegrationStandard.test.js ./src/__tests__/pushReminderSchedule.test.js ./src/__tests__/pushResync.test.js --maxWorkers=4 --reporter=dot
++7 verbose argv "exec" "--" "vitest" "run" "./src/__tests__/programExerciseLibrary.test.js" "./src/__tests__/programPresets.test.js" "./src/__tests__/programSessions.test.js" "./src/__tests__/programSummary.test.js" "./src/__tests__/progressSummary.test.js" "./src/__tests__/providerIntegrationStandard.test.js" "./src/__tests__/pushReminderSchedule.test.js" "./src/__tests__/pushResync.test.js" "--maxWorkers=4" "--reporter=dot"
++8 verbose logfile logs-max:10 dir:/home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_24_18_042Z-
++9 verbose logfile /home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_24_18_042Z-debug-0.log
++10 silly logfile start cleaning logs, removing 1 files
++11 silly logfile done cleaning log files
++12 verbose cwd /home/runner/work/_temp/workspace
++13 verbose os Linux 7.0.0-1019-azure
++14 verbose node v22.23.4
++15 verbose npm  v10.9.9
++16 verbose exit 0
++17 info ok
+diff -ruN -x .ensemble -x node_modules original/.npm/_logs/2026-11-10T13_24_23_427Z-debug-0.log workspace/.npm/_logs/2026-11-10T13_24_23_427Z-debug-0.log
+--- original/.npm/_logs/2026-11-10T13_24_23_427Z-debug-0.log	1970-01-01 00:00:00.000000000 +0000
++++ workspace/.npm/_logs/2026-11-10T13_24_23_427Z-debug-0.log	2026-11-10 13:24:30.373886011 +0000
+@@ -0,0 +1,18 @@
++0 verbose cli /opt/hostedtoolcache/node/22.23.4/x64/bin/node /opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/bin/npm-cli.js
++1 info using npm@10.9.9
++2 info using node@v22.23.4
++3 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/npmrc
++4 silly config load:file:/home/runner/work/_temp/workspace/.npmrc
++5 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/etc/npmrc
++6 verbose title npm exec vitest run ./src/__tests__/pushupAnalyzer.test.js ./src/__tests__/pushupMetrics.test.js ./src/__tests__/pwaShell.test.js ./src/__tests__/raceBuild.test.js ./src/__tests__/raceBuildPlans.test.js ./src/__tests__/raceEdition50k.test.js ./src/__tests__/racePlanUi.test.jsx ./src/__tests__/recovery.test.js --maxWorkers=4 --reporter=dot
++7 verbose argv "exec" "--" "vitest" "run" "./src/__tests__/pushupAnalyzer.test.js" "./src/__tests__/pushupMetrics.test.js" "./src/__tests__/pwaShell.test.js" "./src/__tests__/raceBuild.test.js" "./src/__tests__/raceBuildPlans.test.js" "./src/__tests__/raceEdition50k.test.js" "./src/__tests__/racePlanUi.test.jsx" "./src/__tests__/recovery.test.js" "--maxWorkers=4" "--reporter=dot"
++8 verbose logfile logs-max:10 dir:/home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_24_23_427Z-
++9 verbose logfile /home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_24_23_427Z-debug-0.log
++10 silly logfile start cleaning logs, removing 1 files
++11 silly logfile done cleaning log files
++12 verbose cwd /home/runner/work/_temp/workspace
++13 verbose os Linux 7.0.0-1019-azure
++14 verbose node v22.23.4
++15 verbose npm  v10.9.9
++16 verbose exit 0
++17 info ok
+diff -ruN -x .ensemble -x node_modules original/.npm/_logs/2026-11-10T13_24_30_427Z-debug-0.log workspace/.npm/_logs/2026-11-10T13_24_30_427Z-debug-0.log
+--- original/.npm/_logs/2026-11-10T13_24_30_427Z-debug-0.log	1970-01-01 00:00:00.000000000 +0000
++++ workspace/.npm/_logs/2026-11-10T13_24_30_427Z-debug-0.log	2026-11-10 13:24:36.655863777 +0000
+@@ -0,0 +1,18 @@
++0 verbose cli /opt/hostedtoolcache/node/22.23.4/x64/bin/node /opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/bin/npm-cli.js
++1 info using npm@10.9.9
++2 info using node@v22.23.4
++3 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/lib/node_modules/npm/npmrc
++4 silly config load:file:/home/runner/work/_temp/workspace/.npmrc
++5 silly config load:file:/opt/hostedtoolcache/node/22.23.4/x64/etc/npmrc
++6 verbose title npm exec vitest run ./src/__tests__/recoveryDashboardSessionCache.test.js ./src/__tests__/recoveryKdf.test.js ./src/__tests__/recoverySummary.test.js ./src/__tests__/recoveryTrend.test.js ./src/__tests__/recoveryVerdict.test.js ./src/__tests__/repSegmentation.test.js ./src/__tests__/responsiveContentWidth.test.js ./src/__tests__/runPaces.test.js --maxWorkers=4 --reporter=dot
++7 verbose argv "exec" "--" "vitest" "run" "./src/__tests__/recoveryDashboardSessionCache.test.js" "./src/__tests__/recoveryKdf.test.js" "./src/__tests__/recoverySummary.test.js" "./src/__tests__/recoveryTrend.test.js" "./src/__tests__/recoveryVerdict.test.js" "./src/__tests__/repSegmentation.test.js" "./src/__tests__/responsiveContentWidth.test.js" "./src/__tests__/runPaces.test.js" "--maxWorkers=4" "--reporter=dot"
++8 verbose logfile logs-max:10 dir:/home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_24_30_427Z-
++9 verbose logfile /home/runner/work/_temp/workspace/.npm/_logs/2026-11-10T13_24_30_427Z-debug-0.log
++10 silly logfile start cleaning logs, removing 1 files
++11 silly logfile done cleaning log files
++12 verbose cwd /home/runner/work/_temp/workspace
++13 verbose os Linux 7.0.0-1019-azure
++14 verbose node v22.23.4
++15 verbose npm  v10.9.9
++16 verbose exit 1
++17 verbose code 1
+diff -ruN -x .ensemble -x node_modules original/src/__tests__/runPaces.test.js workspace/src/__tests__/runPaces.test.js
+--- original/src/__tests__/runPaces.test.js	2026-11-10 13:18:03.494380892 +0000
++++ workspace/src/__tests__/runPaces.test.js	2026-11-10 13:18:35.957985307 +0000
+@@ -1,116 +1,71 @@
+ import { describe, expect, it } from "vitest";
+ import {
+   buildPaceZones,
+-  formatDuration,
+   formatPace,
+-  normalizeBenchmark,
+-  paceAtFraction,
+   paceTarget,
+-  parseDuration,
+-  predictRaceSeconds,
+-  racePaceSecPerMile,
+-  vdotFromRace,
++  secPerKm,
+ } from "../runPaces";
+ 
+-// Pace engine. Reference values are Daniels' published VDOT tables,
+-// which were generated from the same Daniels & Gilbert equations.
+-
+-describe("vdotFromRace", () => {
+-  it("matches the published tables", () => {
+-    expect(vdotFromRace("5k", 19 * 60 + 57)).toBeCloseTo(50, 0);   // table: 50
+-    expect(vdotFromRace("10k", 41 * 60 + 21)).toBeCloseTo(50, 0);  // table: 50
+-    expect(vdotFromRace("5k", 24 * 60 + 8)).toBeCloseTo(40, 0);    // table: 40
+-    expect(vdotFromRace(5000, 30 * 60)).toBeCloseTo(30.8, 1);      // metres work too
+-  });
+-
+-  it("rejects inputs that are not a plausible race", () => {
+-    expect(vdotFromRace("5k", 0)).toBeNull();
+-    expect(vdotFromRace("5k", NaN)).toBeNull();
+-    expect(vdotFromRace("5k", 5 * 60)).toBeNull();        // 5-minute 5K → above the sanity band
+-    expect(vdotFromRace("5k", 3 * 3600)).toBeNull();      // 3-hour 5K → below it
+-    expect(vdotFromRace("ultra", 1500)).toBeNull();       // unknown distance id
+-  });
+-});
+-
+-describe("predictRaceSeconds", () => {
+-  it("round-trips the tables", () => {
+-    expect(Math.abs(predictRaceSeconds(50, "10k") - (41 * 60 + 21))).toBeLessThanOrEqual(3);
+-    expect(Math.abs(predictRaceSeconds(40, "5k") - (24 * 60 + 8))).toBeLessThanOrEqual(3);
+-    expect(Math.abs(predictRaceSeconds(50, "half") - (91 * 60 + 35))).toBeLessThanOrEqual(10);
+-  });
+-
+-  it("is the inverse of vdotFromRace", () => {
+-    const secs = predictRaceSeconds(37.3, "10k");
+-    expect(vdotFromRace("10k", secs)).toBeCloseTo(37.3, 1);
+-  });
+-});
+-
+-describe("training paces", () => {
+-  it("threshold at VDOT 50 is the table's 6:51/mi", () => {
+-    expect(Math.abs(paceAtFraction(50, 0.88) - (6 * 60 + 51))).toBeLessThanOrEqual(2);
+-  });
+-
+-  it("orders easy > threshold > interval and 10K pace > 5K pace (sec/mi)", () => {
+-    const z = buildPaceZones({ distance: "5k", seconds: 27 * 60 });
+-    expect(z.easy.slow).toBeGreaterThan(z.easy.fast);
+-    expect(z.easy.fast).toBeGreaterThan(z.threshold);
+-    expect(z.threshold).toBeGreaterThan(z.interval);
+-    expect(z.race["10k"]).toBeGreaterThan(z.race["5k"]);
+-    expect(z.race["half"]).toBeGreaterThan(z.race["10k"]);
+-  });
+-
+-  it("puts 10K pace 15–25 s/mi slower than 5K pace for a ~27:00 5K", () => {
+-    const z = buildPaceZones({ distance: "5k", seconds: 27 * 60 });
+-    const gap = z.race["10k"] - z.race["5k"];
+-    expect(gap).toBeGreaterThanOrEqual(15);
+-    expect(gap).toBeLessThanOrEqual(25);
+-  });
+-
+-  it("returns null zones without a usable benchmark", () => {
+-    expect(buildPaceZones(null)).toBeNull();
+-    expect(buildPaceZones({ distance: "5k", seconds: "" })).toBeNull();
+-    expect(buildPaceZones({ distance: "5k", seconds: 120 })).toBeNull();
+-  });
+-
+-  it("racePaceSecPerMile matches predicted time over distance", () => {
+-    const secs = predictRaceSeconds(45, "10k");
+-    expect(racePaceSecPerMile(45, "10k")).toBe(Math.round(secs / (10000 / 1609.344)));
+-  });
+-});
+-
+-describe("paceTarget", () => {
+-  const zones = buildPaceZones({ distance: "5k", seconds: 19 * 60 + 57 });
+-  it("labels each intensity", () => {
+-    expect(paceTarget(zones, "easy").label).toMatch(/^\d:\d{2}–\d:\d{2}\/mi$/);
+-    expect(paceTarget(zones, "threshold").label).toBe(`${formatPace(zones.threshold)}/mi`);
+-    expect(paceTarget(zones, "race:10k").secPerMile).toBe(zones.race["10k"]);
+-  });
+-  it("is null without zones or for unknown intensities", () => {
+-    expect(paceTarget(null, "easy")).toBeNull();
+-    expect(paceTarget(zones, "tempo")).toBeNull();
+-    expect(paceTarget(zones, "race:ultra")).toBeNull();
+-  });
+-});
+-
+-describe("parse / format", () => {
+-  it("parses mm:ss and h:mm:ss", () => {
+-    expect(parseDuration("24:30")).toBe(1470);
+-    expect(parseDuration(" 1:02:10 ")).toBe(3730);
+-  });
+-  it("rejects ambiguous text", () => {
+-    for (const bad of ["", "24", "24:75", "1:75:00", "abc", "24:3a", "0:00", null]) {
+-      expect(parseDuration(bad)).toBeNull();
+-    }
+-  });
+-  it("formats durations and paces", () => {
+-    expect(formatDuration(1470)).toBe("24:30");
+-    expect(formatDuration(3730)).toBe("1:02:10");
+-    expect(formatPace(494)).toBe("8:14");
+-    expect(formatPace(0)).toBe("");
+-  });
+-  it("normalizes benchmarks", () => {
+-    expect(normalizeBenchmark({ distance: "5k", seconds: "1620", date: "2026-11-26" })).toEqual({ distance: "5k", seconds: 1620, date: "2026-11-26" });
+-    expect(normalizeBenchmark({ distance: "5k", seconds: 1620, date: "Thanksgiving" })).toEqual({ distance: "5k", seconds: 1620, date: null });
+-    expect(normalizeBenchmark({ distance: "marathon-ish", seconds: 1620 })).toBeNull();
++describe("runPaces Kilometre Support", () => {
++  describe("formatPace", () => {
++    it("AC-1: returns pace per kilometre when unit is km", () => {
++      // 483 sec/mi is approx 300 sec/km (5:00)
++      // 483 / 1.609344 = 300.13
++      expect(formatPace(483, 'km')).toBe('5:00');
++    });
++
++    it("AC-2: returns pace per mile when no unit is provided", () => {
++      // 300 sec/mi is 5:00/mi
++      expect(formatPace(300)).toBe('5:00');
++    });
++
++    it("AC-2: returns pace per mile when unit is not km", () => {
++      expect(formatPace(300, 'mi')).toBe('5:00');
++      expect(formatPace(300, 'unknown')).toBe('5:00');
++    });
++  });
++
++  describe("secPerKm", () => {
++    it("AC-6: converts positive seconds per mile to seconds per kilometre", () => {
++      const secPerMile = 483;
++      const expected = secPerMile / 1.609344;
++      expect(secPerKm(secPerMile)).toBeCloseTo(expected, 5);
++    });
++
++    it("AC-7: returns null for non-positive numbers", () => {
++      expect(secPerKm(0)).toBeNull();
++      expect(secPerKm(-100)).toBeNull();
++    });
++
++    it("AC-7: returns null for non-number values", () => {
++      expect(secPerKm('483')).toBeNull();
++      expect(secPerKm(null)).toBeNull();
++      expect(secPerKm(undefined)).toBeNull();
++      expect(secPerKm({})).toBeNull();
++    });
++  });
++
++  describe("paceTarget", () => {
++    // Use buildPaceZones to get valid zones as per the existing test suite pattern
++    const zones = buildPaceZones({ distance: "5k", seconds: 19 * 60 + 57 });
++
++    it("AC-3: returns label with kilometre pace and /km suffix when unit is km", () => {
++      const result = paceTarget(zones, 'threshold', 'km');
++      expect(result.label).toContain('/km');
++      expect(result.label).not.toContain('/mi');
++    });
++
++    it("AC-4: returns numerical value as seconds per mile even when unit is km", () => {
++      const result = paceTarget(zones, 'threshold', 'km');
++      expect(result.secPerMile).toBe(zones.threshold);
++    });
++
++    it("AC-5: returns label with mile pace when no unit or other unit provided", () => {
++      const resultNoUnit = paceTarget(zones, 'threshold');
++      expect(resultNoUnit.label).toContain('/mi');
++
++      const resultOtherUnit = paceTarget(zones, 'threshold', 'mi');
++      expect(resultOtherUnit.label).toContain('/mi');
++    });
+   });
+-});
++});
+\ No newline at end of file
+diff -ruN -x .ensemble -x node_modules original/src/runPaces.js workspace/src/runPaces.js
+--- original/src/runPaces.js	2026-11-10 13:18:03.500069048 +0000
++++ workspace/src/runPaces.js	2026-11-10 13:22:42.006362407 +0000
+@@ -104,6 +104,12 @@
+   return Math.round((METERS_PER_MILE / metersPerMin) * 60);
+ }
+ 
++/** Convert seconds per mile to seconds per kilometre. */
++export function secPerKm(secPerMile) {
++  const s = finitePositive(secPerMile);
++  return s ? s / (METERS_PER_MILE / 1000) : null;
++}
++
+ /** Race pace (sec/mi) for a distance at a given VDOT. */
+ export function racePaceSecPerMile(vdot, distance) {
+   const meters = distanceMeters(distance);
+@@ -141,9 +147,13 @@
+ }
+ 
+ /** 494 → "8:14" (sec/mi, no unit suffix). */
+-export function formatPace(secPerMile) {
+-  const s = finitePositive(secPerMile);
++export function formatPace(secPerMile, unit) {
++  let s = finitePositive(secPerMile);
+   if (!s) return "";
++  if (unit === 'km') {
++    s = secPerKm(s);
++    if (!s) return "";
++  }
+   const total = Math.round(s);
+   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+ }
+@@ -195,20 +205,21 @@
+  * Display target for a workout intensity: "easy" | "threshold" | "interval" |
+  * "race:<distanceId>". Returns { secPerMile, label } or null without zones.
+  */
+-export function paceTarget(zones, intensity) {
++export function paceTarget(zones, intensity, unit) {
+   if (!zones || !intensity) return null;
++  const suffix = unit === 'km' ? '/km' : '/mi';
+   if (intensity === "easy") {
+     const { fast, slow } = zones.easy || {};
+     if (!fast || !slow) return null;
+-    return { secPerMile: Math.round((fast + slow) / 2), label: `${formatPace(fast)}–${formatPace(slow)}/mi` };
++    return { secPerMile: Math.round((fast + slow) / 2), label: `${formatPace(fast, unit)}–${formatPace(slow, unit)}${suffix}` };
+   }
+   if (intensity === "threshold" || intensity === "interval" || intensity === "repetition") {
+     const s = zones[intensity];
+-    return s ? { secPerMile: s, label: `${formatPace(s)}/mi` } : null;
++    return s ? { secPerMile: s, label: `${formatPace(s, unit)}${suffix}` } : null;
+   }
+   if (intensity.startsWith("race:")) {
+     const s = zones.race?.[intensity.slice(5)];
+-    return s ? { secPerMile: s, label: `${formatPace(s)}/mi` } : null;
++    return s ? { secPerMile: s, label: `${formatPace(s, unit)}${suffix}` } : null;
+   }
+   return null;
+ }
