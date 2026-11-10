@@ -1,0 +1,143 @@
+name: Benchmark
+
+# Started by hand from the Actions tab. Runs the team on every task under
+# benchmarks/ with the models you choose, then scores each result with checks
+# the team never sees. Use it to compare models on the same work before
+# trusting one with a real project.
+#
+# Every task runs on a scratch copy. One task uses a copy of 0VERTRAINED at a
+# fixed commit; that repository is only read and nothing is pushed to it.
+# The report is saved to the live-runs branch.
+# Needs a repository secret named OLLAMA_API_KEY.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model for every role
+        required: true
+        default: "gemma4:31b"
+      strong_model:
+        description: Optional. A stronger model for the roles that design, write and check code
+        required: false
+        default: ""
+      role_models:
+        description: Optional. A model for single roles, as role=model separated by commas
+        required: false
+        default: ""
+      tasks:
+        description: Optional. Task names separated by commas. Leave empty to run them all
+        required: false
+        default: ""
+      parallel:
+        description: Tasks run at the same time
+        required: true
+        default: "2"
+      max_calls:
+        description: Most model calls one task may make
+        required: true
+        default: "90"
+
+permissions:
+  contents: read
+
+jobs:
+  # This job runs project install commands and tests written by a model, so it
+  # gets read-only access and keeps no token on disk.
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Get the real project one task works on
+        # Without it that one task is left out and the rest still run.
+        continue-on-error: true
+        uses: actions/checkout@v6
+        with:
+          repository: 0vertrained/0vertrained.exe
+          ref: 0ea4bacb34bd4143fba7ca64462011017e6eb3ca
+          path: external/0vertrained.exe
+          persist-credentials: false
+      - name: List the models the account offers
+        continue-on-error: true
+        env:
+          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bench"
+          node packages/cli/dist/main.js models | tee "$RUNNER_TEMP/bench/models.txt"
+      - name: Run the benchmark
+        env:
+          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          ENSEMBLE_MODEL: ${{ inputs.model }}
+          ENSEMBLE_MODEL_STRONG: ${{ inputs.strong_model }}
+          ENSEMBLE_ROLE_MODELS: ${{ inputs.role_models }}
+          ONLY: ${{ inputs.tasks }}
+          PARALLEL: ${{ inputs.parallel }}
+          MAX_CALLS: ${{ inputs.max_calls }}
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/bench"
+          node packages/cli/dist/main.js bench \
+            --tasks benchmarks \
+            --out "$RUNNER_TEMP/bench" \
+            --only "$ONLY" \
+            --parallel "$PARALLEL" \
+            --max-calls "$MAX_CALLS" 2>&1 | tee "$RUNNER_TEMP/bench/console.log"
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ensemble-benchmark
+          path: ${{ runner.temp }}/bench
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  # This job can write to this repository. It only copies the report onto the
+  # live-runs branch and never executes anything from the run.
+  publish:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency: live-runs-branch
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ensemble-benchmark
+          path: out
+      - name: Save the report to the live-runs branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODEL: ${{ inputs.model }}
+          STRONG: ${{ inputs.strong_model }}
+        run: |
+          solved=$(jq -r '"\(.summary.solved) of \(.summary.scored) solved"' out/benchmark.json 2>/dev/null || echo "unfinished")
+          dest="runs/$(date -u +%Y%m%d-%H%M%S)-benchmark${GITHUB_RUN_NUMBER}"
+
+          git init -q repo
+          cd repo
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth 1 origin live-runs; then
+            git checkout -q -b live-runs FETCH_HEAD
+          else
+            git checkout -q --orphan live-runs
+          fi
+
+          mkdir -p "$dest"
+          cp -R ../out/. "$dest"/
+          git add -A
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Benchmark ${GITHUB_RUN_NUMBER}: ${solved} (${STRONG:-$MODEL})"
+          git push -q origin live-runs
+          echo "Saved to ${dest} on the live-runs branch"
