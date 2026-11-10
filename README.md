@@ -66,6 +66,8 @@ Point `--dir` at a project that already has code and the team works on that code
 
 `examples/tasklist` is a small project to try this on. The **Live run on the sample project** workflow copies it to a scratch folder, runs the team on the copy, and saves the result with a diff of what changed.
 
+**Live run on one of your projects** does the same with any public repository: it checks the repository out, installs its dependencies, runs the team on a copy, and saves the log and the diff. Nothing is pushed to the other repository. When a project keeps its tests somewhere other than `test/`, say where with `--test-dir`, and give a slow suite more time with `--test-timeout`.
+
 ### Measure the reviewer
 
 A review gate is only worth having if the reviewer catches things. `check-reviewer` gives the reviewer five changes with a planted defect and three correct ones, using the same prompt the engine uses, and reports how many defects it caught and how many correct changes it wrongly rejected.
@@ -76,7 +78,7 @@ node packages/cli/dist/main.js check-reviewer --dir ./out --repeats 3
 
 The answer key is verified by a test that executes every case.
 
-The **Live run**, **Live run on the sample project** and **Reviewer check** workflows under the Actions tab do all of this on a GitHub runner, using a repository secret named `OLLAMA_API_KEY`, and save each result to the `live-runs` branch.
+The **Live run**, **Live run on the sample project**, **Live run on one of your projects** and **Reviewer check** workflows under the Actions tab do all of this on a GitHub runner, using a repository secret named `OLLAMA_API_KEY`, and save each result to the `live-runs` branch.
 
 ## How it works
 
