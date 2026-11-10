@@ -27,6 +27,7 @@ import type {
 } from "./artifacts.js";
 import { BudgetTracker, type BudgetLimits, type ModelPrice } from "./budget.js";
 import { json, renderFiles, reviewCall, specSections, type Spec } from "./calls.js";
+import { renderChange } from "./diff.js";
 import { resolveChange } from "./edits.js";
 import { RunStopped } from "./errors.js";
 import { MemoryEventStore, Recorder, type EventStore, type RunEvent, type RunStatus, type StageName } from "./events.js";
@@ -188,6 +189,10 @@ class TeamRun {
   /** The latest change for each task that passed review. Only these are in the workspace. */
   private readonly approved = new Map<string, Change>();
   private readonly developerOf = new Map<string, string>();
+  /** What each task's files held when the task first started, for showing its change as a diff. */
+  private readonly beforeTask = new Map<string, Map<string, string>>();
+  /** What each file held before the run touched it; null for a file the run created. */
+  private readonly beforeRun = new Map<string, string | null>();
 
   constructor(private readonly options: RunOptions) {
     this.config = resolveConfig(options.config);
@@ -480,6 +485,12 @@ class TeamRun {
     // What the developer's files hold right now. Edits apply to this text, and a rejected version replaces it
     // for the next round so the developer keeps working on what it last wrote.
     const base = new Map((await this.existingFiles(task.files)).map((f) => [f.path, f.content]));
+    let before = this.beforeTask.get(task.id);
+    if (before === undefined) {
+      before = new Map(base);
+      this.beforeTask.set(task.id, before);
+      for (const path of task.files) if (!this.beforeRun.has(path)) this.beforeRun.set(path, base.get(path) ?? null);
+    }
     // Everything this task has changed so far. A later round may touch one file only; the others still count.
     const pending = new Map((this.approved.get(task.id)?.files ?? []).map((f) => [f.path, f.content]));
     let reworking = pending.size > 0;
@@ -539,6 +550,7 @@ class TeamRun {
       const review = await this.agents.produce({
         ...reviewCall(this.spec(), task, change, plan.tasks.filter((t) => t.id !== task.id), {
           inRepository: this.tools !== undefined,
+          before,
         }),
         ...this.withTools(),
       });
@@ -707,15 +719,22 @@ class TeamRun {
   }
 
   private async securityReview(): Promise<void> {
-    const files = [...[...this.approved.values()].flatMap((c) => c.files), ...this.must(this.suite).files];
+    // A file two tasks changed appears once, as the later task left it.
+    const latest = new Map([...this.approved.values()].flatMap((c) => c.files).map((f) => [f.path, f]));
+    const files = [...latest.values(), ...this.must(this.suite).files];
+    const existing = new Map([...this.beforeRun].flatMap(([path, content]) => (content === null ? [] : [[path, content] as const])));
     const review = await this.agents.produce({
       role: "security",
       agent: "security",
       kind: "security_review",
-      instructions: "Review the combined change for security problems.",
+      instructions:
+        "Review the combined change for security problems." +
+        (existing.size > 0
+          ? " Files that already existed are shown as a diff: lines starting with - were removed and lines starting with + were added."
+          : ""),
       context: [
         { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
-        { title: "The combined change", body: renderFiles(files), untrusted: true },
+        { title: "The combined change", body: renderChange(files, existing), untrusted: true },
       ],
     });
     const passed = review.verdict === "pass";
