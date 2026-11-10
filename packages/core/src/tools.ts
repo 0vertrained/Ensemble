@@ -166,6 +166,7 @@ export class RepoTools implements ToolBox {
 
     const lines = read.text.split("\n");
     if (lines.at(-1) === "") lines.pop();
+    if (lines.length === 0) return { ok: true, output: `${path} is empty` };
     const first = Math.min(startLine ?? 1, Math.max(lines.length, 1));
     const wanted = Math.min(endLine ?? lines.length, lines.length, first + READ_LINE_LIMIT - 1);
     const width = String(wanted).length;

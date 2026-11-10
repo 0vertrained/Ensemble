@@ -131,12 +131,16 @@ describe("repository tools", () => {
     expect(search.output).not.toContain("src/cart.js:");
   });
 
-  it("reports a missing or binary file instead of failing", async () => {
+  it("reports a missing, binary or empty file instead of failing", async () => {
     const ws = await repo();
     await writeFile(path.join(ws.root, "logo.png"), Buffer.from([0x89, 0x50, 0x00, 0x01]));
     const tools = new RepoTools(ws);
     expect((await tools.run({ tool: "read_file", path: "src/nope.js" })).output).toContain("does not exist");
     expect((await tools.run({ tool: "read_file", path: "logo.png" })).output).toContain("binary");
+    await ws.write([{ path: "empty.txt", content: "" }]);
+    expect(await tools.run({ tool: "read_file", path: "empty.txt" })).toEqual({ ok: true, output: "empty.txt is empty" });
+    const past = await tools.run({ tool: "read_file", path: "src/cart.js", startLine: 50 });
+    expect(past.output).toContain("lines 3-3 of 3");
   });
 
   it("accepts up to four requests in one lookup", () => {
