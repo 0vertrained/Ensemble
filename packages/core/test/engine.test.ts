@@ -110,7 +110,7 @@ describe("gates", () => {
       ...suite,
       files: [{ path: "test/textkit.test.mjs", content: suite.files[0]!.content.replace('"hello-world"', '"hello_world"') }],
     };
-    const { result } = await runDemo({
+    const { result, provider } = await runDemo({
       script: {
         "change_set:T-2": [fixed],
         test_suite: [wrong, suite],
@@ -120,6 +120,28 @@ describe("gates", () => {
     expect(result.status).toBe("succeeded");
     expect(ofType(result.events, "rework.requested").filter((r) => r.source === "tests")).toHaveLength(0);
     expect(ofType(result.events, "command.ran").map((r) => r.exitCode)).toEqual([1, 0]);
+
+    // The correction reaches QA in words, since QA cannot see the code.
+    const rewrite = provider.requests.filter((r) => r.kind === "test_suite").at(-1)?.prompt ?? "";
+    expect(rewrite).toContain("AC-1 says hyphens; the test expects an underscore.");
+  });
+
+  it("has the tech lead, who sees both the tests and the code, decide whose fault a failure is", async () => {
+    const { provider } = await runDemo();
+    const triage = provider.requests.filter((r) => r.kind === "defect_report");
+    expect(triage.length).toBeGreaterThan(0);
+    for (const request of triage) {
+      expect(request.role).toBe("tech_lead");
+      expect(request.prompt).toContain("## The code");
+      expect(request.prompt).toContain("src/truncate.mjs");
+      expect(request.prompt).toContain("## The test suite");
+      expect(request.prompt).toContain("## Test output");
+    }
+    // QA still never sees the implementation.
+    for (const request of provider.requests.filter((r) => r.role === "qa")) {
+      expect(request.kind).toBe("test_suite");
+      expect(request.prompt).not.toContain("## The code");
+    }
   });
 
   it("escalates on a security block", async () => {

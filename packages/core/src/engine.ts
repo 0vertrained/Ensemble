@@ -623,17 +623,23 @@ class TeamRun {
         throw new RunStopped("escalated", `tests were still failing after ${this.config.limits.testRounds} fix round(s)`);
       }
 
+      // QA wrote the tests and has never seen the code, so it is not the one to say which of the two is wrong.
+      const code = [...new Map([...this.approved.values()].flatMap((c) => c.files).map((f) => [f.path, f])).values()];
       const triage = await this.agents.produce({
-        role: "qa",
-        agent: "qa",
+        role: "tech_lead",
+        agent: "tech-lead",
         kind: "defect_report",
         instructions:
           'The test run failed. For each failure decide who owns the fix: the task whose code is wrong, or "qa" ' +
-          "when the test contradicts the requirements. Describe the expected and actual behavior.",
+          "when the test is wrong. A test is wrong when it contradicts the requirements, or when it uses the code " +
+          "in a way the contracts do not describe, such as importing a name that was never specified. Describe " +
+          "the expected and the actual behavior. For a wrong test, say exactly what it should do instead, because " +
+          "QA cannot see the code.",
         context: [
-          { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
+          ...this.specSections(),
           { title: "Task plan", body: json(plan) },
-          { title: "Your test suite", body: renderFiles(this.must(this.suite).files) },
+          { title: "The code", body: renderFiles(code), untrusted: true },
+          { title: "The test suite", body: renderFiles(this.must(this.suite).files), untrusted: true },
           { title: "Test output", body: report.outputTail, untrusted: true },
         ],
         validate: (d) =>

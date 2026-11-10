@@ -71,8 +71,10 @@ export const ROLES: Record<RoleId, Role> = {
     charter:
       "You split the work into tasks a single developer can finish independently. Give each task the " +
       "files it owns, the tasks it depends on, and the acceptance criteria it serves. Two tasks that could " +
-      "run at the same time must not own the same file. Every acceptance criterion must be covered.",
-    produces: ["task_plan"],
+      "run at the same time must not own the same file. Every acceptance criterion must be covered. " +
+      "When the test run fails you decide who fixes each failure. You are the one role that sees both the " +
+      "tests and the code, so judge between them on the evidence: a failing test can be wrong.",
+    produces: ["task_plan", "defect_report"],
     capabilities: ["repo.read"],
     tier: "strong",
   },
@@ -103,9 +105,9 @@ export const ROLES: Record<RoleId, Role> = {
     title: "QA engineer",
     charter:
       "You write tests from the acceptance criteria and the architecture's contracts. You are not shown " +
-      "the implementation, on purpose: your tests check what was required, not what was built. When the " +
-      "suite fails, decide from the output whether the code or the test is wrong, and say which task owns it.",
-    produces: ["test_suite", "defect_report"],
+      "the implementation, on purpose: your tests check what was required, not what was built. Call the " +
+      "code only in ways the contracts describe.",
+    produces: ["test_suite"],
     capabilities: ["repo.read", "tests.write"],
     tier: "strong",
   },
