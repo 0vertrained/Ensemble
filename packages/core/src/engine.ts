@@ -25,6 +25,7 @@ import type {
   TestSuite,
 } from "./artifacts.js";
 import { BudgetTracker, type BudgetLimits, type ModelPrice } from "./budget.js";
+import { json, renderFiles, reviewCall, specSections, type Spec } from "./calls.js";
 import { RunStopped } from "./errors.js";
 import { MemoryEventStore, Recorder, type EventStore, type RunEvent, type RunStatus, type StageName } from "./events.js";
 import { computeWaves, planProblems } from "./plan.js";
@@ -140,11 +141,6 @@ export interface RunResult {
 export function runTeam(options: RunOptions): Promise<RunResult> {
   return new TeamRun(options).execute();
 }
-
-const json = (value: unknown): string => JSON.stringify(value, null, 2);
-
-const renderFiles = (files: readonly FileWrite[]): string =>
-  files.map((f) => `### ${f.path}\n\`\`\`\n${f.content}\n\`\`\``).join("\n\n");
 
 /** Run `work` over `items` with at most `width` in flight. Each worker keeps a stable slot number. */
 async function pool<T>(items: readonly T[], width: number, work: (item: T, slot: number) => Promise<void>): Promise<void> {
@@ -286,13 +282,12 @@ class TeamRun {
     };
   }
 
+  private spec(): Spec {
+    return { prd: this.must(this.prd), architecture: this.must(this.architecture), design: this.design };
+  }
+
   private specSections(): ContextSection[] {
-    const sections: ContextSection[] = [
-      { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
-      { title: "Architecture", body: json(this.must(this.architecture)) },
-    ];
-    if (this.design) sections.push({ title: "Design spec", body: json(this.design) });
-    return sections;
+    return specSections(this.spec());
   }
 
   // ---- write access --------------------------------------------------------------------
@@ -472,23 +467,12 @@ class TeamRun {
         subject: task.id,
         instructions:
           `Implement task ${task.id}. Return the full contents of each file you own: ${task.files.join(", ")}. ` +
-          `Do not write tests; QA does that.`,
+          `Implement only what this task describes; other tasks cover the rest. Do not write tests; QA does that.`,
         context,
         validate: (c) => this.changeProblems(c, task),
       });
 
-      const review = await this.agents.produce({
-        role: "reviewer",
-        agent: "reviewer",
-        kind: "review",
-        subject: task.id,
-        instructions: `Review the change for task ${task.id} against the acceptance criteria it serves and the architecture's contracts.`,
-        context: [
-          ...this.specSections(),
-          { title: "The task", body: json(task) },
-          { title: "The change under review", body: renderFiles(change.files), untrusted: true },
-        ],
-      });
+      const review = await this.agents.produce(reviewCall(this.spec(), task, change));
       const passed = review.verdict === "approve";
       this.recorder.emit({
         type: "gate.evaluated",
