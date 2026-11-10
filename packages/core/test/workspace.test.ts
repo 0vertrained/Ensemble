@@ -32,6 +32,15 @@ describe("workspace", () => {
     await expect(ws.write([{ path: "file.txt", content: "x" }])).rejects.toThrow(/refusing to follow a link/);
   });
 
+  it("gives commands a home folder outside the repository", async () => {
+    const ws = await tempWorkspace();
+    const result = await ws.run('mkdir -p "$HOME/.cache" && touch "$HOME/.cache/log" && echo "home=$HOME"', 5_000);
+    expect(result.exitCode).toBe(0);
+    expect(result.outputTail).not.toContain(`home=${ws.root}`);
+    expect(result.outputTail).not.toContain(`home=${process.env["HOME"]}\n`);
+    expect(await ws.list()).toEqual([]);
+  });
+
   it("runs commands without the host's environment", async () => {
     process.env["ENSEMBLE_TEST_SECRET"] = "do-not-leak";
     const ws = await tempWorkspace();

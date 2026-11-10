@@ -8,7 +8,8 @@
  * into a container with no network; the interface stays the same.
  */
 import { spawn } from "node:child_process";
-import { lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { isSafeRelativePath, type FileWrite } from "./artifacts.js";
 
@@ -48,6 +49,8 @@ export function isSensitivePath(relative: string): boolean {
 export type TextRead = { text: string } | { skipped: "missing" | "too_large" | "binary" };
 
 export class Workspace {
+  private home: string | undefined;
+
   private constructor(readonly root: string) {}
 
   static async open(dir: string): Promise<Workspace> {
@@ -122,12 +125,16 @@ export class Workspace {
   }
 
   /** Run a command from configuration (never from model output) inside the workspace. */
-  run(command: string, timeoutMs: number): Promise<CommandResult> {
+  async run(command: string, timeoutMs: number): Promise<CommandResult> {
+    // Tools such as npm write caches and logs under HOME. An empty folder outside the workspace keeps those
+    // out of the repository and still hides the real home directory from the command.
+    this.home ??= await mkdtemp(path.join(tmpdir(), "ensemble-home-"));
+    const home = this.home;
     const started = Date.now();
     return new Promise((resolve) => {
       const child = spawn("sh", ["-c", command], {
         cwd: this.root,
-        env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: this.root, CI: "1", NODE_ENV: "test" },
+        env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: home, CI: "1", NODE_ENV: "test" },
         stdio: ["ignore", "pipe", "pipe"],
         detached: true,
       });

@@ -98,6 +98,8 @@ The rules the engine enforces:
 - **Nothing lands unreviewed.** A developer's change reaches the workspace only after the review gate passes.
 - **Tests are run, not reported.** The harness executes the test command and reads the exit code. The command comes from configuration; a model never chooses what gets executed.
 - **QA is independent.** QA writes tests from the acceptance criteria and the architecture's contracts. The implementation is kept out of its context.
+- **A reopened task keeps its reason.** When the tests send a task back, what they showed stays in front of the developer and the reviewer for every round after, so a later version cannot drop the fix unnoticed. The reviewer also sees its own earlier findings, and only a blocker or major finding sends work back.
+- **Existing tests are safe.** QA adds test files; it cannot replace one that was in the repository before the run.
 - **Failures are judged by someone who sees both sides.** When the tests fail, the tech lead reads the tests, the code and the output and decides whether a task or the test is wrong. QA does not mark its own work.
 - **No contract for unread code.** If the architect describes a file that already exists without having read it, the harness reads the file for it and sends the design back to be checked. QA gets an existing test the same way.
 - **Least privilege.** Each role has capabilities checked in code. Developers write only the files their task owns, QA writes only under the test directory, and protected paths such as CI workflows are off limits to everyone.
@@ -145,7 +147,7 @@ examples        a small existing project for the team to work on
 - Commands run on the host with a stripped environment, not in a container. Do not point it at code you do not trust.
 - Work in an existing repository has been tested with a scripted model and on small projects. How well a given model uses the tools on a large codebase is not measured yet.
 - Agents cannot run commands, so a developer cannot try its change before review; the test run after implementation is the first execution.
-- A change cannot delete or rename a file.
+- A change cannot delete or rename a file, and QA cannot change an existing test, so a request that deliberately changes old behavior will fail its old tests.
 - Each lookup resends the agent's whole context, which costs tokens on long turns.
 - Parallel developers share one working directory; file ownership keeps them apart. Worktrees arrive in M1.
 - A stopped run cannot be resumed yet.
