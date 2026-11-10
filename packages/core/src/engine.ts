@@ -503,13 +503,27 @@ class TeamRun {
       for (const path of task.files) if (!this.beforeRun.has(path)) this.beforeRun.set(path, base.get(path) ?? null);
     }
     // Everything this task has changed so far. A later round may touch one file only; the others still count.
-    const pending = new Map((this.approved.get(task.id)?.files ?? []).map((f) => [f.path, f.content]));
+    // On a reopened task the contents come from the workspace, not from what this task last wrote: another
+    // task may own the same file and have changed it since.
+    const pending = new Map<string, string>();
+    for (const file of this.approved.get(task.id)?.files ?? []) {
+      const current = base.get(file.path);
+      if (current !== undefined) pending.set(file.path, current);
+    }
     let reworking = pending.size > 0;
-    let reasons = [...feedback];
+    // Why the task was reopened. This stays in front of the developer and the reviewer for every round: in one
+    // run a developer made the fix, the reviewer raised something else, and the next version quietly dropped it.
+    const reopenedFor = [...feedback];
+    let fromReview: string[] = [];
+    const earlierFindings: string[][] = [];
 
     for (let round = 0; ; round++) {
       const context: ContextSection[] = [...this.specSections(), { title: "Your task", body: json(task) }];
-      const upstream = dependencies.flatMap((d) => this.approved.get(d.id)?.files ?? []);
+      const upstream = await this.existingFiles(
+        [...new Set(dependencies.flatMap((d) => (this.approved.get(d.id)?.files ?? []).map((f) => f.path)))].filter(
+          (p) => !task.files.includes(p),
+        ),
+      );
       if (upstream.length > 0) context.push({ title: "Code your task depends on", body: renderFiles(upstream) });
       if (base.size > 0) {
         context.push({
@@ -518,8 +532,17 @@ class TeamRun {
           untrusted: true,
         });
       }
-      if (reasons.length > 0) {
-        context.push({ title: "What must change", body: reasons.map((r) => `- ${r}`).join("\n"), untrusted: true });
+      if (reopenedFor.length > 0) {
+        context.push({
+          title: "Why this task was reopened",
+          body:
+            `${reopenedFor.map((r) => `- ${r}`).join("\n")}\n` +
+            `Your change has to fix this, and must keep fixing it whatever else you are asked to change.`,
+          untrusted: true,
+        });
+      }
+      if (fromReview.length > 0) {
+        context.push({ title: "What the reviewer asked for", body: fromReview.map((r) => `- ${r}`).join("\n"), untrusted: true });
       }
 
       const missing = task.files.filter((f) => !base.has(f));
@@ -562,16 +585,26 @@ class TeamRun {
         ...reviewCall(this.spec(), task, change, plan.tasks.filter((t) => t.id !== task.id), {
           inRepository: this.tools !== undefined,
           before,
+          reopenedFor,
+          earlierFindings,
         }),
         ...this.withTools(),
       });
-      const passed = review.verdict === "approve";
+      // Only a defect stops a change. A reviewer that asks for changes but lists nothing above minor has
+      // stated a preference, and a preference does not send work back.
+      const blocking = review.findings.filter((f) => f.severity !== "minor");
+      const passed = review.verdict === "approve" || blocking.length === 0;
       this.recorder.emit({
         type: "gate.evaluated",
         gate: "review",
         subject: task.id,
         passed,
-        detail: passed ? "approved" : `${review.findings.length} finding(s)`,
+        detail:
+          review.verdict === "approve"
+            ? "approved"
+            : passed
+              ? `approved: ${review.findings.length} minor finding(s) noted, none blocking`
+              : `${blocking.length} finding(s)`,
       });
 
       if (passed) {
@@ -585,10 +618,25 @@ class TeamRun {
           `${task.id} was still not approved after ${this.config.limits.reviewRounds} rework round(s)`,
         );
       }
-      reasons = review.findings.map((f) => `[${f.severity}]${f.file ? ` ${f.file}:` : ""} ${f.comment}`);
+      fromReview = blocking.map((f) => `[${f.severity}]${f.file ? ` ${f.file}:` : ""} ${f.comment}`);
+      earlierFindings.push(fromReview);
       reworking = true;
-      this.recorder.emit({ type: "rework.requested", taskId: task.id, source: "review", round: round + 1, reasons });
+      this.recorder.emit({
+        type: "rework.requested",
+        taskId: task.id,
+        source: "review",
+        round: round + 1,
+        reasons: fromReview,
+      });
     }
+  }
+
+  /**
+   * The code this run has landed, read from the workspace. A file that several tasks changed appears once, as
+   * it is now; each task's own record of it can be out of date.
+   */
+  private landedCode(): Promise<FileWrite[]> {
+    return this.existingFiles([...new Set([...this.approved.values()].flatMap((c) => c.files.map((f) => f.path)))]);
   }
 
   private async existingFiles(paths: readonly string[]): Promise<FileWrite[]> {

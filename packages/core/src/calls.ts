@@ -38,8 +38,14 @@ export function reviewCall(
     inRepository?: boolean;
     /** What the task's files held before the task began. Files listed here are shown as diffs. */
     before?: ReadonlyMap<string, string>;
+    /** Set when the task was reopened after a failed test run: what the tests showed. */
+    reopenedFor?: readonly string[];
+    /** The reviewer's own blocking findings from earlier rounds on this task, oldest first. */
+    earlierFindings?: readonly (readonly string[])[];
   } = {},
 ): AgentCall<"review"> {
+  const reopenedFor = options.reopenedFor ?? [];
+  const earlier = options.earlierFindings ?? [];
   const before = options.before ?? new Map<string, string>();
   const hasDiff = change.files.some((f) => before.has(f.path));
   const context: ContextSection[] = [...specSections(spec), { title: "The task under review", body: json(task) }];
@@ -48,6 +54,21 @@ export function reviewCall(
     context.push({
       title: "Other tasks (not under review)",
       body: json(otherTasks.map((t) => ({ id: t.id, title: t.title, files: t.files, criteria: t.criteria }))),
+    });
+  }
+  if (reopenedFor.length > 0) {
+    context.push({
+      title: "Why this task was reopened",
+      body: reopenedFor.map((r) => `- ${r}`).join("\n"),
+      untrusted: true,
+    });
+  }
+  if (earlier.length > 0) {
+    // A reviewer with no memory of its own findings asks for a change, then asks for it to be undone.
+    context.push({
+      title: "Your earlier findings on this task",
+      body: earlier.map((round, i) => `Round ${i + 1}:\n${round.map((r) => `- ${r}`).join("\n")}`).join("\n\n"),
+      untrusted: true,
     });
   }
   context.push({ title: "The change under review", body: renderChange(change.files, before), untrusted: true });
@@ -59,7 +80,18 @@ export function reviewCall(
     instructions:
       `Review the change for task ${task.id} against the acceptance criteria it serves (${task.criteria.join(", ")}) ` +
       `and the architecture's contracts. Judge only this task's scope: work that belongs to another task is not ` +
-      `missing from this one, so do not ask for it.` +
+      `missing from this one, so do not ask for it. Ask for changes only when you find a defect: the change ` +
+      `breaks an acceptance criterion, breaks a contract, or breaks something that worked before. Mark a defect ` +
+      `blocker or major and name an input that shows it. A different way of writing the same computation is not ` +
+      `a defect, and neither is a preference about style or wording: record those as minor, and approve.` +
+      (reopenedFor.length > 0
+        ? ` This task was reopened because the tests failed, for the reasons listed. The change has to fix ` +
+          `them: a version without the fix is a defect, however clean it is.`
+        : "") +
+      (earlier.length > 0
+        ? ` You have reviewed earlier versions of this change, and your findings are listed. Approve once they ` +
+          `are resolved and nothing new is broken. Never ask for the opposite of something you asked for before.`
+        : "") +
       (hasDiff
         ? ` Files that already existed are shown as a diff: lines starting with - were removed and lines ` +
           `starting with + were added.`
