@@ -19,6 +19,8 @@ export interface RunView {
   costByRole: Partial<Record<RoleId, number>>;
   tokensByRole: Partial<Record<RoleId, number>>;
   rejectedArtifacts: number;
+  /** Times an agent read, listed or searched the repository. */
+  lookups: number;
   testRuns: { passed: boolean; durationMs: number }[];
   filesWritten: string[];
 }
@@ -36,6 +38,7 @@ export function projectRun(events: readonly RunEvent[]): RunView {
     costByRole: {},
     tokensByRole: {},
     rejectedArtifacts: 0,
+    lookups: 0,
     testRuns: [],
     filesWritten: [],
   };
@@ -67,6 +70,9 @@ export function projectRun(events: readonly RunEvent[]): RunView {
         break;
       case "artifact.rejected":
         view.rejectedArtifacts += 1;
+        break;
+      case "tool.used":
+        view.lookups += 1;
         break;
       case "task.assigned":
         view.tasks[event.taskId] = { agent: event.agent, status: "in_progress", reworkRounds: 0 };

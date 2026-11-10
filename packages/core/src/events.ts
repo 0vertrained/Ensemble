@@ -45,6 +45,8 @@ export type EventBody =
       /** The start of the reply that was turned down, kept for debugging. */
       reply: string;
     }
+  /** An agent looked at the repository. `target` is the path, directory or search text. */
+  | { type: "tool.used"; role: RoleId; agent: string; tool: string; target: string; ok: boolean; chars: number }
   | { type: "artifact.accepted"; role: RoleId; agent: string; kind: ArtifactKind; subject?: string; artifact: unknown }
   | { type: "task.assigned"; taskId: string; agent: string }
   | { type: "task.completed"; taskId: string; agent: string }

@@ -53,6 +53,8 @@ export interface TeamConfig {
     reviewRounds: number;
     /** Fix rounds after a failing test run. */
     testRounds: number;
+    /** Times one agent turn may look at the repository before it has to answer. */
+    lookups: number;
   };
   requirePlanApproval: boolean;
 }
@@ -66,7 +68,7 @@ export const DEFAULT_CONFIG: TeamConfig = {
   models: { fast: "fast", strong: "strong" },
   pricing: {},
   budget: { maxCostUsd: 5, maxModelCalls: 80, maxTokens: 2_000_000 },
-  limits: { schemaRetries: 2, reviewRounds: 2, testRounds: 2 },
+  limits: { schemaRetries: 2, reviewRounds: 2, testRounds: 2, lookups: 6 },
   requirePlanApproval: true,
 };
 
@@ -199,6 +201,7 @@ class TeamRun {
       models: this.config.models,
       pricing: this.config.pricing,
       schemaRetries: this.config.limits.schemaRetries,
+      lookups: this.config.limits.lookups,
     });
   }
 
