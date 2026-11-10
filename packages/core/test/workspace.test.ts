@@ -1,0 +1,70 @@
+import { mkdtemp, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { extractJson, isSafeRelativePath, parseArtifact } from "../src/index.js";
+import { tempWorkspace } from "./helpers.js";
+
+describe("workspace", () => {
+  it("accepts only normalized relative paths", () => {
+    expect(isSafeRelativePath("src/a.ts")).toBe(true);
+    for (const bad of ["../a", "src/../../a", "/etc/passwd", "a//b", "./a", "C:/a", "a\\b", ".git/config", ""]) {
+      expect(isSafeRelativePath(bad), bad).toBe(false);
+    }
+  });
+
+  it("refuses to write outside the root", async () => {
+    const ws = await tempWorkspace();
+    await expect(ws.write([{ path: "../escape.txt", content: "x" }])).rejects.toThrow(/unsafe path/);
+  });
+
+  it("refuses to write through a symlinked directory", async () => {
+    const ws = await tempWorkspace();
+    const outside = await mkdtemp(path.join(tmpdir(), "ensemble-outside-"));
+    await symlink(outside, path.join(ws.root, "link"));
+    await expect(ws.write([{ path: "link/escape.txt", content: "x" }])).rejects.toThrow(/leaves the workspace/);
+  });
+
+  it("refuses to overwrite a symlinked file", async () => {
+    const ws = await tempWorkspace();
+    const outside = await mkdtemp(path.join(tmpdir(), "ensemble-outside-"));
+    await symlink(path.join(outside, "target.txt"), path.join(ws.root, "file.txt"));
+    await expect(ws.write([{ path: "file.txt", content: "x" }])).rejects.toThrow(/refusing to follow a link/);
+  });
+
+  it("runs commands without the host's environment", async () => {
+    process.env["ENSEMBLE_TEST_SECRET"] = "do-not-leak";
+    const ws = await tempWorkspace();
+    const result = await ws.run('echo "secret=[$ENSEMBLE_TEST_SECRET]"', 10_000);
+    delete process.env["ENSEMBLE_TEST_SECRET"];
+    expect(result.exitCode).toBe(0);
+    expect(result.outputTail).toContain("secret=[]");
+  });
+
+  it("kills a command that runs past its timeout", async () => {
+    const ws = await tempWorkspace();
+    const result = await ws.run("sleep 30", 200);
+    expect(result.timedOut).toBe(true);
+    expect(result.durationMs).toBeLessThan(5_000);
+  });
+});
+
+describe("reading model replies", () => {
+  it("finds JSON in a code fence or inside prose", () => {
+    expect(extractJson('Here you go:\n```json\n{"a":1}\n```\nDone.')).toEqual({ ok: true, value: { a: 1 } });
+    expect(extractJson('Sure. {"a":1} Hope that helps.')).toEqual({ ok: true, value: { a: 1 } });
+    expect(extractJson("no json here").ok).toBe(false);
+  });
+
+  it("reports schema errors with their path", () => {
+    const parsed = parseArtifact("review", JSON.stringify({ verdict: "request_changes", findings: [] }));
+    expect(parsed).toEqual({
+      ok: false,
+      errors: ["request_changes needs at least one finding the developer can act on"],
+    });
+    const wrongType = parseArtifact("change_set", JSON.stringify({ taskId: "T-1", summary: "s", files: [{ path: "../x", content: "" }] }));
+    expect(wrongType.ok ? [] : wrongType.errors).toEqual([
+      "files.0.path: must be a normalized relative path inside the workspace",
+    ]);
+  });
+});
