@@ -64,7 +64,7 @@ export const DEFAULT_CONFIG: TeamConfig = {
   protectedPaths: [".github/", ".git/"],
   models: { fast: "fast", strong: "strong" },
   pricing: {},
-  budget: { maxCostUsd: 5, maxModelCalls: 80 },
+  budget: { maxCostUsd: 5, maxModelCalls: 80, maxTokens: 2_000_000 },
   limits: { schemaRetries: 2, reviewRounds: 2, testRounds: 2 },
   requirePlanApproval: true,
 };
@@ -133,6 +133,7 @@ export interface RunResult {
   pullRequest?: { title: string; body: string };
   costUsd: number;
   modelCalls: number;
+  tokens: number;
   events: RunEvent[];
 }
 
@@ -227,6 +228,7 @@ class TeamRun {
       status,
       costUsd: this.budget.spentUsd,
       modelCalls: this.budget.modelCalls,
+      tokens: this.budget.tokensUsed,
       events: this.store.read(),
     };
     if (reason !== undefined) result.reason = reason;
@@ -653,7 +655,7 @@ class TeamRun {
     lines.push(
       "",
       "## Run",
-      `- ${this.budget.modelCalls} model calls, $${this.budget.spentUsd.toFixed(4)}`,
+      `- ${this.budget.modelCalls} model calls, ${this.budget.tokensUsed} tokens, $${this.budget.spentUsd.toFixed(4)}`,
       `- Run id \`${this.recorder.runId}\``,
     );
     return { title: note.title, body: lines.join("\n") };

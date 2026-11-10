@@ -141,7 +141,7 @@ export class AgentRunner {
         throw new RunStopped("failed", `model provider error for ${call.agent}: ${message}`);
       }
       const costUsd = priceOf(this.deps.pricing[model], response.inputTokens, response.outputTokens);
-      budget.charge(costUsd);
+      budget.charge(costUsd, response.inputTokens + response.outputTokens);
       recorder.emit({
         type: "model.responded",
         ...who,

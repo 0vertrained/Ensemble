@@ -8,6 +8,8 @@ import { RunStopped } from "./errors.js";
 export interface BudgetLimits {
   maxCostUsd: number;
   maxModelCalls: number;
+  /** Input plus output tokens. The limit that matters on flat-rate plans with no per-token price. */
+  maxTokens: number;
 }
 
 export interface ModelPrice {
@@ -23,6 +25,7 @@ export function priceOf(price: ModelPrice | undefined, inputTokens: number, outp
 export class BudgetTracker {
   private calls = 0;
   private costUsd = 0;
+  private tokens = 0;
 
   constructor(private readonly limits: BudgetLimits) {}
 
@@ -34,11 +37,19 @@ export class BudgetTracker {
     if (this.costUsd >= this.limits.maxCostUsd) {
       throw new RunStopped("failed", `budget: spent $${this.costUsd.toFixed(4)} of $${this.limits.maxCostUsd.toFixed(2)}`);
     }
+    if (this.tokens >= this.limits.maxTokens) {
+      throw new RunStopped("failed", `budget: used ${this.tokens} of ${this.limits.maxTokens} tokens`);
+    }
     this.calls += 1;
   }
 
-  charge(costUsd: number): void {
+  charge(costUsd: number, tokens: number): void {
     this.costUsd += costUsd;
+    this.tokens += tokens;
+  }
+
+  get tokensUsed(): number {
+    return this.tokens;
   }
 
   get spentUsd(): number {

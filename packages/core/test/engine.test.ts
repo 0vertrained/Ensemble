@@ -173,6 +173,12 @@ describe("limits on what agents can do", () => {
     expect(result.modelCalls).toBe(3);
   });
 
+  it("stops at the token budget", async () => {
+    const { result } = await runDemo({ options: { config: { ...demoConfig, budget: { maxTokens: 1_000 } } } });
+    expect(result.status).toBe("failed");
+    expect(result.reason).toMatch(/budget: used \d+ of 1000 tokens/);
+  });
+
   it("stops at the cost budget", async () => {
     const { result } = await runDemo({ options: { config: { ...demoConfig, budget: { maxCostUsd: 0.01 } } } });
     expect(result.status).toBe("failed");
@@ -196,6 +202,8 @@ describe("the event log", () => {
     const view = projectRun(result.events);
     expect(view.status).toBe("succeeded");
     expect(view.modelCalls).toBe(result.modelCalls);
+    expect(view.tokens).toBe(result.tokens);
+    expect(view.tokens).toBeGreaterThan(0);
     expect(view.costUsd).toBeCloseTo(result.costUsd, 10);
     expect(view.tasks["T-2"]).toEqual({ agent: expect.stringMatching(/^developer-\d$/), status: "done", reworkRounds: 1 });
     expect(view.testRuns.map((t) => t.passed)).toEqual([false, true]);

@@ -40,6 +40,7 @@ export function summarize(view: RunView): string {
   const lines = [
     `Status        ${view.status}${view.reason === undefined ? "" : ` (${view.reason})`}`,
     `Model calls   ${view.modelCalls} (${view.rejectedArtifacts} rejected and retried)`,
+    `Tokens        ${view.tokens}`,
     `Cost          $${view.costUsd.toFixed(4)}`,
   ];
   for (const [role, cost] of Object.entries(view.costByRole).sort((a, b) => b[1] - a[1])) {
