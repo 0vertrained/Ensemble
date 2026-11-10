@@ -91,6 +91,24 @@ describe("targeted edits", () => {
     expect(resolved.ok && resolved.change.files[0]?.content).toBe("1\r\n2\r\nthree\r\n");
   });
 
+  it("keeps the final newline when a whole file is retyped without it", () => {
+    const resolved = resolveChange(
+      change({
+        files: [
+          { path: "src/shape.js", content: "export const a = 1;" },
+          { path: "src/new.js", content: "export const b = 2;" },
+          { path: "src/empty.js", content: "" },
+        ],
+      }),
+      new Map([...base, ["src/empty.js", "x\n"]]),
+    );
+    expect(resolved.ok && resolved.change.files.map((f) => f.content)).toEqual(["export const a = 1;\n", "export const b = 2;\n", ""]);
+
+    const bare = new Map([["src/shape.js", "no newline at the end"]]);
+    const kept = resolveChange(change({ files: [{ path: "src/shape.js", content: "still none" }] }), bare);
+    expect(kept.ok && kept.change.files[0]?.content).toBe("still none");
+  });
+
   it("needs a change set to change something", () => {
     expect(ChangeSet.safeParse({ taskId: "T-1", summary: "s" }).success).toBe(false);
     expect(ChangeSet.safeParse({ taskId: "T-1", summary: "s", edits: [{ path: "a", find: "", replace: "b" }] }).success).toBe(false);

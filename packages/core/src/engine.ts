@@ -682,16 +682,14 @@ class TeamRun {
     const prd = this.must(this.prd);
     const owned = new Set(this.must(this.plan).tasks.flatMap((t) => t.files));
     const previous = this.suite;
-    // Up to two tests that were here before the run, preferring ones named after the files being changed.
+    // Tests that were here before the run and are named after the files being changed, or failing that, any one.
     const stems = [...owned].map((p) => p.slice(p.lastIndexOf("/") + 1).replace(/\.[^.]+$/, ""));
-    const about = (p: string): number => (stems.some((stem) => p.includes(stem)) ? 0 : 1);
-    const examples =
+    const existing =
       previous === undefined && this.qaTools !== undefined
-        ? this.startFiles
-            .filter((p) => p.startsWith(this.config.testDir))
-            .sort((a, b) => about(a) - about(b))
-            .slice(0, 2)
+        ? this.startFiles.filter((p) => p.startsWith(this.config.testDir))
         : [];
+    const related = existing.filter((p) => stems.some((stem) => p.includes(stem)));
+    const examples = related.length > 0 ? related.slice(0, 2) : existing.slice(0, 1);
     const context: ContextSection[] = [...this.specSections(), await this.repoSection()];
     if (previous) context.push({ title: "Your previous suite", body: renderFiles(previous.files) });
     if (corrections.length > 0) {

@@ -1,0 +1,178 @@
+name: Live run on one of your projects
+
+# Started by hand from the Actions tab. Checks out another repository, copies
+# it to a scratch folder, and runs the team on the copy with a real Ollama
+# model. The other repository is only read: nothing is pushed to it. The run
+# log and a diff of what the team changed are saved to the live-runs branch
+# of this repository.
+#
+# The other repository has to be public, because this workflow's token can
+# only read this repository and public ones.
+# Needs a repository secret named OLLAMA_API_KEY.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: Public repository to work on, as owner/name
+        required: true
+        default: "0vertrained/0vertrained.exe"
+      title:
+        description: What should the team change?
+        required: true
+        default: "Show running paces per kilometre"
+      body:
+        description: Details of the request
+        required: false
+        default: >-
+          Runners outside the US think in minutes per kilometre. In src/runPaces.js, let callers ask
+          for paces per kilometre. formatPace(secPerMile, unit) and paceTarget(zones, intensity, unit)
+          take an optional unit, "mi" or "km", which is "mi" when left out. With "km", formatPace
+          returns the pace per kilometre for the same speed, so 483 seconds per mile is "5:00", and
+          the label paceTarget returns shows kilometre paces and ends in "/km". paceTarget still
+          returns secPerMile unchanged, so stored values keep their unit. Any other unit is treated
+          as "mi". Add an exported helper secPerKm(secPerMile) that converts a pace to seconds per
+          kilometre and returns null for anything that is not a positive number. Everything that
+          works today must keep working: existing callers need no changes and the existing tests
+          pass as they are.
+      setup:
+        description: Command that installs the project's dependencies
+        required: false
+        default: "npm ci"
+      test:
+        description: Command that runs the project's tests
+        required: true
+        default: "npm test"
+      test_dir:
+        description: Folder the project's tests live in
+        required: true
+        default: "src/__tests__/"
+      model:
+        description: Ollama model used for every role
+        required: true
+        default: "gemma4:31b"
+      max_calls:
+        description: Most model calls the run may make
+        required: true
+        default: "90"
+
+permissions:
+  contents: read
+
+jobs:
+  # This job runs another project's install and test commands, and tests
+  # written by a model, so it gets read-only access and keeps no token on disk.
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Get the project
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ inputs.repository }}
+          path: target
+          persist-credentials: false
+      - name: Copy it to a scratch folder
+        run: |
+          git -C target rev-parse HEAD > "$RUNNER_TEMP/commit.txt"
+          rm -rf target/.git
+          mkdir -p "$RUNNER_TEMP/original" "$RUNNER_TEMP/workspace"
+          cp -R target/. "$RUNNER_TEMP/original/"
+          cp -R target/. "$RUNNER_TEMP/workspace/"
+          mkdir -p "$RUNNER_TEMP/workspace/.ensemble"
+      - name: Install the project's dependencies
+        if: inputs.setup != ''
+        working-directory: ${{ runner.temp }}/workspace
+        env:
+          SETUP: ${{ inputs.setup }}
+        run: bash -c "$SETUP"
+      - name: Run the team
+        env:
+          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          ENSEMBLE_MODEL: ${{ inputs.model }}
+          TITLE: ${{ inputs.title }}
+          BODY: ${{ inputs.body }}
+          TEST: ${{ inputs.test }}
+          TEST_DIR: ${{ inputs.test_dir }}
+          MAX_CALLS: ${{ inputs.max_calls }}
+        run: |
+          set -o pipefail
+          node packages/cli/dist/main.js run \
+            --dir "$RUNNER_TEMP/workspace" \
+            --title "$TITLE" \
+            --body "$BODY" \
+            --test "$TEST" \
+            --test-dir "$TEST_DIR" \
+            --test-timeout 900 \
+            --max-calls "$MAX_CALLS" \
+            --verbose \
+            --yes 2>&1 | tee "$RUNNER_TEMP/workspace/.ensemble/console.log"
+      - name: Record what the team changed
+        if: always()
+        env:
+          REPOSITORY: ${{ inputs.repository }}
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir -p result
+          cp -R workspace/.ensemble result/.ensemble
+          diff -ruN -x .ensemble -x node_modules original workspace > result/.ensemble/changes.diff || true
+          echo "${REPOSITORY} at $(cat commit.txt)" > result/.ensemble/project.txt
+      - name: Keep the log and the diff
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ensemble-run
+          path: ${{ runner.temp }}/result
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  # This job can write to this repository. It only copies the log and the
+  # diff onto the live-runs branch and never executes anything from the run.
+  publish:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency: live-runs-branch
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ensemble-run
+          path: out
+      - name: Save the run to the live-runs branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODEL: ${{ inputs.model }}
+          REPOSITORY: ${{ inputs.repository }}
+        run: |
+          status=$(jq -r 'select(.type == "run.finished") | .status' out/.ensemble/events.jsonl 2>/dev/null | tail -n 1)
+          dest="runs/$(date -u +%Y%m%d-%H%M%S)-project${GITHUB_RUN_NUMBER}"
+
+          git init -q repo
+          cd repo
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth 1 origin live-runs; then
+            git checkout -q -b live-runs FETCH_HEAD
+          else
+            git checkout -q --orphan live-runs
+          fi
+
+          mkdir -p "$dest"
+          cp -R ../out/. "$dest"/
+          git add -A
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Project run ${GITHUB_RUN_NUMBER} on ${REPOSITORY}: ${status:-unknown} (${MODEL})"
+          git push -q origin live-runs
+          echo "Saved to ${dest} on the live-runs branch"
