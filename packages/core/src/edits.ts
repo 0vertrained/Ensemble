@@ -63,6 +63,13 @@ export function resolveChange(change: ChangeSet, base: ReadonlyMap<string, strin
   }
 
   if (problems.length > 0) return { ok: false, problems };
+  // Models retyping a file tend to drop its final newline, which shows up as a change nobody asked for.
+  for (const [path, content] of written) {
+    const old = base.get(path);
+    if (content !== "" && !content.endsWith("\n") && (old === undefined || old.endsWith("\n"))) {
+      written.set(path, `${content}${old?.includes("\r\n") === true ? "\r\n" : "\n"}`);
+    }
+  }
   const files: FileWrite[] = [...written, ...edited].map(([path, content]) => ({ path, content }));
   return { ok: true, change: { taskId: change.taskId, summary: change.summary, files } };
 }
