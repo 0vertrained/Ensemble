@@ -1,0 +1,99 @@
+/**
+ * Read models. A run's current state is never stored; it is computed by
+ * folding the event log. The CLI uses this today and the web UI will use the
+ * same function over a live event stream.
+ */
+import type { RunEvent, RunStatus, StageName } from "./events.js";
+import type { RoleId } from "./roles.js";
+
+export interface RunView {
+  runId: string;
+  title: string;
+  status: RunStatus | "running" | "awaiting_approval";
+  reason?: string;
+  stages: { stage: StageName; status: "running" | "completed" | "skipped" }[];
+  tasks: Record<string, { agent: string; status: "in_progress" | "done"; reworkRounds: number }>;
+  modelCalls: number;
+  costUsd: number;
+  costByRole: Partial<Record<RoleId, number>>;
+  rejectedArtifacts: number;
+  testRuns: { passed: boolean; durationMs: number }[];
+  filesWritten: string[];
+}
+
+export function projectRun(events: readonly RunEvent[]): RunView {
+  const view: RunView = {
+    runId: events[0]?.runId ?? "",
+    title: "",
+    status: "running",
+    stages: [],
+    tasks: {},
+    modelCalls: 0,
+    costUsd: 0,
+    costByRole: {},
+    rejectedArtifacts: 0,
+    testRuns: [],
+    filesWritten: [],
+  };
+  const files = new Set<string>();
+
+  for (const event of events) {
+    switch (event.type) {
+      case "run.started":
+        view.title = event.request.title;
+        break;
+      case "stage.started":
+        view.stages.push({ stage: event.stage, status: "running" });
+        break;
+      case "stage.completed": {
+        const stage = view.stages.find((s) => s.stage === event.stage);
+        if (stage) stage.status = "completed";
+        break;
+      }
+      case "stage.skipped":
+        view.stages.push({ stage: event.stage, status: "skipped" });
+        break;
+      case "model.responded":
+        view.modelCalls += 1;
+        view.costUsd += event.costUsd;
+        view.costByRole[event.role] = (view.costByRole[event.role] ?? 0) + event.costUsd;
+        break;
+      case "artifact.rejected":
+        view.rejectedArtifacts += 1;
+        break;
+      case "task.assigned":
+        view.tasks[event.taskId] = { agent: event.agent, status: "in_progress", reworkRounds: 0 };
+        break;
+      case "task.completed": {
+        const task = view.tasks[event.taskId];
+        if (task) task.status = "done";
+        break;
+      }
+      case "rework.requested": {
+        const task = view.tasks[event.taskId];
+        if (task) task.reworkRounds += 1;
+        break;
+      }
+      case "files.written":
+        for (const p of event.paths) files.add(p);
+        break;
+      case "command.ran":
+        view.testRuns.push({ passed: event.exitCode === 0 && !event.timedOut, durationMs: event.durationMs });
+        break;
+      case "approval.requested":
+        view.status = "awaiting_approval";
+        break;
+      case "approval.resolved":
+        view.status = "running";
+        break;
+      case "run.finished":
+        view.status = event.status;
+        if (event.reason !== undefined) view.reason = event.reason;
+        break;
+      default:
+        break;
+    }
+  }
+  view.filesWritten = [...files].sort();
+  return view;
+}
