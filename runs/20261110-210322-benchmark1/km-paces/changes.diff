@@ -1,0 +1,63 @@
+### src/runPaces.js
+@@ -55,6 +55,13 @@
+   return Number.isFinite(n) && n > 0 ? n : null;
+ }
+ 
++/** Convert seconds per mile to seconds per kilometer. */
++export function secPerKm(secPerMile) {
++  const s = finitePositive(secPerMile);
++  if (!s) return null;
++  return s * (1000 / METERS_PER_MILE);
++}
++
+ /** Resolve a distance id ("5k") or a metre count to metres. */
+ export function distanceMeters(distance) {
+   if (typeof distance === "string" && RACE_DISTANCES[distance]) return RACE_DISTANCES[distance].meters;
+@@ -141,9 +148,15 @@
+ }
+ 
+ /** 494 → "8:14" (sec/mi, no unit suffix). */
+-export function formatPace(secPerMile) {
+-  const s = finitePositive(secPerMile);
++export function formatPace(secPerMile, unit = 'mi') {
++  let s = finitePositive(secPerMile);
+   if (!s) return "";
++
++  if (unit === 'km') {
++    s = secPerKm(s);
++    if (!s) return "";
++  }
++
+   const total = Math.round(s);
+   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+ }
+@@ -195,20 +208,25 @@
+  * Display target for a workout intensity: "easy" | "threshold" | "interval" |
+  * "race:<distanceId>". Returns { secPerMile, label } or null without zones.
+  */
+-export function paceTarget(zones, intensity) {
++export function paceTarget(zones, intensity, unit = 'mi') {
+   if (!zones || !intensity) return null;
++  const suffix = unit === 'km' ? '/km' : '/mi';
++
+   if (intensity === "easy") {
+     const { fast, slow } = zones.easy || {};
+     if (!fast || !slow) return null;
+-    return { secPerMile: Math.round((fast + slow) / 2), label: `${formatPace(fast)}–${formatPace(slow)}/mi` };
++    return { 
++      secPerMile: Math.round((fast + slow) / 2), 
++      label: `${formatPace(fast, unit)}–${formatPace(slow, unit)}${suffix}` 
++    };
+   }
+   if (intensity === "threshold" || intensity === "interval" || intensity === "repetition") {
+     const s = zones[intensity];
+-    return s ? { secPerMile: s, label: `${formatPace(s)}/mi` } : null;
++    return s ? { secPerMile: s, label: `${formatPace(s, unit)}${suffix}` } : null;
+   }
+   if (intensity.startsWith("race:")) {
+     const s = zones.race?.[intensity.slice(5)];
+-    return s ? { secPerMile: s, label: `${formatPace(s)}/mi` } : null;
++    return s ? { secPerMile: s, label: `${formatPace(s, unit)}${suffix}` } : null;
+   }
+   return null;
+ }

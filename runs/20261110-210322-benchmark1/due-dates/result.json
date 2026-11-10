@@ -1,0 +1,41 @@
+{
+  "id": "due-dates",
+  "kind": "feature",
+  "title": "Add due dates to tasks",
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "add takes a due date and list shows it",
+      "passed": true
+    },
+    {
+      "name": "a date that is not real or not in the format is refused",
+      "passed": true
+    },
+    {
+      "name": "overdue lists unfinished tasks due before the given date",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 14,
+  "tokens": 46381,
+  "lookups": 5,
+  "rejectedArtifacts": 2,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "durationSec": 23,
+  "models": [
+    "gemma4:31b"
+  ],
+  "filesChanged": [
+    "src/cli.js",
+    "src/format.js",
+    "src/store.js"
+  ]
+}

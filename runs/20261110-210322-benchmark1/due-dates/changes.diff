@@ -1,0 +1,115 @@
+### src/cli.js
+@@ -3,16 +3,31 @@
+ /**
+  * Run one command against a store and return the text to print.
+  *
+- *   add <title...>   add a task
+- *   done <id>        mark a task as done
+- *   remove <id>      delete a task
+- *   list             show every task
++ *   add <title...> [--due YYYY-MM-DD]   add a task
++ *   done <id>                        mark a task as done
++ *   remove <id>                      delete a task
++ *   list                             show every task
++ *   overdue YYYY-MM-DD               show overdue tasks
+  */
+ export function run(args, store) {
+   const [command, ...rest] = args;
+   switch (command) {
+     case "add": {
+-      const task = store.add(rest.join(" "));
++      let dueDate = null;
++      const dueIndex = rest.indexOf("--due");
++      let titleArgs = rest;
++
++      if (dueIndex !== -1) {
++        const dateValue = rest[dueIndex + 1];
++        validateDate(dateValue);
++        dueDate = dateValue;
++        titleArgs = [
++          ...rest.slice(0, dueIndex),
++          ...rest.slice(dueIndex + 2),
++        ];
++      }
++
++      const task = store.add(titleArgs.join(" "), dueDate);
+       return `Added ${task.id}: ${task.title}`;
+     }
+     case "done": {
+@@ -26,6 +41,13 @@
+     }
+     case "list":
+       return formatList(store.all());
++    case "overdue": {
++      const date = rest[0];
++      validateDate(date);
++      const tasks = store.overdue(date);
++      if (tasks.length === 0) return "Nothing overdue.";
++      return formatList(tasks);
++    }
+     default:
+       throw new Error(`Unknown command: ${command ?? "(none)"}`);
+   }
+@@ -35,4 +57,21 @@
+   const id = Number(text);
+   if (!Number.isInteger(id) || id < 1) throw new Error(`Not a task id: ${text}`);
+   return id;
++}
++
++function validateDate(dateStr) {
++  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
++    throw new Error(`Invalid date format: ${dateStr}. Expected YYYY-MM-DD.`);
++  }
++
++  const [year, month, day] = dateStr.split("-").map(Number);
++  const date = new Date(year, month - 1, day);
++
++  if (
++    date.getFullYear() !== year ||
++    date.getMonth() !== month - 1 ||
++    date.getDate() !== day
++  ) {
++    throw new Error(`Invalid calendar date: ${dateStr}`);
++  }
+ }
+
+### src/format.js
+@@ -1,7 +1,8 @@
+ /** One task as a line of text, for example "[x] 3 Buy milk". */
+ export function formatTask(task) {
+   const box = task.done ? "[x]" : "[ ]";
+-  return `${box} ${task.id} ${task.title}`;
++  const due = task.dueDate ? ` (due ${task.dueDate})` : "";
++  return `${box} ${task.id} ${task.title}${due}`;
+ }
+ 
+ /** Every task on its own line, or a short message when there are none. */
+
+### src/store.js
+@@ -10,10 +10,10 @@
+   }
+ 
+   return {
+-    add(title) {
++    add(title, dueDate) {
+       const trimmed = String(title ?? "").trim();
+       if (trimmed === "") throw new Error("A task needs a title");
+-      const task = { id: nextId++, title: trimmed, done: false };
++      const task = { id: nextId++, title: trimmed, done: false, dueDate };
+       tasks.push(task);
+       return { ...task };
+     },
+@@ -32,6 +32,13 @@
+     /** Copies of every task, in the order they were added. */
+     all() {
+       return tasks.map((t) => ({ ...t }));
++    },
++
++    /** Incomplete tasks with a due date strictly before the provided date. */
++    overdue(date) {
++      return tasks
++        .filter((t) => !t.done && t.dueDate && t.dueDate < date)
++        .map((t) => ({ ...t }));
+     },
+   };
+ }

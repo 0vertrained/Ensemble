@@ -1,0 +1,41 @@
+{
+  "id": "filters",
+  "kind": "feature",
+  "title": "Filter and search the list",
+  "status": "escalated",
+  "reason": "T-2 was still not approved after 2 rework round(s)",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "list --open and list --done show the right tasks",
+      "passed": false,
+      "output": "ion 13\n# Subtest: open and done split the list\nnot ok 1 - open and done split the list\n  ---\n  duration_ms: 1.923263\n  type: 'test'\n  location: '/tmp/ensemble-bench-filters-CJxqbn/checks/list.test.js:13:1'\n  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly equal:\n    + actual - expected\n    \n    + '[ ] 1 A\\n[x] 2 B\\n[ ] 3 C'\n    - '[ ] 1 A\\n[ ] 3 C'\n                 ^\n    \n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  expected: |-\n    [ ] 1 A\n    [ ] 3 C\n  actual: |-\n    [ ] 1 A\n    [x] 2 B\n    [ ] 3 C\n  operator: 'strictEqual'\n  stack: |-\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-filters-CJxqbn/checks/list.test.js:15:10)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.start (node:internal/test_runner/test:944:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n# Subtest: says so when the filter matches nothing\nnot ok 2 - says so when the filter matches nothing\n  ---\n  duration_ms: 0.309876\n  type: 'test'\n  location: '/tmp/ensemble-bench-filters-CJxqbn/checks/list.test.js:20:1'\n  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly equal:\n    + actual - expected\n    \n    + '[ ] 1 A'\n    - 'No tasks.'\n    \n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  expected: 'No tasks.'\n  actual: '[ ] 1 A'\n  operator: 'strictEqual'\n  stack: |-\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-filters-CJxqbn/checks/list.test.js:22:10)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 0\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 69.541565\n"
+    },
+    {
+      "name": "find matches titles without regard to case",
+      "passed": false,
+      "output": "async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.start (node:internal/test_runner/test:944:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n# Subtest: several words are one phrase\nnot ok 2 - several words are one phrase\n  ---\n  duration_ms: 0.184902\n  type: 'test'\n  location: '/tmp/ensemble-bench-filters-CJxqbn/checks/find.test.js:19:1'\n  failureType: 'testCodeFailure'\n  error: 'Unknown command: find'\n  code: 'ERR_TEST_FAILURE'\n  stack: |-\n    run (file:///tmp/ensemble-bench-filters-CJxqbn/src/cli.js:30:13)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-filters-CJxqbn/checks/find.test.js:21:16)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n  ...\n# Subtest: says so when nothing matches\nnot ok 3 - says so when nothing matches\n  ---\n  duration_ms: 0.142596\n  type: 'test'\n  location: '/tmp/ensemble-bench-filters-CJxqbn/checks/find.test.js:24:1'\n  failureType: 'testCodeFailure'\n  error: 'Unknown command: find'\n  code: 'ERR_TEST_FAILURE'\n  stack: |-\n    run (file:///tmp/ensemble-bench-filters-CJxqbn/src/cli.js:30:13)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-filters-CJxqbn/checks/find.test.js:25:16)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)\n  ...\n1..3\n# tests 3\n# suites 0\n# pass 0\n# fail 3\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 71.216071\n"
+    },
+    {
+      "name": "a filter list does not know, or find without text, is an error",
+      "passed": false,
+      "output": "TAP version 13\n# Subtest: list refuses an argument it does not know\nnot ok 1 - list refuses an argument it does not know\n  ---\n  duration_ms: 1.458793\n  type: 'test'\n  location: '/tmp/ensemble-bench-filters-CJxqbn/checks/errors.test.js:13:1'\n  failureType: 'testCodeFailure'\n  error: 'Missing expected exception.'\n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  operator: 'throws'\n  stack: |-\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-filters-CJxqbn/checks/errors.test.js:15:10)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.start (node:internal/test_runner/test:944:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n# Subtest: find needs some text\nok 2 - find needs some text\n  ---\n  duration_ms: 0.229589\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 1\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 68.40894\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 15,
+  "tokens": 43564,
+  "lookups": 4,
+  "rejectedArtifacts": 2,
+  "reworkRounds": 2,
+  "testRuns": 0,
+  "durationSec": 15,
+  "models": [
+    "gemma4:31b"
+  ],
+  "filesChanged": []
+}

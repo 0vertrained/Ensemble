@@ -1,0 +1,36 @@
+{
+  "id": "rename",
+  "kind": "feature",
+  "title": "Add a rename command",
+  "status": "escalated",
+  "reason": "T-1 was still not approved after 2 rework round(s)",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "rename changes the title and nothing else",
+      "passed": false,
+      "output": "c_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.start (node:internal/test_runner/test:944:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n# Subtest: keeps the done mark and the position\nnot ok 2 - keeps the done mark and the position\n  ---\n  duration_ms: 0.352917\n  type: 'test'\n  location: '/tmp/ensemble-bench-rename-K19cCN/checks/rename.test.js:19:1'\n  failureType: 'testCodeFailure'\n  error: 'Unknown command: rename'\n  code: 'ERR_TEST_FAILURE'\n  stack: |-\n    run (file:///tmp/ensemble-bench-rename-K19cCN/src/cli.js:30:13)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-rename-K19cCN/checks/rename.test.js:21:3)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n  ...\n# Subtest: trims the new title\nnot ok 3 - trims the new title\n  ---\n  duration_ms: 0.209229\n  type: 'test'\n  location: '/tmp/ensemble-bench-rename-K19cCN/checks/rename.test.js:25:1'\n  failureType: 'testCodeFailure'\n  error: 'Unknown command: rename'\n  code: 'ERR_TEST_FAILURE'\n  stack: |-\n    run (file:///tmp/ensemble-bench-rename-K19cCN/src/cli.js:30:13)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-rename-K19cCN/checks/rename.test.js:27:16)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)\n  ...\n1..3\n# tests 3\n# suites 0\n# pass 0\n# fail 3\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 116.000797\n"
+    },
+    {
+      "name": "rename refuses a bad id or an empty title and changes nothing",
+      "passed": false,
+      "output": "est:1047:25)\n    Test.start (node:internal/test_runner/test:944:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n# Subtest: something that is not an id\nnot ok 2 - something that is not an id\n  ---\n  duration_ms: 0.41391\n  type: 'test'\n  location: '/tmp/ensemble-bench-rename-K19cCN/checks/errors.test.js:19:1'\n  failureType: 'testCodeFailure'\n  error: |-\n    The input did not match the regular expression /Not a task id: abc/. Input:\n    \n    'Error: Unknown command: rename'\n    \n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  expected:\n  actual:\n  error: 'Unknown command: rename'\n  stack: |-\n    run (file:///tmp/ensemble-bench-rename-K19cCN/src/cli.js:30:13)\n    file:///tmp/ensemble-bench-rename-K19cCN/checks/errors.test.js:21:23\n    getActual (node:assert:609:5)\n    Function.throws (node:assert:757:24)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-rename-K19cCN/checks/errors.test.js:21:10)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n  operator: 'throws'\n  stack: |-\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-rename-K19cCN/checks/errors.test.js:21:10)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n  ...\n# Subtest: an empty title leaves the task as it was\nok 3 - an empty title leaves the task as it was\n  ---\n  duration_ms: 0.526739\n  type: 'test'\n  ...\n1..3\n# tests 3\n# suites 0\n# pass 1\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 111.623681\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 12,
+  "tokens": 37566,
+  "lookups": 3,
+  "rejectedArtifacts": 2,
+  "reworkRounds": 2,
+  "testRuns": 0,
+  "durationSec": 22,
+  "models": [
+    "gemma4:31b"
+  ],
+  "filesChanged": []
+}

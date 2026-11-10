@@ -1,0 +1,302 @@
+{
+  "startedAt": "2026-11-10T20:55:00.631Z",
+  "models": {
+    "strong": "gemma4:31b",
+    "fast": "gemma4:31b",
+    "roles": {}
+  },
+  "tasks": [
+    {
+      "id": "due-dates",
+      "kind": "feature",
+      "title": "Add due dates to tasks",
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "add takes a due date and list shows it",
+          "passed": true
+        },
+        {
+          "name": "a date that is not real or not in the format is refused",
+          "passed": true
+        },
+        {
+          "name": "overdue lists unfinished tasks due before the given date",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 14,
+      "tokens": 46381,
+      "lookups": 5,
+      "rejectedArtifacts": 2,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "durationSec": 23,
+      "models": [
+        "gemma4:31b"
+      ],
+      "filesChanged": [
+        "src/cli.js",
+        "src/format.js",
+        "src/store.js"
+      ]
+    },
+    {
+      "id": "filters",
+      "kind": "feature",
+      "title": "Filter and search the list",
+      "status": "escalated",
+      "reason": "T-2 was still not approved after 2 rework round(s)",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "list --open and list --done show the right tasks",
+          "passed": false,
+          "output": "ion 13\n# Subtest: open and done split the list\nnot ok 1 - open and done split the list\n  ---\n  duration_ms: 1.923263\n  type: 'test'\n  location: '/tmp/ensemble-bench-filters-CJxqbn/checks/list.test.js:13:1'\n  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly equal:\n    + actual - expected\n    \n    + '[ ] 1 A\\n[x] 2 B\\n[ ] 3 C'\n    - '[ ] 1 A\\n[ ] 3 C'\n                 ^\n    \n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  expected: |-\n    [ ] 1 A\n    [ ] 3 C\n  actual: |-\n    [ ] 1 A\n    [x] 2 B\n    [ ] 3 C\n  operator: 'strictEqual'\n  stack: |-\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-filters-CJxqbn/checks/list.test.js:15:10)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.start (node:internal/test_runner/test:944:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n# Subtest: says so when the filter matches nothing\nnot ok 2 - says so when the filter matches nothing\n  ---\n  duration_ms: 0.309876\n  type: 'test'\n  location: '/tmp/ensemble-bench-filters-CJxqbn/checks/list.test.js:20:1'\n  failureType: 'testCodeFailure'\n  error: |-\n    Expected values to be strictly equal:\n    + actual - expected\n    \n    + '[ ] 1 A'\n    - 'No tasks.'\n    \n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  expected: 'No tasks.'\n  actual: '[ ] 1 A'\n  operator: 'strictEqual'\n  stack: |-\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-filters-CJxqbn/checks/list.test.js:22:10)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 0\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 69.541565\n"
+        },
+        {
+          "name": "find matches titles without regard to case",
+          "passed": false,
+          "output": "async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.start (node:internal/test_runner/test:944:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n# Subtest: several words are one phrase\nnot ok 2 - several words are one phrase\n  ---\n  duration_ms: 0.184902\n  type: 'test'\n  location: '/tmp/ensemble-bench-filters-CJxqbn/checks/find.test.js:19:1'\n  failureType: 'testCodeFailure'\n  error: 'Unknown command: find'\n  code: 'ERR_TEST_FAILURE'\n  stack: |-\n    run (file:///tmp/ensemble-bench-filters-CJxqbn/src/cli.js:30:13)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-filters-CJxqbn/checks/find.test.js:21:16)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n  ...\n# Subtest: says so when nothing matches\nnot ok 3 - says so when nothing matches\n  ---\n  duration_ms: 0.142596\n  type: 'test'\n  location: '/tmp/ensemble-bench-filters-CJxqbn/checks/find.test.js:24:1'\n  failureType: 'testCodeFailure'\n  error: 'Unknown command: find'\n  code: 'ERR_TEST_FAILURE'\n  stack: |-\n    run (file:///tmp/ensemble-bench-filters-CJxqbn/src/cli.js:30:13)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-filters-CJxqbn/checks/find.test.js:25:16)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)\n  ...\n1..3\n# tests 3\n# suites 0\n# pass 0\n# fail 3\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 71.216071\n"
+        },
+        {
+          "name": "a filter list does not know, or find without text, is an error",
+          "passed": false,
+          "output": "TAP version 13\n# Subtest: list refuses an argument it does not know\nnot ok 1 - list refuses an argument it does not know\n  ---\n  duration_ms: 1.458793\n  type: 'test'\n  location: '/tmp/ensemble-bench-filters-CJxqbn/checks/errors.test.js:13:1'\n  failureType: 'testCodeFailure'\n  error: 'Missing expected exception.'\n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  operator: 'throws'\n  stack: |-\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-filters-CJxqbn/checks/errors.test.js:15:10)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.start (node:internal/test_runner/test:944:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n# Subtest: find needs some text\nok 2 - find needs some text\n  ---\n  duration_ms: 0.229589\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 1\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 68.40894\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 15,
+      "tokens": 43564,
+      "lookups": 4,
+      "rejectedArtifacts": 2,
+      "reworkRounds": 2,
+      "testRuns": 0,
+      "durationSec": 15,
+      "models": [
+        "gemma4:31b"
+      ],
+      "filesChanged": []
+    },
+    {
+      "id": "id-reuse",
+      "kind": "bugfix",
+      "title": "A new task can get an id that is already in use",
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "a task added after a removal gets a new id",
+          "passed": true
+        },
+        {
+          "name": "an id is never reused, even the last one",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 10,
+      "tokens": 20951,
+      "lookups": 2,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "durationSec": 20,
+      "models": [
+        "gemma4:31b"
+      ],
+      "filesChanged": [
+        "src/store.js"
+      ]
+    },
+    {
+      "id": "km-paces",
+      "kind": "feature",
+      "title": "Show running paces per kilometre",
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The app's own test suite still passes",
+          "passed": true
+        },
+        {
+          "name": "formatPace gives the pace per kilometre and treats any other unit as miles",
+          "passed": true
+        },
+        {
+          "name": "secPerKm converts a pace and refuses what is not a positive number",
+          "passed": true
+        },
+        {
+          "name": "paceTarget labels in kilometres and leaves secPerMile alone",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 15,
+      "tokens": 77955,
+      "lookups": 4,
+      "rejectedArtifacts": 2,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "durationSec": 470,
+      "models": [
+        "gemma4:31b"
+      ],
+      "filesChanged": [
+        "src/runPaces.js"
+      ]
+    },
+    {
+      "id": "priorities",
+      "kind": "feature",
+      "title": "Add priorities to tasks",
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "add takes a priority and refuses an unknown one",
+          "passed": true
+        },
+        {
+          "name": "list puts high first and low last, in the order added within a level",
+          "passed": true
+        },
+        {
+          "name": "list labels a priority only when it is not normal",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 16,
+      "tokens": 53142,
+      "lookups": 5,
+      "rejectedArtifacts": 2,
+      "reworkRounds": 1,
+      "testRuns": 1,
+      "durationSec": 24,
+      "models": [
+        "gemma4:31b"
+      ],
+      "filesChanged": [
+        "src/cli.js",
+        "src/format.js",
+        "src/store.js"
+      ]
+    },
+    {
+      "id": "rename",
+      "kind": "feature",
+      "title": "Add a rename command",
+      "status": "escalated",
+      "reason": "T-1 was still not approved after 2 rework round(s)",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "rename changes the title and nothing else",
+          "passed": false,
+          "output": "c_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.start (node:internal/test_runner/test:944:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n# Subtest: keeps the done mark and the position\nnot ok 2 - keeps the done mark and the position\n  ---\n  duration_ms: 0.352917\n  type: 'test'\n  location: '/tmp/ensemble-bench-rename-K19cCN/checks/rename.test.js:19:1'\n  failureType: 'testCodeFailure'\n  error: 'Unknown command: rename'\n  code: 'ERR_TEST_FAILURE'\n  stack: |-\n    run (file:///tmp/ensemble-bench-rename-K19cCN/src/cli.js:30:13)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-rename-K19cCN/checks/rename.test.js:21:3)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n  ...\n# Subtest: trims the new title\nnot ok 3 - trims the new title\n  ---\n  duration_ms: 0.209229\n  type: 'test'\n  location: '/tmp/ensemble-bench-rename-K19cCN/checks/rename.test.js:25:1'\n  failureType: 'testCodeFailure'\n  error: 'Unknown command: rename'\n  code: 'ERR_TEST_FAILURE'\n  stack: |-\n    run (file:///tmp/ensemble-bench-rename-K19cCN/src/cli.js:30:13)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-rename-K19cCN/checks/rename.test.js:27:16)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)\n  ...\n1..3\n# tests 3\n# suites 0\n# pass 0\n# fail 3\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 116.000797\n"
+        },
+        {
+          "name": "rename refuses a bad id or an empty title and changes nothing",
+          "passed": false,
+          "output": "est:1047:25)\n    Test.start (node:internal/test_runner/test:944:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n# Subtest: something that is not an id\nnot ok 2 - something that is not an id\n  ---\n  duration_ms: 0.41391\n  type: 'test'\n  location: '/tmp/ensemble-bench-rename-K19cCN/checks/errors.test.js:19:1'\n  failureType: 'testCodeFailure'\n  error: |-\n    The input did not match the regular expression /Not a task id: abc/. Input:\n    \n    'Error: Unknown command: rename'\n    \n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  expected:\n  actual:\n  error: 'Unknown command: rename'\n  stack: |-\n    run (file:///tmp/ensemble-bench-rename-K19cCN/src/cli.js:30:13)\n    file:///tmp/ensemble-bench-rename-K19cCN/checks/errors.test.js:21:23\n    getActual (node:assert:609:5)\n    Function.throws (node:assert:757:24)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-rename-K19cCN/checks/errors.test.js:21:10)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n  operator: 'throws'\n  stack: |-\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-rename-K19cCN/checks/errors.test.js:21:10)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n  ...\n# Subtest: an empty title leaves the task as it was\nok 3 - an empty title leaves the task as it was\n  ---\n  duration_ms: 0.526739\n  type: 'test'\n  ...\n1..3\n# tests 3\n# suites 0\n# pass 1\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 111.623681\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 12,
+      "tokens": 37566,
+      "lookups": 3,
+      "rejectedArtifacts": 2,
+      "reworkRounds": 2,
+      "testRuns": 0,
+      "durationSec": 22,
+      "models": [
+        "gemma4:31b"
+      ],
+      "filesChanged": []
+    },
+    {
+      "id": "undo",
+      "kind": "feature",
+      "title": "Add an undo command",
+      "status": "escalated",
+      "reason": "T-3 was still not approved after 2 rework round(s)",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "undo reverses an add without reusing its id",
+          "passed": false,
+          "output": "TAP version 13\n# Subtest: the task is gone and its id is not reused\nnot ok 1 - the task is gone and its id is not reused\n  ---\n  duration_ms: 13.368051\n  type: 'test'\n  location: '/tmp/ensemble-bench-undo-7ZFVds/checks/add.test.js:13:1'\n  failureType: 'testCodeFailure'\n  error: \"Cannot read properties of undefined (reading 'length')\"\n  code: 'ERR_TEST_FAILURE'\n  name: 'TypeError'\n  stack: |-\n    run (file:///tmp/ensemble-bench-undo-7ZFVds/src/cli.js:30:19)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-undo-7ZFVds/checks/add.test.js:15:16)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.start (node:internal/test_runner/test:944:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 0\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 349.350512\n"
+        },
+        {
+          "name": "undo reverses done",
+          "passed": false,
+          "output": "TAP version 13\n# Subtest: the task is not done again\nnot ok 1 - the task is not done again\n  ---\n  duration_ms: 1.473811\n  type: 'test'\n  location: '/tmp/ensemble-bench-undo-7ZFVds/checks/done.test.js:13:1'\n  failureType: 'testCodeFailure'\n  error: \"Cannot read properties of undefined (reading 'length')\"\n  code: 'ERR_TEST_FAILURE'\n  name: 'TypeError'\n  stack: |-\n    run (file:///tmp/ensemble-bench-undo-7ZFVds/src/cli.js:30:19)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-undo-7ZFVds/checks/done.test.js:15:16)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.start (node:internal/test_runner/test:944:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 0\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 386.911474\n"
+        },
+        {
+          "name": "undo puts a removed task back where it was",
+          "passed": false,
+          "output": "TAP version 13\n# Subtest: a task removed from the middle goes back to the middle\nnot ok 1 - a task removed from the middle goes back to the middle\n  ---\n  duration_ms: 3.773378\n  type: 'test'\n  location: '/tmp/ensemble-bench-undo-7ZFVds/checks/remove.test.js:13:1'\n  failureType: 'testCodeFailure'\n  error: \"Cannot read properties of undefined (reading 'length')\"\n  code: 'ERR_TEST_FAILURE'\n  name: 'TypeError'\n  stack: |-\n    run (file:///tmp/ensemble-bench-undo-7ZFVds/src/cli.js:30:19)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-undo-7ZFVds/checks/remove.test.js:16:16)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.start (node:internal/test_runner/test:944:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n# Subtest: a task removed from the front goes back to the front\nnot ok 2 - a task removed from the front goes back to the front\n  ---\n  duration_ms: 0.343158\n  type: 'test'\n  location: '/tmp/ensemble-bench-undo-7ZFVds/checks/remove.test.js:20:1'\n  failureType: 'testCodeFailure'\n  error: \"Cannot read properties of undefined (reading 'length')\"\n  code: 'ERR_TEST_FAILURE'\n  name: 'TypeError'\n  stack: |-\n    run (file:///tmp/ensemble-bench-undo-7ZFVds/src/cli.js:30:19)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-undo-7ZFVds/checks/remove.test.js:22:3)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 0\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 235.625182\n"
+        },
+        {
+          "name": "undo steps back one command at a time and stops at the start",
+          "passed": false,
+          "output": ":17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:296:17)\n  ...\n# Subtest: nothing to undo on a new store\nnot ok 2 - nothing to undo on a new store\n  ---\n  duration_ms: 0.213928\n  type: 'test'\n  location: '/tmp/ensemble-bench-undo-7ZFVds/checks/steps.test.js:24:1'\n  failureType: 'testCodeFailure'\n  error: \"Cannot read properties of undefined (reading 'length')\"\n  code: 'ERR_TEST_FAILURE'\n  name: 'TypeError'\n  stack: |-\n    run (file:///tmp/ensemble-bench-undo-7ZFVds/src/cli.js:30:19)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-undo-7ZFVds/checks/steps.test.js:25:16)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n  ...\n# Subtest: a failed command and list are not reversed\nnot ok 3 - a failed command and list are not reversed\n  ---\n  duration_ms: 1.810436\n  type: 'test'\n  location: '/tmp/ensemble-bench-undo-7ZFVds/checks/steps.test.js:28:1'\n  failureType: 'testCodeFailure'\n  error: \"Cannot read properties of undefined (reading 'length')\"\n  code: 'ERR_TEST_FAILURE'\n  name: 'TypeError'\n  stack: |-\n    run (file:///tmp/ensemble-bench-undo-7ZFVds/src/cli.js:30:19)\n    TestContext.<anonymous> (file:///tmp/ensemble-bench-undo-7ZFVds/checks/steps.test.js:32:16)\n    Test.runInAsyncScope (node:async_hooks:214:14)\n    Test.run (node:internal/test_runner/test:1047:25)\n    Test.processPendingSubtests (node:internal/test_runner/test:744:18)\n    Test.postRun (node:internal/test_runner/test:1173:19)\n    Test.run (node:internal/test_runner/test:1101:12)\n    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)\n  ...\n1..3\n# tests 3\n# suites 0\n# pass 0\n# fail 3\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 257.97642\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 14,
+      "tokens": 46719,
+      "lookups": 2,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 2,
+      "testRuns": 0,
+      "durationSec": 28,
+      "models": [
+        "gemma4:31b"
+      ],
+      "filesChanged": [
+        "src/cli.js",
+        "src/store.js"
+      ]
+    }
+  ],
+  "summary": {
+    "scored": 7,
+    "solved": 4,
+    "reportedSuccess": 4,
+    "overclaimed": 0,
+    "checksPassed": 18,
+    "checksTotal": 27,
+    "modelCalls": 96,
+    "tokens": 326278
+  }
+}

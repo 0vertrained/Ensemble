@@ -1,0 +1,35 @@
+{
+  "id": "id-reuse",
+  "kind": "bugfix",
+  "title": "A new task can get an id that is already in use",
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "a task added after a removal gets a new id",
+      "passed": true
+    },
+    {
+      "name": "an id is never reused, even the last one",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 10,
+  "tokens": 20951,
+  "lookups": 2,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "durationSec": 20,
+  "models": [
+    "gemma4:31b"
+  ],
+  "filesChanged": [
+    "src/store.js"
+  ]
+}
