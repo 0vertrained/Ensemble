@@ -17,6 +17,7 @@ export interface RunView {
   tokens: number;
   costUsd: number;
   costByRole: Partial<Record<RoleId, number>>;
+  tokensByRole: Partial<Record<RoleId, number>>;
   rejectedArtifacts: number;
   testRuns: { passed: boolean; durationMs: number }[];
   filesWritten: string[];
@@ -33,6 +34,7 @@ export function projectRun(events: readonly RunEvent[]): RunView {
     tokens: 0,
     costUsd: 0,
     costByRole: {},
+    tokensByRole: {},
     rejectedArtifacts: 0,
     testRuns: [],
     filesWritten: [],
@@ -58,6 +60,8 @@ export function projectRun(events: readonly RunEvent[]): RunView {
       case "model.responded":
         view.modelCalls += 1;
         view.tokens += event.inputTokens + event.outputTokens;
+        view.tokensByRole[event.role] =
+          (view.tokensByRole[event.role] ?? 0) + event.inputTokens + event.outputTokens;
         view.costUsd += event.costUsd;
         view.costByRole[event.role] = (view.costByRole[event.role] ?? 0) + event.costUsd;
         break;

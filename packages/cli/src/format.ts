@@ -41,10 +41,13 @@ export function summarize(view: RunView): string {
     `Status        ${view.status}${view.reason === undefined ? "" : ` (${view.reason})`}`,
     `Model calls   ${view.modelCalls} (${view.rejectedArtifacts} rejected and retried)`,
     `Tokens        ${view.tokens}`,
-    `Cost          $${view.costUsd.toFixed(4)}`,
   ];
-  for (const [role, cost] of Object.entries(view.costByRole).sort((a, b) => b[1] - a[1])) {
-    lines.push(`  ${role.padEnd(14)}$${cost.toFixed(4)}`);
+  // Cost is shown only when the models have a price; flat-rate plans are tracked in tokens.
+  const priced = view.costUsd > 0;
+  if (priced) lines.push(`Cost          $${view.costUsd.toFixed(4)}`);
+  for (const [role, tokens] of Object.entries(view.tokensByRole).sort((a, b) => b[1] - a[1])) {
+    const cost = priced ? `  $${(view.costByRole[role as keyof typeof view.costByRole] ?? 0).toFixed(4)}` : "";
+    lines.push(`  ${role.padEnd(14)}${String(tokens).padStart(8)} tokens${cost}`);
   }
   lines.push(`Test runs     ${view.testRuns.map((t) => (t.passed ? "pass" : "fail")).join(" -> ") || "none"}`);
   for (const [id, task] of Object.entries(view.tasks)) {
