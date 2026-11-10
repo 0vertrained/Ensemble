@@ -683,7 +683,7 @@ class TeamRun {
       }
 
       // QA wrote the tests and has never seen the code, so it is not the one to say which of the two is wrong.
-      const code = [...new Map([...this.approved.values()].flatMap((c) => c.files).map((f) => [f.path, f])).values()];
+      const code = await this.landedCode();
       const triage = await this.agents.produce({
         role: "tech_lead",
         agent: "tech-lead",
@@ -803,9 +803,7 @@ class TeamRun {
   }
 
   private async securityReview(): Promise<void> {
-    // A file two tasks changed appears once, as the later task left it.
-    const latest = new Map([...this.approved.values()].flatMap((c) => c.files).map((f) => [f.path, f]));
-    const files = [...latest.values(), ...this.must(this.suite).files];
+    const files = [...(await this.landedCode()), ...this.must(this.suite).files];
     const existing = new Map([...this.beforeRun].flatMap(([path, content]) => (content === null ? [] : [[path, content] as const])));
     const review = await this.agents.produce({
       role: "security",
