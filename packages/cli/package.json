@@ -1,0 +1,7 @@
+{
+  "name": "@ensemble/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": { "ensemble": "./dist/main.js" },
+  "dependencies": { "@ensemble/core": "0.1.0" }
+}

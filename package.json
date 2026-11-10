@@ -1,0 +1,22 @@
+{
+  "name": "ensemble",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -b packages/core packages/cli",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "vitest run",
+    "demo": "npm run build --silent && node packages/cli/dist/main.js demo"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  }
+}
