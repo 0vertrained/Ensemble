@@ -1,7 +1,8 @@
 /**
  * Agent calls that are built in more than one place. The engine and the
- * evals both import from here, so an eval always measures the exact prompt
- * the engine sends.
+ * evals both import from here, so an eval measures the same instructions
+ * the engine sends. The engine adds repository tools on top when a run
+ * starts in an existing repository; the evals review standalone changes.
  */
 import type { AgentCall, ContextSection } from "./agent.js";
 import type { Architecture, ChangeSet, DesignSpec, FileWrite, Prd, Task } from "./artifacts.js";
@@ -31,6 +32,7 @@ export function reviewCall(
   task: Task,
   change: ChangeSet,
   otherTasks: readonly Task[] = [],
+  options: { inRepository?: boolean } = {},
 ): AgentCall<"review"> {
   const context: ContextSection[] = [...specSections(spec), { title: "The task under review", body: json(task) }];
   if (otherTasks.length > 0) {
@@ -49,7 +51,11 @@ export function reviewCall(
     instructions:
       `Review the change for task ${task.id} against the acceptance criteria it serves (${task.criteria.join(", ")}) ` +
       `and the architecture's contracts. Judge only this task's scope: work that belongs to another task is not ` +
-      `missing from this one, so do not ask for it.`,
+      `missing from this one, so do not ask for it.` +
+      (options.inRepository === true
+        ? ` The change has not been applied yet, so the repository still holds the code as it was before it. ` +
+          `Read the code around the change when you need to know how it is used.`
+        : ""),
     context,
   };
 }

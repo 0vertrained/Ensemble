@@ -31,7 +31,8 @@ import { MemoryEventStore, Recorder, type EventStore, type RunEvent, type RunSta
 import { computeWaves, planProblems } from "./plan.js";
 import type { ModelProvider } from "./provider.js";
 import { can, type Capability, type ModelTier, type RoleId } from "./roles.js";
-import type { Workspace } from "./workspace.js";
+import { RepoTools, type ToolBox } from "./tools.js";
+import { isSensitivePath, type Workspace } from "./workspace.js";
 
 export interface TeamConfig {
   /** How many developer agents work in parallel. */
@@ -140,6 +141,9 @@ export interface RunResult {
   events: RunEvent[];
 }
 
+/** Most paths shown in the repository listing every role receives. Larger repositories are explored with tools. */
+const REPO_LISTING_LIMIT = 300;
+
 export function runTeam(options: RunOptions): Promise<RunResult> {
   return new TeamRun(options).execute();
 }
@@ -176,6 +180,9 @@ class TeamRun {
   private suite: TestSuite | undefined;
   private testReport: TestReport | undefined;
   private releaseNote: ReleaseNote | undefined;
+  /** Set when the run starts in a repository that already has files. An empty one has nothing to look at. */
+  private tools: ToolBox | undefined;
+  private qaTools: ToolBox | undefined;
   /** The latest change for each task that passed review. Only these are in the workspace. */
   private readonly approved = new Map<string, ChangeSet>();
   private readonly developerOf = new Map<string, string>();
@@ -244,6 +251,16 @@ class TeamRun {
   }
 
   private async pipeline(): Promise<void> {
+    if ((await this.workspace.list(1)).length > 0) {
+      this.tools = new RepoTools(this.workspace);
+      // QA tests what was required, not what was built, so the files this run changes stay closed to it.
+      this.qaTools = new RepoTools(this.workspace, {
+        hidden: (path) =>
+          this.plan?.tasks.some((t) => t.files.includes(path)) === true
+            ? `${path} is part of the change you are testing. Write tests from the requirements and contracts, not from the code.`
+            : undefined,
+      });
+    }
     await this.stage("requirements", () => this.requirements());
     await this.stage("architecture", () => this.architect());
     if (this.must(this.prd).hasUserInterface) {
@@ -278,11 +295,18 @@ class TeamRun {
 
   private async repoSection(): Promise<ContextSection> {
     const files = await this.workspace.list();
+    const shown = files.slice(0, REPO_LISTING_LIMIT);
+    if (files.length > shown.length) shown.push(`(and more files; list a directory to see the rest)`);
     return {
       title: "Files in the repository",
-      body: files.length > 0 ? files.join("\n") : "(the repository is empty)",
+      body: files.length > 0 ? shown.join("\n") : "(the repository is empty)",
       untrusted: true,
     };
+  }
+
+  /** Spread into an agent call to give it repository tools when the run has a repository to look at. */
+  private withTools(tools: ToolBox | undefined = this.tools): { tools?: ToolBox } {
+    return tools === undefined ? {} : { tools };
   }
 
   private spec(): Spec {
@@ -300,6 +324,9 @@ class TeamRun {
     for (const p of paths) {
       if (this.config.protectedPaths.some((prefix) => p.startsWith(prefix))) {
         problems.push(`${p} is a protected path that no agent may write. Remove it.`);
+      }
+      if (isSensitivePath(p)) {
+        problems.push(`${p} is a kind of file that holds secrets, and no agent may read or write those. Remove it.`);
       }
       const inTests = p.startsWith(this.config.testDir);
       if (area === "source" && inTests) {
@@ -347,8 +374,13 @@ class TeamRun {
       kind: "architecture",
       instructions:
         `Design the change. List every file to create or modify, and the contract of each public file. ` +
-        `Tests live under ${this.config.testDir} and belong to QA, so do not list test files.`,
+        `Tests live under ${this.config.testDir} and belong to QA, so do not list test files.` +
+        (this.tools === undefined
+          ? ""
+          : ` The repository already has code: read the files your design touches before you decide, reuse what ` +
+            `is there, and follow its structure and conventions.`),
       context: [{ title: "Requirements (PRD)", body: json(this.must(this.prd)) }, await this.repoSection()],
+      ...this.withTools(),
       validate: (a) =>
         this.pathProblems([...new Set([...a.components.flatMap((c) => c.files), ...a.interfaces.map((i) => i.file)])], "source"),
     });
@@ -473,11 +505,15 @@ class TeamRun {
           `Implement only what this task describes; other tasks cover the rest. Do not write tests; QA does that.`,
         context,
         validate: (c) => this.changeProblems(c, task),
+        ...this.withTools(),
       });
 
-      const review = await this.agents.produce(
-        reviewCall(this.spec(), task, change, plan.tasks.filter((t) => t.id !== task.id)),
-      );
+      const review = await this.agents.produce({
+        ...reviewCall(this.spec(), task, change, plan.tasks.filter((t) => t.id !== task.id), {
+          inRepository: this.tools !== undefined,
+        }),
+        ...this.withTools(),
+      });
       const passed = review.verdict === "approve";
       this.recorder.emit({
         type: "gate.evaluated",
@@ -600,8 +636,13 @@ class TeamRun {
         `Write tests under ${this.config.testDir} that prove each acceptance criterion. They will be run with ` +
         `\`${this.config.testCommand}\`. Give every criterion at least one named test that would fail if the ` +
         `criterion were violated. In covers, give the exact name of that test as it is written in the file; ` +
-        `naming a file is not coverage.`,
+        `naming a file is not coverage.` +
+        (this.qaTools === undefined
+          ? ""
+          : ` If the repository already has tests, read one and write yours the same way. Leave existing test ` +
+            `files alone unless a requirement changes what they check.`),
       context,
+      ...this.withTools(this.qaTools),
       validate: (s) => {
         const problems = this.pathProblems(s.files.map((f) => f.path), "tests");
         for (const f of s.files) if (owned.has(f.path)) problems.push(`${f.path} belongs to a development task`);
