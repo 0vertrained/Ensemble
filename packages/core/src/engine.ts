@@ -472,7 +472,9 @@ class TeamRun {
         validate: (c) => this.changeProblems(c, task),
       });
 
-      const review = await this.agents.produce(reviewCall(this.spec(), task, change));
+      const review = await this.agents.produce(
+        reviewCall(this.spec(), task, change, plan.tasks.filter((t) => t.id !== task.id)),
+      );
       const passed = review.verdict === "approve";
       this.recorder.emit({
         type: "gate.evaluated",
