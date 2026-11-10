@@ -1,0 +1,108 @@
+Provider   ollama at https://ollama.com
+Models     strong=gemma4:31b fast=gemma4:31b
+
+RUN    "Add priorities to tasks" with 2 developers
+STAGE  requirements
+  product-owner -> prd
+STAGE  architecture
+  architect -> architecture
+STAGE  design
+  designer -> design_spec
+STAGE  planning
+  tech-lead -> task_plan
+  WAITING for your approval of the plan
+
+PLAN FOR APPROVAL: Task Priority System
+
+Acceptance criteria
+  AC-1  When a task is added without the --priority flag, the task is assigned a priority of 'normal'.
+  AC-2  When a task is added using 'add [title] --priority high', the task is saved with high priority.
+  AC-3  When a task is added using 'add [title] --priority normal', the task is saved with normal priority.
+  AC-4  When a task is added using 'add [title] --priority low', the task is saved with low priority.
+  AC-5  When a task is added with an unsupported priority level (e.g., 'add [title] --priority urgent'), the system returns an error and no task is added to the store.
+  AC-6  When the list command is executed, tasks are displayed in the order of High, then Normal, then Low.
+  AC-7  When multiple tasks have the same priority level, they are displayed in the order they were originally added.
+  AC-8  In the list view, tasks with 'high' or 'low' priority display the priority level in brackets after the title (e.g., '[ ] 1 Task Name (high)').
+  AC-9  In the list view, tasks with 'normal' priority do not display any priority label after the title.
+
+Approach: Extend the task data model to include a priority field and implement a custom sort order in the list view. The CLI will be updated to parse the --priority flag and validate it against a set of allowed values (low, normal, high). The formatting logic will be updated to conditionally append the priority label.
+
+Tasks
+  T-1  Update Task Store for Priority Persistence and Sorting
+        src/store.js
+  T-2  Implement Priority-Aware Task Formatting
+        src/format.js
+  T-3  Implement Priority Parsing and Validation in CLI (after T-1)
+        src/cli.js
+  APPROVED by --yes flag
+  GATE plan_approval: pass (approved by --yes flag)
+STAGE  implementation
+  T-1 assigned to developer-1
+  T-2 assigned to developer-2
+  developer-1 -> change_set T-1
+  developer-2 -> change_set T-2
+  reviewer -> review T-2
+  reviewer -> review T-1
+  GATE review T-2: pass (approved)
+  developer-2 wrote src/format.js
+  GATE review T-1: FAIL (1 finding(s))
+  REWORK T-1 round 1, from review: [blocker] src/store.js: The sort implementation fails AC-7. Array.prototype.sort() is not guaranteed to be stable in all environments (though it is in modern V8), but more importantly, by only comparing weights (weightA - weightB), the relative order of tasks with the same priority is not explicitly preserved. To ensure a stable sort by original sequence, the comparator must fall back to comparing task IDs (or indices) when weights are equal. Change the sort return to: 'return weightA - weightB || a.id - b.id;'.
+  developer-1 -> change_set T-1
+  reviewer -> review T-1
+  GATE review T-1: pass (approved)
+  developer-1 wrote src/store.js
+  T-3 assigned to developer-1
+  developer-1 -> change_set T-3
+  reviewer -> review T-3
+  GATE review T-3: pass (approved)
+  developer-1 wrote src/cli.js
+STAGE  verification
+  qa -> test_suite
+  qa wrote test/priority.test.js, test/cli_priority.test.js
+  RAN `node --test` -> exit 1 in 388 ms
+  GATE tests: FAIL (exit code 1)
+  qa -> defect_report
+  REWORK T-1 round 1, from tests: The store module does not export 'getTasks', causing a SyntaxError in the test suite. The Task Store must provide a way to retrieve tasks to satisfy AC-6 and AC-7.
+  REWORK T-3 round 1, from tests: AC-1 failed in the CLI test. The CLI is either failing to add the task or failing to assign the default 'normal' priority, resulting in the task not appearing in the list as expected.
+  developer-1 -> change_set T-1
+  developer-1 -> change_set T-3
+  reviewer -> review T-1
+  reviewer -> review T-3
+  GATE review T-1: pass (approved)
+  developer-1 wrote src/store.js
+  GATE review T-3: pass (approved)
+  developer-1 wrote src/cli.js
+  RAN `node --test` -> exit 1 in 395 ms
+  GATE tests: FAIL (exit code 1)
+  qa -> defect_report
+  REWORK T-1 round 2, from tests: The store implementation is missing the 'getTasks' export, causing a SyntaxError when importing it into the test suite. The store must provide a method to retrieve tasks for sorting and persistence verification.
+  REWORK T-3 round 2, from tests: AC-1 failure: When adding a task without a priority flag, the task is either not being added or the output does not contain the task title, resulting in a failed assertion in the CLI test.
+  developer-1 -> change_set T-1
+  developer-1 -> change_set T-3
+  reviewer -> review T-1
+  GATE review T-1: pass (approved)
+  developer-1 wrote src/store.js
+  reviewer -> review T-3
+  GATE review T-3: pass (approved)
+  developer-1 wrote src/cli.js
+  RAN `node --test` -> exit 1 in 387 ms
+  GATE tests: FAIL (exit code 1)
+DONE   escalated: tests were still failing after 2 fix round(s)
+
+Status        escalated (tests were still failing after 2 fix round(s))
+Model calls   23 (0 rejected and retried)
+Tokens        80426
+  developer        31837 tokens
+  reviewer         27016 tokens
+  qa               12463 tokens
+  tech_lead         2820 tokens
+  architect         2471 tokens
+  designer          2275 tokens
+  product_owner     1544 tokens
+Test runs     fail -> fail -> fail
+Task T-1      done, developer-1, 3 rework round(s)
+Task T-2      done, developer-2, 0 rework round(s)
+Task T-3      done, developer-1, 2 rework round(s)
+Files         src/cli.js, src/format.js, src/store.js, test/cli_priority.test.js, test/priority.test.js
+Workspace  /home/runner/work/_temp/workspace
+Event log  /home/runner/work/_temp/workspace/.ensemble/events.jsonl
