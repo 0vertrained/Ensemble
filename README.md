@@ -53,6 +53,16 @@ It prints the plan and waits for you to approve it (`--yes` skips the question).
 
 `--max-calls` and `--max-tokens` cap a run; the defaults are 80 calls and 2,000,000 tokens.
 
+### Measure the reviewer
+
+A review gate is only worth having if the reviewer catches things. `check-reviewer` gives the reviewer five changes with a planted defect and three correct ones, using the same prompt the engine uses, and reports how many defects it caught and how many correct changes it wrongly rejected.
+
+```sh
+node packages/cli/dist/main.js check-reviewer --dir ./out --repeats 3
+```
+
+The answer key is verified by a test that executes every case.
+
 There is also a **Live run** workflow under the Actions tab that does the same thing on a GitHub runner, using a repository secret named `OLLAMA_API_KEY`, and keeps the workspace and event log as an artifact.
 
 ## How it works

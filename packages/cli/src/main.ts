@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -15,7 +15,9 @@ import {
   demoScript,
   projectRun,
   readJsonl,
+  runReviewerCheck,
   runTeam,
+  summarizeReviewerReport,
   type ApprovalHandler,
   type PlanApprovalRequest,
   type RunEvent,
@@ -42,6 +44,11 @@ const USAGE = `ensemble <command>
           ENSEMBLE_MODEL         Model for every role (default: ${DEFAULT_MODEL})
           ENSEMBLE_MODEL_STRONG  Model for architect, developers, reviewer, QA, security
           ENSEMBLE_MODEL_FAST    Model for product owner and release notes
+
+  check-reviewer --dir <path> [--repeats <n>]
+        Measure the reviewer with a real model: five changes with a planted
+        defect and three correct ones. Reports defects caught and false alarms.
+        Uses the same environment variables as run.
 
   demo [dir]
         Run the scripted team end to end. No model or key needed: replies are
@@ -170,6 +177,45 @@ async function run(argv: string[]): Promise<number> {
   return report(result, workspace, log);
 }
 
+async function checkReviewer(argv: string[]): Promise<number> {
+  const { values } = parseArgs({
+    args: argv,
+    options: { dir: { type: "string" }, repeats: { type: "string" } },
+  });
+  if (!values.dir) throw new Error("check-reviewer needs --dir");
+  const repeats = positiveInt(values.repeats, "--repeats") ?? 1;
+
+  const env = process.env;
+  const baseUrl = env["OLLAMA_HOST"] ?? OLLAMA_CLOUD_URL;
+  const apiKey = env["OLLAMA_API_KEY"];
+  const model = env["ENSEMBLE_MODEL_STRONG"] ?? env["ENSEMBLE_MODEL"] ?? DEFAULT_MODEL;
+  const provider = new OllamaProvider({ baseUrl, ...(apiKey ? { apiKey } : {}) });
+  console.log(`REVIEWER CHECK  model ${model} at ${baseUrl}, ${repeats} run(s) per case\n`);
+
+  const report = await runReviewerCheck({
+    provider,
+    model,
+    repeats,
+    onTrial: (testCase, trial) => {
+      const kind = testCase.expected === "request_changes" ? "DEFECT" : "CLEAN ";
+      let verdict: string;
+      if (trial.outcome === "invalid") verdict = "INVALID REVIEW";
+      else if (testCase.expected === "request_changes") {
+        verdict = trial.outcome === "approve" ? "MISSED (approved)" : trial.pinpointed ? "caught, named the problem" : "caught, other reason";
+      } else verdict = trial.outcome === "approve" ? "approved" : "FALSE ALARM";
+      console.log(`  ${kind}  ${testCase.id.padEnd(20)} ${verdict}`);
+      if (trial.outcome !== "approve") for (const f of trial.findings) console.log(`            - ${f.slice(0, 300)}`);
+    },
+  });
+
+  const workspace = await Workspace.open(path.resolve(values.dir));
+  const file = path.join(workspace.root, ".ensemble", "reviewer-check.json");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, JSON.stringify(report, null, 2) + "\n", "utf8");
+  console.log(`\n${summarizeReviewerReport(report)}\n${report.modelCalls} model calls, ${report.tokens} tokens\nReport  ${file}`);
+  return 0;
+}
+
 async function demo(dirArg: string | undefined): Promise<number> {
   const dir = dirArg ? path.resolve(dirArg) : await mkdtemp(path.join(tmpdir(), "ensemble-demo-"));
   const workspace = await Workspace.open(dir);
@@ -199,6 +245,9 @@ try {
   switch (command) {
     case "run":
       process.exitCode = await run(rest);
+      break;
+    case "check-reviewer":
+      process.exitCode = await checkReviewer(rest);
       break;
     case "demo":
       process.exitCode = await demo(rest[0]);
