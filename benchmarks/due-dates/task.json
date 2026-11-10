@@ -1,0 +1,27 @@
+{
+  "id": "due-dates",
+  "kind": "feature",
+  "title": "Add due dates to tasks",
+  "body": "A task can have a due date. The add command accepts --due followed by a date written as YYYY-MM-DD after the title, for example: add Pay rent --due 2026-12-01. The flag and the date are not part of the title, and the reply to add is unchanged (\"Added 1: Pay rent\"). Anything that is not a real calendar date in exactly that format, such as 2026-02-30, 2026-13-01, 2026-1-5 or tomorrow, is an error and nothing is added. In list, a task with a due date shows it after the title, for example \"[ ] 1 Pay rent (due 2026-12-01)\"; a task without one is shown exactly as it is today. Add a command, overdue, that takes a date in the same format, for example: overdue 2026-12-15. It replies with the tasks that are not done and whose due date is earlier than that date, one per line in the same format and order as list, or with \"Nothing overdue.\" when there are none. A task due on the given date is not overdue. The date is passed in so that nothing depends on the clock. Everything that works today must keep working. Plain ES modules, no dependencies.",
+  "base": "examples/tasklist",
+  "testCommand": "node --test",
+  "testDir": "test/",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "node --test test/store.test.js test/cli.test.js"
+    },
+    {
+      "name": "add takes a due date and list shows it",
+      "command": "node --test checks/add.test.js"
+    },
+    {
+      "name": "a date that is not real or not in the format is refused",
+      "command": "node --test checks/invalid.test.js"
+    },
+    {
+      "name": "overdue lists unfinished tasks due before the given date",
+      "command": "node --test checks/overdue.test.js"
+    }
+  ]
+}

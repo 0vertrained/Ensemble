@@ -1,0 +1,27 @@
+{
+  "id": "priorities",
+  "kind": "feature",
+  "title": "Add priorities to tasks",
+  "body": "Every task has a priority: low, normal or high. It is normal unless the user says otherwise. The add command accepts --priority followed by a level after the title, for example: add Pay rent --priority high. The flag and the level are not part of the title, and the reply to add is unchanged (\"Added 2: Pay rent\"). An unknown level is an error and nothing is added. The list command shows high priority tasks first, then normal, then low, keeping the order they were added in within each level. A task whose priority is not normal shows it in brackets after the title, for example \"[ ] 2 Pay rent (high)\"; a normal task is shown exactly as it is today. Everything that works today must keep working. Plain ES modules, no dependencies.",
+  "base": "examples/tasklist",
+  "testCommand": "node --test",
+  "testDir": "test/",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "node --test test/store.test.js test/cli.test.js"
+    },
+    {
+      "name": "add takes a priority and refuses an unknown one",
+      "command": "node --test checks/add.test.js"
+    },
+    {
+      "name": "list puts high first and low last, in the order added within a level",
+      "command": "node --test checks/order.test.js"
+    },
+    {
+      "name": "list labels a priority only when it is not normal",
+      "command": "node --test checks/label.test.js"
+    }
+  ]
+}

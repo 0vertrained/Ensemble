@@ -1,0 +1,31 @@
+{
+  "id": "undo",
+  "kind": "feature",
+  "title": "Add an undo command",
+  "body": "Add a command, undo, that reverses the most recent add, done or remove made on the store. It replies with what it reversed and the id of the task: \"Undid add 3\", \"Undid done 2\" or \"Undid remove 1\". Undoing an add takes the task out of the list; its id is still never given to another task. Undoing done marks the task as not done again. Undoing remove puts the task back in the place in the list it had before, with the same id, title and done mark. undo can be used again and again to step further back, one command at a time. When there is nothing left to reverse it replies \"Nothing to undo.\" A command that fails with an error, and the list command, change nothing and are not something undo reverses. Everything that works today must keep working. Plain ES modules, no dependencies.",
+  "base": "examples/tasklist",
+  "testCommand": "node --test",
+  "testDir": "test/",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "node --test test/store.test.js test/cli.test.js"
+    },
+    {
+      "name": "undo reverses an add without reusing its id",
+      "command": "node --test checks/add.test.js"
+    },
+    {
+      "name": "undo reverses done",
+      "command": "node --test checks/done.test.js"
+    },
+    {
+      "name": "undo puts a removed task back where it was",
+      "command": "node --test checks/remove.test.js"
+    },
+    {
+      "name": "undo steps back one command at a time and stops at the start",
+      "command": "node --test checks/steps.test.js"
+    }
+  ]
+}

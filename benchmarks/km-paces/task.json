@@ -1,0 +1,30 @@
+{
+  "id": "km-paces",
+  "kind": "feature",
+  "title": "Show running paces per kilometre",
+  "body": "Runners outside the US think in minutes per kilometre. In src/runPaces.js, let callers ask for paces per kilometre. formatPace(secPerMile, unit) and paceTarget(zones, intensity, unit) take an optional unit, \"mi\" or \"km\", which is \"mi\" when left out. With \"km\", formatPace returns the pace per kilometre for the same speed, so 483 seconds per mile is \"5:00\", and the label paceTarget returns shows kilometre paces and ends in \"/km\". paceTarget still returns secPerMile unchanged, so stored values keep their unit. Any other unit is treated as \"mi\". Add an exported helper secPerKm(secPerMile) that converts a pace to seconds per kilometre and returns null for zero, a negative number or NaN. Everything that works today must keep working: existing callers need no changes and the existing tests pass as they are.",
+  "base": "external/0vertrained.exe",
+  "setup": "npm ci",
+  "testCommand": "npm test",
+  "testDir": "src/__tests__/",
+  "testTimeoutSec": 900,
+  "checkTimeoutSec": 900,
+  "checks": [
+    {
+      "name": "The app's own test suite still passes",
+      "command": "npm test"
+    },
+    {
+      "name": "formatPace gives the pace per kilometre and treats any other unit as miles",
+      "command": "npx vitest run checks/formatPace.test.js"
+    },
+    {
+      "name": "secPerKm converts a pace and refuses what is not a positive number",
+      "command": "npx vitest run checks/secPerKm.test.js"
+    },
+    {
+      "name": "paceTarget labels in kilometres and leaves secPerMile alone",
+      "command": "npx vitest run checks/paceTarget.test.js"
+    }
+  ]
+}
