@@ -28,9 +28,9 @@ These steps are for DigitalOcean. Any provider that runs Ubuntu 24.04 and accept
 3. **Image**: Ubuntu 24.04 (LTS) x64.
 4. **Size**: Basic, Regular, 2 GB memory / 1 CPU. Choose 4 GB / 2 CPUs if the projects you will point it at have large test suites.
 5. **Authentication**: Password, long and random. It is only a fallback for the provider's recovery console.
-6. **Advanced options** → **Add Initialization scripts** → paste the four lines below with your two values in place of the capitals.
+6. **Advanced options** → **Add Initialization scripts** → paste the four lines below with your two values in place of the capitals. Keep the address on IPv4 and leave IPv6 off; nothing here uses it.
 7. **Hostname**: `ensemble`. Then **Create Droplet**.
-8. **Networking** → **Firewalls** → **Create Firewall**: delete every inbound rule, keep the outbound rules, and apply it to the droplet. This is a second lock in front of the server's own.
+8. Add DigitalOcean's own firewall. It is not on the droplet's page and not in the form you just filled in: once the droplet exists, open the **Create** menu at the top and choose **Cloud Firewalls** (the same page is under **Networking** → **Firewalls** in the main menu). Give it a name, delete the SSH rule under **Inbound Rules** so that list is empty, leave **Outbound Rules** as they are, pick `ensemble` under **Apply to Droplets**, and create it. This is a second lock in front of the server's own, which setup closes by itself in its first step.
 
 ```bash
 #!/bin/bash
