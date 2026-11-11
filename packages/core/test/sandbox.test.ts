@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -69,7 +70,7 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
     const at = (...pair: string[]): number => args.findIndex((_, i) => pair.every((word, j) => args[i + j] === word));
     const hidden = at("--tmpfs", data);
     expect(hidden).toBeGreaterThan(at("--ro-bind", "/", "/"));
-    expect(at("--tmpfs", homedir())).toBeGreaterThan(-1);
+    expect(at("--tmpfs", realpathSync(homedir()))).toBeGreaterThan(-1);
     expect(at("--bind", ws.root, ws.root)).toBeGreaterThan(hidden);
     expect(args).not.toContain("--share-net");
     expect(sandbox.wrap({ command: "true", workspace: ws.root, home: "/tmp/h", network: true }).args).toContain("--share-net");
@@ -90,17 +91,36 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
     expect(result.outputTail.trim()).toBe("runs: this");
   });
 
-  it("hides the real home folder, except folders of programs on PATH", async () => {
-    const home = homedir();
-    const result = await ws.run(`ls -A "${home}"`, 20_000);
-    const visible = result.outputTail.split("\n").filter((name) => name !== "");
-    const onPath = (process.env["PATH"] ?? "").split(":").filter((dir) => dir.startsWith(`${home}/`));
-    for (const name of visible) {
-      expect(onPath.some((dir) => dir.startsWith(`${home}/${name}`)), `${name} is visible in the home folder`).toBe(true);
+  it("hides the home folder, except folders of programs on PATH", async () => {
+    // A home folder made for the test, so the result does not depend on what this machine's own holds.
+    const home = `${data}-home`;
+    await mkdir(path.join(home, ".ssh"), { recursive: true });
+    await mkdir(path.join(home, ".config", "tool"), { recursive: true });
+    await mkdir(path.join(home, "tools", "bin"), { recursive: true });
+    await writeFile(path.join(home, ".ssh", "id_test"), "PRIVATE KEY do-not-leak");
+    await writeFile(path.join(home, ".npmrc"), "//registry.example/:_authToken=do-not-leak");
+    await writeFile(path.join(home, ".config", "tool", "token"), "do-not-leak");
+    await writeFile(path.join(home, "tools", "bin", "hello-tool"), "#!/bin/sh\necho hello from a tool in the home folder\n", { mode: 0o755 });
+    const saved = { HOME: process.env["HOME"], PATH: process.env["PATH"] };
+    process.env["HOME"] = home;
+    process.env["PATH"] = `${path.join(home, "tools", "bin")}:${saved.PATH ?? ""}`;
+    try {
+      const fenced = await detectSandbox();
+      expect(fenced.status.kind).toBe("bubblewrap");
+      const there = await Workspace.open(path.join(data, "runs", "home-check", "workspace"), { sandbox: fenced });
+      const result = await there.run(`ls -A "${home}"; cat "${home}/.ssh/id_test" "${home}/.npmrc" "${home}/.config/tool/token" 2>/dev/null; hello-tool; echo x > "${home}/tools/bin/planted" 2>&1`, 20_000);
+      const lines = result.outputTail.trim().split("\n");
+      // Only the way down to the folder on PATH is there, and that folder cannot be written to.
+      expect(lines[0]).toBe("tools");
+      expect(result.outputTail).not.toContain("do-not-leak");
+      expect(result.outputTail).toContain("hello from a tool in the home folder");
+      expect(result.outputTail).toMatch(/Read-only file system/);
+      expect(await readdir(path.join(home, "tools", "bin"))).toEqual(["hello-tool"]);
+    } finally {
+      process.env["HOME"] = saved.HOME;
+      process.env["PATH"] = saved.PATH;
+      await rm(home, { recursive: true, force: true });
     }
-    // Keys and tokens usually live in these.
-    const secrets = await ws.run(`ls -A "${home}/.ssh" "${home}/.npmrc" "${home}/.config" "${home}/.aws" 2>/dev/null | wc -l`, 20_000);
-    expect(secrets.outputTail.trim()).toBe("0");
   });
 
   it("cannot change anything outside the copy", async () => {
@@ -157,8 +177,9 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
     const result = await ws.run("mount -t tmpfs none /mnt 2>&1; unshare --user true 2>&1; echo done", 20_000);
     const lines = result.outputTail.trim().split("\n");
     expect(lines.at(-1)).toBe("done");
-    // One refusal for the mount and one for the namespace.
-    expect(lines.slice(0, -1).filter((line) => /denied|not permitted|No space left|superuser/i.test(line))).toHaveLength(2);
+    // One refusal for the mount, and one for the namespace where this machine's bubblewrap can forbid those.
+    const forbidsNamespaces = sandbox.wrap({ command: "true", workspace: ws.root, home: "/tmp/h", network: false }).args.includes("--disable-userns");
+    expect(lines.slice(0, -1).filter((line) => /denied|not permitted|No space left|superuser/i.test(line))).toHaveLength(forbidsNamespaces ? 2 : 1);
   });
 
   it("stops everything the command started when it runs out of time", async () => {
