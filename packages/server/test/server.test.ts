@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ScriptedProvider, detectSandbox, type RunEvent, type Sandbox } from "@ensemble/core";
 import { CART, CART_TEST, shopScript } from "../../core/test/shop.js";
-import { ModelAccess, RunManager, SettingsStore, isPrivateListenAddress, startUiServer, type RunSummary, type UiServer } from "../src/index.js";
+import { ModelAccess, Owner, RunManager, SettingsStore, isPrivateListenAddress, startUiServer, type RunSummary, type UiServer } from "../src/index.js";
 
 let server: UiServer | undefined;
 afterEach(async () => {
@@ -28,6 +28,10 @@ interface BootOptions {
   dataDir?: string;
   /** Point repository fetches at a place that does not exist. */
   cloneFails?: boolean;
+  /** Ask for the owner's password, as the app does when it listens beyond this computer. */
+  signIn?: boolean;
+  /** The clock the password's lockout and sessions go by. */
+  ownerNow?: () => number;
 }
 
 interface State {
@@ -80,7 +84,8 @@ async function boot(options: BootOptions = {}) {
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.cloneFails === true ? { cloneUrl: () => path.join(root, "no-such-repository") } : {}),
   });
-  server = await startUiServer({ manager, access, ...(options.web === true ? { webRoot } : {}) });
+  const owner = options.signIn === true ? await Owner.open(dataDir, options.ownerNow === undefined ? {} : { now: options.ownerNow }) : undefined;
+  server = await startUiServer({ manager, access, ...(options.web === true ? { webRoot } : {}), ...(owner === undefined ? {} : { owner, requireSignIn: true }) });
   const post = (route: string, body: unknown, headers: Record<string, string> = { "x-ensemble-token": server?.token ?? "" }) =>
     fetch(`${server?.url}${route}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   const get = (route: string) => fetch(`${server?.url}${route}`);
@@ -300,7 +305,7 @@ describe("the UI server", () => {
   it("listens only on this machine or a private Tailscale address", async () => {
     const manager = new RunManager({ dataDir: await mkdtemp(path.join(tmpdir(), "ensemble-ui-test-")) });
     for (const address of ["0.0.0.0", "192.168.1.20", "10.0.0.5", "203.0.113.9", "100.63.0.1", "100.128.0.1", "::"]) {
-      await expect(startUiServer({ manager, listen: address }), address).rejects.toThrow(/no sign-in/);
+      await expect(startUiServer({ manager, listen: address }), address).rejects.toThrow(/does not encrypt its own traffic/);
       expect(isPrivateListenAddress(address), address).toBe(false);
     }
     for (const address of ["127.0.0.1", "100.64.0.1", "100.101.102.103", "100.127.255.254"]) expect(isPrivateListenAddress(address), address).toBe(true);
@@ -547,5 +552,174 @@ describe("isolation", () => {
       expect(event.outputTail).toContain(run.id);
     }
     expect(heard.events.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
+  });
+});
+
+describe("the owner's password", () => {
+  const PASSWORD = "correct horse battery";
+  /** A browser: it sends the page's token, and keeps whatever cookie it is given. */
+  const browser = (url: string, token: string) => {
+    let jar = "";
+    const keep = (response: Response): Response => {
+      const set = response.headers.get("set-cookie");
+      if (set !== null) jar = set.includes("Max-Age=0") ? "" : (set.split(";")[0] ?? "");
+      return response;
+    };
+    const headers = (): Record<string, string> => ({ "content-type": "application/json", "x-ensemble-token": token, ...(jar === "" ? {} : { cookie: jar }) });
+    return {
+      post: async (route: string, body: unknown) => keep(await fetch(`${url}${route}`, { method: "POST", headers: headers(), body: JSON.stringify(body) })),
+      get: async (route: string) => keep(await fetch(`${url}${route}`, { headers: headers() })),
+      cookie: () => jar,
+    };
+  };
+  const whoami = async (b: ReturnType<typeof browser>) => (await (await b.get("/api/session")).json()) as { required: boolean; configured: boolean; signedIn: boolean };
+
+  it("is not asked for on this computer, where only this computer can reach the app", async () => {
+    const { get, post } = await boot();
+    expect(await (await get("/api/session")).json()).toEqual({ required: false, configured: false, signedIn: true });
+    expect((await get("/api/state")).status).toBe(200);
+    expect((await post("/api/session/setup", { password: PASSWORD })).status).toBe(404);
+  });
+
+  it("must be chosen before anything else can be done, by the first person to open the app", async () => {
+    const { url, dataDir } = await boot({ signIn: true, web: true });
+    const me = browser(url, server?.token ?? "");
+    expect(await whoami(me)).toEqual({ required: true, configured: false, signedIn: false });
+    // The page itself loads, so there is somewhere to type the password. Nothing behind it answers.
+    expect((await me.get("/")).status).toBe(200);
+    for (const route of ["/api/state", "/api/runs", "/api/models", "/api/runs/anything/stream"]) expect((await me.get(route)).status, route).toBe(401);
+    expect((await me.post("/api/runs", { source: "demo" })).status).toBe(401);
+    expect((await me.post("/api/settings/key", { key: KEY })).status).toBe(401);
+
+    expect((await me.post("/api/session/setup", { password: "too short" })).status).toBe(400);
+    const chosen = await me.post("/api/session/setup", { password: PASSWORD });
+    expect(chosen.status).toBe(200);
+    const set = chosen.headers.get("set-cookie") ?? "";
+    expect(set).toMatch(/^ensemble_session=[A-Za-z0-9_-]{40,}; Path=\/; HttpOnly; SameSite=Strict; Max-Age=2592000$/);
+    expect(await whoami(me)).toEqual({ required: true, configured: true, signedIn: true });
+    expect((await me.get("/api/state")).status).toBe(200);
+    expect((await me.post("/api/runs", { source: "demo" })).status).toBe(201);
+
+    // What is kept signs nobody in: not the password, and not the cookie.
+    const kept = await readFile(path.join(dataDir, "owner.json"), "utf8");
+    expect(kept).not.toContain(PASSWORD);
+    expect(kept).not.toContain(me.cookie().split("=")[1]);
+    expect((await stat(path.join(dataDir, "owner.json"))).mode & 0o777).toBe(0o600);
+
+    // Nobody can choose it a second time.
+    const other = browser(url, server?.token ?? "");
+    expect((await other.post("/api/session/setup", { password: "another password entirely" })).status).toBe(409);
+    expect((await other.get("/api/state")).status).toBe(401);
+  });
+
+  it("signs a browser in and out, and a made-up cookie gets nowhere", async () => {
+    const { url } = await boot({ signIn: true });
+    const first = browser(url, server?.token ?? "");
+    await first.post("/api/session/setup", { password: PASSWORD });
+    const phone = browser(url, server?.token ?? "");
+    const wrong = await phone.post("/api/session", { password: "not the password" });
+    expect(wrong.status).toBe(401);
+    expect(wrong.headers.get("set-cookie")).toBeNull();
+    expect((await phone.post("/api/session", { password: PASSWORD })).status).toBe(200);
+    expect((await phone.get("/api/state")).status).toBe(200);
+
+    const forged = await fetch(`${url}/api/state`, { headers: { cookie: "ensemble_session=" + "A".repeat(43) } });
+    expect(forged.status).toBe(401);
+
+    expect((await phone.post("/api/session/end", {})).status).toBe(200);
+    expect(phone.cookie()).toBe("");
+    expect((await phone.get("/api/state")).status).toBe(401);
+    // The other browser is still in.
+    expect((await first.get("/api/state")).status).toBe(200);
+  });
+
+  it("cannot be tried from another site, or without the page", async () => {
+    const { url } = await boot({ signIn: true });
+    const noPage = await fetch(`${url}/api/session/setup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: PASSWORD }) });
+    expect(noPage.status).toBe(403);
+    const elsewhere = await fetch(`${url}/api/session/setup`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-ensemble-token": server?.token ?? "", origin: "https://elsewhere.example" },
+      body: JSON.stringify({ password: PASSWORD }),
+    });
+    expect(elsewhere.status).toBe(403);
+    expect(await whoami(browser(url, server?.token ?? ""))).toMatchObject({ configured: false });
+  });
+
+  it("locks after five wrong passwords in a row, for longer each time, and the right one does not get in early", async () => {
+    let now = Date.parse("2026-11-10T12:00:00Z");
+    const { url } = await boot({ signIn: true, ownerNow: () => now });
+    const owner = browser(url, server?.token ?? "");
+    await owner.post("/api/session/setup", { password: PASSWORD });
+    const guesser = browser(url, server?.token ?? "");
+    // Five at once: they are checked one after another, so the count cannot be outrun.
+    const guesses = await Promise.all([1, 2, 3, 4, 5].map((n) => guesser.post("/api/session", { password: `wrong guess ${n}` })));
+    expect(guesses.map((g) => g.status)).toEqual([401, 401, 401, 401, 401]);
+    const locked = await guesser.post("/api/session", { password: PASSWORD });
+    expect(locked.status).toBe(429);
+    expect(((await locked.json()) as { error: string }).error).toContain("Try again in 30 seconds");
+    now += 31_000;
+    // One more miss doubles the wait.
+    expect((await guesser.post("/api/session", { password: "wrong again" })).status).toBe(401);
+    expect(((await (await guesser.post("/api/session", { password: PASSWORD })).json()) as { error: string }).error).toContain("Try again in 60 seconds");
+    now += 61_000;
+    expect((await guesser.post("/api/session", { password: PASSWORD })).status).toBe(200);
+    // The browser that was already in was never put out.
+    expect((await owner.get("/api/state")).status).toBe(200);
+  }, 30_000);
+
+  it("keeps a browser signed in across a restart, for thirty days", async () => {
+    let now = Date.parse("2026-11-10T12:00:00Z");
+    const { url, dataDir } = await boot({ signIn: true, ownerNow: () => now });
+    const me = browser(url, server?.token ?? "");
+    await me.post("/api/session/setup", { password: PASSWORD });
+    const token = me.cookie().split("=")[1] ?? "";
+    const restarted = await Owner.open(dataDir, { now: () => now });
+    expect(restarted.configured).toBe(true);
+    expect(restarted.check(token)).toBe(true);
+    now += 29 * 86_400_000;
+    expect(restarted.check(token)).toBe(true);
+    expect((await me.get("/api/state")).status).toBe(200);
+    now += 2 * 86_400_000;
+    expect(restarted.check(token)).toBe(false);
+    expect((await me.get("/api/state")).status).toBe(401);
+  });
+
+  it("can be changed by someone who knows it, which signs every other browser out", async () => {
+    const { url } = await boot({ signIn: true });
+    const laptop = browser(url, server?.token ?? "");
+    await laptop.post("/api/session/setup", { password: PASSWORD });
+    const phone = browser(url, server?.token ?? "");
+    await phone.post("/api/session", { password: PASSWORD });
+
+    expect((await laptop.post("/api/session/password", { current: "not it at all", next: "a brand new password" })).status).toBe(401);
+    expect((await laptop.post("/api/session/password", { current: PASSWORD, next: "short" })).status).toBe(400);
+    expect((await browser(url, server?.token ?? "").post("/api/session/password", { current: PASSWORD, next: "a brand new password" })).status).toBe(401);
+    expect((await laptop.post("/api/session/password", { current: PASSWORD, next: "a brand new password" })).status).toBe(200);
+
+    expect((await laptop.get("/api/state")).status).toBe(200);
+    expect((await phone.get("/api/state")).status).toBe(401);
+    expect((await phone.post("/api/session", { password: PASSWORD })).status).toBe(401);
+    expect((await phone.post("/api/session", { password: "a brand new password" })).status).toBe(200);
+  });
+
+  it("can be reset on the machine itself by an owner who is locked out", async () => {
+    const { url, dataDir } = await boot({ signIn: true });
+    const me = browser(url, server?.token ?? "");
+    await me.post("/api/session/setup", { password: PASSWORD });
+    expect(await Owner.reset(dataDir)).toBe(true);
+    expect(await Owner.reset(dataDir)).toBe(false);
+    const fresh = await Owner.open(dataDir);
+    expect(fresh.configured).toBe(false);
+    expect(fresh.check(me.cookie().split("=")[1])).toBe(false);
+  });
+
+  it("is always asked for when the app listens beyond this computer", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "ensemble-listen-"));
+    const manager = new RunManager({ dataDir: dir });
+    // 100.64.0.1 is not an address of this machine, so the server never gets as far as listening: the point is
+    // that without somewhere to keep a password it refuses before it tries.
+    await expect(startUiServer({ manager, listen: "100.64.0.1" })).rejects.toThrow(/needs the owner's password/);
+    await expect(startUiServer({ manager, listen: "100.64.0.1", owner: await Owner.open(dir) })).rejects.not.toThrow(/needs the owner's password/);
   });
 });

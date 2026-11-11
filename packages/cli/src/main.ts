@@ -31,7 +31,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
-import { ModelAccess, RunManager, SettingsStore, startUiServer } from "@ensemble/server";
+import { ModelAccess, Owner, RunManager, SettingsStore, startUiServer } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 
 const DEFAULT_MODEL = "gemma4:31b";
@@ -85,10 +85,18 @@ const USAGE = `ensemble <command>
         of the folder you choose. The model key comes from OLLAMA_API_KEY or
         is entered in the app's Settings; without one only the demo runs.
         ENSEMBLE_DAILY_TOKENS limits what all runs may use in a day until a
-        limit is set in Settings.
+        limit is set in Settings. When the app listens beyond this computer
+        (--listen), it asks for the owner's password: the first person to
+        open it chooses one. ENSEMBLE_SIGN_IN=on asks for it here too.
+
+  reset-password [--data <path>]
+        Forget the owner's password and sign every browser out, for an owner
+        who is locked out. Stop the app first; the next person to open it
+        chooses a new password.
         It listens on localhost unless --listen (or ENSEMBLE_LISTEN) gives
         this machine's Tailscale address; it refuses any other address,
-        because it has no sign-in. --allow-host (or ENSEMBLE_ALLOW_HOSTS)
+        because it does not encrypt its own traffic and counts on a private
+        network to do so. --allow-host (or ENSEMBLE_ALLOW_HOSTS)
         adds a name it may be addressed by, such as the name Tailscale
         gives this machine.
 
@@ -414,11 +422,15 @@ async function ui(argv: string[]): Promise<number> {
   });
   // Found before the first page is served, so the page can say how runs are isolated.
   const sandbox = await manager.sandbox();
+  const signIn = (env["ENSEMBLE_SIGN_IN"] ?? "").trim().toLowerCase();
+  if (signIn !== "" && signIn !== "on") throw new Error('ENSEMBLE_SIGN_IN can only be "on". The password cannot be switched off where the app listens beyond this computer.');
   const server = await startUiServer({
     manager,
     webRoot: path.join(root, "packages", "web", "dist"),
     port: positiveInt(values.port, "--port") ?? 4317,
     access,
+    owner: await Owner.open(dataDir),
+    ...(signIn === "on" ? { requireSignIn: true } : {}),
     defaultModel,
     allowHosts,
     ...(values.listen ?? process.env["ENSEMBLE_LISTEN"] ? { listen: (values.listen ?? process.env["ENSEMBLE_LISTEN"]) as string } : {}),
@@ -428,7 +440,9 @@ async function ui(argv: string[]): Promise<number> {
   console.log(access.canRun ? `Models come from ${env["OLLAMA_HOST"] ?? OLLAMA_CLOUD_URL}.` : "No model key is set yet, so only the demo can run. Add one in the app, under Settings.");
   console.log(describeSandbox(sandbox.status));
   if (access.dailyTokens > 0) console.log(`All runs together may use ${access.dailyTokens.toLocaleString("en-US")} tokens a day.`);
-  console.log("It answers this computer only. Press Ctrl+C to close it.");
+  const listensBeyond = !["127.0.0.1", "::1", "localhost"].includes((values.listen ?? env["ENSEMBLE_LISTEN"] ?? "127.0.0.1").trim());
+  if (listensBeyond || signIn === "on") console.log("It asks for the owner's password. The first person to open it chooses one.");
+  console.log(listensBeyond ? "It answers the devices on its private network. Press Ctrl+C to close it." : "It answers this computer only. Press Ctrl+C to close it.");
   await new Promise<void>((resolve) => process.once("SIGINT", resolve));
   await server.close();
   return 0;
@@ -477,6 +491,12 @@ try {
     case "sandbox":
       process.exitCode = await sandboxCommand();
       break;
+    case "reset-password": {
+      const { values } = parseArgs({ args: rest, options: { data: { type: "string" } } });
+      const had = await Owner.reset(path.resolve(values.data ?? path.join(homedir(), ".ensemble")));
+      console.log(had ? "The password is forgotten and every browser is signed out. Start the app; the next person to open it chooses a new password." : "No password was set there.");
+      break;
+    }
     case "ui":
       process.exitCode = await ui(rest);
       break;
