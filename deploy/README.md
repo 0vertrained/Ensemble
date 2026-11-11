@@ -41,11 +41,12 @@ curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.
 
 Setup takes about five minutes. Then, with Tailscale switched on:
 
-1. Open `http://ensemble:4317` on your phone or laptop.
+1. Open `http://ensemble:4317` on your phone or laptop. If the name does not open, the Tailscale app lists the server with an address in numbers: use `http://` followed by that address and `:4317`.
 2. **Choose a password.** The app asks the first person who opens it to choose one, so do this straight away. Each browser then signs in once and stays signed in for thirty days.
 3. Open **Settings** and paste the Ollama key under **Model key**. It is checked with Ollama and saved on the server.
-4. Still in Settings, read **Isolation**. It should say that commands run isolated. If it says no run can start, see the last section.
+4. Still in Settings, read **Isolation**. It should say that commands run isolated. If it says no run can start, see "If it does not come up" below.
 5. **Daily limits** start at $5 and 3,000,000 tokens. Once the key is saved, the page also shows what Ollama says the account has used today and what is left on the plan. Change the limits there if you want.
+6. **Stop the server's Tailscale key from expiring.** In the Tailscale admin console, open **Machines**, find `ensemble`, open its **⋯** menu and choose **Disable key expiry**. Tailscale otherwise makes every device sign in again after 180 days, and a server that accepts nothing from the internet would drop off your network that day.
 
 ## What is protected, and what is not
 
@@ -61,6 +62,10 @@ Setup takes about five minutes. Then, with Tailscale switched on:
 ## If you lose the password
 
 Open the droplet's **Recovery Console**, sign in as `root`, and run `ensemble-reset-password`. It forgets the password and signs every browser out. Then open the app and choose a new one. The saved model key and your runs are kept.
+
+## If the server drops off your network
+
+If the app stops opening months after it worked, and the Tailscale admin console shows `ensemble` as expired, step 6 was skipped. On the **Machines** page, open the server's **⋯** menu and choose **Temporarily extend key**, then choose **Disable key expiry** in the same menu within the half hour. Nothing on the server is lost.
 
 ## If it does not come up
 
