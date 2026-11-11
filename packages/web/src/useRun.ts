@@ -47,6 +47,11 @@ const NAMES: Record<string, string> = {
   d2: "Developer 2", rv: "The reviewer", qa: "QA", se: "Security", re: "Release",
 };
 const who = (role: string, agent: string): string => NAMES[inkOf(role, agent)] ?? agent;
+/** The same name as it reads in the middle of a sentence. */
+const whom = (agent: string): string => {
+  const name = who("", agent);
+  return name === "QA" ? name : `${name.charAt(0).toLowerCase()}${name.slice(1)}`;
+};
 const GATES: Record<string, string> = { review: "The review", tests: "The test run", security: "The security check", plan_approval: "The plan" };
 
 /** What happened at one step of a run, as a sentence. */
@@ -87,6 +92,18 @@ function describe(event: RunEvent | undefined): string {
       return event.approved ? "The plan is signed" : "The plan is declined";
     case "files.written":
       return `${who("", event.agent)} puts ${event.paths.length} file${event.paths.length === 1 ? "" : "s"} in place`;
+    case "operator.paused":
+      return `You pause ${whom(event.agent)}`;
+    case "operator.resumed":
+      return `You let ${whom(event.agent)} go on`;
+    case "operator.boosted":
+      return `You move ${whom(event.agent)} to ${event.model}`;
+    case "operator.unboosted":
+      return `You put ${whom(event.agent)} back on its own model`;
+    case "operator.nudged":
+      return `You ask how ${whom(event.agent)} is getting on`;
+    case "operator.message":
+      return `You send ${whom(event.agent)} a note`;
     case "run.finished":
       return "The run ends";
   }

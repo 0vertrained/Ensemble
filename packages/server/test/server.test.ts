@@ -42,6 +42,8 @@ interface BootOptions {
   watchMs?: number;
   /** The commit the app was built from, as the command that starts it reads it. */
   commit?: string;
+  /** The models the account lists. */
+  models?: string[];
 }
 
 interface Spend {
@@ -60,6 +62,7 @@ interface State {
   sandbox: { isolated: boolean; refuses: boolean; detail: string };
   usage: { tokens: number; limit: number; resetsAt: string };
   version: { commit: string | null; since: string };
+  boostModel: string | null;
 }
 
 async function boot(options: BootOptions = {}) {
@@ -95,6 +98,7 @@ async function boot(options: BootOptions = {}) {
       asked.push(route);
       const reply = (body: unknown): Response => (body instanceof Error ? Promise.reject(body) : typeof body === "number" ? new Response("{}", { status: body }) : Response.json(body)) as Response;
       if (route === "/api/usage") return reply(options.usage?.() ?? { buckets: [] });
+      if (route === "/api/tags") return reply({ models: (options.models ?? []).map((name) => ({ name })) });
       // The balance is both the key check and half of the account's figures.
       checked.push(key);
       const answer = (options.keyCheck ?? (() => 200))(key);
@@ -110,6 +114,7 @@ async function boot(options: BootOptions = {}) {
     demoPace: { chunkChars: 400, delayMs: 0 },
     dailyTokens: () => access.dailyTokens,
     dailyUsd: () => access.dailyUsd,
+    boostModel: () => access.boostModel,
     account: access.account,
     ...(options.watchMs === undefined ? {} : { watchMs: options.watchMs }),
     // Scripted replies stand in for the model, but only once a key is known, as with the real one.
@@ -1030,5 +1035,120 @@ describe("which version is running", () => {
   it("says so plainly when the version is not known", async () => {
     const { state } = await boot();
     expect((await state()).version.commit).toBeNull();
+  });
+});
+
+describe("reaching into a run from the monitor", () => {
+  /** Starts a real run on the shop and holds it at the plan, where it waits for as long as the test needs. */
+  async function atThePlan(options: BootOptions = {}) {
+    const booted = await boot({ provider: () => new ScriptedProvider(shopScript()), ...options });
+    const run = (await (await booted.post("/api/runs", { source: "folder", folder: booted.shop, title: "Add discount codes", body: "SAVE10 takes 10% off.", testCommand: "node --test" })).json()) as RunSummary;
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let reached: () => void = () => {};
+    const waiting = new Promise<void>((resolve) => (reached = resolve));
+    const heard = listen(booted.url, run.id, async (event) => {
+      if (event.type !== "approval.requested") return;
+      reached();
+      await held;
+      await booted.post(`/api/runs/${run.id}/approval`, { approved: true });
+    });
+    await waiting;
+    const to = (agent: string, action: string, body: unknown = {}) => booted.post(`/api/runs/${run.id}/agents/${agent}/${action}`, body);
+    return { ...booted, run, to, finish: async () => (release(), heard) };
+  }
+
+  it("pauses, nudges, messages and resumes an agent, and the run's log shows each", async () => {
+    const { to, finish } = await atThePlan();
+
+    expect((await to("qa", "pause")).status).toBe(200);
+    const nudged = (await (await to("qa", "nudge")).json()) as { report: string };
+    expect(nudged.report).toBe("paused, idle: nothing is being asked of it");
+    const told = (await (await to("developer-1", "message", { text: "  keep the old\nfunction <b>names</b> " })).json()) as { note: string };
+    expect(told.note).toBe("keep the old function b names /b");
+    expect((await to("qa", "resume")).status).toBe(200);
+
+    const heard = await finish();
+    expect(heard.events.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
+    expect(heard.events.filter((e) => e.type.startsWith("operator.")).map((e) => `${e.type} ${(e as { agent: string }).agent}`)).toEqual([
+      "operator.paused qa",
+      "operator.nudged qa",
+      "operator.message developer-1",
+      "operator.resumed qa",
+    ]);
+    // The log is the record: when it was done is on each line.
+    expect(heard.events.filter((e) => e.type.startsWith("operator.")).every((e) => !Number.isNaN(Date.parse(e.at)))).toBe(true);
+  });
+
+  it("boosts an agent only once a heavier model has been chosen, and to that model", async () => {
+    const { to, post, state, finish } = await atThePlan();
+
+    const refused = await to("developer-1", "boost");
+    expect(refused.status).toBe(409);
+    expect(((await refused.json()) as { error: string }).error).toMatch(/No heavier model has been chosen/);
+
+    expect((await post("/api/settings/boost", { model: " kimi-k3.1-pro " })).status).toBe(200);
+    expect((await state()).boostModel).toBe("kimi-k3.1-pro");
+    expect(await (await to("developer-1", "boost")).json()).toEqual({ ok: true, model: "kimi-k3.1-pro" });
+    // QA is boosted and put back before it has been asked for anything.
+    expect((await to("qa", "boost")).status).toBe(200);
+    expect((await to("qa", "unboost")).status).toBe(200);
+
+    const heard = await finish();
+    expect(heard.events.filter((e) => e.type === "operator.boosted")).toMatchObject([
+      { agent: "developer-1", model: "kimi-k3.1-pro" },
+      { agent: "qa", model: "kimi-k3.1-pro" },
+    ]);
+    expect(heard.events.filter((e) => e.type === "operator.unboosted")).toMatchObject([{ agent: "qa" }]);
+    // The replies of the agent that stayed boosted came from the heavier model, and the log says so.
+    const modelsOf = (agent: string) => [...new Set(heard.events.flatMap((e) => (e.type === "model.responded" && e.agent === agent ? [e.model] : [])))];
+    expect(modelsOf("developer-1")).toEqual(["kimi-k3.1-pro"]);
+    expect(modelsOf("qa")).toHaveLength(1);
+    expect(modelsOf("qa")).not.toContain("kimi-k3.1-pro");
+    expect(modelsOf("reviewer")).not.toContain("kimi-k3.1-pro");
+
+    // Emptying the setting takes the choice away again.
+    expect((await post("/api/settings/boost", { model: "" })).status).toBe(200);
+    expect((await state()).boostModel).toBeNull();
+  });
+
+  it("turns down a boost model the account does not list, and a name that is not one", async () => {
+    const { post, state } = await boot({ keyCheck: () => 200, models: ["gemma4:31b", "glm-5.3"] });
+    expect((await post("/api/settings/key", { key: "sk-good-key-0123456789ABCD" })).status).toBe(200);
+
+    const wrong = await post("/api/settings/boost", { model: "glm-9" });
+    expect(wrong.status).toBe(400);
+    expect(((await wrong.json()) as { error: string }).error).toBe("The model service does not list a model called glm-9.");
+    expect((await post("/api/settings/boost", { model: "two words" })).status).toBe(400);
+    expect((await post("/api/settings/boost", { model: 7 })).status).toBe(400);
+    expect((await state()).boostModel).toBeNull();
+
+    expect((await post("/api/settings/boost", { model: "glm-5.3" })).status).toBe(200);
+    expect((await state()).boostModel).toBe("glm-5.3");
+  });
+
+  it("refuses an agent the run does not have, a command it does not know, and a run that is over", async () => {
+    const { to, post, run, finish } = await atThePlan();
+
+    const nobody = await to("developer-9", "pause");
+    expect(nobody.status).toBe(400);
+    expect(((await nobody.json()) as { error: string }).error).toBe("This run has no agent called developer-9.");
+    expect((await to("qa", "promote")).status).toBe(404);
+    expect((await to("qa", "message", { text: "   " })).status).toBe(400);
+    expect((await to("qa", "message", {})).status).toBe(400);
+
+    const heard = await finish();
+    expect(heard.events.some((e) => e.type.startsWith("operator."))).toBe(false);
+    expect((await to("qa", "pause")).status).toBe(409);
+    // A run that is not there is, like one that has finished, not a run to reach into.
+    expect((await post(`/api/runs/${run.id.replace(/.$/, "0")}x/agents/qa/pause`, {})).status).toBeGreaterThanOrEqual(404);
+  });
+
+  it("keeps the commands behind the owner's password where the server asks for one", async () => {
+    const { post, url } = await boot({ signIn: true });
+    // Nobody has signed in: the command is not even looked at.
+    const response = await post("/api/runs/any/agents/qa/pause", {});
+    expect(response.status).toBe(401);
+    expect(url).toMatch(/^http/);
   });
 });

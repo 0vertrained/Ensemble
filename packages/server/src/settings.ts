@@ -16,6 +16,7 @@ interface Saved {
   ollamaApiKey?: string;
   dailyTokens?: number;
   dailyUsd?: number;
+  boostModel?: string;
 }
 
 export class SettingsStore {
@@ -46,6 +47,10 @@ export class SettingsStore {
 
   get dailyUsd(): number | undefined {
     return typeof this.saved.dailyUsd === "number" ? this.saved.dailyUsd : undefined;
+  }
+
+  get boostModel(): string | undefined {
+    return typeof this.saved.boostModel === "string" && this.saved.boostModel !== "" ? this.saved.boostModel : undefined;
   }
 
   async update(change: (saved: Saved) => void): Promise<void> {
@@ -183,6 +188,31 @@ export class ModelAccess {
     }
     await this.options.store.update((saved) => {
       saved.dailyUsd = Math.round(given * 100) / 100;
+    });
+  }
+
+  /** The heavier model an agent is moved to when it is boosted from the monitor. None until one is chosen. */
+  get boostModel(): string | undefined {
+    return this.options.store.boostModel;
+  }
+
+  /** Choose the model a boost moves an agent to. An empty name takes the choice away. */
+  async setBoostModel(given: unknown): Promise<void> {
+    if (typeof given !== "string" || given.length > 100 || /[\u0000-\u0020\u007f]/.test(given.trim())) {
+      throw new RunError(400, "Give the model's name as the model service spells it, such as glm-5.3. Leave it empty to have no boost.");
+    }
+    const name = given.trim();
+    if (name !== "") {
+      // A name the account does not have would end a run the moment an agent was boosted, so it is turned down
+      // here. Where the list cannot be read there is nothing to check the name against, and it is kept.
+      const known = await this.listModels().catch(() => [] as string[]);
+      if (known.length > 0 && !known.includes(name)) {
+        throw new RunError(400, `The model service does not list a model called ${name}.`);
+      }
+    }
+    await this.options.store.update((saved) => {
+      if (name === "") delete saved.boostModel;
+      else saved.boostModel = name;
     });
   }
 }

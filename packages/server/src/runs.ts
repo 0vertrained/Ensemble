@@ -25,6 +25,7 @@ import {
   parseSandboxMode,
   projectRun,
   readJsonl,
+  ControlError,
   runTeam,
   snapshotWorkspace,
   unifiedDiff,
@@ -32,6 +33,7 @@ import {
   type ArtifactKind,
   type ModelProvider,
   type RoleId,
+  type RunControls,
   type RunEvent,
   type RunStatus,
   type Sandbox,
@@ -106,6 +108,8 @@ export interface RunManagerOptions {
    * service's own, so they count spending from anywhere, not only from this app.
    */
   dailyUsd?: () => number;
+  /** The model a boosted agent is moved to, when one has been chosen. */
+  boostModel?: () => string | undefined;
   account?: { read(options?: { fresh?: boolean }): Promise<AccountReading | null> };
   /** How often the account is read while runs are going. */
   watchMs?: number;
@@ -136,6 +140,8 @@ interface ActiveRun {
   listeners: Set<(message: RunMessage) => void>;
   abort: AbortController;
   decide?: (decision: ApprovalDecision) => void;
+  /** What a person can do to the run's agents, once the run has started. */
+  controls?: RunControls;
   /** The most tokens this run may still use, counted against the day. 0 for the demo. */
   allowance: number;
 }
@@ -470,6 +476,9 @@ export class RunManager {
         onEvent,
         onText: (call, chunk) => say({ type: "text", ...call, chunk }),
         onRestart: (call) => say({ type: "text", ...call, chunk: "", restart: true }),
+        onControls: (controls) => {
+          run.controls = controls;
+        },
         signal: run.abort.signal,
         approve: () =>
           new Promise<ApprovalDecision>((resolve) => {
@@ -517,6 +526,45 @@ export class RunManager {
     const decide = run.decide;
     delete run.decide;
     decide({ approved: decision.approved, by: "you", ...(note === "" ? {} : { note }) });
+  }
+
+  /**
+   * One thing a person does to one agent of a run that is going. The run writes it to its own log. What comes
+   * back is what the person is owed an answer to: the report a nudge asked for, the note as it was kept, the
+   * model a boost moved the agent to.
+   */
+  operate(id: string, agent: string, action: string, body: { text?: unknown }): { ok: true; report?: string; note?: string; model?: string } {
+    this.dir(id);
+    const controls = this.active.get(id)?.controls;
+    if (controls === undefined) throw new RunError(409, "This run has already finished.");
+    try {
+      switch (action) {
+        case "pause":
+          controls.pause(agent);
+          return { ok: true };
+        case "resume":
+          controls.resume(agent);
+          return { ok: true };
+        case "boost": {
+          const model = this.options.boostModel?.();
+          if (model === undefined) throw new RunError(409, "No heavier model has been chosen. Choose one in Settings, under Boost.");
+          controls.boost(agent, model);
+          return { ok: true, model };
+        }
+        case "unboost":
+          controls.unboost(agent);
+          return { ok: true };
+        case "nudge":
+          return { ok: true, report: controls.nudge(agent) };
+        case "message":
+          return { ok: true, note: controls.tell(agent, typeof body.text === "string" ? body.text : "") };
+        default:
+          throw new RunError(404, "There is nothing at that address.");
+      }
+    } catch (error) {
+      if (error instanceof ControlError) throw new RunError(error.message === "This run has ended." ? 409 : 400, error.message);
+      throw error;
+    }
   }
 
   stop(id: string): void {
