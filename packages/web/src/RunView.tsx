@@ -277,6 +277,7 @@ function Seal({ run, n }: { run: TestRun; n: number }) {
         </span>
         <span className="small">
           {run.command} · {(run.durationMs / 1000).toFixed(1)} s · run by the harness
+          {run.isolated === undefined ? "" : run.isolated ? ", shut in a sandbox with no network" : ", not isolated from this machine"}
         </span>
       </div>
       <details className="output">
@@ -456,7 +457,7 @@ function Spine({ doc }: { doc: RunDocument }) {
   );
 }
 
-function Meter({ label, used, limit }: { label: string; used: number; limit: number | undefined }) {
+export function Meter({ label, used, limit }: { label: string; used: number; limit: number | undefined }) {
   const percent = limit ? Math.min(100, (used / limit) * 100) : 0;
   return (
     <div className="meter">

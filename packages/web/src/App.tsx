@@ -12,9 +12,10 @@ import {
   type StartRequest,
 } from "./data.js";
 import { RunView } from "./RunView.js";
+import { Settings } from "./Settings.js";
 
 /**
- * The view named by the address: "runs", "new" or "run-<id>". Plain names, because that is all a hosted page is
+ * The view named by the address: "runs", "new", "settings" or "run-<id>". Plain names, because that is all a hosted page is
  * allowed to keep in its address. A link to a section of a case file changes the address too; those names are
  * not views, so the view stays as it was.
  */
@@ -22,7 +23,7 @@ function useRoute(): string {
   const read = (previous: string): string => {
     const name = window.location.hash.replace(/^#/, "");
     if (name === "" || name === "runs") return "runs";
-    return name === "new" || name.startsWith("run-") ? name : previous;
+    return name === "new" || name === "settings" || name.startsWith("run-") ? name : previous;
   };
   const [route, setRoute] = useState(() => read("runs"));
   useEffect(() => {
@@ -106,7 +107,7 @@ function Shelf() {
           <p className="bar-status">A team of agents that plans, writes, reviews and tests a change, and shows its work.</p>
         </div>
         {!isStatic && (
-          <div className="controls">
+          <div className="controls four">
             <a className="btn light" href="#new">
               Start a run
             </a>
@@ -116,6 +117,9 @@ function Shelf() {
             <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
               Open a run log
             </button>
+            <a className="btn" href="#settings">
+              Settings
+            </a>
             <input
               ref={fileRef}
               className="sr"
@@ -137,8 +141,22 @@ function Shelf() {
         {isStatic && <p className="shelf-note">These are real runs, recorded as they happened. Open one to replay it.</p>}
         {state && !state.canRunModels && !isStatic && (
           <p className="shelf-note">
-            No model key is set on this computer, so only the demo can run. Set OLLAMA_API_KEY and start the app again to run the team
-            for real.
+            No model key is saved, so only the demo can run. <a href="#settings">Add a key in Settings</a> to run the team for real.
+          </p>
+        )}
+        {state && !isStatic && state.sandbox.refuses && (
+          <p className="shelf-note">
+            No run can start on this machine. {state.sandbox.detail} <a href="#settings">See Settings</a>.
+          </p>
+        )}
+        {state && !isStatic && !state.sandbox.isolated && !state.sandbox.refuses && (
+          <p className="shelf-note">
+            Runs are not isolated on this machine: the tests a run writes execute as your own account. <a href="#settings">See Settings</a>.
+          </p>
+        )}
+        {state && !isStatic && state.usage.limit > 0 && state.usage.tokens >= state.usage.limit && (
+          <p className="shelf-note">
+            Today's token limit is used up, so only the demo can start. <a href="#settings">Change the limit in Settings</a>.
           </p>
         )}
         {error && (
@@ -441,5 +459,6 @@ export function App() {
     return <RunView id={id} key={id} />;
   }
   if (route === "new" && !isStatic) return <NewRun />;
+  if (route === "settings" && !isStatic) return <Settings />;
   return <Shelf />;
 }

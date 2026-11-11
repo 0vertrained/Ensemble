@@ -21,6 +21,12 @@ export interface ServerState {
   samples: string[];
   canRunModels: boolean;
   defaultModel: string;
+  /** Where the model key comes from. The key itself never reaches a page, only its last characters. */
+  key: { source: "environment" | "saved" | "none"; hint: string; canChange: boolean };
+  /** How the commands of a run are kept apart from the machine. */
+  sandbox: { isolated: boolean; refuses: boolean; detail: string };
+  /** Tokens real runs have used today, and the most they may. A limit of 0 is no limit. */
+  usage: { tokens: number; limit: number; resetsAt: string };
 }
 
 export interface StartRequest {
@@ -94,9 +100,22 @@ export async function listRuns(): Promise<RunSummary[]> {
 }
 
 export function getState(): Promise<ServerState> {
-  if (RECORDED) return Promise.resolve({ samples: [], canRunModels: false, defaultModel: "" });
+  if (RECORDED) {
+    return Promise.resolve({
+      samples: [],
+      canRunModels: false,
+      defaultModel: "",
+      key: { source: "none", hint: "", canChange: false },
+      sandbox: { isolated: false, refuses: false, detail: "" },
+      usage: { tokens: 0, limit: 0, resetsAt: "" },
+    });
+  }
   return call<ServerState>("/api/state");
 }
+
+export const saveKey = (key: string): Promise<ServerState> => call<ServerState>("/api/settings/key", { key });
+export const removeKey = (): Promise<ServerState> => call<ServerState>("/api/settings/key/remove", {});
+export const saveLimit = (dailyTokens: number): Promise<ServerState> => call<ServerState>("/api/settings/limit", { dailyTokens });
 
 export async function getModels(): Promise<string[]> {
   if (RECORDED) return [];

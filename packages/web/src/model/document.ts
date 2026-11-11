@@ -51,6 +51,8 @@ export interface TestRun {
   timedOut: boolean;
   durationMs: number;
   output: string;
+  /** Whether the command was shut in a sandbox. Unknown for runs recorded before this was kept. */
+  isolated?: boolean;
 }
 
 export interface SentBack {
@@ -312,6 +314,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
           timedOut: event.timedOut,
           durationMs: event.durationMs,
           output: event.outputTail,
+          ...(event.sandbox === undefined ? {} : { isolated: event.sandbox !== "none" }),
         });
         break;
       case "approval.requested":
