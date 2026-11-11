@@ -1,0 +1,147 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90m/Users/runner/work/Ensemble/Ensemble[39m
+
+ [32m✓[39m packages/core/test/agent.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 154[2mms[22m[39m
+ [32m✓[39m packages/core/test/rework.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 1442[2mms[22m[39m
+   [32m✓[39m a task reopened after a failed test run [2m(2)[22m
+     [33m[2m✓[22m[39m keeps the reason in front of the developer through every review round[33m 350[2mms[22m[39m
+   [32m✓[39m a file that more than one task owns [2m(2)[22m
+     [33m[2m✓[22m[39m shows the tech lead and the security reviewer the file once, as it is now[33m 307[2mms[22m[39m
+ [32m✓[39m packages/core/test/existing-repo.test.ts [2m([22m[2m12 tests[22m[2m)[22m[33m 1751[2mms[22m[39m
+ [32m✓[39m packages/core/test/tools.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 241[2mms[22m[39m
+ [32m✓[39m packages/core/test/ollama.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+ [32m✓[39m packages/core/test/engine.test.ts [2m([22m[2m30 tests[22m[2m)[22m[33m 5076[2mms[22m[39m
+   [32m✓[39m a full team run [2m(4)[22m
+     [33m[2m✓[22m[39m ships tested code through schema retry, review rework and a test-driven fix[33m 358[2mms[22m[39m
+   [32m✓[39m gates [2m(10)[22m
+     [33m[2m✓[22m[39m escalates when the tests keep failing[33m 322[2mms[22m[39m
+     [33m[2m✓[22m[39m passes each reply on as it is written, without putting it in the log[33m 456[2mms[22m[39m
+ [32m✓[39m packages/core/test/reviewer-check.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 40[2mms[22m[39m
+ [32m✓[39m packages/core/test/benchmark.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 1275[2mms[22m[39m
+   [32m✓[39m the benchmark [2m(6)[22m
+     [33m[2m✓[22m[39m counts a task as solved when every hidden check passes[33m 504[2mms[22m[39m
+     [33m[2m✓[22m[39m catches a run that passed its own tests and is still wrong[33m 360[2mms[22m[39m
+     [33m[2m✓[22m[39m scores against the original tests, not the team's[33m 374[2mms[22m[39m
+ [32m✓[39m packages/web/test/document.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m packages/core/test/edits.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m packages/core/test/diff.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 273[2mms[22m[39m
+ [32m✓[39m packages/core/test/workspace.test.ts [2m([22m[2m12 tests[22m[2m)[22m[33m 1839[2mms[22m[39m
+   [32m✓[39m reading model replies [2m(5)[22m
+     [32m✓[39m the disk [2m(3)[22m
+       [33m[2m✓[22m[39m ends a command that is filling it[33m 1427[2mms[22m[39m
+ [32m✓[39m packages/core/test/plan.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+ [32m✓[39m packages/server/test/server.test.ts [2m([22m[2m45 tests[22m[2m)[22m[33m 8432[2mms[22m[39m
+   [32m✓[39m the UI server [2m(11)[22m
+     [33m[2m✓[22m[39m runs the demo: streams the writing, waits for a signature, and finishes[33m 440[2mms[22m[39m
+     [33m[2m✓[22m[39m keeps a log recorded somewhere else[33m 352[2mms[22m[39m
+     [33m[2m✓[22m[39m works on a copy of a public repository, fetched with no way to push back[33m 389[2mms[22m[39m
+   [32m✓[39m the model key [2m(6)[22m
+     [33m[2m✓[22m[39m accepts a key when the service is busy or lacks the model: neither says the key is wrong[33m 384[2mms[22m[39m
+   [32m✓[39m the daily limit [2m(6)[22m
+     [33m[2m✓[22m[39m counts what real runs use, and refuses a new run once it is used up[33m 565[2mms[22m[39m
+     [33m[2m✓[22m[39m holds when two runs are asked for in the same instant[33m 419[2mms[22m[39m
+   [32m✓[39m the owner's password [2m(9)[22m
+     [33m[2m✓[22m[39m signs a browser in and out, and a made-up cookie gets nowhere[33m 329[2mms[22m[39m
+     [33m[2m✓[22m[39m locks after five wrong passwords in a row, for longer each time, and the right one does not get in early[33m 650[2mms[22m[39m
+     [33m[2m✓[22m[39m can be changed by someone who knows it, which signs every other browser out[33m 590[2mms[22m[39m
+   [32m✓[39m what the model account has spent [2m(10)[22m
+     [33m[2m✓[22m[39m stops the runs that are going when the limit is reached[33m 424[2mms[22m[39m
+ [32m✓[39m packages/core/test/benchmark-tasks.test.ts [2m([22m[2m9 tests[22m[2m | [22m[33m1 skipped[39m[2m)[22m[33m 4506[2mms[22m[39m
+   [32m✓[39m benchmark tasks [2m(9)[22m
+     [33m[2m✓[22m[39m due-dates: unsolved at the start, solved by the reference solution[33m 1024[2mms[22m[39m
+     [33m[2m✓[22m[39m filters: unsolved at the start, solved by the reference solution[33m 864[2mms[22m[39m
+     [33m[2m✓[22m[39m id-reuse: unsolved at the start, solved by the reference solution[33m 566[2mms[22m[39m
+     [33m[2m✓[22m[39m priorities: unsolved at the start, solved by the reference solution[33m 681[2mms[22m[39m
+     [33m[2m✓[22m[39m rename: unsolved at the start, solved by the reference solution[33m 522[2mms[22m[39m
+     [33m[2m✓[22m[39m undo: unsolved at the start, solved by the reference solution[33m 847[2mms[22m[39m
+ [31m❯[39m packages/core/test/sandbox.test.ts [2m([22m[2m30 tests[22m[2m | [22m[31m2 failed[39m[2m | [22m[33m8 skipped[39m[2m)[22m[33m 33331[2mms[22m[39m
+   [32m✓[39m choosing how commands are isolated [2m(4)[22m
+     [32m✓[39m reads the mode, and turns down a word it does not know[32m 1[2mms[22m[39m
+     [32m✓[39m runs commands directly when isolation is turned off, and says so[32m 37[2mms[22m[39m
+     [32m✓[39m refuses to run anything when isolation is required and cannot be had[32m 1[2mms[22m[39m
+     [2m[90m↓[39m[22m says so when bubblewrap is not installed
+   [32m✓[39m a sandbox is tested on the machine before it is used [2m(4)[22m
+     [32m✓[39m finds out a sandbox that keeps nothing in[32m 133[2mms[22m[39m
+     [32m✓[39m says so when the sandbox program is not there, or does not start[32m 71[2mms[22m[39m
+     [32m✓[39m passes the real one[32m 170[2mms[22m[39m
+     [2m[90m↓[39m[22m finds a single hole: the real sandbox with the network left on
+   [32m✓[39m the rules given to the macOS sandbox [2m(2)[22m
+     [32m✓[39m refuse everything that is not allowed, and name no folder themselves[32m 0[2mms[22m[39m
+     [32m✓[39m let the network in only for the command that installs a project, and never other programs' socket files[32m 0[2mms[22m[39m
+   [31m❯[39m inside the sandbox [2m(20)[22m
+[31m     [31m×[31m hands the macOS sandbox its folders as parameters, never as part of the rules[39m[32m 5[2mms[22m[39m
+     [2m[90m↓[39m[22m empties the hidden folders before it lets the run's copy back in
+[31m     [31m×[31m lets a command read and change the run's own copy[39m[32m 25[2mms[22m[39m
+     [32m✓[39m hides the app's settings and every other run[32m 21[2mms[22m[39m
+     [32m✓[39m hides the home folder, except folders of programs on PATH[32m 146[2mms[22m[39m
+     [32m✓[39m cannot change anything outside the copy[32m 110[2mms[22m[39m
+     [32m✓[39m cannot see other programs or what they were started with[32m 24[2mms[22m[39m
+     [32m✓[39m cannot run a program that would make it the administrator[32m 17[2mms[22m[39m
+     [2m[90m↓[39m[22m cannot read the app's own environment through /proc
+     [32m✓[39m the network [2m(6)[22m
+       [32m✓[39m is cut off for tests[32m 63[2mms[22m[39m
+       [32m✓[39m is there for the command that installs a project[32m 72[2mms[22m[39m
+       [2m[90m↓[39m[22m still lets tests talk to a server they start themselves
+       [32m✓[39m on macOS, where there is no private network to give them, tests cannot open a port either[32m 49[2mms[22m[39m
+       [32m✓[39m lets a command talk to itself over a socket file in its own temporary folder[32m 50[2mms[22m[39m
+       [32m✓[39m keeps another program's socket file out of reach, even while installing[32m 97[2mms[22m[39m
+     [2m[90m↓[39m[22m has no privileges and cannot make further namespaces
+     [2m[90m↓[39m[22m marks the command as the first thing to end when memory runs out
+     [33m[2m✓[22m[39m on macOS, stops a command that starts processes without end[33m 31371[2mms[22m[39m
+     [2m[90m↓[39m[22m stops a command that starts processes without end
+     [33m[2m✓[22m[39m stops everything the command started when it runs out of time[33m 770[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 2 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m packages/core/test/sandbox.test.ts[2m > [22minside the sandbox[2m > [22mhands the macOS sandbox its folders as parameters, never as part of the rules
+[31m[1mAssertionError[22m: expected false to be true // Object.is equality[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- true[39m
+[31m+ false[39m
+
+[36m [2m❯[22m packages/core/test/sandbox.test.ts:[2m150:92[22m[39m
+    [90m148|[39m     [34mexpect[39m(args[[34m1[39m])[33m.[39mnot[33m.[39m[34mtoContain[39m(data)[33m;[39m
+    [90m149|[39m     [34mexpect[39m(args)[33m.[39m[34mtoContain[39m([32m`WORKSPACE=[39m[36m${[39mws[33m.[39mroot[36m}[39m[32m`[39m)[33m;[39m
+    [90m150|[39m     expect(args.some((arg) => /^HIDE_\d+=/.test(arg) && arg.endsWith(r…
+    [90m   |[39m                                                                                            [31m^[39m
+    [90m151|[39m     expect(args.some((arg) => arg === "HIDE_0=/Users" || /^HIDE_\d+=\/…
+    [90m152|[39m   })[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/core/test/sandbox.test.ts[2m > [22minside the sandbox[2m > [22mlets a command read and change the run's own copy
+[31m[1mAssertionError[22m: expected { exitCode: +0, timedOut: false, …(3) } to match object { exitCode: +0, sandbox: 'bubblewrap' }
+(3 matching properties omitted from actual)[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[2m    "exitCode": 0,[22m
+[32m-   "sandbox": "bubblewrap",[39m
+[31m+   "sandbox": "seatbelt",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/core/test/sandbox.test.ts:[2m167:20[22m[39m
+    [90m165|[39m   [34mit[39m([32m"lets a command read and change the run's own copy"[39m[33m,[39m [35masync[39m () [33m=>[39m {
+    [90m166|[39m     const result = await ws.run("cat src/a.js && echo made > made.txt …
+    [90m167|[39m     expect(result).toMatchObject({ exitCode: 0, sandbox: "bubblewrap" …
+    [90m   |[39m                    [31m^[39m
+    [90m168|[39m     [34mexpect[39m(result[33m.[39moutputTail)[33m.[39m[34mtoContain[39m([32m"module.exports = 1;"[39m)[33m;[39m
+    [90m169|[39m     [34mexpect[39m([35mawait[39m ws[33m.[39m[34mread[39m([32m"made.txt"[39m))[33m.[39m[34mtoBe[39m([32m"made\n"[39m)[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m15 passed[39m[22m[90m (16)[39m
+[2m      Tests [22m [1m[31m2 failed[39m[22m[2m | [22m[1m[32m223 passed[39m[22m[2m | [22m[33m9 skipped[39m[90m (234)[39m
+[2m   Start at [22m 06:09:34
+[2m   Duration [22m 33.75s[2m (tests 96%, import 2%, transform 1%)[22m
+
+
+::error file=/Users/runner/work/Ensemble/Ensemble/packages/core/test/sandbox.test.ts,title=packages/core/test/sandbox.test.ts > inside the sandbox > hands the macOS sandbox its folders as parameters%2C never as part of the rules,line=150,column=92::AssertionError: expected false to be true // Object.is equality%0A%0A- Expected%0A+ Received%0A%0A- true%0A+ false%0A%0A ❯ packages/core/test/sandbox.test.ts:150:92%0A%0A
+
+::error file=/Users/runner/work/Ensemble/Ensemble/packages/core/test/sandbox.test.ts,title=packages/core/test/sandbox.test.ts > inside the sandbox > lets a command read and change the run's own copy,line=167,column=20::AssertionError: expected { exitCode: +0, timedOut: false, …(3) } to match object { exitCode: +0, sandbox: 'bubblewrap' }%0A(3 matching properties omitted from actual)%0A%0A- Expected%0A+ Received%0A%0A  {%0A    "exitCode": 0,%0A-   "sandbox": "bubblewrap",%0A+   "sandbox": "seatbelt",%0A  }%0A%0A ❯ packages/core/test/sandbox.test.ts:167:20%0A%0A

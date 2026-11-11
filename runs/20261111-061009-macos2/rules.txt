@@ -1,0 +1,34 @@
+accepts  (allow process-info* (target same-sandbox))
+accepts  (deny process-info* (target others))
+accepts  (deny sysctl-read (sysctl-name "kern.procargs2"))
+accepts  (deny sysctl-read (sysctl-name-prefix "kern.proc"))
+accepts  (deny file-read-data (require-all (require-any (subpath (param "DIR"))) (require-not (require-any (subpath "/private/tmp/x")))))
+accepts  (allow file-write-data (regex #"^/dev/fd/[0-9]+$"))
+accepts  (allow network-bind (local unix-socket (subpath (param "DIR"))))
+accepts  (allow network-outbound (remote unix-socket (subpath (param "DIR"))))
+accepts  (allow network-bind (subpath (param "DIR")))
+accepts  (allow network-outbound (subpath (param "DIR")))
+accepts  (allow network-inbound (local unix-socket (subpath (param "DIR"))))
+accepts  (allow network* (local ip "localhost:*"))
+accepts  (allow network* (remote ip "localhost:*"))
+accepts  (deny network-outbound (remote ip "localhost:4317"))
+accepts  (allow system-socket (socket-domain AF_UNIX))
+accepts  (allow system-socket)
+accepts  (allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))
+accepts  (allow ipc-posix-sem)
+accepts  (allow ipc-posix-shm*)
+accepts  (allow user-preference-read)
+accepts  (allow pseudo-tty)
+accepts  (allow mach-lookup (global-name-prefix "com.apple.system."))
+accepts  (allow file-map-executable)
+accepts  (allow iokit-open (iokit-registry-entry-class "RootDomainUserClient"))
+accepts  (deny file-write-data (with no-log) (literal "/dev/tty"))
+accepts  (allow network-outbound (remote ip "*:*"))
+accepts  (deny network-outbound (require-all (subpath "/") (require-not (require-any (literal "/private/var/run/mDNSResponder")))))
+
+Where macOS puts a program's temporary files, and whether that can be moved:
+  as it comes:        /var/folders/h5/t85nd63d71x27_8gl5gw3l_w0000gn/T/
+  with a suffix set:  /var/folders/h5/t85nd63d71x27_8gl5gw3l_w0000gn/T/ensemble-x//
+  mktemp with it set: /var/folders/h5/t85nd63d71x27_8gl5gw3l_w0000gn/T/ensemble-x//tmp.53Xh5zQM5I
+  mktemp with TMPDIR: /var/folders/h5/t85nd63d71x27_8gl5gw3l_w0000gn/T/tmp.xjd0PPaWrN
+  mktemp -d -t name:  /var/folders/h5/t85nd63d71x27_8gl5gw3l_w0000gn/T/name.zC5oJS3Rxh
