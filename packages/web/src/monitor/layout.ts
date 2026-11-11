@@ -23,10 +23,10 @@ export function wrap(text: string, n: number): string[] {
   return lines;
 }
 
-/** The run the screen should be showing: the newest one that is going, or else the newest there is. */
+/** The run the screen should be showing: one that is waiting on a person, else the newest one that is going, else the newest there is. */
 export function pickRun(runs: readonly RunSummary[]): RunSummary | undefined {
   const newest = [...runs].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  return newest.find((run) => run.live && (run.status === "running" || run.status === "awaiting_approval")) ?? newest[0];
+  return newest.find((run) => run.live && run.status === "awaiting_approval") ?? newest.find((run) => run.live && run.status === "running") ?? newest[0];
 }
 
 export interface Wire {

@@ -250,13 +250,15 @@ describe("the monitor's room and its small arithmetic", () => {
     expect(wiresOf(busy(["reviewer"])).filter((w) => w.cls.includes("wg")).some((w) => w.cls.includes("fl"))).toBe(true);
   });
 
-  it("shows the run that is going, or else the newest there is", () => {
+  it("shows the run that needs a person, else the one that is going, else the newest there is", () => {
     const run = (id: string, startedAt: string, status: string, live: boolean) => ({ id, title: id, source: "demo", startedAt, status, modelCalls: 0, tokens: 0, live }) as Parameters<typeof pickRun>[0][number];
     expect(pickRun([])).toBeUndefined();
     expect(pickRun([run("old", "2026-11-10T10:00:00Z", "succeeded", false), run("new", "2026-11-11T10:00:00Z", "failed", false)])?.id).toBe("new");
     expect(pickRun([run("going", "2026-11-10T10:00:00Z", "awaiting_approval", true), run("newer", "2026-11-11T10:00:00Z", "succeeded", false)])?.id).toBe("going");
     // A run cut off by a restart still says "running" in its log, but nothing is going on in it.
     expect(pickRun([run("cut", "2026-11-11T12:00:00Z", "interrupted", false), run("going", "2026-11-11T10:00:00Z", "running", true)])?.id).toBe("going");
+    // With two going, the one that is waiting on a person is the one to show, even when the other is newer.
+    expect(pickRun([run("busy", "2026-11-11T12:00:00Z", "running", true), run("asking", "2026-11-11T10:00:00Z", "awaiting_approval", true)])?.id).toBe("asking");
   });
 
   it("breaks a sentence into lines the card can hold", () => {
