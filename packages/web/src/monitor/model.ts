@@ -1,0 +1,478 @@
+/**
+ * What the phone monitor shows, worked out from a run's log.
+ *
+ * The monitor is a second reading of the same events the run page reads. Nothing
+ * here is stored: give it the events so far and it says who is working, who is
+ * waiting, who needs a person, and what each of them last did.
+ *
+ * The screen is drawn like a segment display, so the room has a fixed set of
+ * seats. A role this run has no use for keeps its seat, unlit.
+ */
+import type { RunEvent } from "@ensemble/core";
+
+export type AgentState = "work" | "wait" | "gate" | "done" | "paused";
+export type StageLight = "ghost" | "lit" | "alarm";
+/** How a line of an agent's log is coloured in Overclock: plain, alert, the operator's own, or dim. */
+export type LogTone = "g" | "a" | "c" | "d";
+
+export interface LogLine {
+  t: string;
+  tone: LogTone;
+}
+
+export interface Seat {
+  /** The agent's name in the log, such as developer-1. Commands are sent to this name. */
+  id: string;
+  /** Row of the sprite sheets. */
+  row: number;
+  name: string;
+  /** The short name under the robot. */
+  tag: string;
+  /** Column and row in the room. */
+  col: number;
+  top: boolean;
+  /** PLAN, DESIGN, BUILD or TEST, as an index. */
+  stage: number;
+  /** False for a seat nobody sits in this run. */
+  present: boolean;
+  state: AgentState;
+  /** The model it has been moved to, when a person has boosted it. */
+  boosted: string | undefined;
+  /** Whether a model is writing a reply for it at this moment. */
+  calling: boolean;
+  task: string;
+  now: number;
+  tot: number;
+  next: string;
+  /** Tokens in the prompt of its last call: how full its context was. */
+  context: number;
+  log: LogLine[];
+}
+
+export type MonitorStatus = "idle" | "running" | "awaiting_approval" | "succeeded" | "failed" | "escalated" | "rejected" | "interrupted";
+
+export interface MonitorView {
+  title: string;
+  status: MonitorStatus;
+  /** Why the run ended, when it gave a reason. */
+  reason: string | undefined;
+  seats: Seat[];
+  /** PLAN, DESIGN, BUILD, TEST. */
+  stages: StageLight[];
+  count: Record<AgentState, number>;
+  /** How much of what the run may spend is spent, 0 to 100. */
+  budgetPercent: number;
+  /** The seat whose work is waiting on a person, if any is. */
+  gate: string | undefined;
+  /** Tokens written per second of model time over the run so far, for judging the rate right now. 0 until a reply is in. */
+  usualRate: number;
+}
+
+/** The widest line the log panel holds. */
+export const LOG_CHARS = 33;
+const LOG_KEPT = 14;
+
+interface SeatPlan {
+  id: string;
+  row: number;
+  name: string;
+  tag: string;
+  stage: number;
+  /** The last stage of the run this role has any part in. Once it is over, the agent is done. */
+  until: string;
+  waiting: string;
+  done: string;
+}
+
+// Top row: the ones who decide what is built. Bottom row: the ones who build it, check it and ship it.
+const SEATS: readonly SeatPlan[] = [
+  { id: "product-owner", row: 0, name: "PRODUCT OWNER", tag: "PO", stage: 0, until: "requirements", waiting: "Waiting for the request.", done: "Wrote the requirements." },
+  { id: "architect", row: 1, name: "ARCHITECT", tag: "ARCH", stage: 0, until: "architecture", waiting: "Waiting for the requirements.", done: "Wrote the architecture." },
+  { id: "designer", row: 2, name: "DESIGNER", tag: "DESIGN", stage: 1, until: "design", waiting: "Waiting for the architecture.", done: "Wrote the design." },
+  { id: "tech-lead", row: 6, name: "TECH LEAD", tag: "LEAD", stage: 0, until: "verification", waiting: "Waiting to plan the work.", done: "Planned the work." },
+  { id: "reviewer", row: 7, name: "REVIEWER", tag: "REVIEW", stage: 2, until: "verification", waiting: "Waiting for the first change.", done: "Reviewed every change." },
+  { id: "developer-1", row: 3, name: "DEV A", tag: "DEV A", stage: 2, until: "verification", waiting: "Waiting for a task from the plan.", done: "Finished its tasks." },
+  { id: "developer-2", row: 4, name: "DEV B", tag: "DEV B", stage: 2, until: "verification", waiting: "Waiting for a task from the plan.", done: "Finished its tasks." },
+  { id: "qa", row: 5, name: "QA", tag: "QA", stage: 3, until: "verification", waiting: "Waiting for the build to finish.", done: "Wrote and ran the tests." },
+  { id: "security", row: 8, name: "SECURITY", tag: "SEC", stage: 3, until: "security", waiting: "Waiting for the tests to pass.", done: "Checked the change." },
+  { id: "release", row: 9, name: "RELEASE", tag: "REL", stage: 3, until: "release", waiting: "Waiting to write the release note.", done: "Wrote the release note." },
+];
+export const SEAT_IDS: readonly string[] = SEATS.map((seat) => seat.id);
+const PER_ROW = 5;
+
+const STAGE_OF: Record<string, number> = {
+  requirements: 0, architecture: 0, planning: 0, design: 1, implementation: 2, verification: 3, security: 3, release: 3,
+};
+
+const KIND: Record<string, { short: string; doing: string }> = {
+  prd: { short: "prd", doing: "Writing the requirements." },
+  architecture: { short: "arch", doing: "Working out how it will be built." },
+  design_spec: { short: "design", doing: "Designing the screens." },
+  task_plan: { short: "plan", doing: "Splitting the work into tasks." },
+  change_set: { short: "change", doing: "Writing a change." },
+  review: { short: "review", doing: "Reviewing a change." },
+  test_suite: { short: "tests", doing: "Writing tests from the requirements." },
+  defect_report: { short: "verdict", doing: "Judging why the tests failed." },
+  security_review: { short: "security", doing: "Checking the change for security problems." },
+  release_note: { short: "release", doing: "Writing the release note." },
+};
+
+const TOOL: Record<string, string> = { read_file: "read", search: "grep", list_dir: "ls", list_files: "ls" };
+
+/** The seat an agent sits in. Developers beyond the second share the two developer seats in turn. */
+export function seatOf(agent: string): string {
+  const n = /^developer-(\d+)$/.exec(agent)?.[1];
+  return n === undefined ? agent : `developer-${((Number(n) - 1) % 2) + 1}`;
+}
+
+const k = (tokens: number): string => (tokens >= 10_000 ? `${Math.round(tokens / 1000)}k` : tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : String(tokens));
+
+/** One line of the log panel: cut to the panel's width, and coloured by how it starts. */
+export function logLine(text: string): LogLine {
+  const t = text.length > LOG_CHARS ? `${text.slice(0, LOG_CHARS - 2)}..` : text;
+  const starts = (...heads: string[]): boolean => heads.some((head) => text.startsWith(head));
+  const tone: LogTone = starts("> you", "[sigstop]", "[sigcont]", "[gate]") ? "c" : starts("[hold]", "[fail]", "[boost]", "[again]") ? "a" : starts(">", "--", "  ") ? "d" : "g";
+  return { t, tone };
+}
+
+/** Text too long for one line of the panel, over as many lines as it needs up to `most`. */
+export function wrapLog(head: string, text: string, most = 3): string[] {
+  const lines: string[] = [];
+  let line = head;
+  for (const word of text.split(" ")) {
+    if (line.length + word.length + 1 > LOG_CHARS && line.trim() !== "") {
+      lines.push(line);
+      line = `  ${word}`;
+    } else line = line === head || line === "  " ? `${line}${word}` : `${line} ${word}`;
+  }
+  lines.push(line);
+  if (lines.length <= most) return lines;
+  const kept = lines.slice(0, most);
+  kept[most - 1] = `${(kept[most - 1] ?? "").slice(0, LOG_CHARS - 2)}..`;
+  return kept;
+}
+
+interface Track {
+  asked: boolean;
+  inTurn: boolean;
+  calling: boolean;
+  kind: string | undefined;
+  subject: string | undefined;
+  attempt: number;
+  accepted: number;
+  context: number;
+  paused: boolean;
+  boosted: string | undefined;
+  /** A note has been sent and no prompt has carried it yet. */
+  noteWaiting: boolean;
+  assigned: Set<string>;
+  landed: Set<string>;
+  log: LogLine[];
+}
+
+const fresh = (): Track => ({
+  asked: false, inTurn: false, calling: false, kind: undefined, subject: undefined, attempt: 0, accepted: 0, context: 0,
+  paused: false, boosted: undefined, noteWaiting: false, assigned: new Set(), landed: new Set(), log: [],
+});
+
+export function buildMonitor(events: readonly RunEvent[], options: { interrupted?: boolean } = {}): MonitorView {
+  const tracks = new Map<string, Track>(SEATS.map((seat) => [seat.id, fresh()]));
+  const at = (agent: string): Track => tracks.get(seatOf(agent)) ?? fresh();
+  const say = (agent: string, ...lines: string[]): void => {
+    const track = at(agent);
+    for (const line of lines) track.log.push(logLine(line));
+    if (track.log.length > LOG_KEPT) track.log.splice(0, track.log.length - LOG_KEPT);
+  };
+
+  const stages = new Map<string, "running" | "done" | "skipped">();
+  const titles = new Map<string, string>();
+  const owner = new Map<string, string>();
+  const reviewed = new Set<string>();
+  const started = new Map<string, number>();
+  let title = "";
+  let status: MonitorStatus = events.length === 0 ? "idle" : "running";
+  let reason: string | undefined;
+  let gateOpen = false;
+  let tokens = 0;
+  let calls = 0;
+  let written = 0;
+  let modelSeconds = 0;
+  let limits: { maxModelCalls: number; maxTokens: number } | undefined;
+  let criteria = 0;
+
+  for (const event of events) {
+    switch (event.type) {
+      case "run.started":
+        title = event.request.title;
+        limits = event.limits;
+        break;
+      case "stage.started":
+        stages.set(event.stage, "running");
+        break;
+      case "stage.completed":
+        stages.set(event.stage, "done");
+        break;
+      case "stage.skipped":
+        stages.set(event.stage, "skipped");
+        break;
+      case "agent.called": {
+        const track = at(event.agent);
+        track.asked = true;
+        track.inTurn = true;
+        track.calling = true;
+        track.kind = event.kind;
+        track.subject = event.subject;
+        track.attempt = event.attempt;
+        started.set(event.agent, Date.parse(event.at));
+        say(event.agent, `$ write ${KIND[event.kind]?.short ?? event.kind}${event.subject === undefined ? "" : ` ${event.subject}`} #${event.attempt}`);
+        if (track.noteWaiting) {
+          track.noteWaiting = false;
+          say(event.agent, "[ack] your note is in its prompt");
+        }
+        break;
+      }
+      case "model.responded": {
+        const track = at(event.agent);
+        track.calling = false;
+        track.context = event.inputTokens;
+        tokens += event.inputTokens + event.outputTokens;
+        calls += 1;
+        const since = started.get(event.agent);
+        if (since !== undefined) {
+          written += event.outputTokens;
+          modelSeconds += Math.max(0, (Date.parse(event.at) - since) / 1000);
+          started.delete(event.agent);
+        }
+        say(event.agent, `[ok] ${k(event.inputTokens)} in / ${k(event.outputTokens)} out`);
+        break;
+      }
+      case "tool.used":
+        say(event.agent, `${event.ok ? ">" : "[fail]"} ${TOOL[event.tool] ?? event.tool} ${event.target}`);
+        break;
+      case "artifact.rejected":
+        say(event.agent, `[fail] ${event.errors[0] ?? "sent back by the harness"}`);
+        break;
+      case "artifact.accepted": {
+        const track = at(event.agent);
+        track.inTurn = false;
+        track.calling = false;
+        track.accepted += 1;
+        say(event.agent, `[ok] ${KIND[event.kind]?.short ?? event.kind} accepted`);
+        const artifact = event.artifact as { tasks?: { id?: unknown; title?: unknown }[]; acceptanceCriteria?: unknown[] } | null;
+        if (event.kind === "task_plan") {
+          for (const task of artifact?.tasks ?? []) {
+            if (typeof task.id === "string" && typeof task.title === "string") titles.set(task.id, task.title);
+          }
+        }
+        if (event.kind === "prd" && Array.isArray(artifact?.acceptanceCriteria)) criteria = artifact.acceptanceCriteria.length;
+        break;
+      }
+      case "task.assigned":
+        owner.set(event.taskId, event.agent);
+        at(event.agent).assigned.add(event.taskId);
+        say(event.agent, `[task] ${event.taskId} is yours`);
+        break;
+      case "task.completed":
+        at(event.agent).landed.add(event.taskId);
+        say(event.agent, `[ok] ${event.taskId} landed`);
+        break;
+      case "rework.requested": {
+        const dev = owner.get(event.taskId);
+        // The task stays counted as landed: it is in the copy, and it is being put right there.
+        if (dev !== undefined) say(dev, `[fail] ${event.taskId} back from ${event.source}`);
+        break;
+      }
+      case "files.written":
+        say(event.agent, `$ wrote ${event.paths.length} file${event.paths.length === 1 ? "" : "s"}`);
+        break;
+      case "gate.evaluated": {
+        const where = { review: "reviewer", tests: "qa", security: "security", plan_approval: "tech-lead" }[event.gate];
+        if (event.gate === "review" && event.passed && event.subject !== undefined) reviewed.add(event.subject);
+        if (event.gate !== "plan_approval") {
+          say(where, `[gate] ${event.gate}${event.subject === undefined ? "" : ` ${event.subject}`} ${event.passed ? "pass" : "fail"}`);
+        }
+        break;
+      }
+      case "command.ran":
+        say("qa", `$ ${event.command}`, `${event.exitCode === 0 ? "[ok]" : "[fail]"} exit ${event.timedOut ? "timeout" : (event.exitCode ?? "none")} in ${Math.round(event.durationMs / 1000)}s`);
+        break;
+      case "approval.requested":
+        gateOpen = true;
+        status = "awaiting_approval";
+        say("tech-lead", "[hold] waiting on operator");
+        break;
+      case "approval.resolved":
+        gateOpen = false;
+        status = "running";
+        say("tech-lead", event.approved ? "[gate] opened by operator" : "[gate] bounced by operator");
+        break;
+      case "operator.paused":
+        at(event.agent).paused = true;
+        say(event.agent, "[sigstop] paused by operator");
+        break;
+      case "operator.resumed":
+        at(event.agent).paused = false;
+        say(event.agent, "[sigcont] resumed by operator");
+        break;
+      case "operator.boosted":
+        at(event.agent).boosted = event.model;
+        say(event.agent, `[boost] now on ${event.model}`);
+        break;
+      case "operator.unboosted":
+        at(event.agent).boosted = undefined;
+        say(event.agent, "[boost] back on its own model");
+        break;
+      case "operator.nudged":
+        say(event.agent, "> you: status?", ...wrapLog("[ack] ", event.report));
+        break;
+      case "operator.message":
+        at(event.agent).noteWaiting = true;
+        say(event.agent, ...wrapLog("> you: ", event.text, 2));
+        break;
+      case "run.finished":
+        status = event.status;
+        reason = event.reason;
+        gateOpen = false;
+        break;
+    }
+  }
+  if (options.interrupted === true && (status === "running" || status === "awaiting_approval")) {
+    // The server stopped under the run. Nobody is waiting for anything any more.
+    status = "interrupted";
+    gateOpen = false;
+  }
+
+  const over = status !== "running" && status !== "awaiting_approval";
+  const designSkipped = stages.get("design") === "skipped";
+  const count: Record<AgentState, number> = { work: 0, wait: 0, gate: 0, done: 0, paused: 0 };
+  const lights: StageLight[] = ["ghost", "ghost", "ghost", "ghost"];
+  for (const [stage, state] of stages) {
+    const index = STAGE_OF[stage];
+    if (state === "running" && index !== undefined && !over) lights[index] = "lit";
+  }
+
+  const seats = SEATS.map((plan, index): Seat => {
+    const track = tracks.get(plan.id) ?? fresh();
+    const present = status !== "idle" && !(plan.id === "designer" && designSkipped);
+    const finished = over || stages.get(plan.until) === "done" || stages.get(plan.until) === "skipped";
+    const atGate = gateOpen && plan.id === "tech-lead";
+    const working = track.inTurn && !over;
+    const state: AgentState = !present ? "done" : atGate ? "gate" : finished && !working ? "done" : track.paused ? "paused" : working ? "work" : "wait";
+    if (present) count[state] += 1;
+    // A developer or reviewer back at work while the tests are being run is the build being reworked.
+    if (present && state === "work" && lights[plan.stage] === "ghost") lights[plan.stage] = "lit";
+
+    const subject = track.subject;
+    const what = subject !== undefined && titles.has(subject) ? `${subject}: ${titles.get(subject)}` : subject;
+    let task = plan.waiting;
+    let next = "Starts when its turn comes";
+    let now = track.accepted > 0 ? 1 : 0;
+    let tot = 1;
+    if (plan.id.startsWith("developer")) {
+      tot = Math.max(1, track.assigned.size);
+      now = track.landed.size;
+    } else if (plan.id === "reviewer") {
+      tot = Math.max(1, titles.size);
+      now = Math.min(tot, reviewed.size);
+    }
+
+    if (state === "gate") {
+      task = "The plan is ready. Waiting for you to sign it.";
+      next = "Developers start on it";
+    } else if (state === "paused") {
+      task = track.calling ? "Paused by you. The reply it is writing will finish first." : "Paused by you before its next step.";
+      next = "Goes on when you resume it";
+    } else if (state === "work") {
+      const doing = KIND[track.kind ?? ""]?.doing ?? "Working.";
+      task = track.kind === "change_set" && what !== undefined ? `Writing ${what}.` : track.kind === "review" && what !== undefined ? `Reviewing ${what}.` : doing;
+      if (track.attempt > 1) task = `${task} Try ${track.attempt}.`;
+      next = NEXT[track.kind ?? ""] ?? "Hands it on";
+      if (track.kind === "architecture" && designSkipped) next = "Tech lead plans the work";
+    } else if (state === "done") {
+      task = plan.done;
+      if (plan.id === "product-owner" && criteria > 0) task = `Wrote ${criteria} acceptance criteria.`;
+      if (plan.id === "tech-lead" && titles.size > 0) task = `Planned ${titles.size} task${titles.size === 1 ? "" : "s"}.`;
+      if (plan.id.startsWith("developer")) task = track.landed.size === 0 ? "Had no task this run." : `Landed ${track.landed.size} task${track.landed.size === 1 ? "" : "s"}.`;
+      if (plan.id === "reviewer" && reviewed.size > 0) task = `Passed ${reviewed.size} change${reviewed.size === 1 ? "" : "s"}.`;
+      if (!track.asked && !plan.id.startsWith("developer")) task = "Was not needed this run.";
+      next = "Nothing more to do";
+    } else if (track.asked) {
+      task = plan.id.startsWith("developer") ? "Between tasks." : plan.id === "reviewer" ? "Waiting for the next change." : plan.id === "tech-lead" ? "Standing by in case the tests fail." : "Waiting.";
+      next = plan.id.startsWith("developer") ? "Takes the next task" : "Starts when its turn comes";
+    }
+
+    return {
+      id: plan.id,
+      row: plan.row,
+      name: plan.name,
+      tag: plan.tag,
+      col: index % PER_ROW,
+      top: index < PER_ROW,
+      stage: plan.stage,
+      present,
+      state,
+      boosted: present && state !== "done" ? track.boosted : undefined,
+      calling: track.calling && !over,
+      task: present ? task : "Not part of this run.",
+      now,
+      tot,
+      next: present ? next : "",
+      context: track.context,
+      log: track.log,
+    };
+  });
+  if (gateOpen) lights[0] = "alarm";
+
+  const spent = limits === undefined ? 0 : Math.max(tokens / limits.maxTokens, calls / limits.maxModelCalls);
+  return {
+    title,
+    status,
+    reason,
+    seats,
+    stages: lights,
+    count,
+    budgetPercent: Math.max(0, Math.min(100, Math.round(spent * 100))),
+    gate: gateOpen ? "tech-lead" : undefined,
+    usualRate: modelSeconds > 0 ? written / modelSeconds : 0,
+  };
+}
+
+const NEXT: Record<string, string> = {
+  prd: "Architect reads them",
+  architecture: "Designer draws the screens",
+  design_spec: "Tech lead plans the work",
+  task_plan: "You sign the plan",
+  change_set: "Reviewer checks it",
+  review: "Lands if it passes",
+  test_suite: "The tests run for real",
+  defect_report: "The fix goes to its owner",
+  security_review: "The release note is written",
+  release_note: "The run ends",
+};
+
+/** The seat the screen opens on: whoever needs a person, else whoever is working, else the first one there is. */
+export function firstSeat(view: MonitorView): string {
+  const by = (state: AgentState): string | undefined => view.seats.find((seat) => seat.present && seat.state === state)?.id;
+  return view.gate ?? by("work") ?? by("paused") ?? by("wait") ?? view.seats.find((seat) => seat.present)?.id ?? "product-owner";
+}
+
+/** The large line at the top of the screen, and whether it is raising an alarm. */
+export function headline(view: MonitorView): { text: string; alarm: boolean; steady: boolean } {
+  if (view.gate !== undefined) return { text: "1 NEEDS YOU", alarm: true, steady: false };
+  switch (view.status) {
+    case "idle":
+      return { text: "STANDING BY", alarm: false, steady: false };
+    case "succeeded":
+      return { text: "RUN DONE", alarm: false, steady: false };
+    case "failed":
+      return { text: "RUN FAILED", alarm: true, steady: true };
+    case "escalated":
+      return { text: "ESCALATED", alarm: true, steady: true };
+    case "rejected":
+      return { text: "PLAN DECLINED", alarm: false, steady: false };
+    case "interrupted":
+      return { text: "INTERRUPTED", alarm: true, steady: true };
+    default:
+      return { text: "ALL CLEAR", alarm: false, steady: false };
+  }
+}
