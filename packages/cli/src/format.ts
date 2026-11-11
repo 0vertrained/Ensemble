@@ -30,7 +30,7 @@ export function describe(event: RunEvent): string | null {
     case "files.written":
       return `  ${event.agent} wrote ${event.paths.join(", ")}`;
     case "command.ran":
-      return `  RAN \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms`;
+      return `  RAN \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.sandbox === undefined ? "" : event.sandbox === "none" ? " (not isolated)" : " (isolated)"}`;
     case "approval.requested":
       return `  WAITING for your approval of the ${event.gate}`;
     case "approval.resolved":

@@ -11,9 +11,11 @@ import {
   ROLES,
   ScriptedProvider,
   Workspace,
+  defaultSandbox,
   demoConfig,
   demoRequest,
   demoScript,
+  describeSandbox,
   loadBenchmark,
   projectRun,
   readJsonl,
@@ -29,7 +31,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
-import { RunManager, startUiServer } from "@ensemble/server";
+import { ModelAccess, RunManager, SettingsStore, startUiServer } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 
 const DEFAULT_MODEL = "gemma4:31b";
@@ -69,10 +71,21 @@ const USAGE = `ensemble <command>
   models
         List the models the Ollama account can use.
 
+  sandbox
+        Say how the commands of a run (installing a project, running its
+        tests) are kept apart from this machine. On Linux with bubblewrap
+        installed they run isolated: no network, nothing outside the run's
+        copy can be changed, and secrets are out of sight. ENSEMBLE_SANDBOX
+        chooses: auto (isolate when possible, the default), required (run
+        nothing that cannot be isolated) or off.
+
   ui [--port <n>] [--data <path>] [--listen <address>] [--allow-host <name>]
         Open the web app on this computer: start runs, watch the team write,
         sign or decline the plan, and replay past runs. Runs work on a copy
-        of the folder you choose. Without OLLAMA_API_KEY only the demo runs.
+        of the folder you choose. The model key comes from OLLAMA_API_KEY or
+        is entered in the app's Settings; without one only the demo runs.
+        ENSEMBLE_DAILY_TOKENS limits what all runs may use in a day until a
+        limit is set in Settings.
         It listens on localhost unless --listen (or ENSEMBLE_LISTEN) gives
         this machine's Tailscale address; it refuses any other address,
         because it has no sign-in. --allow-host (or ENSEMBLE_ALLOW_HOSTS)
@@ -194,6 +207,19 @@ function ollama(): { provider: OllamaProvider; baseUrl: string } {
   return { provider: new OllamaProvider({ baseUrl, ...(apiKey ? { apiKey } : {}) }), baseUrl };
 }
 
+/** One line saying how commands will run. Stops the command when they must be isolated and cannot be. */
+async function isolation(): Promise<string> {
+  const { status } = await defaultSandbox();
+  if (status.kind === "none" && status.refuses) throw new Error(describeSandbox(status));
+  return describeSandbox(status);
+}
+
+async function sandboxCommand(): Promise<number> {
+  const { status } = await defaultSandbox();
+  console.log(describeSandbox(status));
+  return status.kind === "bubblewrap" ? 0 : 1;
+}
+
 function positiveInt(value: string | undefined, flag: string): number | undefined {
   if (value === undefined) return undefined;
   const n = Number(value);
@@ -240,7 +266,7 @@ async function run(argv: string[]): Promise<number> {
   const body = values["body-file"] ? await readFile(path.resolve(values["body-file"]), "utf8") : (values.body ?? "");
   const workspace = await Workspace.open(path.resolve(values.dir));
   const log = path.join(workspace.root, ".ensemble", "events.jsonl");
-  console.log(`Provider   ollama at ${baseUrl}\nModels     ${describeModels(settings)}\n`);
+  console.log(`Provider   ollama at ${baseUrl}\nModels     ${describeModels(settings)}\nIsolation  ${await isolation()}\n`);
 
   const result = await runTeam({
     request: { title: values.title, body },
@@ -315,7 +341,7 @@ async function bench(argv: string[]): Promise<number> {
   const { provider, baseUrl } = ollama();
   const settings = modelSettings(values);
   const maxCalls = positiveInt(values["max-calls"], "--max-calls");
-  console.log(`BENCHMARK  ${tasks.length} task(s), models ${describeModels(settings)} at ${baseUrl}\n`);
+  console.log(`BENCHMARK  ${tasks.length} task(s), models ${describeModels(settings)} at ${baseUrl}\nIsolation  ${await isolation()}\n`);
 
   const folder = async (id: string): Promise<string> => {
     const dir = path.join(out, id);
@@ -368,27 +394,40 @@ async function ui(argv: string[]): Promise<number> {
     .filter((host) => host !== "");
   const root = path.resolve(import.meta.dirname, "../../..");
   const env = process.env;
-  const canRunModels = Boolean(env["OLLAMA_API_KEY"]) || env["OLLAMA_HOST"] !== undefined;
   const defaultModel = env["ENSEMBLE_MODEL"] ?? DEFAULT_MODEL;
-  const manager = new RunManager({
-    dataDir: path.resolve(values.data ?? path.join(homedir(), ".ensemble")),
-    samples: { tasklist: path.join(root, "examples", "tasklist") },
-    provider: () => ollama().provider,
-    defaultModel,
+  const dataDir = path.resolve(values.data ?? path.join(homedir(), ".ensemble"));
+  const dailyTokens = env["ENSEMBLE_DAILY_TOKENS"]?.trim() ? Number(env["ENSEMBLE_DAILY_TOKENS"]) : undefined;
+  if (dailyTokens !== undefined && (!Number.isInteger(dailyTokens) || dailyTokens < 0)) throw new Error("ENSEMBLE_DAILY_TOKENS must be a whole number of tokens; 0 means no limit");
+  const access = new ModelAccess({
+    store: await SettingsStore.open(dataDir),
+    model: defaultModel,
+    ...(env["OLLAMA_API_KEY"] ? { envKey: env["OLLAMA_API_KEY"] } : {}),
+    ...(env["OLLAMA_HOST"] !== undefined ? { host: env["OLLAMA_HOST"] } : {}),
+    ...(dailyTokens === undefined ? {} : { envDailyTokens: dailyTokens }),
   });
+  const manager = new RunManager({
+    dataDir,
+    samples: { tasklist: path.join(root, "examples", "tasklist") },
+    provider: () => access.provider(),
+    defaultModel,
+    dailyTokens: () => access.dailyTokens,
+  });
+  // Found before the first page is served, so the page can say how runs are isolated.
+  const sandbox = await manager.sandbox();
   const server = await startUiServer({
     manager,
     webRoot: path.join(root, "packages", "web", "dist"),
     port: positiveInt(values.port, "--port") ?? 4317,
-    listModels: () => ollama().provider.listModels(),
+    access,
     defaultModel,
-    canRunModels,
     allowHosts,
     ...(values.listen ?? process.env["ENSEMBLE_LISTEN"] ? { listen: (values.listen ?? process.env["ENSEMBLE_LISTEN"]) as string } : {}),
   });
   console.log(`Ensemble is open at ${server.url}`);
   if (allowHosts.length > 0) console.log(`It also answers to ${allowHosts.join(", ")}, for a private network that forwards to it.`);
-  console.log(canRunModels ? `Models come from ${env["OLLAMA_HOST"] ?? OLLAMA_CLOUD_URL}.` : "No OLLAMA_API_KEY is set, so only the demo can run.");
+  console.log(access.canRun ? `Models come from ${env["OLLAMA_HOST"] ?? OLLAMA_CLOUD_URL}.` : "No model key is set yet, so only the demo can run. Add one in the app, under Settings.");
+  console.log(describeSandbox(sandbox.status));
+  if (access.dailyTokens > 0) console.log(`All runs together may use ${access.dailyTokens.toLocaleString("en-US")} tokens a day.`);
   console.log("It answers this computer only. Press Ctrl+C to close it.");
   await new Promise<void>((resolve) => process.once("SIGINT", resolve));
   await server.close();
@@ -397,6 +436,7 @@ async function ui(argv: string[]): Promise<number> {
 
 async function demo(dirArg: string | undefined): Promise<number> {
   const dir = dirArg ? path.resolve(dirArg) : await mkdtemp(path.join(tmpdir(), "ensemble-demo-"));
+  console.log(`Isolation  ${await isolation()}\n`);
   const workspace = await Workspace.open(dir);
   const log = path.join(workspace.root, ".ensemble", "events.jsonl");
   const result = await runTeam({
@@ -433,6 +473,9 @@ try {
       break;
     case "models":
       process.exitCode = await models();
+      break;
+    case "sandbox":
+      process.exitCode = await sandboxCommand();
       break;
     case "ui":
       process.exitCode = await ui(rest);

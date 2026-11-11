@@ -12,7 +12,9 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { describeSandbox } from "@ensemble/core";
 import { RunError, type RunManager, type StartRequest } from "./runs.js";
+import type { ModelAccess } from "./settings.js";
 
 export interface UiServerOptions {
   manager: RunManager;
@@ -25,11 +27,9 @@ export interface UiServerOptions {
    * from the internet or a shared network.
    */
   listen?: string;
-  /** Model names offered in the new-run form. */
-  listModels?: () => Promise<string[]>;
+  /** The model key and the daily limit. Without it only the demo can run and nothing can be set. */
+  access?: ModelAccess;
   defaultModel?: string;
-  /** Whether real runs can start (a key is configured). */
-  canRunModels?: boolean;
   /**
    * Other names this server may be addressed by, such as the name a private
    * network gives this machine. The server still listens on localhost only;
@@ -165,6 +165,19 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
     });
   }
 
+  /** What a page needs to know about this server. The key itself is never part of it. */
+  async function state(): Promise<unknown> {
+    const sandbox = (await manager.sandbox()).status;
+    return {
+      samples: manager.samples,
+      canRunModels: options.access?.canRun ?? false,
+      defaultModel: options.defaultModel ?? "",
+      key: { source: options.access?.keySource ?? "none", hint: options.access?.keyHint ?? "", canChange: options.access !== undefined && options.access.keySource !== "environment" },
+      sandbox: { isolated: sandbox.kind === "bubblewrap", refuses: sandbox.kind === "none" && sandbox.refuses, detail: describeSandbox(sandbox) },
+      usage: await manager.usage(),
+    };
+  }
+
   async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const parts = url.pathname.split("/").filter(Boolean).slice(1);
     const method = req.method ?? "GET";
@@ -174,16 +187,19 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       if (!tokenMatches(req.headers["x-ensemble-token"] as string | undefined)) throw new RunError(403, "This page is out of date. Reload it and try again.");
     }
 
-    if (parts[0] === "state" && method === "GET") {
-      return send(res, 200, {
-        samples: manager.samples,
-        canRunModels: options.canRunModels ?? false,
-        defaultModel: options.defaultModel ?? "",
-      });
-    }
+    if (parts[0] === "state" && method === "GET") return send(res, 200, await state());
     if (parts[0] === "models" && method === "GET") {
-      const models = await (options.listModels?.() ?? Promise.resolve([])).catch(() => [] as string[]);
+      const models = await (options.access?.listModels() ?? Promise.resolve([])).catch(() => [] as string[]);
       return send(res, 200, { models });
+    }
+    if (parts[0] === "settings" && method === "POST") {
+      const access = options.access;
+      if (access === undefined) throw new RunError(409, "This server has no settings to change.");
+      if (parts[1] === "key" && parts[2] === undefined) await access.setKey(String((await readJson<{ key?: unknown }>(req)).key ?? ""));
+      else if (parts[1] === "key" && parts[2] === "remove") await access.removeKey();
+      else if (parts[1] === "limit") await access.setDailyTokens((await readJson<{ dailyTokens?: unknown }>(req)).dailyTokens);
+      else throw new RunError(404, "There is nothing at that address.");
+      return send(res, 200, await state());
     }
     if (parts[0] === "import" && method === "POST") {
       const body = await readJson<{ log?: string; label?: string }>(req);
