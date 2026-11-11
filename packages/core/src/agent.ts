@@ -70,6 +70,8 @@ export interface AgentRunnerDeps {
   lookups: number;
   /** Receives each reply as it is written. Not part of the event log: it is for watching, not for the record. */
   onText?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }, chunk: string) => void;
+  /** Told when a reply that had started is being asked for again, so that what onText delivered of it can be dropped. */
+  onRestart?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }) => void;
 }
 
 const GROUND_RULES = [
@@ -188,12 +190,19 @@ export function parseArtifact<K extends ArtifactKind>(
 
 export class AgentRunner {
   private halted: RunStopped | undefined;
+  /** Aborted when the run is over, so that calls still in flight can be let go. */
+  private readonly ending = new AbortController();
 
   constructor(private readonly deps: AgentRunnerDeps) {}
 
-  /** Stop every agent at its next step. Used when a parallel sibling has ended the run. */
+  /**
+   * Stop every agent: none starts another step, and a model call in flight is cut short where the provider can
+   * cut it. Used when the run is stopped and when a parallel sibling has ended it. A reply nobody will read is
+   * not worth waiting or paying for.
+   */
   halt(reason: RunStopped): void {
     this.halted ??= reason;
+    this.ending.abort();
   }
 
   async produce<K extends ArtifactKind>(call: AgentCall<K>): Promise<ArtifactOf<K>> {
@@ -225,7 +234,8 @@ export class AgentRunner {
       const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft });
       let response;
       try {
-        const onText = this.deps.onText;
+        const { onText, onRestart } = this.deps;
+        const about = { ...who, kind: call.kind, ...subject };
         response = await provider.complete({
           ...who,
           model,
@@ -233,9 +243,13 @@ export class AgentRunner {
           ...subject,
           system,
           prompt,
-          ...(onText === undefined ? {} : { onText: (chunk: string) => onText({ ...who, kind: call.kind, ...subject }, chunk) }),
+          signal: this.ending.signal,
+          ...(onText === undefined ? {} : { onText: (chunk: string) => onText(about, chunk) }),
+          ...(onRestart === undefined ? {} : { onRestart: () => onRestart(about) }),
         });
       } catch (error) {
+        // A call cut short because the run was ending failed for that reason, not for one of the provider's.
+        if (this.halted !== undefined) throw this.halted;
         const message = error instanceof Error ? error.message : String(error);
         throw new RunStopped("failed", `model provider error for ${call.agent}: ${message}`);
       }
