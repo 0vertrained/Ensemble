@@ -457,13 +457,13 @@ function Spine({ doc }: { doc: RunDocument }) {
   );
 }
 
-export function Meter({ label, used, limit }: { label: string; used: number; limit: number | undefined }) {
+export function Meter({ label, used, limit, show = number }: { label: string; used: number; limit: number | undefined; show?: (n: number) => string }) {
   const percent = limit ? Math.min(100, (used / limit) * 100) : 0;
   return (
     <div className="meter">
       <div className="label">
         <span>{label}</span>
-        <span>{limit ? `${number(used)} of ${number(limit)}` : number(used)}</span>
+        <span>{limit ? `${show(used)} of ${show(limit)}` : show(used)}</span>
       </div>
       {limit !== undefined && (
         <div className="track" aria-hidden="true">

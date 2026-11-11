@@ -239,7 +239,11 @@ class TeamRun {
       limits: { maxModelCalls: this.config.budget.maxModelCalls, maxTokens: this.config.budget.maxTokens },
       models: { ...this.config.models, roles: this.config.roleModels },
     });
-    const stop = (): void => this.agents.halt(new RunStopped("failed", "stopped by you"));
+    // Whoever stops the run may say why; a stop with no reason is the person pressing Stop.
+    const stop = (): void => {
+      const why: unknown = this.options.signal?.reason;
+      this.agents.halt(new RunStopped("failed", typeof why === "string" && why !== "" ? why : "stopped by you"));
+    };
     if (this.options.signal?.aborted === true) stop();
     this.options.signal?.addEventListener("abort", stop, { once: true });
     let status: RunStatus = "succeeded";

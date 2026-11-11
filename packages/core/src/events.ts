@@ -68,7 +68,9 @@ export type EventBody =
       durationMs: number;
       outputTail: string;
       /** How the command was kept apart from the machine. Absent from logs written before this was recorded. */
-      sandbox?: "bubblewrap" | "none";
+      sandbox?: "bubblewrap" | "seatbelt" | "none";
+      /** Set when the harness ended the command, or never started it, to keep the disk from filling. */
+      stoppedFor?: "disk";
     }
   | { type: "approval.requested"; gate: "plan" }
   | { type: "approval.resolved"; gate: "plan"; approved: boolean; by: string; note?: string }

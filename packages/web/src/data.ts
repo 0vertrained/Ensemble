@@ -27,6 +27,21 @@ export interface ServerState {
   sandbox: { isolated: boolean; refuses: boolean; detail: string };
   /** Tokens real runs have used today, and the most they may. A limit of 0 is no limit. */
   usage: { tokens: number; limit: number; resetsAt: string };
+  /** What the model account itself reports, in dollars. Null where there is no account to ask. */
+  spend: Spend | null;
+}
+
+export interface Spend {
+  /** Dollars the account may use in a day. 0 is no limit. */
+  limitUsd: number;
+  /** Dollars used today, by the model service's own count. Absent when the figures could never be read. */
+  todayUsd?: number;
+  included?: { leftUsd: number; ofUsd: number; until: string };
+  purchasedUsd?: number;
+  /** An older plan, not billed in dollars. */
+  legacy?: { sessionLeftPercent: number; weeklyLeftPercent: number };
+  /** Why the newest figures could not be read. */
+  problem?: string;
 }
 
 export interface StartRequest {
@@ -132,6 +147,7 @@ export function getState(): Promise<ServerState> {
       key: { source: "none", hint: "", canChange: false },
       sandbox: { isolated: false, refuses: false, detail: "" },
       usage: { tokens: 0, limit: 0, resetsAt: "" },
+      spend: null,
     });
   }
   return call<ServerState>("/api/state");
@@ -139,7 +155,7 @@ export function getState(): Promise<ServerState> {
 
 export const saveKey = (key: string): Promise<ServerState> => call<ServerState>("/api/settings/key", { key });
 export const removeKey = (): Promise<ServerState> => call<ServerState>("/api/settings/key/remove", {});
-export const saveLimit = (dailyTokens: number): Promise<ServerState> => call<ServerState>("/api/settings/limit", { dailyTokens });
+export const saveLimits = (limits: { dailyTokens: number; dailyUsd: number }): Promise<ServerState> => call<ServerState>("/api/settings/limit", limits);
 
 export async function getModels(): Promise<string[]> {
   if (RECORDED) return [];

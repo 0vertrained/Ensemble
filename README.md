@@ -44,25 +44,37 @@ This builds everything and opens the app at `http://localhost:4317`. Without a k
 - **It answers this computer only.** The server listens on localhost, refuses requests addressed to any other name, and needs the page's own token for anything that changes state.
 - **A password where others can reach it.** Started with `--listen` on a private network address, the app asks for the owner's password before it answers anything. The first person to open it chooses the password. It is kept as an scrypt hash, a browser is signed in by a cookie scripts cannot read, and five wrong tries in a row lock sign-in for a growing while. `reset-password` forgets it for an owner who is locked out.
 - **The key stays put.** A key entered in Settings is checked with Ollama, kept in one file only your account can read, and never sent back to a page. No agent and no command of a run can read it.
-- **A day has a ceiling.** Settings holds a daily token limit for all runs together. A run is given only what is left of the day, and nothing starts once it is used up.
+- **A day has a ceiling, in dollars and in tokens.** Ollama bills per token and reports what an account has used. Settings shows that figure and what is left on the plan, and holds a daily dollar limit checked against it: once reached, no run starts and the runs that are going are stopped. It counts spending from anywhere, such as a GitHub workflow using the same account. Ollama's figures arrive late, so a daily token limit, counted here as each reply arrives, holds in the meantime: a run is given only what is left of it.
 
 ### Isolation
 
-A run executes two kinds of command: the one that installs a project, and the test command, which runs tests a model wrote. On Linux with [bubblewrap](https://github.com/containers/bubblewrap) installed, both run in a sandbox:
+A run executes two kinds of command: the one that installs a project, and the test command, which runs tests a model wrote. Both run in a sandbox: [bubblewrap](https://github.com/containers/bubblewrap) on Linux, the system's own sandbox on macOS.
 
-- The disk is read-only, except the run's own copy of the project and a scratch home folder.
-- Your home folder and the app's data folder (the saved key, every other run) are replaced by empty folders. Folders on `PATH` under your home folder stay visible, read-only, so a Node installed there still works.
-- Tests have no network. Installing a project is the one step that does.
-- Other processes are invisible, so the app's environment cannot be read through `/proc`.
-- There are no privileges and no way to create further namespaces.
+- Nothing can be written except the run's own copy of the project and a scratch home folder.
+- Your home folder and the app's data folder (the saved key, every other run) cannot be read. Folders on `PATH` under your home folder stay readable, so a Node installed there still works.
+- Tests have no network. Installing a project is the one step that does, and even then it cannot reach the socket files of other programs, which is where a key agent or a container engine listens.
+- Other programs are out of sight and out of reach: their environment cannot be read, and they cannot be signalled.
+- There are no privileges to gain: a program that would run as the administrator is refused.
+- A command may start only so many processes, which stops a fork bomb.
 
-Fetching a public repository is the one step outside it: git itself does that, with no credentials, an empty environment and no shell, and only then does anything from the project run.
+The two systems differ in a few things:
 
-`node packages/cli/dist/main.js sandbox` says whether this machine can do that. `ENSEMBLE_SANDBOX` chooses what happens when it cannot: `auto` (the default) runs the commands directly and says so in the app and in the run log, `required` starts no run at all, `off` never isolates. On Ubuntu 24.04, bubblewrap also needs permission to create namespaces; [`deploy/setup.sh`](deploy/setup.sh) shows how. macOS and Windows have no sandbox yet.
+| | Linux | macOS |
+| --- | --- | --- |
+| Tests opening a port of their own | Allowed, on a network only they can see | Refused: there is no private network to give them |
+| Memory | The command is the first thing the kernel ends when memory runs out | No protection |
+| `/tmp` | A private one, emptied afterwards | Refused; `TMPDIR` and `mktemp` point at a private folder |
+| Clipboard, keychain, other apps | Not applicable on a server | Refused |
 
-`node scripts/build-static.mjs "Label=path/to/events.jsonl"` builds one self-contained page that replays recorded runs with no server.
+On any system, with or without the sandbox, no command starts on a disk with less than 1 GB free, and a command that fills the disk is ended.
 
-To use it away from your computer, [`deploy/README.md`](deploy/README.md) puts it on a small private server that only your own devices can reach.
+**The sandbox is not taken on trust.** Before it is used on a machine it is put to the test there: a command inside it tries to read a hidden file, write outside its copy and reach the network, under the rules for tests and again under the rules for installing. It is used only if all of that fails. `node scripts/sandbox-report.mjs` tries a longer list and prints what happened on your machine; the **macOS sandbox** workflow runs it, and the test suite, on a Mac that GitHub provides.
+
+Fetching a public repository is the one step outside the sandbox: git itself does that, with no credentials, an empty environment and no shell, and only then does anything from the project run.
+
+`node packages/cli/dist/main.js sandbox` says whether this machine can isolate commands. `ENSEMBLE_SANDBOX` chooses what happens when it cannot: `auto` (the default) runs the commands directly and says so in the app and in the run log, `required` starts no run at all, `off` never isolates. On Ubuntu 24.04, bubblewrap also needs permission to create namespaces; [`deploy/setup.sh`](deploy/setup.sh) shows how. Windows has no sandbox of its own: run the app inside WSL.
+
+To use it away from your computer, [`deploy/README.md`](deploy/README.md) puts it on a small private server that only your own devices can reach. [`deploy/rehearsal/run.sh`](deploy/rehearsal/run.sh) rehearses that setup on a real Ubuntu 24.04 system in an emulator, tries to break out of a run under the service's own restrictions, and forces each fallback in turn.
 
 ## Run it from the command line
 
@@ -190,7 +202,8 @@ benchmarks      tasks with hidden checks and reference solutions
 | `core/src/events.ts`, `projection.ts` | The event log and the state computed from it |
 | `core/src/provider.ts` | The model interface and the scripted provider |
 | `core/src/providers/ollama.ts` | Ollama Cloud and local Ollama |
-| `server/src/settings.ts` | The saved model key and the daily limit |
+| `server/src/settings.ts` | The saved model key and the daily limits |
+| `server/src/account.ts` | What the Ollama account reports: dollars used today and what is left |
 | `server/src/owner.ts` | The owner's password, sessions and lockout |
 
 ## Roadmap
@@ -198,7 +211,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | Milestone | Scope |
 | --- | --- |
 | M0 (done) | Orchestrator kernel, scripted provider, CLI, tests |
-| M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux (done); other providers, a sandbox on macOS, git worktrees per developer, resume from the log |
+| M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux and macOS (done); other providers, git worktrees per developer, resume from the log |
 | M2 | GitHub App: issue in, draft pull request out |
 | M3 (started) | Web UI: live run view, signing and declining, replay, new-run form (done); key and daily limit in Settings, owner password on a server (done); benchmark results, team settings, accounts for more than one person |
 | M4 (started) | Evals: reviewer check and team benchmark with hidden checks (done); more and larger tasks, team versus single agent, role ablations |
@@ -206,10 +219,12 @@ benchmarks      tasks with hidden checks and reference solutions
 
 ## Known limits
 
-- The sandbox is Linux only. On macOS and Windows, and on Linux without bubblewrap, commands run on the host with a stripped environment: do not point it at code or models you do not trust there. The app says which of the two a machine is.
-- The sandbox limits what a command can see and reach. It does not limit memory or processor time beyond the time limit of each command, and it rests on the Linux kernel: it is not a virtual machine.
+- Without a sandbox (Windows outside WSL, Linux without bubblewrap) commands run on the host with a stripped environment: do not point it at code or models you do not trust there. The app says when that is so. Running inside WSL has not been tried.
+- The sandbox rests on the system's kernel: it is not a virtual machine.
+- A cap on memory comes from the system the app runs under. The server setup sets one for the app and everything it runs. Started by hand on Linux there is only the mark that makes a run's command the first to be ended; on macOS there is nothing.
+- On macOS a test that opens a port of its own, or writes straight to `/tmp`, is refused, so a project that passes on Linux can fail there. The macOS sandbox uses `sandbox-exec`, which Apple marks as deprecated though its own tools still rely on it; it was tested on macOS 26 on Apple silicon only.
 - Installing a project runs that project's install scripts with the network on. They are shut in like everything else, but they can send out whatever is in the copy of the project.
-- The daily limit counts tokens, not money, and can be passed by the one reply that is being written when it is reached. Set a spending limit on the model account as well.
+- The dollar limit works from Ollama's own figures, which arrive late and are read at most every fifteen seconds, so the account can pass it by what was spent in that gap. The token limit bounds the gap, and can itself be passed by the one reply being written when it is reached.
 - Work in an existing repository has been tested with a scripted model and on small projects. How well a given model uses the tools on a large codebase is not measured yet.
 - The app is for one person. On your own computer it answers that computer only and asks for nothing. On a private server it asks for one password, the owner's; there are no accounts. It does not encrypt its own traffic, so it refuses to listen anywhere but localhost or a Tailscale address.
 - Automated accessibility checks pass on every screen. They cover only part of what the standard asks; the app has not been tested by hand with a screen reader.

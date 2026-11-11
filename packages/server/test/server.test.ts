@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ScriptedProvider, detectSandbox, type RunEvent, type Sandbox } from "@ensemble/core";
 import { CART, CART_TEST, shopScript } from "../../core/test/shop.js";
-import { ModelAccess, Owner, RunManager, SettingsStore, isPrivateListenAddress, startUiServer, type RunSummary, type UiServer } from "../src/index.js";
+import { ModelAccess, OllamaAccount, Owner, RunManager, SettingsStore, isPrivateListenAddress, startUiServer, type RunSummary, type UiServer } from "../src/index.js";
 
 let server: UiServer | undefined;
 afterEach(async () => {
@@ -32,9 +32,27 @@ interface BootOptions {
   signIn?: boolean;
   /** The clock the password's lockout and sessions go by. */
   ownerNow?: () => number;
+  /** OLLAMA_API_KEY and what the model account then reports about itself. */
+  envDailyUsd?: number;
+  usage?: () => unknown;
+  balance?: () => unknown;
+  /** The least time between reads of the account. Reads are never held back when left out. */
+  accountRefreshMs?: number;
+  accountNow?: () => Date;
+  watchMs?: number;
+}
+
+interface Spend {
+  limitUsd: number;
+  todayUsd?: number;
+  included?: { leftUsd: number; ofUsd: number; until: string };
+  purchasedUsd?: number;
+  legacy?: { sessionLeftPercent: number; weeklyLeftPercent: number };
+  problem?: string;
 }
 
 interface State {
+  spend: Spend | null;
   canRunModels: boolean;
   key: { source: string; hint: string; canChange: boolean };
   sandbox: { isolated: boolean; refuses: boolean; detail: string };
@@ -59,17 +77,27 @@ async function boot(options: BootOptions = {}) {
   }
   const dataDir = options.dataDir ?? path.join(root, "data");
   const checked: string[] = [];
+  /** Every address the model service was asked for, in order. */
+  const asked: string[] = [];
   const access = new ModelAccess({
     store: await SettingsStore.open(dataDir),
-    model: "test-model",
     ...(options.envKey === undefined ? {} : { envKey: options.envKey }),
     ...(options.envDailyTokens === undefined ? {} : { envDailyTokens: options.envDailyTokens }),
-    fetch: (async (_url: unknown, init?: { headers?: Record<string, string> }) => {
+    ...(options.envDailyUsd === undefined ? {} : { envDailyUsd: options.envDailyUsd }),
+    accountRefreshMs: options.accountRefreshMs ?? 0,
+    ...(options.accountNow === undefined ? {} : { now: options.accountNow }),
+    fetch: (async (url: unknown, init?: { headers?: Record<string, string> }) => {
       const key = (init?.headers?.["Authorization"] ?? "").replace("Bearer ", "");
+      const route = new URL(String(url)).pathname;
+      asked.push(route);
+      const reply = (body: unknown): Response => (body instanceof Error ? Promise.reject(body) : typeof body === "number" ? new Response("{}", { status: body }) : Response.json(body)) as Response;
+      if (route === "/api/usage") return reply(options.usage?.() ?? { buckets: [] });
+      // The balance is both the key check and half of the account's figures.
       checked.push(key);
       const answer = (options.keyCheck ?? (() => 200))(key);
       if (answer instanceof Error) throw answer;
-      return new Response("{}", { status: answer });
+      if (answer !== 200) return new Response("{}", { status: answer });
+      return reply(options.balance?.() ?? { included: { balance_usd: 58.1, allowance_usd: 60, period: { from: "2026-11-03T00:00:00Z", until: "2026-12-03T00:00:00Z" } }, purchased: { balance_usd: 0 } });
     }) as unknown as typeof fetch,
   });
   const provider = options.provider;
@@ -78,6 +106,9 @@ async function boot(options: BootOptions = {}) {
     samples: { shop },
     demoPace: { chunkChars: 400, delayMs: 0 },
     dailyTokens: () => access.dailyTokens,
+    dailyUsd: () => access.dailyUsd,
+    account: access.account,
+    ...(options.watchMs === undefined ? {} : { watchMs: options.watchMs }),
     // Scripted replies stand in for the model, but only once a key is known, as with the real one.
     ...(provider === undefined ? {} : { provider: () => (options.keyCheck === undefined ? provider() : (access.provider(), provider())) }),
     ...(options.sandbox === undefined ? {} : { sandbox: options.sandbox }),
@@ -90,7 +121,7 @@ async function boot(options: BootOptions = {}) {
     fetch(`${server?.url}${route}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   const get = (route: string) => fetch(`${server?.url}${route}`);
   const state = async (): Promise<State> => (await (await get("/api/state")).json()) as State;
-  return { root, shop, manager, post, get, state, checked, dataDir, url: server.url };
+  return { root, shop, manager, post, get, state, checked, asked, dataDir, url: server.url };
 }
 
 interface Heard {
@@ -357,7 +388,8 @@ describe("the model key", () => {
     const reply = await saved.text();
     expect(reply).not.toContain(KEY);
     expect(JSON.parse(reply)).toMatchObject({ canRunModels: true, key: { source: "saved", hint: "WXYZ" } });
-    expect(checked).toEqual([KEY]);
+    // Checked once, with the key that was pasted, before it was kept.
+    expect(checked[0]).toBe(KEY);
 
     const file = path.join(dataDir, "settings.json");
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ ollamaApiKey: KEY });
@@ -376,7 +408,7 @@ describe("the model key", () => {
   it("is still there after the app restarts", async () => {
     const first = await boot({ keyCheck: () => 200 });
     await first.post("/api/settings/key", { key: KEY });
-    const again = new ModelAccess({ store: await SettingsStore.open(first.dataDir), model: "test-model" });
+    const again = new ModelAccess({ store: await SettingsStore.open(first.dataDir) });
     expect(again).toMatchObject({ keySource: "saved", keyHint: "WXYZ", canRun: true });
   });
 
@@ -513,14 +545,8 @@ describe("the daily limit", () => {
 
 describe("isolation", () => {
   it("says how commands are run, and starts nothing where they must be isolated and cannot be", async () => {
-    const saved = process.env["PATH"];
-    process.env["PATH"] = await mkdtemp(path.join(tmpdir(), "ensemble-empty-path-"));
-    let sandbox: Sandbox;
-    try {
-      sandbox = await detectSandbox({ mode: "required" });
-    } finally {
-      process.env["PATH"] = saved;
-    }
+    // A system with no sandbox at all, told to run nothing it cannot isolate.
+    const sandbox = await detectSandbox({ mode: "required", platform: "win32" });
     const { post, state } = await boot({ sandbox });
     expect((await state()).sandbox).toMatchObject({ isolated: false, refuses: true });
     const refused = await post("/api/runs", { source: "demo" });
@@ -547,6 +573,7 @@ describe("isolation", () => {
     context.onTestFinished(() => rm(kept, { recursive: true, force: true }));
     const { post, state, url, shop, dataDir, manager } = await boot({ provider: () => new ScriptedProvider(shopScript()), keyCheck: () => 200, dataDir: kept });
     if (!(await state()).sandbox.isolated) return context.skip();
+    const kind = (await manager.sandbox()).status.kind;
     await post("/api/settings/key", { key: KEY });
     const earlier = await manager.import('{"type":"run.started","request":{"title":"earlier","body":""},"developers":1,"seq":1,"runId":"x","at":"2026-01-01T00:00:00.000Z"}\n');
     // The test command stands in for tests a model wrote: it goes looking before it runs them.
@@ -558,10 +585,11 @@ describe("isolation", () => {
     const ran = heard.events.filter((e) => e.type === "command.ran");
     expect(ran.length).toBeGreaterThan(0);
     for (const event of ran) {
-      expect(event.sandbox).toBe("bubblewrap");
+      expect(event.sandbox).toBe(kind);
       expect(event.outputTail).not.toContain(KEY);
       expect(event.outputTail).not.toContain(earlier.id);
-      expect(event.outputTail).toContain(run.id);
+      // On Linux the runs folder shows only this run. On macOS it cannot be listed at all.
+      if (process.platform === "linux") expect(event.outputTail).toContain(run.id);
     }
     expect(heard.events.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
   });
@@ -733,5 +761,178 @@ describe("the owner's password", () => {
     // that without somewhere to keep a password it refuses before it tries.
     await expect(startUiServer({ manager, listen: "100.64.0.1" })).rejects.toThrow(/needs the owner's password/);
     await expect(startUiServer({ manager, listen: "100.64.0.1", owner: await Owner.open(dir) })).rejects.not.toThrow(/needs the owner's password/);
+  });
+});
+
+describe("what the model account has spent", () => {
+  // Noon, so that "today" does not depend on when the tests happen to run.
+  const noon = new Date();
+  noon.setHours(12, 0, 0, 0);
+  const hour = (offset: number, usd: number) => ({
+    from: new Date(noon.getTime() + offset * 3_600_000).toISOString(),
+    until: new Date(noon.getTime() + (offset + 1) * 3_600_000).toISOString(),
+    request_count: 3,
+    usage_usd: usd,
+    input_tokens: 1000,
+    cached_input_tokens: 0,
+    output_tokens: 100,
+  });
+  // Two hours of this morning and one of last night: only this morning's count as today.
+  const usage = (today: number) => ({ range: "24h", granularity: "hour", totals: {}, buckets: [hour(-20, 4), hour(-3, today / 2), hour(-1, today / 2)] });
+  const request = (shop: string) => ({ source: "folder", folder: shop, title: "Add discount codes", testCommand: "node --test" });
+
+  it("is read from the model service, in dollars, and shown beside what is left", async () => {
+    const { state, asked } = await boot({ envKey: "sk-from-the-environment", envDailyUsd: 5, usage: () => usage(1.5), accountNow: () => noon });
+    expect((await state()).spend).toMatchObject({
+      limitUsd: 5,
+      todayUsd: 1.5,
+      included: { leftUsd: 58.1, ofUsd: 60, until: "2026-12-03T00:00:00Z" },
+      purchasedUsd: 0,
+    });
+    expect(asked).toEqual(expect.arrayContaining(["/api/usage", "/api/balance"]));
+  });
+
+  it("is asked for at most once a minute, however often the page is opened", async () => {
+    let now = noon.getTime();
+    const { state, asked } = await boot({ envKey: "sk-from-the-environment", usage: () => usage(1), accountNow: () => new Date(now), accountRefreshMs: 60_000 });
+    for (let i = 0; i < 8; i += 1) await state();
+    expect(asked).toEqual(expect.arrayContaining(["/api/usage", "/api/balance"]));
+    expect(asked).toHaveLength(2);
+    now += 61_000;
+    await state();
+    // The page gets the kept figures at once; the new ones are fetched behind it.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(asked).toHaveLength(4);
+  });
+
+  it("is asked once and then left alone where the model service keeps no accounts, such as Ollama on this machine", async () => {
+    const { post, state, asked, shop } = await boot({ provider: () => new ScriptedProvider(shopScript()), envKey: "sk-for-a-local-server", envDailyUsd: 5, usage: () => 404, keyCheck: () => 404 });
+    expect((await state()).spend).toBeNull();
+    const calls = asked.length;
+    for (let i = 0; i < 5; i += 1) await state();
+    expect(asked).toHaveLength(calls);
+    // A dollar limit means nothing there, and does not get in the way.
+    expect((await post("/api/runs", request(shop))).status).toBe(201);
+  });
+
+  it("reads today's spending again for a limit check after fifteen seconds, and what is left only every minute", async () => {
+    let now = noon.getTime();
+    const asked: string[] = [];
+    let spent = 1;
+    const account = new OllamaAccount({
+      base: () => "https://ollama.test",
+      key: () => "sk-a-key",
+      now: () => new Date(now),
+      fetch: (async (url: unknown) => {
+        const route = new URL(String(url)).pathname;
+        asked.push(route);
+        return Response.json(route === "/api/usage" ? usage(spent) : { included: { balance_usd: 50, allowance_usd: 60, period: { until: "2026-12-03T00:00:00Z" } }, purchased: { balance_usd: 0 } });
+      }) as unknown as typeof fetch,
+    });
+    expect((await account.read({ fresh: true }))?.view).toMatchObject({ todayUsd: 1, included: { leftUsd: 50 } });
+    expect(asked.sort()).toEqual(["/api/balance", "/api/usage"]);
+
+    // Five seconds on, the kept figure is new enough even for a limit check.
+    spent = 2;
+    now += 5_000;
+    expect((await account.read({ fresh: true }))?.view?.todayUsd).toBe(1);
+    expect(asked).toHaveLength(2);
+
+    // Sixteen seconds on, a limit check reads it again; a page would not have.
+    now += 11_000;
+    expect((await account.read())?.view?.todayUsd).toBe(1);
+    expect(asked).toHaveLength(2);
+    expect((await account.read({ fresh: true }))?.view?.todayUsd).toBe(2);
+    expect(asked).toEqual(["/api/balance", "/api/usage", "/api/usage"].sort());
+
+    // In the worst minute that is four reads of one and one of the other: half of what the service allows.
+    for (let i = 0; i < 40; i += 1) {
+      now += 1_500;
+      await account.read({ fresh: true });
+    }
+    expect(asked.filter((route) => route === "/api/usage").length).toBeLessThanOrEqual(2 + 5);
+    expect(asked.filter((route) => route === "/api/balance").length).toBeLessThanOrEqual(1 + 2);
+  });
+
+  it("is not asked for without a key", async () => {
+    const { state, asked } = await boot();
+    expect((await state()).spend).toBeNull();
+    expect(asked).toEqual([]);
+  });
+
+  it("refuses a new run once the day's dollars are used, and lets the demo through", async () => {
+    let spent = 4.2;
+    const { post, state, shop } = await boot({ provider: () => new ScriptedProvider(shopScript()), envKey: "sk-from-the-environment", envDailyUsd: 5, usage: () => usage(spent), accountNow: () => noon });
+    const first = await post("/api/runs", request(shop));
+    expect(first.status).toBe(201);
+    await post(`/api/runs/${((await first.json()) as RunSummary).id}/stop`, {});
+
+    spent = 5.01;
+    const refused = await post("/api/runs", request(shop));
+    expect(refused.status).toBe(429);
+    expect(((await refused.json()) as { error: string }).error).toContain("Ollama reports $5.01 used today, and the limit is $5.00");
+    expect((await post("/api/runs", { source: "demo" })).status).toBe(201);
+
+    // Raising the limit in Settings lets runs start again.
+    expect((await post("/api/settings/limit", { dailyUsd: 10 })).status).toBe(200);
+    expect((await state()).spend?.limitUsd).toBe(10);
+    expect((await post("/api/runs", request(shop))).status).toBe(201);
+  });
+
+  it("stops the runs that are going when the limit is reached", async () => {
+    let spent = 1;
+    const { post, url, shop } = await boot({
+      // Replies arrive a little at a time, as a real model's do, so the run is still going when the limit is passed.
+      provider: () => new ScriptedProvider(shopScript(), { chunkChars: 40, delayMs: 4 }),
+      envKey: "sk-from-the-environment",
+      envDailyUsd: 5,
+      usage: () => usage(spent),
+      accountNow: () => noon,
+      watchMs: 40,
+    });
+    // One run is waiting for its plan to be signed when the account passes the limit, spent from anywhere.
+    const waiting = (await (await post("/api/runs", request(shop))).json()) as RunSummary;
+    // Another has its plan signed and is at work.
+    const working = (await (await post("/api/runs", request(shop))).json()) as RunSummary;
+    const [atThePlan, atWork] = await Promise.all([
+      listen(url, waiting.id, () => undefined),
+      listen(url, working.id, async (event) => {
+        if (event.type === "approval.requested") await post(`/api/runs/${working.id}/approval`, { approved: true });
+        if (event.type === "approval.resolved") spent = 6;
+      }),
+    ]);
+    expect(atThePlan.events.at(-1)).toMatchObject({ type: "run.finished", status: "rejected", reason: "stopped: today's spending limit was reached" });
+    expect(atWork.events.at(-1)).toMatchObject({ type: "run.finished", status: "failed", reason: "stopped: today's spending limit was reached" });
+    // And nothing new starts.
+    expect((await post("/api/runs", request(shop))).status).toBe(429);
+  }, 30_000);
+
+  it("starts nothing while a limit is set and the figures cannot be read", async () => {
+    const { post, state, shop } = await boot({ provider: () => new ScriptedProvider(shopScript()), envKey: "sk-from-the-environment", envDailyUsd: 5, usage: () => 503 });
+    const refused = await post("/api/runs", request(shop));
+    expect(refused.status).toBe(503);
+    expect(((await refused.json()) as { error: string }).error).toContain("Today's spending cannot be checked");
+    expect((await state()).spend).toMatchObject({ limitUsd: 5, problem: expect.stringContaining("could not be read") });
+    // With no dollar limit there is nothing to check, so the same account can run.
+    expect((await post("/api/settings/limit", { dailyUsd: 0 })).status).toBe(200);
+    expect((await post("/api/runs", request(shop))).status).toBe(201);
+  });
+
+  it("leaves an older plan, which is not billed in dollars, to that plan's own limits", async () => {
+    const legacy = { included: { session: { remaining_percent: 75, resets_at: "2026-11-11T07:00:00Z" }, weekly: { remaining_percent: 40, resets_at: "2026-11-15T00:00:00Z" } }, purchased: { balance_usd: 0 } };
+    const { post, state, shop } = await boot({ provider: () => new ScriptedProvider(shopScript()), envKey: "sk-from-the-environment", envDailyUsd: 0.01, usage: () => usage(0), balance: () => legacy, accountNow: () => noon });
+    expect((await state()).spend).toMatchObject({ legacy: { sessionLeftPercent: 75, weeklyLeftPercent: 40 } });
+    expect((await state()).spend?.included).toBeUndefined();
+    expect((await post("/api/runs", request(shop))).status).toBe(201);
+  });
+
+  it("takes dollars and tokens together, and changes neither when one is wrong", async () => {
+    const { post, state } = await boot({ envKey: "sk-from-the-environment", envDailyTokens: 1000, envDailyUsd: 3 });
+    for (const bad of [{ dailyUsd: -1 }, { dailyUsd: "five" }, { dailyUsd: 7, dailyTokens: 1.5 }, { dailyUsd: Number.NaN, dailyTokens: 5000 }, {}]) {
+      expect((await post("/api/settings/limit", bad)).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect(await state()).toMatchObject({ spend: { limitUsd: 3 }, usage: { limit: 1000 } });
+    expect((await post("/api/settings/limit", { dailyUsd: 2.499, dailyTokens: 5000 })).status).toBe(200);
+    expect(await state()).toMatchObject({ spend: { limitUsd: 2.5 }, usage: { limit: 5000 } });
   });
 });

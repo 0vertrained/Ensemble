@@ -16,10 +16,20 @@
 set -euo pipefail
 exec > >(tee -a /var/log/ensemble-setup.log) 2>&1
 
-: "${TAILSCALE_AUTH_KEY:?missing}" "${GITHUB_TOKEN:?missing}"
+# A rehearsal (ENSEMBLE_SETUP_REHEARSAL=1) skips the four steps that need the internet, so everything after
+# them can be tried on a machine that already has the packages, Node and the built code, such as a test system
+# with no network. It needs TS_IP and TS_NAME given, in place of the ones Tailscale would hand out.
+REHEARSAL="${ENSEMBLE_SETUP_REHEARSAL:-0}"
 REPO="${ENSEMBLE_REPO:-0vertrained/Ensemble}"
 PORT=4317
 export DEBIAN_FRONTEND=noninteractive
+
+if [ "${REHEARSAL}" = "1" ]; then
+  : "${TS_IP:?a rehearsal needs TS_IP}" "${TS_NAME:?a rehearsal needs TS_NAME}"
+  GITHUB_TOKEN="${GITHUB_TOKEN:-rehearsal}"
+  echo "== Rehearsal: skipping steps 1 to 4"
+else
+: "${TAILSCALE_AUTH_KEY:?missing}" "${GITHUB_TOKEN:?missing}"
 
 echo "== 1/8 Close the server to the internet"
 apt-get update -y
@@ -55,6 +65,7 @@ npm run build
 npm run build:web
 chown -R root:root /opt/ensemble
 chmod -R go-w /opt/ensemble
+fi
 
 echo "== 5/8 Create the service account and its settings"
 id ensemble >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ensemble --create-home --shell /usr/sbin/nologin ensemble
@@ -63,12 +74,14 @@ install -d -m 0755 /etc/ensemble
 (
   umask 077
   # required: the app starts no run whose commands it cannot shut in the sandbox.
-  # The daily limit is a starting value; change it in the app, under Settings.
+  # The two daily limits are starting values; change them in the app, under Settings. The dollar one is
+  # checked against what Ollama says the account has used, from this server or anywhere else.
   cat > /etc/ensemble/env <<SETTINGS
 ENSEMBLE_LISTEN=${TS_IP}
 ENSEMBLE_ALLOW_HOSTS=ensemble:${PORT},${TS_NAME}:${PORT}
 ENSEMBLE_SANDBOX=required
 ENSEMBLE_DAILY_TOKENS=${ENSEMBLE_DAILY_TOKENS:-3000000}
+ENSEMBLE_DAILY_USD=${ENSEMBLE_DAILY_USD:-5}
 SETTINGS
   printf 'GITHUB_TOKEN=%s\nENSEMBLE_REPO=%s\n' "${GITHUB_TOKEN}" "${REPO}" > /etc/ensemble/update.env
 )
@@ -122,6 +135,11 @@ fi
 if sandbox_ok; then
   echo "The sandbox works ${SANDBOX_HOW}."
 else
+  # Nothing helped, so nothing stays changed: Ubuntu's restriction goes back on.
+  if [ -f /etc/sysctl.d/60-ensemble-sandbox.conf ]; then
+    rm -f /etc/sysctl.d/60-ensemble-sandbox.conf
+    sysctl -w kernel.apparmor_restrict_unprivileged_userns=1 || true
+  fi
   echo "WARNING: the sandbox does not work on this server, so the app will refuse to start runs. It said:"
   sandbox_check || true
 fi
@@ -156,6 +174,16 @@ LockPersonality=true
 ReadWritePaths=/var/lib/ensemble
 # The provider's metadata address can hand out the values this server was created with.
 IPAddressDeny=169.254.0.0/16
+
+# One runaway test must not take the server down. These limits cover the app and everything it runs. When
+# memory runs out the kernel ends one process, and each command of a run marks itself as the one to end
+# first, so the app carries on and the run records a failed command.
+MemoryMax=75%
+MemorySwapMax=0
+TasksMax=2048
+CPUWeight=50
+OOMPolicy=continue
+LimitCORE=0
 
 [Install]
 WantedBy=multi-user.target

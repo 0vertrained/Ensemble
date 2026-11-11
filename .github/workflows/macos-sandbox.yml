@@ -1,0 +1,80 @@
+name: macOS sandbox
+
+# Tries the macOS sandbox for real, on a Mac that GitHub provides. macOS minutes count ten times against the
+# month's allowance, so this runs only when asked for, or on a push to a branch named macos-sandbox.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["macos-sandbox**"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency: live-runs-branch
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+      - name: What this Mac is
+        run: |
+          mkdir -p out
+          {
+            sw_vers
+            uname -a
+            echo "node $(node --version) at $(command -v node)"
+            echo "TMPDIR=${TMPDIR}"
+            echo "HOME=${HOME}"
+            echo "PATH=${PATH}"
+            echo "processes allowed per account: $(sysctl -n kern.maxprocperuid), limit in this shell: $(ulimit -u), running now: $(ps -U "$(id -u)" | wc -l | tr -d ' ')"
+          } > out/system.txt 2>&1
+
+      - name: What a command can and cannot do inside the sandbox
+        continue-on-error: true
+        run: node scripts/sandbox-report.mjs > out/report.txt 2>&1
+
+      - name: The test suite on macOS
+        continue-on-error: true
+        run: npx vitest run > out/tests.txt 2>&1
+
+      - name: What the sandbox refused, from the system log
+        continue-on-error: true
+        run: |
+          sudo -n log show --last 12m --style compact --predicate 'sender == "Sandbox"' > raw.txt 2>&1 || true
+          # Only what the run's own commands were refused, not the rest of the Mac.
+          grep -E "deny\([0-9]+\)" raw.txt | sed -E 's/.*Sandbox: ([^(]+)\([0-9]+\) deny\([0-9]+\) /\1 /' | grep -E "^(node|sh|bash|zsh|cat|ls|git|git-remote-http|curl|npm|mktemp|sudo|ps|security|osascript|open|pbpaste|touch|head|sleep|sysctl|getconf|xcrun|xcodebuild|python3?) " | sed -E 's#/private/var/folders/[^ ]*#<temp>#g; s#/Users/runner/work/[^ ]*#<checkout>#g; s#/Users/runner/\.ensemble-report-[0-9]*\.txt#<home secret>#g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 150 > out/refused.txt || true
+          echo "lines in the log: $(wc -l < raw.txt)" >> out/refused.txt
+          rm -f raw.txt
+
+      - name: Save to the live-runs branch
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dest="runs/$(date -u +%Y%m%d-%H%M%S)-macos${GITHUB_RUN_NUMBER}"
+          git init -q repo
+          cd repo
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth 1 origin live-runs; then
+            git checkout -q -b live-runs FETCH_HEAD
+          else
+            git checkout -q --orphan live-runs
+          fi
+          mkdir -p "$dest"
+          cp -R ../out/. "$dest"/
+          git add -A
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "macOS sandbox check ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})"
+          git push -q origin live-runs
+          echo "Saved to ${dest} on the live-runs branch"

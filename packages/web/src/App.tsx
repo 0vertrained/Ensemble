@@ -158,6 +158,11 @@ function Shelf() {
             Runs are not isolated on this machine: the tests a run writes execute as your own account. <a href="#settings">See Settings</a>.
           </p>
         )}
+        {state && !isStatic && state.spend && !state.spend.legacy && state.spend.limitUsd > 0 && (state.spend.todayUsd ?? 0) >= state.spend.limitUsd && (
+          <p className="shelf-note">
+            Today's spending limit is reached, so only the demo can start. <a href="#settings">See Settings</a>.
+          </p>
+        )}
         {state && !isStatic && state.usage.limit > 0 && state.usage.tokens >= state.usage.limit && (
           <p className="shelf-note">
             Today's token limit is used up, so only the demo can start. <a href="#settings">Change the limit in Settings</a>.

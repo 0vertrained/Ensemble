@@ -195,6 +195,13 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
     });
   }
 
+  async function spend(): Promise<unknown> {
+    const access = options.access;
+    const reading = (await access?.account.read().catch(() => null)) ?? null;
+    if (access === undefined || reading === null) return null;
+    return { limitUsd: access.dailyUsd, ...(reading.view === undefined ? {} : reading.view), ...(reading.problem === undefined ? {} : { problem: reading.problem }) };
+  }
+
   /** What a page needs to know about this server. The key itself is never part of it. */
   async function state(): Promise<unknown> {
     const sandbox = (await manager.sandbox()).status;
@@ -203,8 +210,10 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       canRunModels: options.access?.canRun ?? false,
       defaultModel: options.defaultModel ?? "",
       key: { source: options.access?.keySource ?? "none", hint: options.access?.keyHint ?? "", canChange: options.access !== undefined && options.access.keySource !== "environment" },
-      sandbox: { isolated: sandbox.kind === "bubblewrap", refuses: sandbox.kind === "none" && sandbox.refuses, detail: describeSandbox(sandbox) },
+      sandbox: { isolated: sandbox.kind !== "none", refuses: sandbox.kind === "none" && sandbox.refuses, detail: describeSandbox(sandbox) },
       usage: await manager.usage(),
+      // What the model account itself reports, in dollars. Null where there is no account to ask.
+      spend: await spend(),
     };
   }
 
@@ -253,7 +262,16 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       if (access === undefined) throw new RunError(409, "This server has no settings to change.");
       if (parts[1] === "key" && parts[2] === undefined) await access.setKey(String((await readJson<{ key?: unknown }>(req)).key ?? ""));
       else if (parts[1] === "key" && parts[2] === "remove") await access.removeKey();
-      else if (parts[1] === "limit") await access.setDailyTokens((await readJson<{ dailyTokens?: unknown }>(req)).dailyTokens);
+      else if (parts[1] === "limit") {
+        const body = await readJson<{ dailyTokens?: unknown; dailyUsd?: unknown }>(req);
+        if (body.dailyTokens === undefined && body.dailyUsd === undefined) throw new RunError(400, "Give a limit to set.");
+        // Both are checked before either is kept, so a form with one bad number changes nothing.
+        if (body.dailyTokens !== undefined && (typeof body.dailyTokens !== "number" || !Number.isInteger(body.dailyTokens) || body.dailyTokens < 0)) {
+          throw new RunError(400, "Give the limit as a whole number of tokens. 0 means no limit.");
+        }
+        if (body.dailyUsd !== undefined) await access.setDailyUsd(body.dailyUsd);
+        if (body.dailyTokens !== undefined) await access.setDailyTokens(body.dailyTokens);
+      }
       else throw new RunError(404, "There is nothing at that address.");
       return send(res, 200, await state());
     }

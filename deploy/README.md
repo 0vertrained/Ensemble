@@ -45,7 +45,7 @@ Setup takes about five minutes. Then, with Tailscale switched on:
 2. **Choose a password.** The app asks the first person who opens it to choose one, so do this straight away. Each browser then signs in once and stays signed in for thirty days.
 3. Open **Settings** and paste the Ollama key under **Model key**. It is checked with Ollama and saved on the server.
 4. Still in Settings, read **Isolation**. It should say that commands run isolated. If it says no run can start, see the last section.
-5. **Daily limit** starts at 3,000,000 tokens for all runs together. Change it there if you want.
+5. **Daily limits** start at $5 and 3,000,000 tokens. Once the key is saved, the page also shows what Ollama says the account has used today and what is left on the plan. Change the limits there if you want.
 
 ## What is protected, and what is not
 
@@ -54,7 +54,8 @@ Setup takes about five minutes. Then, with Tailscale switched on:
 - **Installing a project uses the network.** A project's own install scripts run shut in, but with the network on, and could send out the copy of that project. Point it at projects you would be willing to install on a spare computer.
 - **The model key** is entered in the app and kept in one file on the server that only the app's account can read. It travels to the server inside Tailscale's encryption and is never sent back to a page.
 - **The two values you paste** stay in the provider's record of how the server was created. One is a Tailscale key that worked once and is now spent. The other is the GitHub token, which can only read the Ensemble repository. The app and its tests are blocked from reading that record.
-- **The daily limit** counts tokens. The reply being written when it is reached still finishes. Keep the spending limit on the Ollama account as the backstop.
+- **Spending.** Ollama bills per token. The app reads what the account has used today from Ollama itself, and once that reaches the dollar limit it starts no run and stops the ones that are going. That counts spending from anywhere, including a GitHub workflow using the same account. Ollama's figures arrive late, so the token limit is what holds in the meantime. If the figures cannot be read while a dollar limit is set, no run starts.
+- **A runaway test cannot take the server down.** The app and everything it runs are held to three quarters of the server's memory and 2,048 processes. When memory runs out the kernel ends the run's command, not the app, and the run records a failed test. A command that fills the disk is ended before the disk is full.
 - **The GitHub token** can only read the Ensemble repository. When it expires, updates stop until you replace it in `/etc/ensemble/update.env`.
 
 ## If you lose the password
@@ -65,6 +66,12 @@ Open the droplet's **Recovery Console**, sign in as `root`, and run `ensemble-re
 
 Open the droplet's **Recovery Console**, sign in as `root` with the password from step 5, and read `/var/log/ensemble-setup.log`. The last line that starts with `==` is the step it reached.
 
-If the app opens but says no run can start, the sandbox could not be made to work on the server, and the app is refusing to run the team's commands without it. Step `6/8` in the same log says what it tried and what bubblewrap answered. Setup tries, in order: bubblewrap as installed, Ubuntu's own permission profile for it, a plainer profile, and last, lifting Ubuntu's restriction on namespaces for the whole server.
+If the app opens but says no run can start, the sandbox could not be made to work on the server, and the app is refusing to run the team's commands without it. Step `6/8` in the same log says what it tried and what bubblewrap answered. Setup tries, in order: bubblewrap as installed, Ubuntu's own permission profile for it, a plainer profile, and last, lifting Ubuntu's restriction on namespaces for the whole server. If none works it puts that restriction back.
+
+## How this setup was checked
+
+`deploy/rehearsal/run.sh` builds an Ubuntu 24.04 system with its current updates, boots it in an emulator and runs `setup.sh` inside it as a rehearsal: everything from creating the service account on, on Ubuntu's own kernel with AppArmor and systemd. It then chooses a password and watches a demo run through the app, tries to break out of a run under exactly the service's restrictions, sets off a memory bomb and a fork bomb, and repeats with each fallback forced.
+
+What a rehearsal cannot cover are the four steps that need the internet: the firewall, joining Tailscale, installing Node, and fetching the code. Those run for the first time on your server.
 
 To remove everything, destroy the droplet and remove the `ensemble` machine in the Tailscale admin console.
