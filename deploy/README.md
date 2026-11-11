@@ -52,6 +52,21 @@ Setup takes about five minutes. You know it worked when a device named `ensemble
 5. **Daily limits** start at $5 and 3,000,000 tokens. Once the key is saved, the page also shows what Ollama says the account has used today and what is left on the plan. Change the limits there if you want.
 6. **Stop the server's Tailscale key from expiring.** In the Tailscale admin console, open **Machines**, find `ensemble`, open its **⋯** menu and choose **Disable key expiry**. Tailscale otherwise makes every device sign in again after 180 days, and a server that accepts nothing from the internet would drop off your network that day.
 
+## A phone as the team's display
+
+The monitor is one fixed screen that shows the team at work and tells you when the plan needs your signature. It is made for a phone left on a charging stand.
+
+1. On the phone, with Tailscale switched on, open `http://ensemble:4317` in Safari and sign in.
+2. **Settings** → **Phone monitor** → **Open the monitor**.
+3. **Share** → **Add to Home Screen**. Open it from the new icon. A home-screen app keeps its own sign-in, so it asks for the password once more.
+4. For a phone that stays on its stand: **Settings** → **Display & Brightness** → **Auto-Lock** → **Never**; **Accessibility** → **Guided Access** on, then triple-click the side button with the monitor open to keep the phone on it; and **Battery** → **Charging** → the 80% limit, since it never leaves the charger.
+
+The display is dark by default, and the whole screen moves by a few pixels every few minutes, both to spare a screen that never switches off. Tap the clock for the daylight display.
+
+Three taps on the chip icon open the controls for pausing, boosting, nudging and writing to one agent; the main guide says what each does. To use **BOOST**, first name the model a boosted agent moves to, under **Settings** → **Phone monitor**. A boosted agent spends from the same daily limits as everything else.
+
+The phone does not buzz when the plan starts waiting: the screen itself raises the alarm. A notification needs HTTPS, which this setup does not have yet.
+
 ## What is protected, and what is not
 
 - **Two locks.** Only devices on your Tailscale network can reach the app, and the app asks each browser for the password you chose. The password is kept only as a hash, five wrong tries in a row lock sign-in for a while, and changing it signs every other browser out. Until you choose it, anyone on your Tailscale network could, which is why step 2 comes first. Never turn on Tailscale Funnel for this server: the app does not encrypt its own traffic and counts on Tailscale to do it.
