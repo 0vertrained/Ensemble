@@ -6,27 +6,29 @@
 # http://ensemble:4317, and the server cannot start connections to those
 # devices.
 #
-# Run once, as root, on first boot. It expects three values in the
-# environment (see deploy/README.md for the five lines that supply them):
+# Run once, as root, on first boot. It expects two values in the
+# environment (see deploy/README.md for the four lines that supply them):
 #   TAILSCALE_AUTH_KEY  joins this server to your Tailscale network
 #   GITHUB_TOKEN        read-only access to the Ensemble repository
-#   OLLAMA_API_KEY      the model key the team uses
+# The model key is not one of them. You enter it in the app, under Settings,
+# once the server is up, so it never sits in the record of how the server
+# was created.
 set -euo pipefail
 exec > >(tee -a /var/log/ensemble-setup.log) 2>&1
 
-: "${TAILSCALE_AUTH_KEY:?missing}" "${GITHUB_TOKEN:?missing}" "${OLLAMA_API_KEY:?missing}"
+: "${TAILSCALE_AUTH_KEY:?missing}" "${GITHUB_TOKEN:?missing}"
 REPO="${ENSEMBLE_REPO:-0vertrained/Ensemble}"
 PORT=4317
 export DEBIAN_FRONTEND=noninteractive
 
-echo "== 1/7 Close the server to the internet"
+echo "== 1/8 Close the server to the internet"
 apt-get update -y
-apt-get install -y git curl ufw unattended-upgrades ca-certificates
+apt-get install -y git curl ufw unattended-upgrades ca-certificates bubblewrap apparmor apparmor-profiles
 ufw default deny incoming
 ufw default allow outgoing
 ufw --force enable
 
-echo "== 2/7 Join the private network"
+echo "== 2/8 Join the private network"
 curl -fsSL https://tailscale.com/install.sh | sh
 # --accept-dns=false keeps the server on its provider's DNS, so the rule below, which stops the server from
 # starting connections into your network, does not also cut off its own name lookups.
@@ -36,11 +38,11 @@ ufw deny out on tailscale0
 TS_IP="$(tailscale ip -4 | head -n 1)"
 TS_NAME="$(tailscale status --json | python3 -c 'import json, sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')"
 
-echo "== 3/7 Install Node"
+echo "== 3/8 Install Node"
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
 apt-get install -y nodejs
 
-echo "== 4/7 Fetch and build Ensemble"
+echo "== 4/8 Fetch and build Ensemble"
 # The token is passed as a header and never written into the checkout, which the service can read.
 git_auth() {
   git -c "http.extraHeader=Authorization: Basic $(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)" "$@"
@@ -54,21 +56,77 @@ npm run build:web
 chown -R root:root /opt/ensemble
 chmod -R go-w /opt/ensemble
 
-echo "== 5/7 Create the service account and its settings"
+echo "== 5/8 Create the service account and its settings"
 id ensemble >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ensemble --create-home --shell /usr/sbin/nologin ensemble
 install -d -o ensemble -g ensemble -m 0700 /var/lib/ensemble /var/lib/ensemble/data
 install -d -m 0755 /etc/ensemble
 (
   umask 077
+  # required: the app starts no run whose commands it cannot shut in the sandbox.
+  # The daily limit is a starting value; change it in the app, under Settings.
   cat > /etc/ensemble/env <<SETTINGS
-OLLAMA_API_KEY=${OLLAMA_API_KEY}
 ENSEMBLE_LISTEN=${TS_IP}
 ENSEMBLE_ALLOW_HOSTS=ensemble:${PORT},${TS_NAME}:${PORT}
+ENSEMBLE_SANDBOX=required
+ENSEMBLE_DAILY_TOKENS=${ENSEMBLE_DAILY_TOKENS:-3000000}
 SETTINGS
   printf 'GITHUB_TOKEN=%s\nENSEMBLE_REPO=%s\n' "${GITHUB_TOKEN}" "${REPO}" > /etc/ensemble/update.env
 )
 
-echo "== 6/7 Install the service"
+echo "== 6/8 Shut the team's commands in a sandbox"
+# The team's tests and a project's install command run inside bubblewrap: no network for tests, the disk
+# read-only except the run's own copy, and the app's settings and other runs out of sight. The check below
+# is the app's own, run the way the service will run: as its account, unable to gain privileges.
+sandbox_check() {
+  runuser -u ensemble -- setpriv --no-new-privs env -i PATH=/usr/bin:/bin HOME=/var/lib/ensemble ENSEMBLE_SANDBOX=required \
+    /usr/bin/node /opt/ensemble/packages/cli/dist/main.js sandbox
+}
+sandbox_ok() { sandbox_check >/dev/null 2>&1; }
+SANDBOX_HOW="as installed"
+if ! sandbox_ok && [ -f /usr/share/apparmor/extra-profiles/bwrap-userns-restrict ]; then
+  # Ubuntu 24.04 lets a program create the namespaces a sandbox is made of only if a profile names it. This
+  # profile ships with Ubuntu for bubblewrap, and takes privileges away again inside the sandbox.
+  install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+  apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict || true
+  SANDBOX_HOW="with Ubuntu's own profile for bubblewrap"
+fi
+if ! sandbox_ok; then
+  if [ -f /etc/apparmor.d/bwrap-userns-restrict ]; then
+    apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict || true
+    rm -f /etc/apparmor.d/bwrap-userns-restrict
+  fi
+  # The plain form of the same permission, as Ubuntu ships for other programs that sandbox themselves.
+  cat > /etc/apparmor.d/bwrap <<'PROFILE'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+  include if exists <local/bwrap>
+}
+PROFILE
+  apparmor_parser -r /etc/apparmor.d/bwrap || true
+  SANDBOX_HOW="with a profile that lets bubblewrap create namespaces"
+fi
+if ! sandbox_ok; then
+  if [ -f /etc/apparmor.d/bwrap ]; then
+    apparmor_parser -R /etc/apparmor.d/bwrap || true
+    rm -f /etc/apparmor.d/bwrap
+  fi
+  # Last resort: lift Ubuntu's restriction for this whole server. Nothing but the app runs here, and the
+  # sandbox it buys is worth more than the restriction it gives up.
+  echo 'kernel.apparmor_restrict_unprivileged_userns=0' > /etc/sysctl.d/60-ensemble-sandbox.conf
+  sysctl -p /etc/sysctl.d/60-ensemble-sandbox.conf || true
+  SANDBOX_HOW="with Ubuntu's restriction on namespaces lifted for this server"
+fi
+if sandbox_ok; then
+  echo "The sandbox works ${SANDBOX_HOW}."
+else
+  echo "WARNING: the sandbox does not work on this server, so the app will refuse to start runs. It said:"
+  sandbox_check || true
+fi
+
+echo "== 7/8 Install the service"
 cat > /etc/systemd/system/ensemble.service <<'UNIT'
 [Unit]
 Description=Ensemble, a team of agents with a web app
@@ -86,15 +144,13 @@ ExecStart=/usr/bin/node /opt/ensemble/packages/cli/dist/main.js ui --port 4317 -
 Restart=on-failure
 RestartSec=5
 
-# The team runs tests a model wrote. Keep what they can touch small.
+# The app itself may write only its own folder. What the team runs is shut in further, by the sandbox.
+# Settings that hide parts of /proc or /dev are left out on purpose: the sandbox cannot be built under them.
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-PrivateDevices=true
-ProtectKernelTunables=true
 ProtectKernelModules=true
-ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 ReadWritePaths=/var/lib/ensemble
@@ -154,9 +210,43 @@ OnUnitActiveSec=1h
 WantedBy=timers.target
 UNIT
 
-echo "== 7/7 Start"
+echo "== 8/8 Start"
 systemctl daemon-reload
-systemctl enable --now ensemble.service ensemble-update.timer
-sleep 5
-systemctl --no-pager --lines=5 status ensemble.service || true
-echo "Done. With Tailscale on, open http://ensemble:${PORT} (or http://${TS_NAME}:${PORT})."
+systemctl enable ensemble.service ensemble-update.timer
+systemctl start ensemble-update.timer
+
+# Start the app and wait for it to say, in its own log, that it runs commands isolated.
+start_and_check() {
+  local since
+  since="$(date '+%Y-%m-%d %H:%M:%S')"
+  systemctl restart ensemble.service
+  for _ in $(seq 1 20); do
+    if journalctl -u ensemble.service --since "${since}" --no-pager 2>/dev/null | grep -q "Commands run isolated"; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
+if start_and_check; then
+  echo "The app is up and runs the team's commands in the sandbox."
+elif sandbox_ok; then
+  # The sandbox works for the account but not inside the service, so one of the service's own restrictions is
+  # in its way. The sandbox protects more than they do: drop them and keep the sandbox.
+  install -d /etc/systemd/system/ensemble.service.d
+  cat > /etc/systemd/system/ensemble.service.d/10-sandbox.conf <<'DROPIN'
+[Service]
+ProtectSystem=false
+ProtectHome=false
+PrivateTmp=false
+ProtectKernelModules=false
+DROPIN
+  systemctl daemon-reload
+  if start_and_check; then
+    echo "The app is up and runs the team's commands in the sandbox, with fewer restrictions on the service itself."
+  else
+    echo "WARNING: the app is up but cannot use the sandbox, so it will refuse to start runs."
+  fi
+else
+  echo "WARNING: the app is up but cannot use the sandbox, so it will refuse to start runs."
+fi
+systemctl --no-pager --lines=8 status ensemble.service || true
+echo "Done. With Tailscale on, open http://ensemble:${PORT} (or http://${TS_NAME}:${PORT}), then add the model key under Settings."
