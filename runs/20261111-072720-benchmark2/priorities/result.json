@@ -1,0 +1,43 @@
+{
+  "id": "priorities",
+  "kind": "feature",
+  "title": "Add priorities to tasks",
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "add takes a priority and refuses an unknown one",
+      "passed": true
+    },
+    {
+      "name": "list puts high first and low last, in the order added within a level",
+      "passed": true
+    },
+    {
+      "name": "list labels a priority only when it is not normal",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 28,
+  "tokens": 293268,
+  "lookups": 35,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "durationSec": 595,
+  "models": [
+    "glm-5.3"
+  ],
+  "filesChanged": [
+    "README.md",
+    "src/cli.js",
+    "src/format.js",
+    "src/priority.js",
+    "src/store.js"
+  ]
+}

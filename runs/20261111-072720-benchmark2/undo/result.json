@@ -1,0 +1,44 @@
+{
+  "id": "undo",
+  "kind": "feature",
+  "title": "Add an undo command",
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "undo reverses an add without reusing its id",
+      "passed": true
+    },
+    {
+      "name": "undo reverses done",
+      "passed": true
+    },
+    {
+      "name": "undo puts a removed task back where it was",
+      "passed": true
+    },
+    {
+      "name": "undo steps back one command at a time and stops at the start",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 17,
+  "tokens": 191183,
+  "lookups": 22,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "durationSec": 481,
+  "models": [
+    "glm-5.3"
+  ],
+  "filesChanged": [
+    "src/cli.js",
+    "src/store.js"
+  ]
+}

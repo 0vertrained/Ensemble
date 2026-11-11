@@ -1,0 +1,70 @@
+### README.md
+@@ -2,6 +2,22 @@
+ 
+ A tiny to-do list, used as a starting point for Ensemble runs on existing code.
+ 
++Commands:
++
++```
++add <title...>            add a task
++done <id>                 mark a task as done
++remove <id>               delete a task
++list [--open | --done]    show every task, or filter by status
++find <text...>            show tasks whose title contains the text
++```
++
++`list` accepts at most one filter: `--open` shows only the tasks that are not done, `--done` shows only the tasks that are done, and with no filter it shows every task.
++
++`find` takes a single phrase of one or more words and shows the tasks whose title contains that phrase as a contiguous substring, ignoring case, regardless of done status; only the title is searched.
++
++`list` with a filter and `find` both reply `No tasks.` when nothing matches.
++
+ ```
+ src/store.js    the tasks and the operations on them
+ src/format.js   how a task and a list are shown
+
+### src/cli.js
+@@ -7,6 +7,9 @@
+  *   done <id>        mark a task as done
+  *   remove <id>      delete a task
+  *   list             show every task
++ *   list --open      show only tasks that are not done
++ *   list --done      show only tasks that are done
++ *   find <text...>   show tasks whose title contains the text, ignoring case
+  */
+ export function run(args, store) {
+   const [command, ...rest] = args;
+@@ -25,7 +28,9 @@
+       return `Removed ${id}`;
+     }
+     case "list":
+-      return formatList(store.all());
++      return formatList(filterByStatus(rest, store.all()));
++    case "find":
++      return formatList(searchByTitle(rest, store.all()));
+     default:
+       throw new Error(`Unknown command: ${command ?? "(none)"}`);
+   }
+@@ -35,4 +40,22 @@
+   const id = Number(text);
+   if (!Number.isInteger(id) || id < 1) throw new Error(`Not a task id: ${text}`);
+   return id;
++}
++
++/** The tasks a list command shows: all of them, or only the open/done ones. */
++function filterByStatus(rest, tasks) {
++  if (rest.length === 0) return tasks;
++  if (rest.length > 1) throw new Error("list takes at most one filter");
++  if (rest[0] === "--open") return tasks.filter((t) => t.done === false);
++  if (rest[0] === "--done") return tasks.filter((t) => t.done === true);
++  throw new Error(`Unknown list filter: ${rest[0]}`);
++}
++
++/** The tasks a find command shows: those whose title contains the phrase, ignoring case. */
++function searchByTitle(rest, tasks) {
++  const phrase = rest.join(" ").trim();
++  // No words at all, or only whitespace: nothing to search for.
++  if (phrase === "") throw new Error("find needs search text");
++  const needle = phrase.toLowerCase();
++  return tasks.filter((t) => t.title.toLowerCase().includes(needle));
+ }

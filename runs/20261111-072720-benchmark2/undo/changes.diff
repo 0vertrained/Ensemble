@@ -1,0 +1,89 @@
+### src/cli.js
+@@ -7,6 +7,7 @@
+  *   done <id>        mark a task as done
+  *   remove <id>      delete a task
+  *   list             show every task
++ *   undo             reverse the most recent add, done or remove
+  */
+ export function run(args, store) {
+   const [command, ...rest] = args;
+@@ -26,6 +27,11 @@
+     }
+     case "list":
+       return formatList(store.all());
++    case "undo": {
++      const result = store.undo();
++      if (result === null) return "Nothing to undo.";
++      return `Undid ${result.type} ${result.id}`;
++    }
+     default:
+       throw new Error(`Unknown command: ${command ?? "(none)"}`);
+   }
+
+### src/store.js
+@@ -2,6 +2,9 @@
+ export function createStore() {
+   const tasks = [];
+   let nextId = 1;
++  // Inverse records of every successful add, done and remove, oldest first;
++  // undo() pops the most recent one and reverses it.
++  const history = [];
+ 
+   function find(id) {
+     const task = tasks.find((t) => t.id === id);
+@@ -15,18 +18,54 @@
+       if (trimmed === "") throw new Error("A task needs a title");
+       const task = { id: nextId++, title: trimmed, done: false };
+       tasks.push(task);
++      history.push({ type: "add", id: task.id });
+       return { ...task };
+     },
+ 
+     complete(id) {
+       const task = find(id);
++      const wasDone = task.done;
+       task.done = true;
++      history.push({ type: "done", id: task.id, done: wasDone });
+       return { ...task };
+     },
+ 
+     remove(id) {
+       const task = find(id);
+-      tasks.splice(tasks.indexOf(task), 1);
++      const index = tasks.indexOf(task);
++      tasks.splice(index, 1);
++      history.push({
++        type: "remove",
++        id: task.id,
++        title: task.title,
++        done: task.done,
++        index,
++      });
++    },
++
++    /**
++     * Reverses the most recent successful add, done or remove that has not
++     * been reversed yet, exactly one action per call. Returns a fresh
++     * { type, id } describing what was undone, or null when nothing
++     * reversible remains, in which case the store is unchanged.
++     */
++    undo() {
++      const record = history.pop();
++      if (!record) return null;
++      if (record.type === "add") {
++        const index = tasks.findIndex((t) => t.id === record.id);
++        if (index !== -1) tasks.splice(index, 1);
++      } else if (record.type === "done") {
++        const task = tasks.find((t) => t.id === record.id);
++        if (task) task.done = record.done;
++      } else if (record.type === "remove") {
++        tasks.splice(Math.min(record.index, tasks.length), 0, {
++          id: record.id,
++          title: record.title,
++          done: record.done,
++        });
++      }
++      return { type: record.type, id: record.id };
+     },
+ 
+     /** Copies of every task, in the order they were added. */

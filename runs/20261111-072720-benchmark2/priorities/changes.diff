@@ -1,0 +1,133 @@
+### README.md
+@@ -6,7 +6,10 @@
+ src/store.js    the tasks and the operations on them
+ src/format.js   how a task and a list are shown
+ src/cli.js      turns a command line into a call on the store
++src/priority.js  the priority levels, their validation and ordering
+ test/           node:test suites, run with `node --test`
+ ```
++
++Priorities: `add <title...> [--priority low|normal|high]` records the task's priority. Only the exact level names `low`, `normal` and `high` are accepted (no abbreviations, no other casing) and a task without the flag defaults to `normal`. `list` shows high tasks first, then normal, then low, in the order they were added within each group. A non-normal task displays its level in brackets after its title, e.g. `[ ] 2 Pay rent (high)`.
+ 
+ Conventions: plain ES modules, no dependencies, errors are thrown as `Error` with a message a person can read.
+
+### src/cli.js
+@@ -1,9 +1,10 @@
+ import { formatList } from "./format.js";
++import { sortByPriority } from "./priority.js";
+ 
+ /**
+  * Run one command against a store and return the text to print.
+  *
+- *   add <title...>   add a task
++ *   add <title...> [--priority low|normal|high]   add a task
+  *   done <id>        mark a task as done
+  *   remove <id>      delete a task
+  *   list             show every task
+@@ -12,7 +13,17 @@
+   const [command, ...rest] = args;
+   switch (command) {
+     case "add": {
+-      const task = store.add(rest.join(" "));
++      const flagIndex = rest.indexOf("--priority");
++      if (flagIndex === -1) {
++        const task = store.add(rest.join(" "));
++        return `Added ${task.id}: ${task.title}`;
++      }
++      const title = rest.slice(0, flagIndex).join(" ");
++      const level = rest[flagIndex + 1];
++      if (level === undefined) {
++        throw new Error("--priority needs a level: low, normal or high");
++      }
++      const task = store.add(title, level);
+       return `Added ${task.id}: ${task.title}`;
+     }
+     case "done": {
+@@ -25,7 +36,7 @@
+       return `Removed ${id}`;
+     }
+     case "list":
+-      return formatList(store.all());
++      return formatList(sortByPriority(store.all()));
+     default:
+       throw new Error(`Unknown command: ${command ?? "(none)"}`);
+   }
+
+### src/format.js
+@@ -1,7 +1,12 @@
+-/** One task as a line of text, for example "[x] 3 Buy milk". */
++/** One task as a line of text, for example "[x] 3 Buy milk".
++ * Low and high tasks show their level after the title: "[ ] 2 Pay rent (high)". */
+ export function formatTask(task) {
+   const box = task.done ? "[x]" : "[ ]";
+-  return `${box} ${task.id} ${task.title}`;
++  const line = `${box} ${task.id} ${task.title}`;
++  if (task.priority === "low" || task.priority === "high") {
++    return `${line} (${task.priority})`;
++  }
++  return line;
+ }
+ 
+ /** Every task on its own line, or a short message when there are none. */
+
+### src/priority.js
+@@ -1,0 +1,36 @@
++/**
++ * The priority levels, from least to most important.
++ *
++ * These exact lowercase names are the whole vocabulary: no abbreviations,
++ * no other casing and no other levels are valid.
++ */
++export const PRIORITIES = ["low", "normal", "high"];
++
++/** The level a task gets when the user does not choose one. */
++export const DEFAULT_PRIORITY = "normal";
++
++/** True only for an exact level name: "low", "normal" or "high". */
++export function isValidPriority(value) {
++  return PRIORITIES.includes(value);
++}
++
++/**
++ * The sort position of a level: 0 for "high", 1 for "normal", 2 for "low".
++ * Any other value counts as "normal", so unknown levels never sort first.
++ */
++export function priorityRank(priority) {
++  const index = PRIORITIES.indexOf(priority);
++  return index === -1 ? 1 : PRIORITIES.length - 1 - index;
++}
++
++/**
++ * A new array with the given tasks in priority order: high first, then
++ * normal, then low. Tasks of equal rank keep their input order, the input
++ * array is not modified and the task objects are passed through by
++ * reference, not copied.
++ */
++export function sortByPriority(tasks) {
++  return [...tasks].sort(
++    (a, b) => priorityRank(a.priority) - priorityRank(b.priority)
++  );
++}
+
+### src/store.js
+@@ -1,3 +1,5 @@
++import { DEFAULT_PRIORITY, isValidPriority } from "./priority.js";
++
+ /** An in-memory list of tasks. Ids start at 1 and are never reused. */
+ export function createStore() {
+   const tasks = [];
+@@ -10,10 +12,12 @@
+   }
+ 
+   return {
+-    add(title) {
++    add(title, priority = DEFAULT_PRIORITY) {
+       const trimmed = String(title ?? "").trim();
+       if (trimmed === "") throw new Error("A task needs a title");
+-      const task = { id: nextId++, title: trimmed, done: false };
++      if (!isValidPriority(priority))
++        throw new Error(`Unknown priority: ${priority}`);
++      const task = { id: nextId++, title: trimmed, done: false, priority };
+       tasks.push(task);
+       return { ...task };
+     },

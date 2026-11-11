@@ -1,0 +1,40 @@
+{
+  "id": "filters",
+  "kind": "feature",
+  "title": "Filter and search the list",
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "list --open and list --done show the right tasks",
+      "passed": true
+    },
+    {
+      "name": "find matches titles without regard to case",
+      "passed": true
+    },
+    {
+      "name": "a filter list does not know, or find without text, is an error",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 19,
+  "tokens": 214206,
+  "lookups": 21,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "durationSec": 445,
+  "models": [
+    "glm-5.3"
+  ],
+  "filesChanged": [
+    "README.md",
+    "src/cli.js"
+  ]
+}

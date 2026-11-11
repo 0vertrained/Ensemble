@@ -1,0 +1,528 @@
+BENCHMARK  7 task(s), models strong=glm-5.3 fast=glm-5.3 at https://ollama.com
+Isolation  Commands run isolated: no network, nothing outside the run's copy can be changed, and secrets are out of sight.
+
+[due-dates] RUN    "Add due dates to tasks" with 2 developers
+[filters] RUN    "Filter and search the list" with 2 developers
+[due-dates] STAGE  requirements
+[filters] STAGE  requirements
+[due-dates]   product-owner -> prd
+[filters]   product-owner -> prd
+[filters] STAGE  architecture
+[filters]   architect -> architecture
+[filters]   architect read src/cli.js
+[filters]   architect read src/format.js
+[filters]   architect read src/store.js
+[filters]   architect read README.md
+[filters]   architect -> architecture
+[filters]   architect read package.json
+[filters]   architect read test/cli.test.js
+[filters]   architect -> architecture
+[due-dates] STAGE  architecture
+[due-dates]   architect -> architecture
+[due-dates]   architect read src/cli.js
+[due-dates]   architect read src/format.js
+[due-dates]   architect read src/store.js
+[due-dates]   architect read README.md
+[due-dates]   architect -> architecture
+[filters] STAGE  design skipped: the work has no user interface
+[filters] STAGE  planning
+[filters]   tech-lead -> task_plan
+[filters]   APPROVED by benchmark
+[filters]   GATE plan_approval: pass (approved by benchmark)
+[filters] STAGE  implementation
+[filters]   T-1 assigned to developer-1
+[filters]   T-2 assigned to developer-2
+[filters]   developer-1 -> change_set T-1
+[filters]   developer-2 -> change_set T-2
+[filters]   developer-2 read src/cli.js
+[filters]   developer-2 listed the repository
+[filters]   developer-2 read package.json
+[filters]   developer-2 -> change_set T-2
+[due-dates]   architect read package.json
+[due-dates]   architect read test/cli.test.js
+[due-dates]   architect read test/store.test.js
+[due-dates]   architect -> architecture
+[filters]   developer-1 read src/store.js
+[filters]   developer-1 read src/format.js
+[filters]   developer-1 -> change_set T-1
+[filters]   reviewer -> review T-1
+[filters]   reviewer -> review T-2
+[filters]   GATE review T-1: pass (approved)
+[filters]   developer-1 wrote src/cli.js
+[filters]   reviewer read README.md
+[filters]   reviewer read src/cli.js
+[filters]   reviewer -> review T-2
+[filters]   GATE review T-2: pass (approved)
+[filters]   developer-2 wrote README.md
+[filters]   T-3 assigned to developer-1
+[filters]   developer-1 -> change_set T-3
+[due-dates] STAGE  design skipped: the work has no user interface
+[due-dates] STAGE  planning
+[due-dates]   tech-lead -> task_plan
+[filters]   reviewer -> review T-3
+[filters]   reviewer read src/cli.js
+[filters]   reviewer read src/format.js
+[filters]   reviewer read src/store.js
+[filters]   reviewer listed the repository
+[filters]   reviewer -> review T-3
+[filters]   GATE review T-3: pass (approved)
+[filters]   developer-1 wrote src/cli.js
+[filters] STAGE  verification
+[filters]   qa -> test_suite
+[filters]   qa read test/cli.test.js
+[filters]   qa read src/cli.js (nothing shown)
+[filters]   qa read src/store.js
+[filters]   qa read src/format.js
+[filters]   qa -> test_suite
+[due-dates]   APPROVED by benchmark
+[due-dates]   GATE plan_approval: pass (approved by benchmark)
+[due-dates] STAGE  implementation
+[due-dates]   T-1 assigned to developer-1
+[due-dates]   T-2 assigned to developer-2
+[due-dates]   developer-1 -> change_set T-1
+[due-dates]   developer-2 -> change_set T-2
+[due-dates]   developer-1 listed src
+[due-dates]   developer-1 read src/store.js
+[due-dates]   developer-1 read src/cli.js
+[due-dates]   developer-1 -> change_set T-1
+[due-dates]   reviewer -> review T-2
+[due-dates]   reviewer read src/store.js
+[due-dates]   reviewer read src/format.js
+[due-dates]   reviewer read src/cli.js
+[due-dates]   reviewer -> review T-2
+[due-dates]   reviewer -> review T-1
+[due-dates]   reviewer listed the repository
+[due-dates]   reviewer searched for parseDate
+[due-dates]   reviewer -> review T-1
+[due-dates]   GATE review T-2: pass (approved)
+[due-dates]   developer-2 wrote src/store.js
+[due-dates]   T-3 assigned to developer-2
+[due-dates]   developer-2 -> change_set T-3
+[due-dates]   reviewer -> review T-3
+[due-dates]   reviewer read package.json
+[due-dates]   reviewer -> review T-1
+[due-dates]   reviewer read src/format.js
+[due-dates]   reviewer searched for formatTask
+[due-dates]   reviewer searched for formatList
+[due-dates]   reviewer listed the repository
+[due-dates]   reviewer -> review T-3
+[due-dates]   GATE review T-3: pass (approved)
+[due-dates]   developer-2 wrote src/format.js
+[due-dates]   GATE review T-1: pass (approved)
+[due-dates]   developer-1 wrote src/date.js
+[due-dates]   T-4 assigned to developer-1
+[due-dates]   developer-1 -> change_set T-4
+[filters]   qa wrote test/list-filters.test.js, test/find.test.js, test/regression.test.js
+[filters]   RAN `node --test` -> exit 0 in 295 ms (isolated)
+[filters]   GATE tests: pass (exit code 0)
+[filters] STAGE  security
+[filters]   security -> security_review
+[filters]   GATE security: pass (no blocking findings)
+[filters] STAGE  release
+[filters]   release -> release_note
+[filters] DONE   succeeded
+[filters] SCORED 4/4 hidden checks passed; the run itself succeeded
+[id-reuse] RUN    "A new task can get an id that is already in use" with 2 developers
+[id-reuse] STAGE  requirements
+[id-reuse]   product-owner -> prd
+[due-dates]   developer-1 read src/cli.js
+[due-dates]   developer-1 read README.md
+[due-dates]   developer-1 -> change_set T-4
+[id-reuse] STAGE  architecture
+[id-reuse]   architect -> architecture
+[id-reuse]   architect read src/store.js
+[id-reuse]   architect read src/cli.js
+[id-reuse]   architect read src/format.js
+[id-reuse]   architect read package.json
+[id-reuse]   architect -> architecture
+[id-reuse]   architect read README.md
+[id-reuse]   architect -> architecture
+[id-reuse]   architect read test/store.test.js
+[id-reuse]   architect read test/cli.test.js
+[id-reuse]   architect -> architecture
+[id-reuse] STAGE  design skipped: the work has no user interface
+[id-reuse] STAGE  planning
+[id-reuse]   tech-lead -> task_plan
+[id-reuse]   APPROVED by benchmark
+[id-reuse]   GATE plan_approval: pass (approved by benchmark)
+[id-reuse] STAGE  implementation
+[id-reuse]   T-1 assigned to developer-1
+[id-reuse]   developer-1 -> change_set T-1
+[due-dates]   reviewer -> review T-4
+[id-reuse]   reviewer -> review T-1
+[id-reuse]   reviewer read src/store.js
+[id-reuse]   reviewer read src/cli.js
+[id-reuse]   reviewer listed the repository
+[id-reuse]   reviewer -> review T-1
+[id-reuse]   reviewer read src/format.js
+[id-reuse]   reviewer read test/store.test.js
+[id-reuse]   reviewer read test/cli.test.js
+[id-reuse]   reviewer -> review T-1
+[due-dates]   reviewer read src/cli.js
+[due-dates]   reviewer read README.md
+[due-dates]   reviewer read src/date.js
+[due-dates]   reviewer read src/store.js
+[due-dates]   reviewer -> review T-4
+[id-reuse]   GATE review T-1: pass (approved)
+[id-reuse]   developer-1 wrote src/store.js
+[id-reuse] STAGE  verification
+[id-reuse]   qa -> test_suite
+[id-reuse]   qa read src/store.js (nothing shown)
+[id-reuse]   qa read src/cli.js
+[id-reuse]   qa read test/store.test.js
+[id-reuse]   qa read test/cli.test.js
+[id-reuse]   qa -> test_suite
+[due-dates]   GATE review T-4: pass (approved)
+[due-dates]   developer-1 wrote src/cli.js, README.md
+[due-dates] STAGE  verification
+[due-dates]   qa -> test_suite
+[due-dates]   qa read test/cli.test.js
+[due-dates]   qa read test/store.test.js
+[due-dates]   qa read src/cli.js (nothing shown)
+[due-dates]   qa read src/store.js (nothing shown)
+[due-dates]   qa -> test_suite
+[due-dates]   qa read src/format.js (nothing shown)
+[due-dates]   qa read package.json
+[due-dates]   qa -> test_suite
+[id-reuse]   qa wrote test/id-reuse.test.js, test/id-reuse-cli.test.js
+[id-reuse]   RAN `node --test` -> exit 0 in 234 ms (isolated)
+[id-reuse]   GATE tests: pass (exit code 0)
+[id-reuse] STAGE  security
+[id-reuse]   security -> security_review
+[id-reuse]   GATE security: pass (no blocking findings)
+[id-reuse] STAGE  release
+[id-reuse]   release -> release_note
+[id-reuse] DONE   succeeded
+[id-reuse] SCORED 3/3 hidden checks passed; the run itself succeeded
+[km-paces] RUN    "Show running paces per kilometre" with 2 developers
+[km-paces] STAGE  requirements
+[km-paces]   product-owner -> prd
+[due-dates]   qa wrote test/due.test.js, test/overdue.test.js, test/regression.test.js, test/date.test.js, test/store-due.test.js
+[due-dates]   RAN `node --test` -> exit 0 in 375 ms (isolated)
+[due-dates]   GATE tests: pass (exit code 0)
+[due-dates] STAGE  security
+[due-dates]   security -> security_review
+[due-dates]   GATE security: pass (no blocking findings)
+[due-dates] STAGE  release
+[due-dates]   release -> release_note
+[km-paces] STAGE  architecture
+[km-paces]   architect -> architecture
+[km-paces]   architect searched for formatPace
+[km-paces]   architect listed src
+[km-paces]   architect -> architecture
+[km-paces]   architect read src/runPaces.js
+[km-paces]   architect searched for paceTarget
+[km-paces]   architect read src/__tests__/runPaces.test.js
+[km-paces]   architect -> architecture
+[km-paces]   architect searched for secPerKm
+[km-paces]   architect searched for METERS_PER_MILE
+[km-paces]   architect -> architecture
+[due-dates] DONE   succeeded
+[due-dates] SCORED 4/4 hidden checks passed; the run itself succeeded
+[priorities] RUN    "Add priorities to tasks" with 2 developers
+[priorities] STAGE  requirements
+[priorities]   product-owner -> prd
+[km-paces] STAGE  design skipped: the work has no user interface
+[km-paces] STAGE  planning
+[km-paces]   tech-lead -> task_plan
+[priorities] STAGE  architecture
+[priorities]   architect -> architecture
+[priorities]   architect read src/cli.js
+[priorities]   architect read src/format.js
+[priorities]   architect read src/store.js
+[priorities]   architect read package.json
+[priorities]   architect -> architecture
+[priorities]   architect read README.md
+[priorities]   architect read test/cli.test.js
+[priorities]   architect read test/store.test.js
+[priorities]   architect -> architecture
+[km-paces]   APPROVED by benchmark
+[km-paces]   GATE plan_approval: pass (approved by benchmark)
+[km-paces] STAGE  implementation
+[km-paces]   T-1 assigned to developer-1
+[km-paces]   developer-1 -> change_set T-1
+[priorities] STAGE  design skipped: the work has no user interface
+[priorities] STAGE  planning
+[priorities]   tech-lead -> task_plan
+[km-paces]   developer-1 read src/runPaces.js
+[km-paces]   developer-1 -> change_set T-1
+[km-paces]   reviewer -> review T-1
+[km-paces]   reviewer read src/runPaces.js
+[km-paces]   reviewer read src/runPaces.js
+[km-paces]   reviewer searched for finitePositive
+[km-paces]   reviewer -> review T-1
+[km-paces]   GATE review T-1: pass (approved)
+[km-paces]   developer-1 wrote src/runPaces.js
+[km-paces]   T-2 assigned to developer-1
+[km-paces]   developer-1 -> change_set T-2
+[km-paces]   developer-1 read src/runPaces.js
+[km-paces]   developer-1 -> change_set T-2
+[km-paces]   developer-1 read src/runPaces.js
+[km-paces]   developer-1 -> change_set T-2
+[priorities]   APPROVED by benchmark
+[priorities]   GATE plan_approval: pass (approved by benchmark)
+[priorities] STAGE  implementation
+[priorities]   T-1 assigned to developer-1
+[priorities]   T-2 assigned to developer-2
+[priorities]   developer-1 -> change_set T-1
+[priorities]   developer-2 -> change_set T-2
+[priorities]   developer-1 listed src
+[priorities]   developer-1 read src/store.js
+[priorities]   developer-1 read src/cli.js
+[priorities]   developer-1 read src/format.js
+[priorities]   developer-1 -> change_set T-1
+[km-paces]   reviewer -> review T-2
+[priorities]   reviewer -> review T-2
+[km-paces]   reviewer read src/runPaces.js
+[km-paces]   reviewer searched for formatPace
+[km-paces]   reviewer -> review T-2
+[priorities]   reviewer read src/format.js
+[priorities]   reviewer searched for formatTask
+[priorities]   reviewer -> review T-2
+[priorities]   GATE review T-2: pass (approved)
+[priorities]   developer-2 wrote src/format.js
+[priorities]   reviewer -> review T-1
+[km-paces]   GATE review T-2: pass (approved)
+[km-paces]   developer-1 wrote src/runPaces.js
+[km-paces]   T-3 assigned to developer-1
+[km-paces]   developer-1 -> change_set T-3
+[priorities]   reviewer listed the repository
+[priorities]   reviewer read package.json
+[priorities]   reviewer read src/store.js
+[priorities]   reviewer read src/format.js
+[priorities]   reviewer -> review T-1
+[priorities]   GATE review T-1: pass (approved)
+[priorities]   developer-1 wrote src/priority.js
+[priorities]   T-3 assigned to developer-1
+[priorities]   T-5 assigned to developer-2
+[priorities]   developer-1 -> change_set T-3
+[priorities]   developer-2 -> change_set T-5
+[km-paces]   developer-1 read src/runPaces.js
+[km-paces]   developer-1 -> change_set T-3
+[priorities]   developer-1 listed src
+[priorities]   developer-1 read src/store.js
+[priorities]   developer-1 -> change_set T-3
+[priorities]   reviewer -> review T-3
+[km-paces]   reviewer -> review T-3
+[km-paces]   reviewer read src/runPaces.js
+[km-paces]   reviewer searched for paceTarget(
+[km-paces]   reviewer searched for formatPace(
+[km-paces]   reviewer -> review T-3
+[priorities]   reviewer read src/store.js
+[priorities]   reviewer read src/priority.js
+[priorities]   reviewer listed the repository
+[priorities]   reviewer searched for done: false
+[priorities]   reviewer -> review T-3
+[priorities]   reviewer -> review T-5
+[km-paces]   GATE review T-3: pass (approved)
+[km-paces]   developer-1 wrote src/runPaces.js
+[km-paces] STAGE  verification
+[km-paces]   qa -> test_suite
+[km-paces]   qa read src/__tests__/runPaces.test.js
+[km-paces]   qa read src/runPaces.js (nothing shown)
+[km-paces]   qa read package.json
+[km-paces]   qa -> test_suite
+[priorities]   reviewer read test/store.test.js
+[priorities]   reviewer read src/cli.js
+[priorities]   reviewer -> review T-3
+[priorities]   reviewer read README.md
+[priorities]   reviewer -> review T-5
+[priorities]   GATE review T-5: pass (approved)
+[priorities]   developer-2 wrote README.md
+[priorities]   reviewer read test/cli.test.js
+[priorities]   reviewer -> review T-3
+[priorities]   GATE review T-3: pass (approved)
+[priorities]   developer-1 wrote src/store.js
+[priorities]   T-4 assigned to developer-1
+[priorities]   developer-1 -> change_set T-4
+[km-paces]   qa read scripts/test-suite.mjs
+[km-paces]   qa listed the repository
+[km-paces]   qa -> test_suite
+[priorities]   reviewer -> review T-4
+[priorities]   reviewer read src/cli.js
+[priorities]   reviewer read src/priority.js
+[priorities]   reviewer read src/store.js
+[priorities]   reviewer read src/format.js
+[priorities]   reviewer -> review T-4
+[priorities]   GATE review T-4: pass (approved)
+[priorities]   developer-1 wrote src/cli.js
+[priorities] STAGE  verification
+[priorities]   qa -> test_suite
+[priorities]   qa read test/cli.test.js
+[priorities]   qa read test/store.test.js
+[priorities]   qa read src/format.js (nothing shown)
+[priorities]   qa read src/priority.js (nothing shown)
+[priorities]   qa -> test_suite
+[priorities]   qa wrote test/priority.test.js, test/priority-store.test.js, test/priority-format.test.js, test/priority-cli.test.js
+[priorities]   RAN `node --test` -> exit 0 in 334 ms (isolated)
+[priorities]   GATE tests: pass (exit code 0)
+[priorities] STAGE  security
+[priorities]   security -> security_review
+[priorities]   GATE security: pass (no blocking findings)
+[priorities] STAGE  release
+[priorities]   release -> release_note
+[priorities] DONE   succeeded
+[priorities] SCORED 4/4 hidden checks passed; the run itself succeeded
+[rename] RUN    "Add a rename command" with 2 developers
+[rename] STAGE  requirements
+[rename]   product-owner -> prd
+[km-paces]   qa searched for marathon
+[km-paces]   qa searched for repetition
+[km-paces]   qa -> test_suite
+[rename] STAGE  architecture
+[rename]   architect -> architecture
+[rename]   architect read src/cli.js
+[rename]   architect read src/store.js
+[rename]   architect read src/format.js
+[rename]   architect read README.md
+[rename]   architect -> architecture
+[rename]   architect read test/cli.test.js
+[rename]   architect read test/store.test.js
+[rename]   architect read package.json
+[rename]   architect -> architecture
+[rename]   REJECTED architecture from architect: reply is not valid JSON (Expected ',' or '}' after property value in JSON at position 2172 (line 22 column 483))
+[rename]   architect -> architecture (attempt 2)
+[rename] STAGE  design skipped: the work has no user interface
+[rename] STAGE  planning
+[rename]   tech-lead -> task_plan
+[km-paces]   qa wrote src/__tests__/runPacesPerKm.test.js
+[rename]   APPROVED by benchmark
+[rename]   GATE plan_approval: pass (approved by benchmark)
+[rename] STAGE  implementation
+[rename]   T-1 assigned to developer-1
+[rename]   T-2 assigned to developer-2
+[rename]   developer-1 -> change_set T-1
+[rename]   developer-2 -> change_set T-2
+[rename]   reviewer -> review T-2
+[rename]   reviewer read src/cli.js
+[rename]   reviewer -> review T-2
+[rename]   reviewer -> review T-1
+[rename]   GATE review T-2: pass (approved)
+[rename]   developer-2 wrote src/cli.js
+[rename]   reviewer read src/store.js
+[rename]   reviewer read src/cli.js
+[rename]   reviewer listed the repository
+[rename]   reviewer -> review T-1
+[rename]   reviewer read test/store.test.js
+[rename]   reviewer read test/cli.test.js
+[rename]   reviewer -> review T-1
+[km-paces]   RAN `npm test` -> exit 0 in 161032 ms (isolated)
+[km-paces]   GATE tests: pass (exit code 0)
+[km-paces] STAGE  security
+[km-paces]   security -> security_review
+[km-paces]   GATE security: pass (no blocking findings)
+[km-paces] STAGE  release
+[km-paces]   release -> release_note
+[rename]   GATE review T-1: pass (approved)
+[rename]   developer-1 wrote src/store.js
+[rename] STAGE  verification
+[rename]   qa -> test_suite
+[rename]   qa read src/store.js (nothing shown)
+[rename]   qa read src/cli.js (nothing shown)
+[rename]   qa read test/store.test.js
+[rename]   qa read test/cli.test.js
+[rename]   qa -> test_suite
+[km-paces] DONE   succeeded
+[rename]   qa read README.md
+[rename]   qa read package.json
+[rename]   qa read src/format.js
+[rename]   qa -> test_suite
+[km-paces] SCORED 4/4 hidden checks passed; the run itself succeeded
+[undo] RUN    "Add an undo command" with 2 developers
+[undo] STAGE  requirements
+[undo]   product-owner -> prd
+[undo] STAGE  architecture
+[undo]   architect -> architecture
+[rename]   qa wrote test/rename-cli.test.js, test/rename-store.test.js
+[rename]   RAN `node --test` -> exit 1 in 241 ms (isolated)
+[rename]   GATE tests: FAIL (exit code 1)
+[rename]   tech-lead -> defect_report
+[undo]   architect read src/cli.js
+[undo]   architect read src/store.js
+[undo]   architect read src/format.js
+[undo]   architect read README.md
+[undo]   architect -> architecture
+[undo]   architect read package.json
+[undo]   architect read test/store.test.js
+[undo]   architect read test/cli.test.js
+[undo]   architect -> architecture
+[undo] STAGE  design skipped: the work has no user interface
+[undo] STAGE  planning
+[undo]   tech-lead -> task_plan
+[rename]   qa -> test_suite
+[rename]   qa read src/cli.js (nothing shown)
+[rename]   qa read src/store.js (nothing shown)
+[rename]   qa read test/cli.test.js
+[rename]   qa read test/store.test.js
+[rename]   qa -> test_suite
+[undo]   APPROVED by benchmark
+[undo]   GATE plan_approval: pass (approved by benchmark)
+[undo] STAGE  implementation
+[undo]   T-1 assigned to developer-1
+[undo]   T-2 assigned to developer-2
+[undo]   developer-1 -> change_set T-1
+[undo]   developer-2 -> change_set T-2
+[undo]   reviewer -> review T-2
+[undo]   reviewer read src/cli.js
+[undo]   reviewer read src/store.js
+[undo]   reviewer listed the repository
+[undo]   reviewer -> review T-2
+[undo]   GATE review T-2: pass (approved)
+[undo]   developer-2 wrote src/cli.js
+[undo]   reviewer -> review T-1
+[undo]   reviewer read src/store.js
+[undo]   reviewer read src/cli.js
+[undo]   reviewer listed the repository
+[undo]   reviewer -> review T-1
+[undo]   reviewer read test/store.test.js
+[undo]   reviewer read test/cli.test.js
+[undo]   reviewer read src/format.js
+[undo]   reviewer -> review T-1
+[rename]   qa wrote test/rename-cli.test.js, test/rename-store.test.js
+[rename]   RAN `node --test` -> exit 0 in 242 ms (isolated)
+[rename]   GATE tests: pass (exit code 0)
+[rename] STAGE  security
+[rename]   security -> security_review
+[rename]   GATE security: pass (no blocking findings)
+[rename] STAGE  release
+[rename]   release -> release_note
+[undo]   GATE review T-1: pass (approved)
+[undo]   developer-1 wrote src/store.js
+[undo] STAGE  verification
+[undo]   qa -> test_suite
+[undo]   qa read test/store.test.js
+[undo]   qa read test/cli.test.js
+[undo]   qa read src/store.js (nothing shown)
+[undo]   qa read src/cli.js (nothing shown)
+[undo]   qa -> test_suite
+[rename] DONE   succeeded
+[rename] SCORED 3/3 hidden checks passed; the run itself succeeded
+[undo]   qa read src/format.js
+[undo]   qa read package.json
+[undo]   qa -> test_suite
+[undo]   qa wrote test/undo.cli.test.js, test/undo.store.test.js
+[undo]   RAN `node --test` -> exit 0 in 246 ms (isolated)
+[undo]   GATE tests: pass (exit code 0)
+[undo] STAGE  security
+[undo]   security -> security_review
+[undo]   GATE security: pass (no blocking findings)
+[undo] STAGE  release
+[undo]   release -> release_note
+[undo] DONE   succeeded
+[undo] SCORED 5/5 hidden checks passed; the run itself succeeded
+
+Models    strong=glm-5.3 fast=glm-5.3
+Solved    7 of 7 tasks (every hidden check passed)
+Checks    27 of 27 passed
+Reported  the team called 7 of 7 runs a success; 0 of those failed a hidden check
+Cost      149 model calls, 1896423 tokens
+
+  SOLVED  due-dates: 4/4 checks, run succeeded, 25 calls, 370363 tokens, 0 rework round(s)
+  SOLVED  filters: 4/4 checks, run succeeded, 19 calls, 214206 tokens, 0 rework round(s)
+  SOLVED  id-reuse: 3/3 checks, run succeeded, 14 calls, 128848 tokens, 0 rework round(s)
+  SOLVED  km-paces: 4/4 checks, run succeeded, 25 calls, 393749 tokens, 0 rework round(s)
+  SOLVED  priorities: 4/4 checks, run succeeded, 28 calls, 293268 tokens, 0 rework round(s)
+  SOLVED  rename: 3/3 checks, run succeeded, 21 calls, 304806 tokens, 0 rework round(s)
+  SOLVED  undo: 5/5 checks, run succeeded, 17 calls, 191183 tokens, 0 rework round(s)
+
+Report  /home/runner/work/_temp/bench/benchmark.json

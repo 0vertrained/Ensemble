@@ -1,0 +1,168 @@
+### README.md
+@@ -9,4 +9,16 @@
+ test/           node:test suites, run with `node --test`
+ ```
+ 
++Usage:
++
++```
++add <title...> [--due YYYY-MM-DD]   add a task, optionally with a due date
++done <id>                           mark a task as done
++remove <id>                         delete a task
++list                                show every task
++overdue YYYY-MM-DD                  the not-done tasks whose due date is earlier than the given date, one per line as in list, or 'Nothing overdue.'
++```
++
++Every date is supplied on the command line in exactly YYYY-MM-DD form - no 'today', no defaults, no relative dates.
++
+ Conventions: plain ES modules, no dependencies, errors are thrown as `Error` with a message a person can read.
+
+### src/cli.js
+@@ -1,18 +1,28 @@
++import { parseDate } from "./date.js";
+ import { formatList } from "./format.js";
+ 
+ /**
+  * Run one command against a store and return the text to print.
+  *
+- *   add <title...>   add a task
+- *   done <id>        mark a task as done
+- *   remove <id>      delete a task
+- *   list             show every task
++ *   add <title...> [--due YYYY-MM-DD]   add a task, optionally with a due date
++ *   done <id>                           mark a task as done
++ *   remove <id>                         delete a task
++ *   list                                show every task
++ *   overdue YYYY-MM-DD                  the not-done tasks due before that date
+  */
+ export function run(args, store) {
+   const [command, ...rest] = args;
+   switch (command) {
+     case "add": {
+-      const task = store.add(rest.join(" "));
++      const flagAt = rest.indexOf("--due");
++      let task;
++      if (flagAt === -1) {
++        task = store.add(rest.join(" "));
++      } else {
++        const title = rest.slice(0, flagAt).join(" ");
++        const due = parseDate(rest[flagAt + 1]);
++        task = store.add(title, due);
++      }
+       return `Added ${task.id}: ${task.title}`;
+     }
+     case "done": {
+@@ -26,6 +36,11 @@
+     }
+     case "list":
+       return formatList(store.all());
++    case "overdue": {
++      const date = parseDate(rest[0]);
++      const matches = store.overdue(date);
++      return matches.length === 0 ? "Nothing overdue." : formatList(matches);
++    }
+     default:
+       throw new Error(`Unknown command: ${command ?? "(none)"}`);
+   }
+
+### src/date.js
+@@ -1,0 +1,42 @@
++/**
++ * The one validity rule for every date this tool accepts on the command
++ * line: a real calendar day written exactly as YYYY-MM-DD. Nothing here
++ * reads the clock or touches a Date; a returned string is already
++ * canonical, so two of them compare chronologically with the plain
++ * string operators (<, <=, >).
++ */
++
++/** Day count for each month, January first; February's leap day is extra. */
++const DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
++
++/** Exactly four digits, a dash, two digits, a dash, two digits. */
++const DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
++
++/**
++ * Return `text` unchanged when it is a real calendar date written exactly
++ * as YYYY-MM-DD: the month must be 01-12 and the day 01 up to that month's
++ * length, where February has 29 days in a Gregorian leap year (divisible
++ * by 4 and not by 100, or divisible by 400; the year 0000 counts as leap)
++ * and 28 otherwise; any four-digit year 0000-9999 is allowed as written.
++ * Every other input - a non-string, another shape such as '2026-1-5', an
++ * impossible day such as '2026-02-30' or '2023-02-29', a relative word
++ * such as 'tomorrow', padding, or another separator - throws with no
++ * side effects.
++ */
++export function parseDate(text) {
++  if (typeof text !== "string" || !DATE_SHAPE.test(text)) {
++    throw new Error(`Not a date in YYYY-MM-DD form: ${text}`);
++  }
++  const year = Number(text.slice(0, 4));
++  const month = Number(text.slice(5, 7));
++  const day = Number(text.slice(8, 10));
++  if (month < 1 || month > 12) {
++    throw new Error(`Not a date in YYYY-MM-DD form: ${text}`);
++  }
++  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
++  const daysInMonth = month === 2 && leapYear ? 29 : DAYS_IN_MONTH[month - 1];
++  if (day < 1 || day > daysInMonth) {
++    throw new Error(`Not a date in YYYY-MM-DD form: ${text}`);
++  }
++  return text;
++}
+
+### src/format.js
+@@ -1,7 +1,13 @@
+-/** One task as a line of text, for example "[x] 3 Buy milk". */
++/** One task as a line of text, for example "[x] 3 Buy milk" or
++ * "[ ] 1 Pay rent (due 2026-12-01)". A task's due date, when it has one,
++ * is appended after the title as " (due YYYY-MM-DD)" - printed verbatim,
++ * no conversion, no clock - for done and open tasks alike; a task without
++ * a due date renders exactly as before. */
+ export function formatTask(task) {
+   const box = task.done ? "[x]" : "[ ]";
+-  return `${box} ${task.id} ${task.title}`;
++  let line = `${box} ${task.id} ${task.title}`;
++  if (task.due !== undefined) line += ` (due ${task.due})`;
++  return line;
+ }
+ 
+ /** Every task on its own line, or a short message when there are none. */
+
+### src/store.js
+@@ -10,10 +10,16 @@
+   }
+ 
+   return {
+-    add(title) {
++    /**
++     * Adds a task and returns a copy of it. `due` is an optional YYYY-MM-DD
++     * string already validated by the caller; the store keeps it as-is and
++     * never converts it, and a task with no due date keeps today's shape.
++     */
++    add(title, due) {
+       const trimmed = String(title ?? "").trim();
+       if (trimmed === "") throw new Error("A task needs a title");
+       const task = { id: nextId++, title: trimmed, done: false };
++      if (due !== undefined) task.due = due;
+       tasks.push(task);
+       return { ...task };
+     },
+@@ -32,6 +38,18 @@
+     /** Copies of every task, in the order they were added. */
+     all() {
+       return tasks.map((t) => ({ ...t }));
++    },
++
++    /**
++     * Copies of the not-done tasks whose due date is strictly earlier than
++     * the given date, in the order they were added. `date` must be a
++     * caller-validated YYYY-MM-DD string; a task due on that date is not
++     * overdue. Mutates nothing and does not throw for valid input.
++     */
++    overdue(date) {
++      return tasks
++        .filter((t) => !t.done && t.due !== undefined && t.due < date)
++        .map((t) => ({ ...t }));
+     },
+   };
+ }

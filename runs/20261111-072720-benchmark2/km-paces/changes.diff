@@ -1,0 +1,77 @@
+### src/runPaces.js
+@@ -14,7 +14,11 @@
+ // Race paces come from the race-time prediction for each distance.
+ //
+ // Units: the app logs miles and "/mi" paces, so every pace here is
+-// SECONDS PER MILE. Distances are metres.
++// SECONDS PER MILE. Distances are metres. formatPace and paceTarget take an
++// optional trailing unit: the exact string "km" opts their output into
++// per-kilometre paces for the same speed (paceTarget labels then end in
++// "/km"); every other value, omitted included, keeps the per-mile display.
++// Paces that are computed, returned, or stored stay seconds per mile.
+ //
+ // No benchmark → no paces. Callers fall back to effort targets (talk test,
+ // RPE); a wrong pace is worse than an honest effort cue.
+@@ -140,11 +144,28 @@
+     : `${m}:${String(sec).padStart(2, "0")}`;
+ }
+ 
+-/** 494 → "8:14" (sec/mi, no unit suffix). */
+-export function formatPace(secPerMile) {
++/**
++ * Seconds per kilometre for the same speed (1 mile = 1.609344 km) — unrounded;
++ * rounding stays in formatPace. Null for anything not finite-positive
++ * (NaN, 0, negatives, Infinity, non-numeric input).
++ */
++export function secPerKm(secPerMile) {
+   const s = finitePositive(secPerMile);
++  if (!s) return null;
++  return (s * 1000) / METERS_PER_MILE;
++}
++
++/**
++ * 494 → "8:14" (sec/mi, no unit suffix). Optional trailing unit: the exact
++ * string "km" converts the sec/mi pace to sec/km for the same speed before
++ * the unchanged m:ss formatting; any other value (omitted, "mi", "KM",
++ * unrecognized strings, non-strings) formats the sec/mi pace unchanged.
++ */
++export function formatPace(secPerMile, unit) {
++  const s = finitePositive(secPerMile);
+   if (!s) return "";
+-  const total = Math.round(s);
++  const pace = unit === "km" ? secPerKm(s) : s;
++  const total = Math.round(pace);
+   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+ }
+ 
+@@ -194,21 +215,26 @@
+ /**
+  * Display target for a workout intensity: "easy" | "threshold" | "interval" |
+  * "race:<distanceId>". Returns { secPerMile, label } or null without zones.
++ * The returned secPerMile is always seconds per mile; only the label reflects
++ * the optional trailing unit. The exact string "km" renders each label figure
++ * as the per-kilometre pace for the same speed and ends the label with
++ * "/km"; any other value (omitted, "mi", unrecognized) keeps "/mi".
+  */
+-export function paceTarget(zones, intensity) {
++export function paceTarget(zones, intensity, unit) {
+   if (!zones || !intensity) return null;
++  const suffix = unit === "km" ? "/km" : "/mi";
+   if (intensity === "easy") {
+     const { fast, slow } = zones.easy || {};
+     if (!fast || !slow) return null;
+-    return { secPerMile: Math.round((fast + slow) / 2), label: `${formatPace(fast)}–${formatPace(slow)}/mi` };
++    return { secPerMile: Math.round((fast + slow) / 2), label: `${formatPace(fast, unit)}–${formatPace(slow, unit)}${suffix}` };
+   }
+   if (intensity === "threshold" || intensity === "interval" || intensity === "repetition") {
+     const s = zones[intensity];
+-    return s ? { secPerMile: s, label: `${formatPace(s)}/mi` } : null;
++    return s ? { secPerMile: s, label: `${formatPace(s, unit)}${suffix}` } : null;
+   }
+   if (intensity.startsWith("race:")) {
+     const s = zones.race?.[intensity.slice(5)];
+-    return s ? { secPerMile: s, label: `${formatPace(s)}/mi` } : null;
++    return s ? { secPerMile: s, label: `${formatPace(s, unit)}${suffix}` } : null;
+   }
+   return null;
+ }

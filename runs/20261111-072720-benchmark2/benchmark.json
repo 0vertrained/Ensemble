@@ -1,0 +1,300 @@
+{
+  "startedAt": "2026-11-11T06:46:52.811Z",
+  "models": {
+    "strong": "glm-5.3",
+    "fast": "glm-5.3",
+    "roles": {}
+  },
+  "tasks": [
+    {
+      "id": "due-dates",
+      "kind": "feature",
+      "title": "Add due dates to tasks",
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "add takes a due date and list shows it",
+          "passed": true
+        },
+        {
+          "name": "a date that is not real or not in the format is refused",
+          "passed": true
+        },
+        {
+          "name": "overdue lists unfinished tasks due before the given date",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 25,
+      "tokens": 370363,
+      "lookups": 32,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "durationSec": 828,
+      "models": [
+        "glm-5.3"
+      ],
+      "filesChanged": [
+        "README.md",
+        "src/cli.js",
+        "src/date.js",
+        "src/format.js",
+        "src/store.js"
+      ]
+    },
+    {
+      "id": "filters",
+      "kind": "feature",
+      "title": "Filter and search the list",
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "list --open and list --done show the right tasks",
+          "passed": true
+        },
+        {
+          "name": "find matches titles without regard to case",
+          "passed": true
+        },
+        {
+          "name": "a filter list does not know, or find without text, is an error",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 19,
+      "tokens": 214206,
+      "lookups": 21,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "durationSec": 445,
+      "models": [
+        "glm-5.3"
+      ],
+      "filesChanged": [
+        "README.md",
+        "src/cli.js"
+      ]
+    },
+    {
+      "id": "id-reuse",
+      "kind": "bugfix",
+      "title": "A new task can get an id that is already in use",
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "a task added after a removal gets a new id",
+          "passed": true
+        },
+        {
+          "name": "an id is never reused, even the last one",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 14,
+      "tokens": 128848,
+      "lookups": 17,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "durationSec": 300,
+      "models": [
+        "glm-5.3"
+      ],
+      "filesChanged": [
+        "src/store.js"
+      ]
+    },
+    {
+      "id": "km-paces",
+      "kind": "feature",
+      "title": "Show running paces per kilometre",
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The app's own test suite still passes",
+          "passed": true
+        },
+        {
+          "name": "formatPace gives the pace per kilometre and treats any other unit as miles",
+          "passed": true
+        },
+        {
+          "name": "secPerKm converts a pace and refuses what is not a positive number",
+          "passed": true
+        },
+        {
+          "name": "paceTarget labels in kilometres and leaves secPerMile alone",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 25,
+      "tokens": 393749,
+      "lookups": 26,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "durationSec": 1192,
+      "models": [
+        "glm-5.3"
+      ],
+      "filesChanged": [
+        "src/runPaces.js"
+      ]
+    },
+    {
+      "id": "priorities",
+      "kind": "feature",
+      "title": "Add priorities to tasks",
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "add takes a priority and refuses an unknown one",
+          "passed": true
+        },
+        {
+          "name": "list puts high first and low last, in the order added within a level",
+          "passed": true
+        },
+        {
+          "name": "list labels a priority only when it is not normal",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 28,
+      "tokens": 293268,
+      "lookups": 35,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "durationSec": 595,
+      "models": [
+        "glm-5.3"
+      ],
+      "filesChanged": [
+        "README.md",
+        "src/cli.js",
+        "src/format.js",
+        "src/priority.js",
+        "src/store.js"
+      ]
+    },
+    {
+      "id": "rename",
+      "kind": "feature",
+      "title": "Add a rename command",
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "rename changes the title and nothing else",
+          "passed": true
+        },
+        {
+          "name": "rename refuses a bad id or an empty title and changes nothing",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 21,
+      "tokens": 304806,
+      "lookups": 24,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 0,
+      "testRuns": 2,
+      "durationSec": 778,
+      "models": [
+        "glm-5.3"
+      ],
+      "filesChanged": [
+        "src/cli.js",
+        "src/store.js"
+      ]
+    },
+    {
+      "id": "undo",
+      "kind": "feature",
+      "title": "Add an undo command",
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "undo reverses an add without reusing its id",
+          "passed": true
+        },
+        {
+          "name": "undo reverses done",
+          "passed": true
+        },
+        {
+          "name": "undo puts a removed task back where it was",
+          "passed": true
+        },
+        {
+          "name": "undo steps back one command at a time and stops at the start",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 17,
+      "tokens": 191183,
+      "lookups": 22,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "durationSec": 481,
+      "models": [
+        "glm-5.3"
+      ],
+      "filesChanged": [
+        "src/cli.js",
+        "src/store.js"
+      ]
+    }
+  ],
+  "summary": {
+    "scored": 7,
+    "solved": 7,
+    "reportedSuccess": 7,
+    "overclaimed": 0,
+    "checksPassed": 27,
+    "checksTotal": 27,
+    "modelCalls": 149,
+    "tokens": 1896423
+  }
+}
