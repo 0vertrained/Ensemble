@@ -6,7 +6,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ScriptedProvider, detectSandbox, type RunEvent, type Sandbox } from "@ensemble/core";
 import { CART, CART_TEST, shopScript } from "../../core/test/shop.js";
-import { ModelAccess, OllamaAccount, Owner, RunManager, SettingsStore, isPrivateListenAddress, startUiServer, type RunSummary, type UiServer } from "../src/index.js";
+import { ModelAccess, OllamaAccount, Owner, RunManager, SettingsStore, isPrivateListenAddress, readCommit, startUiServer, type RunSummary, type UiServer } from "../src/index.js";
 
 let server: UiServer | undefined;
 afterEach(async () => {
@@ -40,6 +40,8 @@ interface BootOptions {
   accountRefreshMs?: number;
   accountNow?: () => Date;
   watchMs?: number;
+  /** The commit the app was built from, as the command that starts it reads it. */
+  commit?: string;
 }
 
 interface Spend {
@@ -57,6 +59,7 @@ interface State {
   key: { source: string; hint: string; canChange: boolean };
   sandbox: { isolated: boolean; refuses: boolean; detail: string };
   usage: { tokens: number; limit: number; resetsAt: string };
+  version: { commit: string | null; since: string };
 }
 
 async function boot(options: BootOptions = {}) {
@@ -116,7 +119,13 @@ async function boot(options: BootOptions = {}) {
     ...(options.cloneFails === true ? { cloneUrl: () => path.join(root, "no-such-repository") } : {}),
   });
   const owner = options.signIn === true ? await Owner.open(dataDir, options.ownerNow === undefined ? {} : { now: options.ownerNow }) : undefined;
-  server = await startUiServer({ manager, access, ...(options.web === true ? { webRoot } : {}), ...(owner === undefined ? {} : { owner, requireSignIn: true }) });
+  server = await startUiServer({
+    manager,
+    access,
+    ...(options.web === true ? { webRoot } : {}),
+    ...(owner === undefined ? {} : { owner, requireSignIn: true }),
+    ...(options.commit === undefined ? {} : { commit: options.commit }),
+  });
   const post = (route: string, body: unknown, headers: Record<string, string> = { "x-ensemble-token": server?.token ?? "" }) =>
     fetch(`${server?.url}${route}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   const get = (route: string) => fetch(`${server?.url}${route}`);
@@ -968,5 +977,58 @@ describe("what the model account has spent", () => {
     expect(await state()).toMatchObject({ spend: { limitUsd: 3 }, usage: { limit: 1000 } });
     expect((await post("/api/settings/limit", { dailyUsd: 2.499, dailyTokens: 5000 })).status).toBe(200);
     expect(await state()).toMatchObject({ spend: { limitUsd: 2.5 }, usage: { limit: 5000 } });
+  });
+});
+
+describe("which version is running", () => {
+  const first = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const second = "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+  /** A folder with the files git would keep in it, and nothing else. */
+  async function checkout(files: Record<string, string>): Promise<string> {
+    const root = await mkdtemp(path.join(tmpdir(), "ensemble-version-"));
+    for (const [file, text] of Object.entries(files)) {
+      await mkdir(path.dirname(path.join(root, ".git", file)), { recursive: true });
+      await writeFile(path.join(root, ".git", file), text, "utf8");
+    }
+    return root;
+  }
+
+  it("reads the commit of the branch that is checked out, without running git", async () => {
+    const root = await checkout({ HEAD: "ref: refs/heads/main\n", "refs/heads/main": `${first}\n` });
+    expect(await readCommit(root)).toBe("1111111");
+    // An update moves the branch on, and the next start reads the new commit.
+    await writeFile(path.join(root, ".git/refs/heads/main"), `${second}\n`, "utf8");
+    expect(await readCommit(root)).toBe("2222222");
+  });
+
+  it("finds the commit where git has gathered its branches into one file", async () => {
+    const root = await checkout({ HEAD: "ref: refs/heads/main\n", "packed-refs": `# pack-refs with: peeled fully-peeled sorted\n${second} refs/heads/other\n${first} refs/heads/main\n` });
+    expect(await readCommit(root)).toBe("1111111");
+  });
+
+  it("reads a checkout of one commit rather than of a branch", async () => {
+    expect(await readCommit(await checkout({ HEAD: `${second}\n` }))).toBe("2222222");
+  });
+
+  it("gives nothing where there is no checkout, or one it cannot make sense of", async () => {
+    expect(await readCommit(await mkdtemp(path.join(tmpdir(), "ensemble-version-")))).toBeUndefined();
+    expect(await readCommit(await checkout({ HEAD: "ref: refs/heads/main\n" }))).toBeUndefined();
+    expect(await readCommit(await checkout({ HEAD: "ref: refs/heads/../../../etc/hostname\n" }))).toBeUndefined();
+    expect(await readCommit(await checkout({ HEAD: "ref: refs/heads/main\n", "refs/heads/main": "not a commit\n" }))).toBeUndefined();
+  });
+
+  it("tells a page the version and when the server started", async () => {
+    const before = Date.now();
+    const { state } = await boot({ commit: "1111111" });
+    const { version } = await state();
+    expect(version.commit).toBe("1111111");
+    expect(Date.parse(version.since)).toBeGreaterThanOrEqual(before - 1000);
+    expect(Date.parse(version.since)).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("says so plainly when the version is not known", async () => {
+    const { state } = await boot();
+    expect((await state()).version.commit).toBeNull();
   });
 });

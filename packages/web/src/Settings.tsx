@@ -9,6 +9,8 @@ const dollars = (n: number): string => `$${n.toLocaleString("en-US", { minimumFr
 
 const day = (iso: string): string => (iso === "" ? "" : new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }));
 
+const since = (iso: string): string => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
 const clock = (iso: string): string => (iso === "" ? "midnight" : new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }));
 
 /** The model key, the daily limit, how runs are isolated on this machine, and the owner's password. */
@@ -334,6 +336,14 @@ export function Settings() {
                       ? "This machine is set to run nothing it cannot isolate, so no run can start until that is fixed."
                       : "The tests a run writes then execute as the account this app runs under, and can read what that account can. Use it only on projects and models you trust. Linux needs bubblewrap installed for the sandbox; macOS has what it needs; on Windows, run the app inside WSL."}
                 </p>
+              </section>
+
+              <section className="setting" aria-labelledby={`${id}-version-title`}>
+                <h2 id={`${id}-version-title`}>Version</h2>
+                <p className="now">
+                  {state.version.commit === null ? "This app has been running" : <>Version <code>{state.version.commit}</code>, running</>} since {since(state.version.since)}.
+                </p>
+                <p className="hint">The version changes when the app is updated, and the time is when it last started. After a change is merged, this is where to see that it has arrived.</p>
               </section>
 
               {session?.required && (

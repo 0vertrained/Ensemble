@@ -38,6 +38,8 @@ export interface UiServerOptions {
    */
   requireSignIn?: boolean;
   defaultModel?: string;
+  /** The commit this app was built from, when that is known. Shown in Settings, so an update can be seen to have arrived. */
+  commit?: string;
   /**
    * Other names this server may be addressed by, such as the name a private
    * network gives this machine. The server still listens on localhost only;
@@ -202,6 +204,9 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
     return { limitUsd: access.dailyUsd, ...(reading.view === undefined ? {} : reading.view), ...(reading.problem === undefined ? {} : { problem: reading.problem }) };
   }
 
+  /** When this server started, which is also when it last took up a new version. */
+  const since = new Date().toISOString();
+
   /** What a page needs to know about this server. The key itself is never part of it. */
   async function state(): Promise<unknown> {
     const sandbox = (await manager.sandbox()).status;
@@ -214,6 +219,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       usage: await manager.usage(),
       // What the model account itself reports, in dollars. Null where there is no account to ask.
       spend: await spend(),
+      version: { commit: options.commit ?? null, since },
     };
   }
 

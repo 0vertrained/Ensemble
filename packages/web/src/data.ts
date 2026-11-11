@@ -29,6 +29,8 @@ export interface ServerState {
   usage: { tokens: number; limit: number; resetsAt: string };
   /** What the model account itself reports, in dollars. Null where there is no account to ask. */
   spend: Spend | null;
+  /** The commit the app was built from, where that is known, and when this server started. */
+  version: { commit: string | null; since: string };
 }
 
 export interface Spend {
@@ -150,6 +152,7 @@ export function getState(): Promise<ServerState> {
       sandbox: { isolated: false, refuses: false, detail: "" },
       usage: { tokens: 0, limit: 0, resetsAt: "" },
       spend: null,
+      version: { commit: null, since: "" },
     });
   }
   return call<ServerState>("/api/state");
