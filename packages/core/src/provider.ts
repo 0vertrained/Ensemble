@@ -21,6 +21,17 @@ export interface ModelRequest {
    * can stream. What the pieces add up to is still returned as `text`.
    */
   onText?: (chunk: string) => void;
+  /**
+   * Called when a reply that had started to arrive is being asked for again,
+   * because the connection was lost or the model went quiet. The pieces handed
+   * to onText so far belong to a reply that will never be finished.
+   */
+  onRestart?: () => void;
+  /**
+   * Aborted when the run has ended or been stopped. A provider that can cut a
+   * call short does so at once and does not ask again.
+   */
+  signal?: AbortSignal;
 }
 
 export interface ModelResponse {
@@ -68,6 +79,7 @@ export class ScriptedProvider implements ModelProvider {
     const text = typeof reply === "string" ? reply : JSON.stringify(reply, null, 2);
     if (this.pace !== undefined && request.onText !== undefined) {
       for (let at = 0; at < text.length; at += this.pace.chunkChars) {
+        if (request.signal?.aborted === true) throw new Error("the run ended before the reply did");
         request.onText(text.slice(at, at + this.pace.chunkChars));
         await new Promise<void>((resolve) => setTimeout(resolve, this.pace?.delayMs));
       }

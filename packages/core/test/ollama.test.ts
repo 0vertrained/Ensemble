@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { OllamaProvider, type ModelRequest } from "../src/index.js";
 
@@ -26,9 +28,36 @@ function fakeFetch(...replies: (Response | Error)[]) {
 
 const ok = (body: object) => new Response(JSON.stringify(body), { status: 200 });
 const noSleep = async () => {};
+const line = (part: object): string => `${JSON.stringify(part)}\n`;
+
+/**
+ * A reply that arrives one piece at a time with a pause between pieces. After the last piece it ends, or says
+ * nothing more and never ends, the way a dead connection does, or breaks.
+ */
+function slowBody(pieces: string[], everyMs: number, then: "end" | "hang" | "break" = "end"): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let at = 0;
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      const next = (): void => {
+        const piece = pieces[at++];
+        if (piece !== undefined) {
+          controller.enqueue(encoder.encode(piece));
+          timer = setTimeout(next, everyMs);
+        } else if (then === "end") controller.close();
+        else if (then === "break") controller.error(new Error("socket hang up"));
+      };
+      next();
+    },
+    cancel() {
+      clearTimeout(timer);
+    },
+  });
+}
 
 describe("OllamaProvider", () => {
-  it("posts a non-streaming chat request with the key as a bearer token", async () => {
+  it("posts a chat request with the key as a bearer token, and asks for the reply as a stream", async () => {
     const { impl, calls } = fakeFetch(ok({ message: { content: '{"a":1}' }, prompt_eval_count: 120, eval_count: 30 }));
     const provider = new OllamaProvider({ apiKey: "secret-key", fetch: impl });
 
@@ -39,7 +68,8 @@ describe("OllamaProvider", () => {
     expect((calls[0]?.init.headers as Record<string, string>)["Authorization"]).toBe("Bearer secret-key");
     expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
       model: "gemma4:31b",
-      stream: false,
+      // Watched or not: a stream is what tells a model that is still writing from a connection that has died.
+      stream: true,
       messages: [
         { role: "system", content: "You are the Developer." },
         { role: "user", content: "Implement T-1." },
@@ -143,8 +173,164 @@ describe("OllamaProvider", () => {
 
   it("reports an error that arrives in the middle of a stream", async () => {
     const raw = JSON.stringify({ message: { content: "par" } }) + "\n" + JSON.stringify({ error: "model overloaded" }) + "\n";
-    const { impl } = fakeFetch(new Response(raw, { status: 200 }));
-    const provider = new OllamaProvider({ apiKey: "k", fetch: impl });
+    const { impl, calls } = fakeFetch(new Response(raw, { status: 200 }));
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl, sleep: noSleep });
     await expect(provider.complete({ ...request, onText: () => {} })).rejects.toThrow(/model overloaded/);
+    // The server said what was wrong, so asking again would only get the same answer.
+    expect(calls).toHaveLength(1);
+  });
+
+  it("lets a reply take as long as it likes while it keeps arriving", async () => {
+    const pieces = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => line({ message: { content: String(n) } }));
+    pieces.push(line({ message: { content: "" }, done: true, prompt_eval_count: 9, eval_count: 8 }));
+    const { impl, calls } = fakeFetch(new Response(slowBody(pieces, 30), { status: 200 }));
+    // Nine pieces 30 ms apart take well over the 150 ms of silence that would end the attempt.
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl, silenceMs: 150 });
+
+    expect(await provider.complete(request)).toEqual({ text: "01234567", inputTokens: 9, outputTokens: 8 });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("counts a model's reasoning as a sign of life, though it is no part of the answer", async () => {
+    const pieces = [0, 1, 2, 3, 4, 5, 6, 7].map(() => line({ message: { content: "", thinking: "hm " } }));
+    pieces.push(line({ message: { content: "42" }, done: true }));
+    const { impl } = fakeFetch(new Response(slowBody(pieces, 30), { status: 200 }));
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl, silenceMs: 150 });
+    const seen: string[] = [];
+
+    expect((await provider.complete({ ...request, onText: (chunk) => seen.push(chunk) })).text).toBe("42");
+    expect(seen).toEqual(["42"]);
+  });
+
+  it("asks again when a reply goes quiet, and withdraws what it had shown of it", async () => {
+    const { impl, calls } = fakeFetch(
+      new Response(slowBody([line({ message: { content: "par" } })], 1, "hang"), { status: 200 }),
+      ok({ message: { content: "whole" }, prompt_eval_count: 3, eval_count: 2 }),
+    );
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl, sleep: noSleep, silenceMs: 40 });
+    const seen: string[] = [];
+
+    const response = await provider.complete({ ...request, onText: (chunk) => seen.push(chunk), onRestart: () => seen.push("<again>") });
+
+    expect(response).toEqual({ text: "whole", inputTokens: 3, outputTokens: 2 });
+    expect(seen).toEqual(["par", "<again>", "whole"]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("asks again when the connection breaks in the middle of a reply", async () => {
+    const { impl, calls } = fakeFetch(
+      new Response(slowBody([line({ message: { content: "par" } })], 1, "break"), { status: 200 }),
+      ok({ message: { content: "whole" } }),
+    );
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl, sleep: noSleep });
+
+    expect((await provider.complete(request)).text).toBe("whole");
+    expect(calls).toHaveLength(2);
+  });
+
+  it("gives up on a model that stays quiet every time, and says how long it waited", async () => {
+    const { impl, calls } = fakeFetch(new Response(slowBody([], 1, "hang"), { status: 200 }));
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl, sleep: noSleep, silenceMs: 30, maxRetries: 1 });
+
+    await expect(provider.complete(request)).rejects.toThrow(/after 2 attempts \(nothing arrived for 30 ms\)/);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("does not wait for ever on a server that never answers", async () => {
+    // It ignores the signal as well, which a real connection would not: the wait has to end all the same.
+    const never = (() => new Promise<Response>(() => {})) as unknown as typeof fetch;
+    const provider = new OllamaProvider({ apiKey: "k", fetch: never, sleep: noSleep, silenceMs: 30, maxRetries: 0 });
+
+    await expect(provider.complete(request)).rejects.toThrow(/nothing arrived for 30 ms/);
+  });
+
+  it("ends a reply that keeps arriving but is never finished", async () => {
+    const encoder = new TextEncoder();
+    let sent = 0;
+    const endless = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            sent += 1;
+            controller.enqueue(encoder.encode(line({ message: { content: "x" } })));
+          },
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+    const provider = new OllamaProvider({ apiKey: "k", fetch: endless, sleep: noSleep, timeoutMs: 80, silenceMs: 1000, maxRetries: 0 });
+
+    await expect(provider.complete(request)).rejects.toThrow(/still not finished after 80 ms/);
+    // The connection is let go of, so the server is not left writing to nobody.
+    const then = sent;
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(sent - then).toBeLessThanOrEqual(2);
+  });
+
+  it("drops the call at once when the run is over, and does not ask again", async () => {
+    const controller = new AbortController();
+    const { impl, calls } = fakeFetch(new Response(slowBody([line({ message: { content: "par" } })], 1, "hang"), { status: 200 }));
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl, sleep: noSleep });
+    const seen: string[] = [];
+
+    const waiting = provider.complete({
+      ...request,
+      signal: controller.signal,
+      onText: (chunk) => {
+        seen.push(chunk);
+        controller.abort();
+      },
+      onRestart: () => seen.push("<again>"),
+    });
+
+    await expect(waiting).rejects.toThrow(/the run ended/);
+    expect(seen).toEqual(["par"]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("holds to all of this over a real connection", async () => {
+    let asked = 0;
+    // The first reply says a few words and then nothing more, the second breaks off, and the third is slow
+    // but alive: it reasons for a while before it answers.
+    const server = createServer((req, res) => {
+      req.resume();
+      asked += 1;
+      res.writeHead(200, { "Content-Type": "application/x-ndjson" });
+      res.write(line({ message: { content: "par" } }));
+      if (asked === 1) return;
+      if (asked === 2) return void setTimeout(() => res.destroy(), 20);
+      let sent = 0;
+      const timer = setInterval(() => {
+        sent += 1;
+        if (sent <= 10) return void res.write(line({ message: { content: "", thinking: "hm " } }));
+        clearInterval(timer);
+        res.end(line({ message: { content: "tial" }, done: true, prompt_eval_count: 5, eval_count: 7 }));
+      }, 30);
+      res.on("close", () => clearInterval(timer));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const provider = new OllamaProvider({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, sleep: noSleep, silenceMs: 150 });
+      const seen: string[] = [];
+
+      const response = await provider.complete({ ...request, onText: (chunk) => seen.push(chunk), onRestart: () => seen.push("<again>") });
+
+      expect(response).toEqual({ text: "partial", inputTokens: 5, outputTokens: 7 });
+      expect(seen).toEqual(["par", "<again>", "par", "<again>", "par", "tial"]);
+      expect(asked).toBe(3);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("makes no request for a run that is already over", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const { impl, calls } = fakeFetch(ok({ message: { content: "late" } }));
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl });
+
+    await expect(provider.complete({ ...request, signal: controller.signal })).rejects.toThrow(/the run ended/);
+    expect(calls).toHaveLength(0);
   });
 });
