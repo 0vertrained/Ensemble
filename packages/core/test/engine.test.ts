@@ -20,6 +20,8 @@ describe("a full team run", () => {
     // The test command really ran: first against the off-by-one, then against the fix.
     const runs = ofType(result.events, "command.ran");
     expect(runs.map((r) => r.exitCode)).toEqual([1, 0]);
+    // The log records how each run was kept apart from the machine.
+    expect(runs.map((r) => r.sandbox)).toEqual([workspace.sandbox.status.kind, workspace.sandbox.status.kind]);
     expect(runs[0]?.outputTail).toContain("expected at most 5 characters, got 6");
     expect(await workspace.read("src/truncate.mjs")).toContain("limit - 1");
 

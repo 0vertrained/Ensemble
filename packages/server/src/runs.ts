@@ -8,9 +8,10 @@
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
+  DEFAULT_CONFIG,
   JsonlEventStore,
   Recorder,
   ScriptedProvider,
@@ -19,6 +20,8 @@ import {
   demoConfig,
   demoRequest,
   demoScript,
+  detectSandbox,
+  parseSandboxMode,
   projectRun,
   readJsonl,
   runTeam,
@@ -30,6 +33,7 @@ import {
   type RoleId,
   type RunEvent,
   type RunStatus,
+  type Sandbox,
   type TeamConfigInput,
 } from "@ensemble/core";
 
@@ -88,6 +92,24 @@ export interface RunManagerOptions {
   demoPace?: { chunkChars: number; delayMs: number };
   /** Where a repository is fetched from. Replaced in tests. */
   cloneUrl?: (repo: string) => string;
+  /**
+   * How the commands of a run are isolated. Left out, the manager finds out for itself (ENSEMBLE_SANDBOX) and
+   * hides its own data folder, where the settings and every other run are kept.
+   */
+  sandbox?: Sandbox;
+  /** Tokens every real run together may use in a day. 0 is no limit. Asked each time a run starts. */
+  dailyTokens?: () => number;
+  /** The clock. Replaced in tests. */
+  now?: () => Date;
+}
+
+export interface Usage {
+  /** Tokens real runs have used since midnight. */
+  tokens: number;
+  /** The most they may use in a day. 0 is no limit. */
+  limit: number;
+  /** When the count starts again. */
+  resetsAt: string;
 }
 
 interface Meta {
@@ -95,6 +117,8 @@ interface Meta {
   title: string;
   source: string;
   startedAt: string;
+  /** Whether the run called a real model. Absent from runs kept before this was recorded. */
+  spends?: boolean;
 }
 
 interface ActiveRun {
@@ -102,7 +126,12 @@ interface ActiveRun {
   listeners: Set<(message: RunMessage) => void>;
   abort: AbortController;
   decide?: (decision: ApprovalDecision) => void;
+  /** The most tokens this run may still use, counted against the day. 0 for the demo. */
+  allowance: number;
 }
+
+const tokensOf = (events: readonly RunEvent[], since = 0): number =>
+  events.reduce((sum, e) => (e.type === "model.responded" && Date.parse(e.at) >= since ? sum + e.inputTokens + e.outputTokens : sum), 0);
 
 const exists = (target: string): Promise<boolean> =>
   stat(target).then(
@@ -121,8 +150,72 @@ export class RunError extends Error {
 
 export class RunManager {
   private readonly active = new Map<string, ActiveRun>();
+  /** Real runs that hold part of the day's tokens: from the moment they are let in until they end. */
+  private readonly holding = new Set<ActiveRun>();
+  /** Starts are let in one at a time, so two cannot both be given the same tokens. */
+  private admitting: Promise<void> = Promise.resolve();
+  private found: Promise<Sandbox> | undefined;
 
   constructor(private readonly options: RunManagerOptions) {}
+
+  /** How this manager's runs execute commands. */
+  sandbox(): Promise<Sandbox> {
+    this.found ??=
+      this.options.sandbox !== undefined
+        ? Promise.resolve(this.options.sandbox)
+        : detectSandbox({ mode: parseSandboxMode(process.env["ENSEMBLE_SANDBOX"]), hide: [this.options.dataDir] });
+    return this.found;
+  }
+
+  /** What real runs have used today, and what they may. */
+  async usage(): Promise<Usage> {
+    const now = (this.options.now ?? (() => new Date()))();
+    const midnight = new Date(now);
+    midnight.setHours(0, 0, 0, 0);
+    const next = new Date(midnight);
+    next.setDate(next.getDate() + 1);
+    const root = path.join(this.options.dataDir, "runs");
+    const ids = (await exists(root)) ? (await readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name) : [];
+    let tokens = 0;
+    for (const id of ids) {
+      const meta = await this.meta(id).catch(() => null);
+      // A run from more than a week ago cannot still be spending.
+      if (meta === null || Date.parse(meta.startedAt) < midnight.getTime() - 7 * 86_400_000) continue;
+      // Runs kept before this was recorded: a real run is one that is not the demo and has a workspace.
+      const spends = meta.spends ?? (meta.source !== "demo" && (await exists(path.join(this.dir(id), "workspace"))));
+      if (spends) tokens += tokensOf(await this.events(id), midnight.getTime());
+    }
+    return { tokens, limit: Math.max(0, this.options.dailyTokens?.() ?? 0), resetsAt: next.toISOString() };
+  }
+
+  /**
+   * Tokens a new run may be given today. Runs still going hold on to the rest of what they were given, so the
+   * limit holds even when several run side by side.
+   */
+  private async available(): Promise<number | undefined> {
+    const usage = await this.usage();
+    if (usage.limit === 0) return undefined;
+    let held = 0;
+    for (const run of this.holding) held += Math.max(0, run.allowance - tokensOf(run.events));
+    return usage.limit - usage.tokens - held;
+  }
+
+  /** Give a real run its share of the day, or refuse it. One start at a time passes through here. */
+  private admit(run: ActiveRun): Promise<void> {
+    const turn = this.admitting.then(async () => {
+      const available = await this.available();
+      if (available !== undefined && available <= 0) {
+        throw new RunError(
+          429,
+          "Today's token limit is used up, counting what the runs still going may use. Runs can start again after midnight, or raise the limit in Settings.",
+        );
+      }
+      run.allowance = Math.min(DEFAULT_CONFIG.budget.maxTokens, available ?? Infinity);
+      this.holding.add(run);
+    });
+    this.admitting = turn.catch(() => undefined);
+    return turn;
+  }
 
   get samples(): string[] {
     return Object.keys(this.options.samples ?? {});
@@ -188,10 +281,10 @@ export class RunManager {
     return () => run.listeners.delete(listener);
   }
 
-  private async create(title: string, source: string): Promise<Meta> {
-    const startedAt = new Date().toISOString();
+  private async create(title: string, source: string, spends: boolean): Promise<Meta> {
+    const startedAt = (this.options.now ?? (() => new Date()))().toISOString();
     const id = `${startedAt.slice(0, 19).replace(/[-:T]/g, "")}-${randomBytes(3).toString("hex")}`;
-    const meta: Meta = { id, title, source, startedAt };
+    const meta: Meta = { id, title, source, startedAt, spends };
     await mkdir(this.dir(id), { recursive: true });
     await writeFile(path.join(this.dir(id), "meta.json"), JSON.stringify(meta, null, 2), "utf8");
     return meta;
@@ -210,12 +303,40 @@ export class RunManager {
       const folder = request.folder?.trim() ?? "";
       if (!path.isAbsolute(folder)) throw new RunError(400, "Give the folder as a full path, starting from the root of the disk.");
       if (!(await stat(folder).then((s) => s.isDirectory(), () => false))) throw new RunError(400, `${folder} is not a folder on this machine.`);
+      // The app's own folder holds the saved key, the password and every run. It is never handed to a team.
+      const [given, own] = await Promise.all([realpath(folder), realpath(this.options.dataDir).catch(() => path.resolve(this.options.dataDir))]);
+      const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
+      if (inside(given, own) || inside(own, given)) {
+        throw new RunError(400, "That folder is, or holds, this app's own data. Choose the folder of a project instead.");
+      }
       from = folder;
     }
     const repo = request.repo?.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, "") ?? "";
     if (request.source === "github" && !/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(repo)) {
       throw new RunError(400, "Give the repository as owner/name, for example octocat/hello-world.");
     }
+    // Every run executes a test command. Where that must be isolated and cannot be, nothing starts.
+    const sandbox = await this.sandbox();
+    if (sandbox.status.kind === "none" && sandbox.status.refuses) {
+      throw new RunError(503, `Runs are switched off on this machine: the commands of a run must be isolated here, and ${sandbox.status.reason}.`);
+    }
+    const run: ActiveRun = { events: [], listeners: new Set(), abort: new AbortController(), allowance: 0 };
+    if (!demo) await this.admit(run);
+    try {
+      return await this.begin(request, run, { demo, title, from, repo, sandbox });
+    } catch (error) {
+      // A run that never got going gives back what it was holding.
+      this.holding.delete(run);
+      throw error;
+    }
+  }
+
+  private async begin(
+    request: StartRequest,
+    run: ActiveRun,
+    { demo, title, from, repo, sandbox }: { demo: boolean; title: string; from: string | undefined; repo: string; sandbox: Sandbox },
+  ): Promise<RunSummary> {
+    const allowance = run.allowance;
     // Asked for before anything is created, so a missing key is an error message and not a broken run.
     let provider: ModelProvider;
     if (demo) provider = new ScriptedProvider(demoScript(), this.options.demoPace ?? { chunkChars: 14, delayMs: 30 });
@@ -235,8 +356,8 @@ export class RunManager {
         : request.source === "github"
           ? `copy of github.com/${repo}`
           : `copy of ${from}`;
-    const meta = await this.create(title, sourceLabel);
-    const workspace = await Workspace.open(path.join(this.dir(meta.id), "workspace"));
+    const meta = await this.create(title, sourceLabel, !demo);
+    const workspace = await Workspace.open(path.join(this.dir(meta.id), "workspace"), { sandbox });
     if (from !== undefined) await copyProject(from, workspace.root);
     if (request.source === "github") {
       try {
@@ -247,7 +368,6 @@ export class RunManager {
       }
     }
 
-    const run: ActiveRun = { events: [], listeners: new Set(), abort: new AbortController() };
     this.active.set(meta.id, run);
     const say = (message: RunMessage): void => {
       for (const listener of run.listeners) listener(message);
@@ -267,13 +387,14 @@ export class RunManager {
           ...(request.testCommand ? { testCommand: request.testCommand } : {}),
           ...(request.testDir ? { testDir: request.testDir.endsWith("/") ? request.testDir : `${request.testDir}/` } : {}),
           testTimeoutMs: 900_000,
-          ...(request.maxModelCalls ? { budget: { maxModelCalls: request.maxModelCalls } } : {}),
+          budget: { ...(request.maxModelCalls ? { maxModelCalls: request.maxModelCalls } : {}), maxTokens: allowance },
         };
 
     const work = async (): Promise<void> => {
       const body = demo ? demoRequest.body : (request.body ?? "");
       if (request.setup && !demo) {
-        const setup = await workspace.run(request.setup, 900_000);
+        // Installing a project is the one command that gets the network. It is still shut in everywhere else.
+        const setup = await workspace.run(request.setup, 900_000, { network: true });
         if (setup.exitCode !== 0) {
           // Recorded as a run that failed at once, so the viewer has one shape to deal with.
           const recorder = new Recorder(meta.id, store, () => new Date(), onEvent);
@@ -306,6 +427,7 @@ export class RunManager {
         recorder.emit({ type: "run.finished", status: "failed", reason: `internal error: ${error instanceof Error ? error.message : String(error)}` });
       })
       .finally(() => {
+        this.holding.delete(run);
         this.active.delete(meta.id);
         say({ type: "end" });
       });
@@ -372,7 +494,7 @@ export class RunManager {
     }
     const first = events[0];
     if (first?.type !== "run.started") throw new RunError(400, "That is not a run log: it does not begin with the start of a run.");
-    const meta = await this.create(first.request.title, label);
+    const meta = await this.create(first.request.title, label, false);
     await writeFile(path.join(this.dir(meta.id), "meta.json"), JSON.stringify({ ...meta, startedAt: first.at }, null, 2), "utf8");
     await writeFile(path.join(this.dir(meta.id), "events.jsonl"), events.map((e) => JSON.stringify(e)).join("\n") + "\n", "utf8");
     return this.summary(meta.id);
@@ -385,7 +507,7 @@ export class RunManager {
     const root = path.join(this.dir(id), "workspace");
     if (!(await exists(beforeFile)) || !(await exists(root))) return [];
     const before = new Map(JSON.parse(await readFile(beforeFile, "utf8")) as [string, string][]);
-    const after = await snapshotWorkspace(await Workspace.open(root));
+    const after = await snapshotWorkspace(await Workspace.open(root, { sandbox: await this.sandbox() }));
     const changes: FileChange[] = [];
     for (const file of [...new Set([...before.keys(), ...after.keys()])].sort()) {
       const was = before.get(file);

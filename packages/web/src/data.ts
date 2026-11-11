@@ -21,6 +21,12 @@ export interface ServerState {
   samples: string[];
   canRunModels: boolean;
   defaultModel: string;
+  /** Where the model key comes from. The key itself never reaches a page, only its last characters. */
+  key: { source: "environment" | "saved" | "none"; hint: string; canChange: boolean };
+  /** How the commands of a run are kept apart from the machine. */
+  sandbox: { isolated: boolean; refuses: boolean; detail: string };
+  /** Tokens real runs have used today, and the most they may. A limit of 0 is no limit. */
+  usage: { tokens: number; limit: number; resetsAt: string };
 }
 
 export interface StartRequest {
@@ -84,9 +90,33 @@ async function call<T>(route: string, body?: unknown): Promise<T> {
     throw new ApiError("The app on this computer is not answering. Check that it is still running.");
   }
   const data = (await response.json().catch(() => ({}))) as T & { error?: string };
+  // The server no longer knows this browser: the sign-in screen takes over. A wrong password is also a 401,
+  // but it is an answer to the sign-in form and stays there.
+  if (response.status === 401 && !route.startsWith("/api/session")) window.dispatchEvent(new Event(SIGNED_OUT));
   if (!response.ok) throw new ApiError(data.error ?? "That did not work. Try again.");
   return data;
 }
+
+/** Sent on the window when the server answers that this browser is not signed in. */
+export const SIGNED_OUT = "ensemble:signed-out";
+
+export interface Session {
+  /** Whether this app asks for the owner's password. It does wherever it listens beyond its own computer. */
+  required: boolean;
+  /** Whether a password has been chosen. Until then, the first person to open the app chooses it. */
+  configured: boolean;
+  signedIn: boolean;
+}
+
+export function getSession(): Promise<Session> {
+  if (RECORDED) return Promise.resolve({ required: false, configured: false, signedIn: true });
+  return call<Session>("/api/session");
+}
+
+export const signIn = (password: string): Promise<Session> => call<Session>("/api/session", { password });
+export const choosePassword = (password: string): Promise<Session> => call<Session>("/api/session/setup", { password });
+export const signOut = (): Promise<Session> => call<Session>("/api/session/end", {});
+export const changePassword = (current: string, next: string): Promise<Session> => call<Session>("/api/session/password", { current, next });
 
 export async function listRuns(): Promise<RunSummary[]> {
   if (RECORDED) return RECORDED.map((r) => r.summary);
@@ -94,9 +124,22 @@ export async function listRuns(): Promise<RunSummary[]> {
 }
 
 export function getState(): Promise<ServerState> {
-  if (RECORDED) return Promise.resolve({ samples: [], canRunModels: false, defaultModel: "" });
+  if (RECORDED) {
+    return Promise.resolve({
+      samples: [],
+      canRunModels: false,
+      defaultModel: "",
+      key: { source: "none", hint: "", canChange: false },
+      sandbox: { isolated: false, refuses: false, detail: "" },
+      usage: { tokens: 0, limit: 0, resetsAt: "" },
+    });
+  }
   return call<ServerState>("/api/state");
 }
+
+export const saveKey = (key: string): Promise<ServerState> => call<ServerState>("/api/settings/key", { key });
+export const removeKey = (): Promise<ServerState> => call<ServerState>("/api/settings/key/remove", {});
+export const saveLimit = (dailyTokens: number): Promise<ServerState> => call<ServerState>("/api/settings/limit", { dailyTokens });
 
 export async function getModels(): Promise<string[]> {
   if (RECORDED) return [];

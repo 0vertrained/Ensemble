@@ -4,10 +4,11 @@ This puts the app on a small rented server that only your own devices can reach.
 
 - **Private.** The server accepts nothing from the internet. You reach it over [Tailscale](https://tailscale.com), a private network between your devices, at `http://ensemble:4317`.
 - **Separate from your computer.** The team's code and the tests it writes run on the server, not on your laptop.
+- **Shut in.** On the server, those tests run in a sandbox: no network, a read-only disk apart from the run's own copy, and no view of the model key, the app's settings or any other run. The app refuses to start a run it cannot isolate.
 - **One-way.** Your devices can open the app; the server cannot start connections to your devices.
 - **Self-updating.** Every hour it checks the `main` branch and rebuilds if something was merged.
 
-`setup.sh` does all of it on the server's first boot. You paste five lines when you create the server and never open a terminal.
+`setup.sh` does all of it on the server's first boot. You paste four lines when you create the server and never open a terminal.
 
 ## What you need first
 
@@ -16,7 +17,7 @@ This puts the app on a small rented server that only your own devices can reach.
 | Tailscale account, and the app on your phone and laptop | tailscale.com | Free for personal use |
 | Tailscale auth key | Tailscale admin console → **Settings** → **Keys** → **Generate auth key** | Leave **Reusable** off. It is used once. |
 | GitHub token | GitHub → your picture → **Settings** → **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token** | **Only select repositories** → Ensemble. **Repository permissions** → **Contents** → **Read-only**. Nothing else. |
-| Ollama key | ollama.com → **Settings** → **Keys** | Make a new one for the server, so it can be revoked on its own. Set a spending limit on the account. |
+| Ollama key | ollama.com → **Settings** → **Keys** | Make a new one for the server, so it can be revoked on its own. Do not paste it when you create the server: you enter it in the app afterwards. Set a spending limit on the account. |
 
 ## Create the server
 
@@ -27,7 +28,7 @@ These steps are for DigitalOcean. Any provider that runs Ubuntu 24.04 and accept
 3. **Image**: Ubuntu 24.04 (LTS) x64.
 4. **Size**: Basic, Regular, 2 GB memory / 1 CPU. Choose 4 GB / 2 CPUs if the projects you will point it at have large test suites.
 5. **Authentication**: Password, long and random. It is only a fallback for the provider's recovery console.
-6. **Advanced options** → **Add Initialization scripts** → paste the five lines below with your three values in place of the capitals.
+6. **Advanced options** → **Add Initialization scripts** → paste the four lines below with your two values in place of the capitals.
 7. **Hostname**: `ensemble`. Then **Create Droplet**.
 8. **Networking** → **Firewalls** → **Create Firewall**: delete every inbound rule, keep the outbound rules, and apply it to the droplet. This is a second lock in front of the server's own.
 
@@ -35,21 +36,35 @@ These steps are for DigitalOcean. Any provider that runs Ubuntu 24.04 and accept
 #!/bin/bash
 export TAILSCALE_AUTH_KEY='PASTE-TAILSCALE-KEY'
 export GITHUB_TOKEN='PASTE-GITHUB-TOKEN'
-export OLLAMA_API_KEY='PASTE-OLLAMA-KEY'
 curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github.raw" https://api.github.com/repos/0vertrained/Ensemble/contents/deploy/setup.sh | bash
 ```
 
-Setup takes about five minutes. Then, with Tailscale switched on, open `http://ensemble:4317` on your phone or laptop.
+Setup takes about five minutes. Then, with Tailscale switched on:
+
+1. Open `http://ensemble:4317` on your phone or laptop.
+2. **Choose a password.** The app asks the first person who opens it to choose one, so do this straight away. Each browser then signs in once and stays signed in for thirty days.
+3. Open **Settings** and paste the Ollama key under **Model key**. It is checked with Ollama and saved on the server.
+4. Still in Settings, read **Isolation**. It should say that commands run isolated. If it says no run can start, see the last section.
+5. **Daily limit** starts at 3,000,000 tokens for all runs together. Change it there if you want.
 
 ## What is protected, and what is not
 
-- **The app has no sign-in.** Its protection is that only devices on your Tailscale network can reach it. Do not share that network with people you would not hand the app to, and never turn on Tailscale Funnel for this server.
-- **Test runs are not sandboxed yet.** The team's tests run as an unprivileged account that cannot change the system or the app's code and cannot read the GitHub token. They can read the Ollama key, because the app holds it and they run under the same account. A spending limit on the Ollama account bounds that. A proper sandbox for test runs is the next piece of safety work.
-- **The three values you paste** stay in the provider's record of how the server was created. The app and its tests are blocked from reading that record. Treat the provider account itself as holding them: use a strong password and two-step sign-in there.
+- **Two locks.** Only devices on your Tailscale network can reach the app, and the app asks each browser for the password you chose. The password is kept only as a hash, five wrong tries in a row lock sign-in for a while, and changing it signs every other browser out. Until you choose it, anyone on your Tailscale network could, which is why step 2 comes first. Never turn on Tailscale Funnel for this server: the app does not encrypt its own traffic and counts on Tailscale to do it.
+- **Test runs are sandboxed.** The tests a model wrote, and a project's install command, cannot read the model key, the app's settings, other runs or the GitHub token, cannot change anything but the run's own copy, and tests cannot reach the network. The sandbox is bubblewrap, the one Flatpak uses. It rests on the Linux kernel and is not a virtual machine, so keep the server for this app alone.
+- **Installing a project uses the network.** A project's own install scripts run shut in, but with the network on, and could send out the copy of that project. Point it at projects you would be willing to install on a spare computer.
+- **The model key** is entered in the app and kept in one file on the server that only the app's account can read. It travels to the server inside Tailscale's encryption and is never sent back to a page.
+- **The two values you paste** stay in the provider's record of how the server was created. One is a Tailscale key that worked once and is now spent. The other is the GitHub token, which can only read the Ensemble repository. The app and its tests are blocked from reading that record.
+- **The daily limit** counts tokens. The reply being written when it is reached still finishes. Keep the spending limit on the Ollama account as the backstop.
 - **The GitHub token** can only read the Ensemble repository. When it expires, updates stop until you replace it in `/etc/ensemble/update.env`.
+
+## If you lose the password
+
+Open the droplet's **Recovery Console**, sign in as `root`, and run `ensemble-reset-password`. It forgets the password and signs every browser out. Then open the app and choose a new one. The saved model key and your runs are kept.
 
 ## If it does not come up
 
 Open the droplet's **Recovery Console**, sign in as `root` with the password from step 5, and read `/var/log/ensemble-setup.log`. The last line that starts with `==` is the step it reached.
+
+If the app opens but says no run can start, the sandbox could not be made to work on the server, and the app is refusing to run the team's commands without it. Step `6/8` in the same log says what it tried and what bubblewrap answered. Setup tries, in order: bubblewrap as installed, Ubuntu's own permission profile for it, a plainer profile, and last, lifting Ubuntu's restriction on namespaces for the whole server.
 
 To remove everything, destroy the droplet and remove the `ensemble` machine in the Tailscale admin console.

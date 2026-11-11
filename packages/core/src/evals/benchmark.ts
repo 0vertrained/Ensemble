@@ -232,7 +232,7 @@ async function runOne(loaded: LoadedTask, options: BenchmarkOptions): Promise<{ 
   const started = Date.now();
   const workspace = await prepareTask(loaded, await mkdtemp(path.join(tmpdir(), `ensemble-bench-${task.id}-`)));
   if (task.setup !== undefined) {
-    const setup = await workspace.run(task.setup, 900_000);
+    const setup = await workspace.run(task.setup, 900_000, { network: true });
     if (setup.exitCode !== 0) {
       return { result: empty(loaded, "setup_failed", `\`${task.setup}\` failed: ${setup.outputTail.slice(-500)}`), diff: "" };
     }

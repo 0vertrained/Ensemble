@@ -12,7 +12,10 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
+import { describeSandbox } from "@ensemble/core";
+import type { Owner } from "./owner.js";
 import { RunError, type RunManager, type StartRequest } from "./runs.js";
+import type { ModelAccess } from "./settings.js";
 
 export interface UiServerOptions {
   manager: RunManager;
@@ -25,11 +28,16 @@ export interface UiServerOptions {
    * from the internet or a shared network.
    */
   listen?: string;
-  /** Model names offered in the new-run form. */
-  listModels?: () => Promise<string[]>;
+  /** The model key and the daily limit. Without it only the demo can run and nothing can be set. */
+  access?: ModelAccess;
+  /** The owner's password. Needed wherever the app listens beyond this computer. */
+  owner?: Owner;
+  /**
+   * Ask for the owner's password. Left out, it is asked for whenever the app listens on anything but this
+   * computer's own loopback address, and not otherwise.
+   */
+  requireSignIn?: boolean;
   defaultModel?: string;
-  /** Whether real runs can start (a key is configured). */
-  canRunModels?: boolean;
   /**
    * Other names this server may be addressed by, such as the name a private
    * network gives this machine. The server still listens on localhost only;
@@ -57,11 +65,28 @@ const TYPES: Record<string, string> = {
 };
 const BODY_LIMIT = 30_000_000;
 
-function send(res: ServerResponse, status: number, body: unknown): void {
+function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   const text = JSON.stringify(body);
-  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...headers });
   res.end(text);
 }
+
+const SESSION_COOKIE = "ensemble_session";
+
+function cookie(req: IncomingMessage, name: string): string | undefined {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const at = part.indexOf("=");
+    if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim();
+  }
+  return undefined;
+}
+
+/** Scripts cannot read it, other sites cannot send it, and it lasts as long as the server keeps the session. */
+const sessionCookie = (token: string, seconds: number): Record<string, string> => ({
+  "set-cookie": `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${seconds}`,
+});
+
+const isLoopback = (address: string): boolean => address === "127.0.0.1" || address === "::1" || address === "localhost";
 
 async function readBody(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
@@ -94,7 +119,12 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
   const { manager } = options;
   const listen = options.listen ?? "127.0.0.1";
   if (!isPrivateListenAddress(listen)) {
-    throw new Error(`${listen} is not localhost or a Tailscale address. This app has no sign-in, so it only listens where nobody else can reach it.`);
+    throw new Error(`${listen} is not localhost or a Tailscale address. This app does not encrypt its own traffic, so it only listens where a private network does that for it.`);
+  }
+  const owner = options.owner;
+  const requireSignIn = options.requireSignIn ?? !isLoopback(listen);
+  if (requireSignIn && owner === undefined) {
+    throw new Error(`Listening on ${listen} needs the owner's password, and this server was started without a place to keep one.`);
   }
   const token = randomBytes(24).toString("hex");
   let allowedHosts = new Set<string>();
@@ -165,6 +195,19 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
     });
   }
 
+  /** What a page needs to know about this server. The key itself is never part of it. */
+  async function state(): Promise<unknown> {
+    const sandbox = (await manager.sandbox()).status;
+    return {
+      samples: manager.samples,
+      canRunModels: options.access?.canRun ?? false,
+      defaultModel: options.defaultModel ?? "",
+      key: { source: options.access?.keySource ?? "none", hint: options.access?.keyHint ?? "", canChange: options.access !== undefined && options.access.keySource !== "environment" },
+      sandbox: { isolated: sandbox.kind === "bubblewrap", refuses: sandbox.kind === "none" && sandbox.refuses, detail: describeSandbox(sandbox) },
+      usage: await manager.usage(),
+    };
+  }
+
   async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const parts = url.pathname.split("/").filter(Boolean).slice(1);
     const method = req.method ?? "GET";
@@ -174,16 +217,45 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       if (!tokenMatches(req.headers["x-ensemble-token"] as string | undefined)) throw new RunError(403, "This page is out of date. Reload it and try again.");
     }
 
-    if (parts[0] === "state" && method === "GET") {
-      return send(res, 200, {
-        samples: manager.samples,
-        canRunModels: options.canRunModels ?? false,
-        defaultModel: options.defaultModel ?? "",
-      });
+    // Who is asking. Everything below the sign-in routes needs the owner, wherever a password is asked for.
+    const session = cookie(req, SESSION_COOKIE);
+    const signedIn = !requireSignIn || (owner?.check(session) ?? false);
+    const whoami = (): unknown => ({ required: requireSignIn, configured: owner?.configured ?? false, signedIn });
+    if (parts[0] === "session") {
+      if (method === "GET" && parts[1] === undefined) return send(res, 200, whoami());
+      if (!requireSignIn || owner === undefined) throw new RunError(404, "This app does not ask for a password here.");
+      if (method === "POST" && (parts[1] === undefined || parts[1] === "setup")) {
+        const password = String((await readJson<{ password?: unknown }>(req)).password ?? "");
+        const token = parts[1] === "setup" ? await owner.choose(password) : await owner.signIn(password);
+        return send(res, 200, { required: true, configured: true, signedIn: true }, sessionCookie(token, 30 * 86_400));
+      }
+      if (method === "POST" && parts[1] === "end") {
+        await owner.signOut(session);
+        return send(res, 200, { required: true, configured: owner.configured, signedIn: false }, sessionCookie("", 0));
+      }
+      if (method === "POST" && parts[1] === "password") {
+        if (!signedIn) throw new RunError(401, "Sign in to use this app.");
+        const body = await readJson<{ current?: unknown; next?: unknown }>(req);
+        await owner.change(String(body.current ?? ""), String(body.next ?? ""), session);
+        return send(res, 200, whoami());
+      }
+      throw new RunError(404, "There is nothing at that address.");
     }
+    if (!signedIn) throw new RunError(401, "Sign in to use this app.");
+
+    if (parts[0] === "state" && method === "GET") return send(res, 200, await state());
     if (parts[0] === "models" && method === "GET") {
-      const models = await (options.listModels?.() ?? Promise.resolve([])).catch(() => [] as string[]);
+      const models = await (options.access?.listModels() ?? Promise.resolve([])).catch(() => [] as string[]);
       return send(res, 200, { models });
+    }
+    if (parts[0] === "settings" && method === "POST") {
+      const access = options.access;
+      if (access === undefined) throw new RunError(409, "This server has no settings to change.");
+      if (parts[1] === "key" && parts[2] === undefined) await access.setKey(String((await readJson<{ key?: unknown }>(req)).key ?? ""));
+      else if (parts[1] === "key" && parts[2] === "remove") await access.removeKey();
+      else if (parts[1] === "limit") await access.setDailyTokens((await readJson<{ dailyTokens?: unknown }>(req)).dailyTokens);
+      else throw new RunError(404, "There is nothing at that address.");
+      return send(res, 200, await state());
     }
     if (parts[0] === "import" && method === "POST") {
       const body = await readJson<{ log?: string; label?: string }>(req);

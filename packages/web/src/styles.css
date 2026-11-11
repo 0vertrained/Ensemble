@@ -252,7 +252,7 @@ a { color: var(--link); }
 .field { margin: 22px 0 0; padding: 0; border: 0; max-width: 620px; min-width: 0; }
 .field label, .field legend { display: block; padding: 0; font-size: 17px; line-height: 24px; font-weight: 700; }
 .hint { display: block; margin: 4px 0 10px; font-size: 15px; line-height: 22px; font-weight: 450; color: var(--muted); }
-.field input[type="text"], .field textarea { display: block; width: 100%; min-height: 48px; padding: 10px 14px; border: 2px solid var(--ink); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; font-size: 16.5px; line-height: 26px; }
+.field input[type="text"], .field input[type="password"], .field input[type="number"], .field textarea { display: block; width: 100%; min-height: 48px; padding: 10px 14px; border: 2px solid var(--ink); border-radius: 8px; background: #fff; color: var(--ink); font: inherit; font-size: 16.5px; line-height: 26px; }
 .field textarea { min-height: 132px; resize: vertical; }
 .field [aria-invalid="true"] { border-color: var(--bad); }
 .choice { display: flex; align-items: flex-start; gap: 12px; min-height: 48px; margin-top: 12px; padding: 12px 14px; border: 2px solid var(--rule); border-radius: 8px; cursor: pointer; font-weight: 450 !important; }
@@ -320,6 +320,8 @@ a { color: var(--link); }
 }
 @media (max-width: 520px) {
   .controls .btn { flex: 1 1 0; min-width: 0; padding: 0 12px; }
+  /* Four buttons do not fit one row of a phone: two rows of two. */
+  .controls.four .btn { flex: 1 1 40%; white-space: nowrap; }
   .controls .scrub { order: 2; }
   .bar { padding-top: 14px; padding-bottom: 14px; gap: 10px 16px; }
   .scrub label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -330,3 +332,15 @@ a { color: var(--link); }
   html { scroll-behavior: auto; }
   .app *, .app *::before, .app *::after { animation: none !important; transition: none !important; }
 }
+
+/* Settings */
+.setting { margin-top: 30px; padding-top: 24px; border-top: 1px solid var(--rule); }
+.setting h2 { margin: 0; font-size: 22px; line-height: 28px; font-weight: 800; }
+.setting .now { margin: 8px 0 0; max-width: 60ch; font-size: 16.5px; line-height: 26px; }
+.setting .now.warn { font-weight: 700; color: var(--bad); }
+.setting .meter { margin-top: 14px; }
+.setting .meter .track { height: 8px; margin-top: 6px; border-radius: 4px; background: var(--paper-well); overflow: hidden; }
+.setting .meter .fill { height: 100%; background: var(--ink); }
+.field input.short { max-width: 260px; }
+.saved { margin: 10px 0 0; font-size: 15.5px; line-height: 22px; font-weight: 700; color: var(--good); }
+.shelf-note a { color: inherit; font-weight: 700; }

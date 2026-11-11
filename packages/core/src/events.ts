@@ -60,7 +60,16 @@ export type EventBody =
   | { type: "gate.evaluated"; gate: "review" | "tests" | "security" | "plan_approval"; subject?: string; passed: boolean; detail: string }
   | { type: "rework.requested"; taskId: string; source: "review" | "tests"; round: number; reasons: string[] }
   | { type: "files.written"; agent: string; paths: string[] }
-  | { type: "command.ran"; command: string; exitCode: number | null; timedOut: boolean; durationMs: number; outputTail: string }
+  | {
+      type: "command.ran";
+      command: string;
+      exitCode: number | null;
+      timedOut: boolean;
+      durationMs: number;
+      outputTail: string;
+      /** How the command was kept apart from the machine. Absent from logs written before this was recorded. */
+      sandbox?: "bubblewrap" | "none";
+    }
   | { type: "approval.requested"; gate: "plan" }
   | { type: "approval.resolved"; gate: "plan"; approved: boolean; by: string; note?: string }
   | { type: "run.finished"; status: RunStatus; reason?: string };

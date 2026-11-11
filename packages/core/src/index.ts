@@ -10,6 +10,7 @@ export * from "./plan.js";
 export * from "./projection.js";
 export * from "./provider.js";
 export * from "./roles.js";
+export * from "./sandbox.js";
 export * from "./workspace.js";
 export * from "./tools.js";
 export * from "./demo/scenario.js";
