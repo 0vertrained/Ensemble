@@ -84,8 +84,9 @@ const USAGE = `ensemble <command>
         sign or decline the plan, and replay past runs. Runs work on a copy
         of the folder you choose. The model key comes from OLLAMA_API_KEY or
         is entered in the app's Settings; without one only the demo runs.
-        ENSEMBLE_DAILY_TOKENS limits what all runs may use in a day until a
-        limit is set in Settings. When the app listens beyond this computer
+        ENSEMBLE_DAILY_TOKENS limits what all runs may use in a day, and
+        ENSEMBLE_DAILY_USD what the Ollama account may spend in a day by
+        Ollama's own count, until limits are set in Settings. When the app listens beyond this computer
         (--listen), it asks for the owner's password: the first person to
         open it chooses one. ENSEMBLE_SIGN_IN=on asks for it here too.
 
@@ -406,12 +407,14 @@ async function ui(argv: string[]): Promise<number> {
   const dataDir = path.resolve(values.data ?? path.join(homedir(), ".ensemble"));
   const dailyTokens = env["ENSEMBLE_DAILY_TOKENS"]?.trim() ? Number(env["ENSEMBLE_DAILY_TOKENS"]) : undefined;
   if (dailyTokens !== undefined && (!Number.isInteger(dailyTokens) || dailyTokens < 0)) throw new Error("ENSEMBLE_DAILY_TOKENS must be a whole number of tokens; 0 means no limit");
+  const dailyUsd = env["ENSEMBLE_DAILY_USD"]?.trim() ? Number(env["ENSEMBLE_DAILY_USD"]) : undefined;
+  if (dailyUsd !== undefined && (!Number.isFinite(dailyUsd) || dailyUsd < 0)) throw new Error("ENSEMBLE_DAILY_USD must be an amount in dollars; 0 means no limit");
   const access = new ModelAccess({
     store: await SettingsStore.open(dataDir),
-    model: defaultModel,
     ...(env["OLLAMA_API_KEY"] ? { envKey: env["OLLAMA_API_KEY"] } : {}),
     ...(env["OLLAMA_HOST"] !== undefined ? { host: env["OLLAMA_HOST"] } : {}),
     ...(dailyTokens === undefined ? {} : { envDailyTokens: dailyTokens }),
+    ...(dailyUsd === undefined ? {} : { envDailyUsd: dailyUsd }),
   });
   const manager = new RunManager({
     dataDir,
@@ -419,6 +422,8 @@ async function ui(argv: string[]): Promise<number> {
     provider: () => access.provider(),
     defaultModel,
     dailyTokens: () => access.dailyTokens,
+    dailyUsd: () => access.dailyUsd,
+    account: access.account,
   });
   // Found before the first page is served, so the page can say how runs are isolated.
   const sandbox = await manager.sandbox();
@@ -440,6 +445,7 @@ async function ui(argv: string[]): Promise<number> {
   console.log(access.canRun ? `Models come from ${env["OLLAMA_HOST"] ?? OLLAMA_CLOUD_URL}.` : "No model key is set yet, so only the demo can run. Add one in the app, under Settings.");
   console.log(describeSandbox(sandbox.status));
   if (access.dailyTokens > 0) console.log(`All runs together may use ${access.dailyTokens.toLocaleString("en-US")} tokens a day.`);
+  if (access.dailyUsd > 0) console.log(`Runs stop once the model account has used $${access.dailyUsd.toFixed(2)} in a day.`);
   const listensBeyond = !["127.0.0.1", "::1", "localhost"].includes((values.listen ?? env["ENSEMBLE_LISTEN"] ?? "127.0.0.1").trim());
   if (listensBeyond || signIn === "on") console.log("It asks for the owner's password. The first person to open it chooses one.");
   console.log(listensBeyond ? "It answers the devices on its private network. Press Ctrl+C to close it." : "It answers this computer only. Press Ctrl+C to close it.");

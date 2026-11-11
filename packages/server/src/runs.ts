@@ -10,6 +10,7 @@ import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { AccountReading } from "./account.js";
 import {
   DEFAULT_CONFIG,
   JsonlEventStore,
@@ -99,6 +100,14 @@ export interface RunManagerOptions {
   sandbox?: Sandbox;
   /** Tokens every real run together may use in a day. 0 is no limit. Asked each time a run starts. */
   dailyTokens?: () => number;
+  /**
+   * Dollars the model account may use in a day, and where to read what it has used. The figures are the model
+   * service's own, so they count spending from anywhere, not only from this app.
+   */
+  dailyUsd?: () => number;
+  account?: { read(options?: { fresh?: boolean }): Promise<AccountReading | null> };
+  /** How often the account is read while runs are going. */
+  watchMs?: number;
   /** The clock. Replaced in tests. */
   now?: () => Date;
 }
@@ -154,6 +163,7 @@ export class RunManager {
   private readonly holding = new Set<ActiveRun>();
   /** Starts are let in one at a time, so two cannot both be given the same tokens. */
   private admitting: Promise<void> = Promise.resolve();
+  private watching: ReturnType<typeof setInterval> | undefined;
   private found: Promise<Sandbox> | undefined;
 
   constructor(private readonly options: RunManagerOptions) {}
@@ -200,9 +210,52 @@ export class RunManager {
     return usage.limit - usage.tokens - held;
   }
 
+  /**
+   * Whether the day's dollars are used up, by the model service's own count. Returns the words to refuse or
+   * stop a run with, or nothing when runs may go on.
+   */
+  private async overSpent(): Promise<{ status: number; message: string } | undefined> {
+    const limit = this.options.dailyUsd?.() ?? 0;
+    if (limit <= 0 || this.options.account === undefined) return undefined;
+    const reading = await this.options.account.read({ fresh: true });
+    // No key, or a model service with no account to ask: there are no dollars to count.
+    if (reading === null) return undefined;
+    if (reading.view === undefined) {
+      // A limit that cannot be checked holds nothing, so nothing starts until it can be.
+      return { status: 503, message: `Today's spending cannot be checked, so no run can start. ${reading.problem ?? ""} Try again in a minute, or take the dollar limit off in Settings.`.replace("  ", " ") };
+    }
+    // An older plan is not billed in dollars; its own session and weekly limits are the ceiling.
+    if (reading.view.legacy !== undefined) return undefined;
+    if (reading.view.todayUsd >= limit) {
+      const dollars = (n: number): string => `$${n.toFixed(2)}`;
+      return { status: 429, message: `Today's spending limit is reached: Ollama reports ${dollars(reading.view.todayUsd)} used today, and the limit is ${dollars(limit)}. Runs can start again after midnight, or raise the limit in Settings.` };
+    }
+    return undefined;
+  }
+
+  /** While real runs are going, the account is read every minute, and the runs are stopped once the day's dollars are used up. */
+  private watch(): void {
+    if (this.watching !== undefined || (this.options.dailyUsd?.() ?? 0) <= 0 || this.options.account === undefined) return;
+    this.watching = setInterval(() => {
+      if (this.holding.size === 0) {
+        clearInterval(this.watching);
+        this.watching = undefined;
+        return;
+      }
+      void this.overSpent().then((over) => {
+        // Not being able to read the figures for a moment does not stop work that was let in; reaching the limit does.
+        if (over === undefined || over.status !== 429) return;
+        for (const run of this.holding) this.end(run, "stopped: today's spending limit was reached");
+      });
+    }, this.options.watchMs ?? 60_000);
+    this.watching.unref();
+  }
+
   /** Give a real run its share of the day, or refuse it. One start at a time passes through here. */
   private admit(run: ActiveRun): Promise<void> {
     const turn = this.admitting.then(async () => {
+      const over = await this.overSpent();
+      if (over !== undefined) throw new RunError(over.status, over.message);
       const available = await this.available();
       if (available !== undefined && available <= 0) {
         throw new RunError(
@@ -212,6 +265,7 @@ export class RunManager {
       }
       run.allowance = Math.min(DEFAULT_CONFIG.budget.maxTokens, available ?? Infinity);
       this.holding.add(run);
+      this.watch();
     });
     this.admitting = turn.catch(() => undefined);
     return turn;
@@ -467,12 +521,17 @@ export class RunManager {
     this.dir(id);
     const run = this.active.get(id);
     if (run === undefined) throw new RunError(409, "This run has already finished.");
-    run.abort.abort();
+    this.end(run);
+  }
+
+  /** Stop a run that is going. Without a reason it was the person who stopped it. */
+  private end(run: ActiveRun, reason?: string): void {
+    run.abort.abort(reason);
     // A run waiting for a signature would wait forever; stopping it declines the plan.
     if (run.decide !== undefined) {
       const decide = run.decide;
       delete run.decide;
-      decide({ approved: false, by: "you", note: "stopped before the plan was signed" });
+      decide({ approved: false, by: "you", note: reason ?? "stopped before the plan was signed" });
     }
   }
 

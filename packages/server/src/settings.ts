@@ -9,11 +9,13 @@
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { OLLAMA_CLOUD_URL, OllamaProvider } from "@ensemble/core";
+import { OllamaAccount } from "./account.js";
 import { RunError } from "./runs.js";
 
 interface Saved {
   ollamaApiKey?: string;
   dailyTokens?: number;
+  dailyUsd?: number;
 }
 
 export class SettingsStore {
@@ -42,6 +44,10 @@ export class SettingsStore {
     return typeof this.saved.dailyTokens === "number" ? this.saved.dailyTokens : undefined;
   }
 
+  get dailyUsd(): number | undefined {
+    return typeof this.saved.dailyUsd === "number" ? this.saved.dailyUsd : undefined;
+  }
+
   async update(change: (saved: Saved) => void): Promise<void> {
     const next = { ...this.saved };
     change(next);
@@ -63,8 +69,12 @@ export interface ModelAccessOptions {
   host?: string;
   /** ENSEMBLE_DAILY_TOKENS: the limit until the owner sets one in the app. 0 or absent is no limit. */
   envDailyTokens?: number;
-  /** The model asked for one word when a new key is checked. */
-  model: string;
+  /** ENSEMBLE_DAILY_USD: the same, in dollars, checked against what the model service says the account spent. */
+  envDailyUsd?: number;
+  /** The clock, for the account's figures. Replaced in tests. */
+  now?: () => Date;
+  /** The least time between two reads of the account's figures. */
+  accountRefreshMs?: number;
   fetch?: typeof fetch;
 }
 
@@ -73,8 +83,17 @@ export type KeySource = "environment" | "saved" | "none";
 /** Where the model key comes from, and how much may be spent in a day. */
 export class ModelAccess {
   private readonly fetchImpl: typeof fetch;
+  /** What the model account reports about its own spending. Only Ollama's own service has it. */
+  readonly account: OllamaAccount;
   constructor(private readonly options: ModelAccessOptions) {
     this.fetchImpl = options.fetch ?? fetch;
+    this.account = new OllamaAccount({
+      base: () => this.base,
+      key: () => this.key,
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+      ...(options.now ? { now: options.now } : {}),
+      ...(options.accountRefreshMs === undefined ? {} : { refreshMs: options.accountRefreshMs }),
+    });
   }
 
   private get base(): string {
@@ -118,18 +137,14 @@ export class ModelAccess {
     if (key.length > 500 || /\s/.test(key)) throw new RunError(400, "That does not look like a key: it has spaces in it, or it is far too long.");
     let status: number;
     try {
-      const response = await this.fetchImpl(`${this.base}/api/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ model: this.options.model, stream: false, messages: [{ role: "user", content: "Say ok." }], options: { num_predict: 1 } }),
-        signal: AbortSignal.timeout(30_000),
-      });
+      // The balance costs nothing to ask for, and a wrong key is answered with a plain "no".
+      const response = await this.fetchImpl(`${this.base}/api/balance`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(30_000) });
       status = response.status;
       void response.body?.cancel().catch(() => {});
     } catch {
       throw new RunError(502, "The model service could not be reached to check the key, so it was not saved. Try again in a moment.");
     }
-    // Only a plain "no" turns a key down. A missing model or a busy service says nothing about the key.
+    // Only a plain "no" turns a key down. A busy service, or one without this address, says nothing about the key.
     if (status === 401 || status === 403) throw new RunError(400, "The model service did not accept that key, so it was not saved. Check that all of it was copied.");
     await this.options.store.update((saved) => {
       saved.ollamaApiKey = key;
@@ -154,6 +169,20 @@ export class ModelAccess {
     }
     await this.options.store.update((saved) => {
       saved.dailyTokens = given;
+    });
+  }
+
+  /** Dollars the account may use in a day before runs are refused and stopped. 0 is no limit. */
+  get dailyUsd(): number {
+    return this.options.store.dailyUsd ?? this.options.envDailyUsd ?? 0;
+  }
+
+  async setDailyUsd(given: unknown): Promise<void> {
+    if (typeof given !== "number" || !Number.isFinite(given) || given < 0 || given > 100_000) {
+      throw new RunError(400, "Give the limit in dollars, such as 5 or 2.50. 0 means no limit.");
+    }
+    await this.options.store.update((saved) => {
+      saved.dailyUsd = Math.round(given * 100) / 100;
     });
   }
 }
