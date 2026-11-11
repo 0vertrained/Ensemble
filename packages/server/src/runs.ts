@@ -1,7 +1,7 @@
 /**
  * Runs the team in the background for the web UI and keeps what a viewer
  * needs: the event log, the reply being written right now, and the plan
- * waiting for a signature.
+ * waiting for an answer.
  *
  * A run never touches the folder it was pointed at. The folder is copied to
  * a scratch workspace under the data directory and the team works there.
@@ -25,6 +25,7 @@ import {
   parseSandboxMode,
   projectRun,
   readJsonl,
+  ControlError,
   runTeam,
   snapshotWorkspace,
   unifiedDiff,
@@ -32,6 +33,7 @@ import {
   type ArtifactKind,
   type ModelProvider,
   type RoleId,
+  type RunControls,
   type RunEvent,
   type RunStatus,
   type Sandbox,
@@ -73,8 +75,11 @@ export interface RunSummary {
 
 export type RunMessage =
   | { type: "event"; event: RunEvent }
-  /** A piece of the reply an agent is writing. With `restart`, what was sent of that reply so far is withdrawn. */
-  | { type: "text"; agent: string; role: RoleId; kind: ArtifactKind; subject?: string; chunk: string; restart?: true }
+  /**
+   * A piece of the reply an agent is writing. With `restart`, what was sent of that reply so far is withdrawn.
+   * With `thinking`, no text: that many characters of reasoning arrived, which are counted and not shown.
+   */
+  | { type: "text"; agent: string; role: RoleId; kind: ArtifactKind; subject?: string; chunk: string; restart?: true; thinking?: number }
   | { type: "end" };
 
 export interface FileChange {
@@ -106,6 +111,8 @@ export interface RunManagerOptions {
    * service's own, so they count spending from anywhere, not only from this app.
    */
   dailyUsd?: () => number;
+  /** The model a boosted agent is moved to, when one has been chosen. */
+  boostModel?: () => string | undefined;
   account?: { read(options?: { fresh?: boolean }): Promise<AccountReading | null> };
   /** How often the account is read while runs are going. */
   watchMs?: number;
@@ -136,6 +143,8 @@ interface ActiveRun {
   listeners: Set<(message: RunMessage) => void>;
   abort: AbortController;
   decide?: (decision: ApprovalDecision) => void;
+  /** What a person can do to the run's agents, once the run has started. */
+  controls?: RunControls;
   /** The most tokens this run may still use, counted against the day. 0 for the demo. */
   allowance: number;
 }
@@ -470,6 +479,11 @@ export class RunManager {
         onEvent,
         onText: (call, chunk) => say({ type: "text", ...call, chunk }),
         onRestart: (call) => say({ type: "text", ...call, chunk: "", restart: true }),
+        // Reasoning is not shown, only counted: how much of it arrived tells a watcher the model is at work.
+        onThinking: (call, chars) => say({ type: "text", ...call, chunk: "", thinking: chars }),
+        onControls: (controls) => {
+          run.controls = controls;
+        },
         signal: run.abort.signal,
         approve: () =>
           new Promise<ApprovalDecision>((resolve) => {
@@ -511,12 +525,51 @@ export class RunManager {
   approve(id: string, decision: { approved: boolean; note?: string }): void {
     this.dir(id);
     const run = this.active.get(id);
-    if (run?.decide === undefined) throw new RunError(409, "This run is not waiting for a signature.");
+    if (run?.decide === undefined) throw new RunError(409, "This run is not waiting for an answer to its plan.");
     const note = decision.note?.trim() ?? "";
     if (!decision.approved && note === "") throw new RunError(400, "Say what should change, so the team knows why the plan was declined.");
     const decide = run.decide;
     delete run.decide;
     decide({ approved: decision.approved, by: "you", ...(note === "" ? {} : { note }) });
+  }
+
+  /**
+   * One thing a person does to one agent of a run that is going. The run writes it to its own log. What comes
+   * back is what the person is owed an answer to: the report a nudge asked for, the note as it was kept, the
+   * model a boost moved the agent to.
+   */
+  operate(id: string, agent: string, action: string, body: { text?: unknown }): { ok: true; report?: string; note?: string; model?: string } {
+    this.dir(id);
+    const controls = this.active.get(id)?.controls;
+    if (controls === undefined) throw new RunError(409, "This run has already finished.");
+    try {
+      switch (action) {
+        case "pause":
+          controls.pause(agent);
+          return { ok: true };
+        case "resume":
+          controls.resume(agent);
+          return { ok: true };
+        case "boost": {
+          const model = this.options.boostModel?.();
+          if (model === undefined) throw new RunError(409, "No heavier model has been chosen. Choose one in Settings, under Boost.");
+          controls.boost(agent, model);
+          return { ok: true, model };
+        }
+        case "unboost":
+          controls.unboost(agent);
+          return { ok: true };
+        case "nudge":
+          return { ok: true, report: controls.nudge(agent) };
+        case "message":
+          return { ok: true, note: controls.tell(agent, typeof body.text === "string" ? body.text : "") };
+        default:
+          throw new RunError(404, "There is nothing at that address.");
+      }
+    } catch (error) {
+      if (error instanceof ControlError) throw new RunError(error.message === "This run has ended." ? 409 : 400, error.message);
+      throw error;
+    }
   }
 
   stop(id: string): void {
@@ -529,11 +582,11 @@ export class RunManager {
   /** Stop a run that is going. Without a reason it was the person who stopped it. */
   private end(run: ActiveRun, reason?: string): void {
     run.abort.abort(reason);
-    // A run waiting for a signature would wait forever; stopping it declines the plan.
+    // A run waiting for an answer to its plan would wait forever; stopping it sends the plan back.
     if (run.decide !== undefined) {
       const decide = run.decide;
       delete run.decide;
-      decide({ approved: false, by: "you", note: reason ?? "stopped before the plan was signed" });
+      decide({ approved: false, by: "you", note: reason ?? "stopped before the plan was approved" });
     }
   }
 

@@ -3,12 +3,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isStatic, openStream } from "./data.js";
 import { buildDocument, inkOf, kindWords, type RunDocument } from "./model/document.js";
 import { withChunk, without, type LiveText } from "./model/live.js";
+import { Meter } from "./monitor/meter.js";
+import { seatOf } from "./monitor/model.js";
 
 export type { LiveText };
 
 export interface RunState {
   doc: RunDocument;
   events: RunEvent[];
+  /** The events the page is showing: all of them, or those up to the replay position. */
+  visible: RunEvent[];
+  /** How fast each agent's model is writing right now. */
+  meter: Meter;
   /** How many events the page is showing. Less than events.length while replaying. */
   position: number;
   /** Showing the newest event as it arrives. */
@@ -43,10 +49,15 @@ function restAfter(events: readonly RunEvent[], index: number): number {
 }
 
 const NAMES: Record<string, string> = {
-  po: "The product owner", ar: "The architect", de: "The designer", tl: "The tech lead", d1: "Developer 1",
-  d2: "Developer 2", rv: "The reviewer", qa: "QA", se: "Security", re: "Release",
+  po: "The product owner", ar: "The architect", de: "The designer", tl: "The tech lead", d1: "Dev A",
+  d2: "Dev B", rv: "The reviewer", qa: "QA", se: "Security", re: "Release",
 };
 const who = (role: string, agent: string): string => NAMES[inkOf(role, agent)] ?? agent;
+/** The same name as it reads in the middle of a sentence. */
+const whom = (agent: string): string => {
+  const name = who("", agent);
+  return name.startsWith("The ") ? `the ${name.slice(4)}` : name;
+};
 const GATES: Record<string, string> = { review: "The review", tests: "The test run", security: "The security check", plan_approval: "The plan" };
 
 /** What happened at one step of a run, as a sentence. */
@@ -82,11 +93,23 @@ function describe(event: RunEvent | undefined): string {
     case "command.ran":
       return `The harness runs the tests: they ${event.exitCode === 0 ? "pass" : "fail"}`;
     case "approval.requested":
-      return "The plan waits for a signature";
+      return "The plan waits for your answer";
     case "approval.resolved":
-      return event.approved ? "The plan is signed" : "The plan is declined";
+      return event.approved ? "The plan is approved" : "The plan is sent back";
     case "files.written":
       return `${who("", event.agent)} puts ${event.paths.length} file${event.paths.length === 1 ? "" : "s"} in place`;
+    case "operator.paused":
+      return `You pause ${whom(event.agent)}`;
+    case "operator.resumed":
+      return `You let ${whom(event.agent)} go on`;
+    case "operator.boosted":
+      return `You move ${whom(event.agent)} to ${event.model}`;
+    case "operator.unboosted":
+      return `You put ${whom(event.agent)} back on its own model`;
+    case "operator.nudged":
+      return `You ask how ${whom(event.agent)} is getting on`;
+    case "operator.message":
+      return `You send ${whom(event.agent)} a note`;
     case "run.finished":
       return "The run ends";
   }
@@ -127,6 +150,7 @@ export function useRun(id: string): RunState {
   const [missing, setMissing] = useState(false);
   const [liveText, setLiveText] = useState<Map<string, LiveText>>(new Map());
   const caughtUp = useRef(false);
+  const meter = useRef(new Meter()).current;
 
   useEffect(() => {
     setEvents([]);
@@ -136,6 +160,7 @@ export function useRun(id: string): RunState {
     setFollowing(true);
     setPlaying(false);
     setLiveText(new Map());
+    meter.clear();
     caughtUp.current = false;
     let ended = false;
     const close = openStream(id, {
@@ -147,6 +172,7 @@ export function useRun(id: string): RunState {
       },
       onText: (chunk) => {
         if (!caughtUp.current) return;
+        meter.add(seatOf(chunk.agent), chunk.chunk.length + (chunk.thinking ?? 0));
         setLiveText((current) => withChunk(current, chunk));
       },
       onCaughtUp: () => {
@@ -173,7 +199,7 @@ export function useRun(id: string): RunState {
       },
     });
     return close;
-  }, [id]);
+  }, [id, meter]);
 
   const shown = following ? events.length : Math.min(position, events.length);
 
@@ -188,7 +214,8 @@ export function useRun(id: string): RunState {
     return () => window.clearTimeout(timer);
   }, [playing, following, shown, events]);
 
-  const doc = useMemo(() => buildDocument(following ? events : events.slice(0, shown)), [events, following, shown]);
+  const visible = useMemo(() => (following ? events : events.slice(0, shown)), [events, following, shown]);
+  const doc = useMemo(() => buildDocument(visible), [visible]);
 
   const play = useCallback(() => {
     setFollowing(false);
@@ -212,6 +239,8 @@ export function useRun(id: string): RunState {
   return {
     doc,
     events,
+    visible,
+    meter,
     position: shown,
     following,
     playing,

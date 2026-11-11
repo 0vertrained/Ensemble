@@ -141,8 +141,8 @@ const NAMES: Record<Ink, [badge: string, name: string]> = {
   ar: ["Ar", "Architect"],
   de: ["De", "Designer"],
   tl: ["TL", "Tech lead"],
-  d1: ["D1", "Developer 1"],
-  d2: ["D2", "Developer 2"],
+  d1: ["D1", "Dev A"],
+  d2: ["D2", "Dev B"],
   rv: ["Rv", "Reviewer"],
   qa: ["QA", "QA"],
   se: ["Se", "Security"],
@@ -354,9 +354,9 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
 /** One line on where the run stands, for the header and for screen readers. */
 export function statusLine(doc: RunDocument): string {
   if (doc.status === "succeeded") return "Finished. Every check passed.";
-  if (doc.status === "rejected") return "Stopped. The plan was declined.";
+  if (doc.status === "rejected") return "Stopped. The plan was sent back.";
   if (doc.status === "failed" || doc.status === "escalated") return `Stopped. ${sentence(doc.reason ?? "The run did not finish.")}`;
-  if (doc.status === "awaiting_approval") return "Waiting for you to sign the plan.";
+  if (doc.status === "awaiting_approval") return "Waiting for you to approve the plan.";
   const busy = doc.writing[0];
   if (busy) {
     const who = NAMES[busy.ink][1];

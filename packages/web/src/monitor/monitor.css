@@ -1,0 +1,39 @@
+/*
+ * The phone monitor's canvas.
+ *
+ * Everything on it is drawn at fixed places on a 390 x 844 canvas, three
+ * screen pixels to one pixel of the art, and the canvas is fitted to the
+ * screen as a whole. What is drawn, and how it moves, is the display the
+ * whole app shares: see ../lcd/lcd.css.
+ */
+.mon-page {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: hidden;
+  /* Read by the script that fits the canvas, so it knows what the notch and the home bar take. */
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  background: var(--bg);
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.mon-fit {
+  position: absolute;
+  left: 50%;
+  width: 390px;
+  height: 844px;
+  transform-origin: top center;
+}
+.mon {
+  width: 390px;
+  height: 844px;
+  box-sizing: border-box;
+  position: relative;
+  overflow: hidden;
+  /* A display left on all day moves a few pixels now and then, so nothing is lit in one place for ever. */
+  transition: transform 1.2s steps(4, end);
+}
+.mon .grid { position: absolute; left: 0; top: 0; width: 390px; height: 844px; pointer-events: none; opacity: 0.26; background-image: linear-gradient(var(--bg) 1px, transparent 1px), linear-gradient(90deg, var(--bg) 1px, transparent 1px); background-size: 3px 3px; }
+.th-den .grid { opacity: 1; background-image: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.32) 0 1px, transparent 1px 3px); background-size: auto; }

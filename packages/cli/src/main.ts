@@ -424,6 +424,7 @@ async function ui(argv: string[]): Promise<number> {
     defaultModel,
     dailyTokens: () => access.dailyTokens,
     dailyUsd: () => access.dailyUsd,
+    boostModel: () => access.boostModel,
     account: access.account,
   });
   // Found before the first page is served, so the page can say how runs are isolated.

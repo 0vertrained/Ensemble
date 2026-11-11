@@ -6,3 +6,4 @@ dist/
 external/
 dist-static/
 .sandbox-test-*/
+__pycache__/

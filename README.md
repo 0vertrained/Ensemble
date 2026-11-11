@@ -36,15 +36,46 @@ npm run ui
 
 This builds everything and opens the app at `http://localhost:4317`. Without a key, **Watch the demo** runs the scripted team so you can see the whole thing work. Add an Ollama key under **Settings** (or start the app with `OLLAMA_API_KEY` set) and **Start a run** points the team at the sample project, a copy of a folder on your computer, or a copy of a public GitHub repository.
 
-- **A run is a case file.** The page is the document the team writes: the request, the requirements, the architecture, the plan, each task with every draft and what the reviewer said about it, the tests, the harness's own test runs, security and the release note.
-- **You watch it being written.** Each agent writes in its own ink, the reply appears as the model produces it, and the text settles to black once it is in.
-- **Nothing is written until you sign.** The plan waits for your signature. Declining takes a reason and ends the run.
-- **Every run can be replayed.** The page at any moment is a function of the events up to that moment, so a finished run plays back and scrubs like a recording. **Open a run log** loads one recorded elsewhere, such as on a GitHub runner.
+- **One display, on every screen.** The app is drawn as a one-colour segment display, light on dark by default. Tap the clock, or choose in **Settings**, for dark on light. The clock, the link to the server, the alert bell and a gauge of what today has used run along the top of every screen; on a run's own screen the gauge is that run's budget.
+- **The team is in the room.** Each agent is a robot at a seat, and how it moves is what it is doing: typing while it works, looking about while it waits, waving when it needs you, powered down when it is done. The room stands down the left of every screen, and at the top on a phone. The large line above it says whether anyone needs you.
+- **A run is everything the team wrote.** Beside the room are the request, the requirements, the architecture, the plan, each task with every draft and what the reviewer said about it, the tests, the harness's own test runs, security and the release note. Whoever wrote a part stands at its head.
+- **You watch it being written.** A reply appears as the model produces it, and each part lights when its turn comes. What the harness checked itself, such as a test run, wears a double border; everything else is an agent's word.
+- **Nothing is written until you approve.** The plan waits for you: the alarm and the bell blink until you answer. Sending the plan back takes a reason and ends the run.
+- **Every run can be replayed.** A screen at any moment is a function of the events up to that moment, so a finished run plays back and scrubs like a recording, the room included. **Open a run log** loads one recorded elsewhere, such as on a GitHub runner.
 - **The team works on a copy.** The folder you choose is copied to a scratch workspace first and is never changed.
 - **It answers this computer only.** The server listens on localhost, refuses requests addressed to any other name, and needs the page's own token for anything that changes state.
 - **A password where others can reach it.** Started with `--listen` on a private network address, the app asks for the owner's password before it answers anything. The first person to open it chooses the password. It is kept as an scrypt hash, a browser is signed in by a cookie scripts cannot read, and five wrong tries in a row lock sign-in for a growing while. `reset-password` forgets it for an owner who is locked out.
 - **The key stays put.** A key entered in Settings is checked with Ollama, kept in one file only your account can read, and never sent back to a page. No agent and no command of a run can read it.
 - **A day has a ceiling, in dollars and in tokens.** Ollama bills per token and reports what an account has used. Settings shows that figure and what is left on the plan, and holds a daily dollar limit checked against it: once reached, no run starts and the runs that are going are stopped. It counts spending from anywhere, such as a GitHub workflow using the same account. Ollama's figures arrive late, so a daily token limit, counted here as each reply arrives, holds in the meantime: a run is given only what is left of it.
+
+The display has three rules. There is one ink: things differ by being lit, half lit or unlit, by size, and by being inverted. Inverted and still is a key to press or an end to look at; inverted and blinking is someone who needs you. Nothing eases: frames flip, text types, segments light. With reduced motion switched on in the system, nothing moves and everything stays visible.
+
+### The monitor
+
+`http://localhost:4317/#monitor` is the room by itself on one fixed screen, made for a phone left on a charging stand. **Phone monitor** on the first screen opens it, and tapping the work in the middle of its room comes back to the app.
+
+- **Ten fixed seats.** The seat of a role the run does not have stays unlit.
+- **One line says whether you are needed.** While the plan waits for you the top panel inverts and blinks, the bell blinks, and the two keys become **APPROVE** and **SEND BACK**. Sending back ends the run, so that key asks a second time.
+- **It shows the run that is waiting for you**, else the newest that is going, else the newest there is. Tap a robot, or **PREV** and **NEXT**, to read what that agent is on, how far the run has come and what happens next.
+- **It installs like an app.** On an iPhone, **Share** → **Add to Home Screen** opens it full-screen, clear of the camera cut-out and the home bar.
+
+### Overclock
+
+Three taps on the chip icon, on the monitor or on any screen of the app, open **Overclock**: the same display with the lights out and the controls of a person running the team. One tap on the chip leaves it, and everyone paused or boosted goes back to normal.
+
+| Control | What it does |
+| --- | --- |
+| **PAUSE** / **RESUME** | Holds one agent before its next model call. A reply already arriving is left to finish. |
+| **BOOST** / **UNBOOST** | Moves one agent to the heavier model named in Settings, from its next call. It asks a second time first. |
+| **NUDGE** | Says what the agent is on and how long it has been at it. The harness answers; no model is called. |
+| A line of text and **SEND** | Leaves a note of up to 140 characters that the agent reads on every call after. |
+| **FORCE** / **BOUNCE** | Approves the plan or sends it back. Both ask a second time first. |
+
+The log above the keys is the chosen agent's own lines as they arrive, with how fast its model is writing and how large its last prompt was. A wire runs from each seat to the model in the middle of the room and flows while that agent's reply is arriving.
+
+- **Every command is on the record.** Each is written to the run's log with its time and the agent it was aimed at, and shows in the replay.
+- **A boost spends the run's own budget.** A boosted agent's calls count against the same ceilings as everyone's, and the run stops at them as it always does.
+- **The three taps hide the mode; they do not protect it.** The commands are requests to the server like any other: they need the page's token, and the owner's password where the app asks for one.
 
 ### Isolation
 
@@ -183,7 +214,7 @@ The rules the engine enforces:
 ```
 packages/core   the orchestrator: artifacts, roles, engine, event log, workspace
 packages/server the local server behind the app: runs, live stream, approvals
-packages/web    the app: a run shown as a case file, live or replayed
+packages/web    the app: the team's room and everything a run wrote, live or replayed
 packages/cli    the ui, run, bench, check-reviewer, models, sandbox, demo and replay commands
 examples        a small existing project for the team to work on
 benchmarks      tasks with hidden checks and reference solutions
@@ -194,7 +225,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | `core/src/engine.ts` | The pipeline, gates and rework loops |
 | `core/src/artifacts.ts` | Schemas for every handoff |
 | `core/src/roles.ts` | Role charters and capabilities |
-| `core/src/agent.ts` | One agent turn: prompt, lookups, call, validate, retry |
+| `core/src/agent.ts` | One agent turn: prompt, lookups, call, validate, retry; pausing, boosting and notes |
 | `core/src/tools.ts` | The read-only repository tools: list, read, search |
 | `core/src/edits.ts`, `diff.ts` | Applying a developer's edits; the diff a reviewer sees |
 | `core/src/plan.ts` | Deterministic plan checks and wave scheduling |
@@ -207,6 +238,14 @@ benchmarks      tasks with hidden checks and reference solutions
 | `server/src/account.ts` | What the Ollama account reports: dollars used today and what is left |
 | `server/src/owner.ts` | The owner's password, sessions and lockout |
 | `server/src/version.ts` | Which commit the app is running, for the Settings page |
+| `web/src/lcd/lcd.css` | The display every screen is drawn on: its colourings, its robots and its motion, then the screens |
+| `web/src/Shell.tsx` | The frame of every screen: the status row, the team's room, and the screen beside it |
+| `web/src/RunView.tsx` | One run: everything the team wrote, and the deck that plays it back |
+| `web/src/model/document.ts` | What a run's screen says, worked out from its log |
+| `web/src/monitor/model.ts` | What the room shows, worked out from the same log |
+| `web/src/monitor/parts.tsx`, `useConsole.ts` | The room's pieces, and what can be done at them, shared by the app and the phone monitor |
+| `web/src/monitor/Monitor.tsx` | The phone monitor: the same pieces on a fixed canvas |
+| `web/art/` | The scripts that draw the robots, digits and icons |
 
 ## Roadmap
 
@@ -215,7 +254,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | M0 (done) | Orchestrator kernel, scripted provider, CLI, tests |
 | M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux and macOS (done); other providers, git worktrees per developer, resume from the log |
 | M2 | GitHub App: issue in, draft pull request out |
-| M3 (started) | Web UI: live run view, signing and declining, replay, new-run form (done); key and daily limit in Settings, owner password on a server (done); benchmark results, team settings, accounts for more than one person |
+| M3 (started) | Web UI: live run view, approving a plan and sending it back, replay, new-run form (done); every screen on one segment display, the phone monitor and Overclock (done); key and daily limit in Settings, owner password on a server (done); benchmark results, team settings, accounts for more than one person |
 | M4 (started) | Evals: reviewer check and team benchmark with hidden checks (done); more and larger tasks, team versus single agent, role ablations |
 | M5 | Hardening, deployment, write-up |
 
@@ -230,6 +269,11 @@ benchmarks      tasks with hidden checks and reference solutions
 - The app learns how many tokens a reply took only when the reply is complete. One that is cut short or asked for again was still charged for by the model service, so today's token count can run under what the account was billed. The dollar limit reads the account itself and is not affected.
 - Work in an existing repository has been tested with a scripted model and on small projects. How well a given model uses the tools on a large codebase is not measured yet.
 - The app is for one person. On your own computer it answers that computer only and asks for nothing. On a private server it asks for one password, the owner's; there are no accounts. It does not encrypt its own traffic, so it refuses to listen anywhere but localhost or a Tailscale address.
+- The app and the monitor have been checked in Chrome, at desktop and phone sizes. They have not been tried in Safari or Firefox, or on a phone.
+- The monitor does not send a notification when the plan starts waiting: web push needs HTTPS, and the server speaks plain HTTP inside Tailscale.
+- Sending the plan back ends the run. A plan cannot yet be returned to the tech lead to be revised.
+- Beside a wide screen the team's room is drawn a little smaller when the window is too short to hold it, which leaves its pixels uneven on a screen that is not high-density.
+- The tokens per second shown in Overclock is an estimate from the characters arriving, at four to a token. What a run is charged for is counted from the model's own figures when each reply ends.
 - Automated accessibility checks pass on every screen. They cover only part of what the standard asks; the app has not been tested by hand with a screen reader.
 - The benchmark is small: seven tasks, six of them on one project of about a hundred lines. It can tell a model that fails from one that copes, not rank models that both cope.
 - Agents cannot run commands, so a developer cannot try its change before review; the test run after implementation is the first execution.

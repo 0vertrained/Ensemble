@@ -61,6 +61,8 @@ const TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".json": "application/json",
   ".png": "image/png",
   ".ico": "image/x-icon",
@@ -220,6 +222,8 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       // What the model account itself reports, in dollars. Null where there is no account to ask.
       spend: await spend(),
       version: { commit: options.commit ?? null, since },
+      // The model a boost moves an agent to, or null while none has been chosen.
+      boostModel: options.access?.boostModel ?? null,
     };
   }
 
@@ -278,6 +282,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
         if (body.dailyUsd !== undefined) await access.setDailyUsd(body.dailyUsd);
         if (body.dailyTokens !== undefined) await access.setDailyTokens(body.dailyTokens);
       }
+      else if (parts[1] === "boost") await access.setBoostModel((await readJson<{ model?: unknown }>(req)).model);
       else throw new RunError(404, "There is nothing at that address.");
       return send(res, 200, await state());
     }
@@ -302,6 +307,10 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       } else if (parts[2] === "stop" && method === "POST") {
         manager.stop(id);
         return send(res, 200, { ok: true });
+      } else if (parts[2] === "agents" && parts[3] !== undefined && parts[4] !== undefined && parts[5] === undefined && method === "POST") {
+        // What a person does to one agent from the monitor. Like every other change, it needs the page's token
+        // and, where the server asks for one, the owner's sign-in: both were checked before this point.
+        return send(res, 200, manager.operate(id, decodeURIComponent(parts[3]), parts[4], await readJson<{ text?: unknown }>(req)));
       }
     }
     throw new RunError(404, "There is nothing at that address.");

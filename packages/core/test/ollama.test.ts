@@ -197,9 +197,12 @@ describe("OllamaProvider", () => {
     const { impl } = fakeFetch(new Response(slowBody(pieces, 30), { status: 200 }));
     const provider = new OllamaProvider({ apiKey: "k", fetch: impl, silenceMs: 150 });
     const seen: string[] = [];
+    let thought = 0;
 
-    expect((await provider.complete({ ...request, onText: (chunk) => seen.push(chunk) })).text).toBe("42");
+    expect((await provider.complete({ ...request, onText: (chunk) => seen.push(chunk), onThinking: (chars) => (thought += chars) })).text).toBe("42");
     expect(seen).toEqual(["42"]);
+    // Whoever is watching is told how much reasoning arrived, without being shown it.
+    expect(thought).toBe(8 * "hm ".length);
   });
 
   it("asks again when a reply goes quiet, and withdraws what it had shown of it", async () => {

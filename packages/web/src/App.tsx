@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ApiError,
   SIGNED_OUT,
@@ -7,27 +7,30 @@ import {
   getState,
   importLog,
   isStatic,
-  listRuns,
   startRun,
   type RunSummary,
   type ServerState,
   type Session,
   type StartRequest,
 } from "./data.js";
+import { Notice, Panel, Robot, Tag, number, plural } from "./lcd/ui.js";
+import { Monitor } from "./monitor/Monitor.js";
 import { RunView } from "./RunView.js";
 import { Settings } from "./Settings.js";
+import { Door, Shell } from "./Shell.js";
 import { SignIn } from "./SignIn.js";
+import { AppProvider, useApp } from "./store.js";
 
 /**
- * The view named by the address: "runs", "new", "settings" or "run-<id>". Plain names, because that is all a hosted page is
- * allowed to keep in its address. A link to a section of a case file changes the address too; those names are
+ * The view named by the address: "runs", "new", "settings", "monitor" or "run-<id>". Plain names, because that is all a
+ * hosted page is allowed to keep in its address. A link to a part of a run changes the address too; those names are
  * not views, so the view stays as it was.
  */
 function useRoute(): string {
   const read = (previous: string): string => {
     const name = window.location.hash.replace(/^#/, "");
     if (name === "" || name === "runs") return "runs";
-    return name === "new" || name === "settings" || name.startsWith("run-") ? name : previous;
+    return name === "new" || name === "settings" || name === "monitor" || name.startsWith("monitor?") || name.startsWith("run-") ? name : previous;
   };
   const [route, setRoute] = useState(() => read("runs"));
   useEffect(() => {
@@ -38,43 +41,42 @@ function useRoute(): string {
   return route;
 }
 
-const STATUS_WORDS: Record<RunSummary["status"], string> = {
-  running: "Running",
-  awaiting_approval: "Waiting for you",
-  succeeded: "Finished",
-  failed: "Stopped",
-  escalated: "Asked for help",
-  rejected: "Plan declined",
-  interrupted: "Interrupted",
-};
-
 const when = (iso: string): string =>
   new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-function Shelf() {
-  const [runs, setRuns] = useState<RunSummary[] | null>(null);
-  const [state, setState] = useState<ServerState | null>(null);
+/** How a run stands, as the label at the start of its row. Only one that is waiting on a person blinks. */
+function RunTag({ status }: { status: RunSummary["status"] }): ReactNode {
+  switch (status) {
+    case "awaiting_approval":
+      return <Tag alarm>Needs you</Tag>;
+    case "running":
+      return (
+        <Tag>
+          Running
+          <span className="dots" aria-hidden="true" />
+        </Tag>
+      );
+    case "succeeded":
+      return <Tag dim>Done</Tag>;
+    case "failed":
+      return <Tag>! Stopped</Tag>;
+    case "escalated":
+      return <Tag>! Asked for help</Tag>;
+    case "rejected":
+      return <Tag dim>Sent back</Tag>;
+    case "interrupted":
+      return <Tag dim>Interrupted</Tag>;
+  }
+}
+
+function Home() {
+  const { runs, runsError, state } = useApp();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     document.title = "Ensemble";
-    let current = true;
-    const load = (): void => {
-      void listRuns().then(
-        (found) => current && setRuns(found),
-        (problem: unknown) => current && setError(problem instanceof ApiError ? problem.message : "The runs could not be loaded."),
-      );
-    };
-    load();
-    void getState().then((found) => current && setState(found), () => {});
-    // Runs change while this page is open; look again now and then.
-    const timer = isStatic ? 0 : window.setInterval(load, 4000);
-    return () => {
-      current = false;
-      window.clearInterval(timer);
-    };
   }, []);
 
   const demo = async (): Promise<void> => {
@@ -100,110 +102,126 @@ function Shelf() {
     }
   };
 
+  const problem = error || (runs === null ? runsError : "");
+  const going = runs?.filter((run) => run.live && (run.status === "running" || run.status === "awaiting_approval")).length ?? 0;
   return (
-    <div className="app">
-      <a className="skip" href="#main">
-        Skip to the runs
-      </a>
-      <header className="bar desk">
-        <div className="bar-title">
-          <p className="bar-name wordmark">Ensemble</p>
-          <p className="bar-status">A team of agents that plans, writes, reviews and tests a change, and shows its work.</p>
+    <Shell skip="Skip to the runs" home deviceOnPhone="brief">
+      {!isStatic && (
+        <div className="keys">
+          <a className="btn on" href="#new">
+            Start a run
+          </a>
+          <button type="button" className="btn" onClick={() => void demo()} disabled={busy}>
+            Watch the demo
+          </button>
+          <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
+            Open a run log
+          </button>
+          <a className="btn" href="#monitor">
+            Phone monitor
+          </a>
+          <a className="btn" href="#settings">
+            Settings
+          </a>
+          <input
+            ref={fileRef}
+            className="sr"
+            type="file"
+            accept=".jsonl,.json,.txt"
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(event) => {
+              void open(event.target.files?.[0]);
+              event.target.value = "";
+            }}
+          />
         </div>
-        {!isStatic && (
-          <div className="controls four">
-            <a className="btn light" href="#new">
-              Start a run
-            </a>
-            <button type="button" className="btn" onClick={() => void demo()} disabled={busy}>
-              Watch the demo
-            </button>
-            <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
-              Open a run log
-            </button>
-            <a className="btn" href="#settings">
-              Settings
-            </a>
-            <input
-              ref={fileRef}
-              className="sr"
-              type="file"
-              accept=".jsonl,.json,.txt"
-              tabIndex={-1}
-              aria-hidden="true"
-              onChange={(event) => {
-                void open(event.target.files?.[0]);
-                event.target.value = "";
-              }}
-            />
-          </div>
-        )}
-      </header>
+      )}
 
-      <main className="shelf" id="main">
-        <h1 className="shelf-title">{isStatic ? "Recorded runs" : "Runs"}</h1>
-        {isStatic && <p className="shelf-note">These are real runs, recorded as they happened. Open one to replay it.</p>}
-        {state && !state.canRunModels && !isStatic && (
-          <p className="shelf-note">
+      {state && !state.canRunModels && !isStatic && (
+        <Notice>
+          <span>
             No model key is saved, so only the demo can run. <a href="#settings">Add a key in Settings</a> to run the team for real.
-          </p>
-        )}
-        {state && !isStatic && state.sandbox.refuses && (
-          <p className="shelf-note">
+          </span>
+        </Notice>
+      )}
+      {state && !isStatic && state.sandbox.refuses && (
+        <Notice>
+          <span>
             No run can start on this machine. {state.sandbox.detail} <a href="#settings">See Settings</a>.
-          </p>
-        )}
-        {state && !isStatic && !state.sandbox.isolated && !state.sandbox.refuses && (
-          <p className="shelf-note">
+          </span>
+        </Notice>
+      )}
+      {state && !isStatic && !state.sandbox.isolated && !state.sandbox.refuses && (
+        <Notice>
+          <span>
             Runs are not isolated on this machine: the tests a run writes execute as your own account. <a href="#settings">See Settings</a>.
-          </p>
-        )}
-        {state && !isStatic && state.spend && !state.spend.legacy && state.spend.limitUsd > 0 && (state.spend.todayUsd ?? 0) >= state.spend.limitUsd && (
-          <p className="shelf-note">
+          </span>
+        </Notice>
+      )}
+      {state && !isStatic && state.spend && !state.spend.legacy && state.spend.limitUsd > 0 && (state.spend.todayUsd ?? 0) >= state.spend.limitUsd && (
+        <Notice>
+          <span>
             Today's spending limit is reached, so only the demo can start. <a href="#settings">See Settings</a>.
-          </p>
-        )}
-        {state && !isStatic && state.usage.limit > 0 && state.usage.tokens >= state.usage.limit && (
-          <p className="shelf-note">
+          </span>
+        </Notice>
+      )}
+      {state && !isStatic && state.usage.limit > 0 && state.usage.tokens >= state.usage.limit && (
+        <Notice>
+          <span>
             Today's token limit is used up, so only the demo can start. <a href="#settings">Change the limit in Settings</a>.
-          </p>
-        )}
-        {error && (
-          <p className="error on-desk" role="alert">
-            {error}
-          </p>
-        )}
-        {runs === null && !error && <p className="shelf-note">Loading the runs.</p>}
-        {runs?.length === 0 && (
-          <div className="sheet lone">
-            <h2>Nothing has run here yet</h2>
-            <p className="lead">The demo needs no key. Its replies are scripted, and everything else is real: the checks, the files, the test run.</p>
-            <button type="button" className="btn solid" onClick={() => void demo()} disabled={busy}>
-              Watch the demo
-            </button>
+          </span>
+        </Notice>
+      )}
+      {problem && (
+        <p className="err" role="alert">
+          {problem}
+        </p>
+      )}
+
+      <Panel
+        level={1}
+        title={isStatic ? "Recorded runs" : "Runs"}
+        by={isStatic ? "Real runs, recorded as they happened. Open one to replay it." : runs === null ? undefined : runs.length === 0 ? "None yet" : `${plural(runs.length, "run")}, ${going} going now`}
+        flush
+      >
+        {runs === null ? (
+          problem ? undefined : (
+            <p className="prose" style={{ padding: "15px 18px" }}>
+              Loading the runs.
+            </p>
+          )
+        ) : runs.length === 0 ? (
+          <div className="empty">
+            <Robot seat="product-owner" stance="wait" />
+            <div>
+              <p className="prose">Nothing has run here yet. The demo needs no key: its replies are scripted, and everything else is real: the checks, the files, the test run.</p>
+              <button type="button" className="btn on" onClick={() => void demo()} disabled={busy}>
+                Watch the demo
+              </button>
+            </div>
           </div>
-        )}
-        {runs && runs.length > 0 && (
-          <ul className="files">
+        ) : (
+          <ul className="runs">
             {runs.map((run) => (
               <li key={run.id}>
-                <a className="file-card" href={`#run-${run.id}`}>
-                  <span className={`tab tab-${run.status}`}>{STATUS_WORDS[run.status]}</span>
-                  <span className="card-title">{run.title}</span>
-                  <span className="card-meta">
-                    {when(run.startedAt)} · {run.source}
+                <a className="run-row" href={`#run-${run.id}`}>
+                  <span>
+                    <RunTag status={run.status} />
                   </span>
-                  <span className="card-meta">
-                    {run.modelCalls.toLocaleString("en-US")} model calls · {run.tokens.toLocaleString("en-US")} tokens
+                  <span className="run-title">{run.title}</span>
+                  <span className="run-when">{when(run.startedAt)}</span>
+                  <span className="run-meta">
+                    {run.source} / {plural(run.modelCalls, "model call")} / {number(run.tokens)} tokens
                   </span>
-                  {run.reason && <span className="card-reason">{run.reason}</span>}
+                  {run.reason && <span className="run-reason">{run.reason}</span>}
                 </a>
               </li>
             ))}
           </ul>
         )}
-      </main>
-    </div>
+      </Panel>
+    </Shell>
   );
 }
 
@@ -270,207 +288,128 @@ function NewRun() {
   };
 
   const real = source !== "demo";
-  return (
-    <div className="app">
-      <a className="skip" href="#main">
-        Skip to the form
-      </a>
-      <header className="bar desk">
-        <div className="bar-title">
-          <a className="back" href="#runs">
-            All runs
-          </a>
-          <p className="bar-name">Start a run</p>
-        </div>
-      </header>
-      <div className="frame single">
-        <main className="sheet" id="main">
-          <span className="crop tl" aria-hidden="true" />
-          <span className="crop tr" aria-hidden="true" />
-          <span className="crop bl" aria-hidden="true" />
-          <span className="crop br" aria-hidden="true" />
-          <h1>Start a run</h1>
-          <p className="lead">
-            The team works on a copy. The folder you point it at is read and never changed; when the run is over you read what it did
-            and decide what to do with it.
-          </p>
-
-          <form onSubmit={(event) => void submit(event)} noValidate>
-            <fieldset className="field">
-              <legend>What should the team work on?</legend>
-              {state?.canRunModels && (state.samples.length ?? 0) > 0 && (
-                <label className="choice">
-                  <input type="radio" name="source" checked={source === "sample"} onChange={() => setSource("sample")} />
-                  <span>
-                    <strong>The sample project</strong>
-                    <span className="hint">A small to-do list with its own tests. A good first run.</span>
-                  </span>
-                </label>
-              )}
-              {state?.canRunModels && (
-                <label className="choice">
-                  <input type="radio" name="source" checked={source === "folder"} onChange={() => setSource("folder")} />
-                  <span>
-                    <strong>A copy of a folder on this computer</strong>
-                    <span className="hint">The folder is copied first. Nothing in it is changed.</span>
-                  </span>
-                </label>
-              )}
-              {state?.canRunModels && (
-                <label className="choice">
-                  <input type="radio" name="source" checked={source === "github"} onChange={() => setSource("github")} />
-                  <span>
-                    <strong>A copy of a public GitHub repository</strong>
-                    <span className="hint">Fetched without any sign-in, so it can only be read. Nothing is pushed back.</span>
-                  </span>
-                </label>
-              )}
-              <label className="choice">
-                <input type="radio" name="source" checked={source === "demo"} onChange={() => setSource("demo")} />
-                <span>
-                  <strong>The demo</strong>
-                  <span className="hint">Scripted replies, no key and no cost. The checks, files and test run are real.</span>
-                </span>
-              </label>
-            </fieldset>
-
-            {source === "folder" && (
-              <div className="field">
-                <label htmlFor={id("folder")}>Folder</label>
-                <p className="hint" id={id("folder-hint")}>
-                  The full path, for example /Users/you/projects/my-app.
-                </p>
-                <input id={id("folder")} type="text" value={values.folder} onChange={set("folder")} aria-describedby={describedBy("folder")} aria-invalid={Boolean(errors["folder"])} autoComplete="off" spellCheck={false} />
-                {errors["folder"] && (
-                  <p className="error" id={id("folder-error")} role="alert">
-                    {errors["folder"]}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {source === "github" && (
-              <div className="field">
-                <label htmlFor={id("repo")}>Repository</label>
-                <p className="hint" id={id("repo-hint")}>
-                  As owner/name, for example octocat/hello-world. It has to be public.
-                </p>
-                <input id={id("repo")} type="text" value={values.repo} onChange={set("repo")} aria-describedby={describedBy("repo")} aria-invalid={Boolean(errors["repo"])} autoComplete="off" spellCheck={false} autoCapitalize="off" />
-                {errors["repo"] && (
-                  <p className="error" id={id("repo-error")} role="alert">
-                    {errors["repo"]}
-                  </p>
-                )}
-              </div>
-            )}
-
-            {real && (
-              <>
-                <div className="field">
-                  <label htmlFor={id("title")}>What should the team do?</label>
-                  <p className="hint" id={id("title-hint")}>
-                    One line, like the title of an issue.
-                  </p>
-                  <input id={id("title")} type="text" value={values.title} onChange={set("title")} aria-describedby={describedBy("title")} aria-invalid={Boolean(errors["title"])} />
-                  {errors["title"] && (
-                    <p className="error" id={id("title-error")} role="alert">
-                      {errors["title"]}
-                    </p>
-                  )}
-                </div>
-                <div className="field">
-                  <label htmlFor={id("body")}>Details</label>
-                  <p className="hint" id={id("body-hint")}>
-                    Say what a user should see when it works. The more exact this is, the less the team has to guess.
-                  </p>
-                  <textarea id={id("body")} value={values.body} onChange={set("body")} aria-describedby={describedBy("body")} />
-                </div>
-
-                <details className="fold inner">
-                  <summary>
-                    <h2 className="name">Tests and models</h2>
-                    <span className="by">Optional. The defaults suit the sample project.</span>
-                  </summary>
-                  <div className="inside">
-                    {(source === "folder" || source === "github") && (
-                      <>
-                        <div className="field">
-                          <label htmlFor={id("setup")}>Command that installs the project</label>
-                          <p className="hint" id={id("setup-hint")}>
-                            Run once in the copy before the team starts, for example npm ci.
-                          </p>
-                          <input id={id("setup")} type="text" value={values.setup} onChange={set("setup")} aria-describedby={describedBy("setup")} spellCheck={false} />
-                        </div>
-                        <div className="field">
-                          <label htmlFor={id("testCommand")}>Command that runs the tests</label>
-                          <p className="hint" id={id("testCommand-hint")}>
-                            npm test when left empty.
-                          </p>
-                          <input id={id("testCommand")} type="text" value={values.testCommand} onChange={set("testCommand")} aria-describedby={describedBy("testCommand")} spellCheck={false} />
-                        </div>
-                        <div className="field">
-                          <label htmlFor={id("testDir")}>Folder the tests live in</label>
-                          <p className="hint" id={id("testDir-hint")}>
-                            test/ when left empty.
-                          </p>
-                          <input id={id("testDir")} type="text" value={values.testDir} onChange={set("testDir")} aria-describedby={describedBy("testDir")} spellCheck={false} />
-                        </div>
-                      </>
-                    )}
-                    <div className="field">
-                      <label htmlFor={id("strong")}>Model that designs, writes and checks code</label>
-                      <p className="hint" id={id("strong-hint")}>
-                        Used by the architect, tech lead, developers, reviewer, QA and security.
-                      </p>
-                      <input id={id("strong")} type="text" list={id("models")} value={values.strong} onChange={set("strong")} aria-describedby={describedBy("strong")} spellCheck={false} />
-                    </div>
-                    <div className="field">
-                      <label htmlFor={id("fast")}>Model for the lighter roles</label>
-                      <p className="hint" id={id("fast-hint")}>
-                        Used by the product owner and for the release note.
-                      </p>
-                      <input id={id("fast")} type="text" list={id("models")} value={values.fast} onChange={set("fast")} aria-describedby={describedBy("fast")} spellCheck={false} />
-                    </div>
-                    <datalist id={id("models")}>
-                      {models.map((model) => (
-                        <option key={model} value={model} />
-                      ))}
-                    </datalist>
-                  </div>
-                </details>
-              </>
-            )}
-
-            {failure && (
-              <p className="error" role="alert" tabIndex={-1} ref={(node) => void (firstError.current = node)}>
-                {failure}
-              </p>
-            )}
-            <div className="actions">
-              <button type="submit" className="btn solid" disabled={busy}>
-                {source === "demo" ? "Watch the demo" : "Start the run"}
-              </button>
-              <a className="btn plain" href="#runs">
-                Cancel
-              </a>
-            </div>
-          </form>
-        </main>
-      </div>
+  const field = (name: keyof typeof values, label: string, hint: string, more: { area?: boolean; list?: boolean; plain?: boolean } = {}): ReactNode => (
+    <div className="fld">
+      <label htmlFor={id(name)}>{label}</label>
+      <p className="hint" id={id(`${name}-hint`)}>
+        {hint}
+      </p>
+      {more.area ? (
+        <textarea id={id(name)} value={values[name]} onChange={set(name)} aria-describedby={describedBy(name)} />
+      ) : (
+        <input
+          id={id(name)}
+          type="text"
+          value={values[name]}
+          onChange={set(name)}
+          aria-describedby={describedBy(name)}
+          aria-invalid={errors[name] === undefined ? undefined : true}
+          {...(more.list ? { list: id("models") } : {})}
+          {...(more.plain ? { autoComplete: "off", autoCapitalize: "off", spellCheck: false } : {})}
+        />
+      )}
+      {errors[name] && (
+        <p className="err" id={id(`${name}-error`)} role="alert">
+          {errors[name]}
+        </p>
+      )}
     </div>
+  );
+  const choice = (value: StartRequest["source"], name: string, hint: string): ReactNode => (
+    <label className="choice">
+      <input type="radio" name="source" checked={source === value} onChange={() => setSource(value)} />
+      <span>
+        <strong>{name}</strong>
+        <span className="hint">{hint}</span>
+      </span>
+    </label>
+  );
+
+  return (
+    <Shell skip="Skip to the form" form>
+      <Panel level={1} title="Start a run" seat="product-owner" stance="wait" by="The product owner reads your request first.">
+        <p className="prose">
+          The team works on a copy. The folder you point it at is read and never changed; when the run is over you read what it did and decide what
+          to do with it.
+        </p>
+
+        <form onSubmit={(event) => void submit(event)} noValidate>
+          <fieldset className="fld">
+            <legend>What should the team work on?</legend>
+            {state?.canRunModels && state.samples.length > 0 && choice("sample", "The sample project", "A small to-do list with its own tests. A good first run.")}
+            {state?.canRunModels && choice("folder", "A copy of a folder on this computer", "The folder is copied first. Nothing in it is changed.")}
+            {state?.canRunModels && choice("github", "A copy of a public GitHub repository", "Fetched without any sign-in, so it can only be read. Nothing is pushed back.")}
+            {choice("demo", "The demo", "Scripted replies, no key and no cost. The checks, files and test run are real.")}
+          </fieldset>
+
+          {source === "folder" && field("folder", "Folder", "The full path, for example /Users/you/projects/my-app.", { plain: true })}
+          {source === "github" && field("repo", "Repository", "As owner/name, for example octocat/hello-world. It has to be public.", { plain: true })}
+
+          {real && (
+            <>
+              {field("title", "What should the team do?", "One line, like the title of an issue.")}
+              {field("body", "Details", "Say what a user should see when it works. The more exact this is, the less the team has to guess.", { area: true })}
+
+              <details className="more">
+                <summary>
+                  <span className="fold-mark" aria-hidden="true" />
+                  Tests and models
+                  <span className="lbl">Optional. The defaults suit the sample project.</span>
+                </summary>
+                <div className="more-in">
+                  {(source === "folder" || source === "github") && (
+                    <>
+                      {field("setup", "Command that installs the project", "Run once in the copy before the team starts, for example npm ci.", { plain: true })}
+                      {field("testCommand", "Command that runs the tests", "npm test when left empty.", { plain: true })}
+                      {field("testDir", "Folder the tests live in", "test/ when left empty.", { plain: true })}
+                    </>
+                  )}
+                  {field("strong", "Model that designs, writes and checks code", "Used by the architect, tech lead, developers, reviewer, QA and security.", { list: true, plain: true })}
+                  {field("fast", "Model for the lighter roles", "Used by the product owner and for the release note.", { list: true, plain: true })}
+                  <datalist id={id("models")}>
+                    {models.map((model) => (
+                      <option key={model} value={model} />
+                    ))}
+                  </datalist>
+                </div>
+              </details>
+            </>
+          )}
+
+          {failure && (
+            <p className="err" role="alert" tabIndex={-1} ref={(node) => void (firstError.current = node)}>
+              {failure}
+            </p>
+          )}
+          <div className="keys end">
+            <button type="submit" className="btn on" disabled={busy}>
+              {source === "demo" ? "Watch the demo" : "Start the run"}
+            </button>
+            <a className="btn" href="#runs">
+              Cancel
+            </a>
+          </div>
+        </form>
+      </Panel>
+    </Shell>
   );
 }
 
 /** The screens of the app, for someone the server knows. */
 function Screens() {
   const route = useRoute();
-  if (route.startsWith("run-")) {
+  const ownRun = route.startsWith("run-");
+  let screen: ReactNode;
+  if (ownRun) {
     const id = route.slice(4);
-    return <RunView id={id} key={id} />;
+    screen = <RunView id={id} key={id} />;
   }
-  if (route === "new" && !isStatic) return <NewRun />;
-  if (route === "settings" && !isStatic) return <Settings />;
-  return <Shelf />;
+  // The phone monitor needs a server to watch, so a recorded page has none.
+  else if ((route === "monitor" || route.startsWith("monitor?")) && !isStatic) screen = <Monitor />;
+  else if (route === "new" && !isStatic) screen = <NewRun />;
+  else if (route === "settings" && !isStatic) screen = <Settings />;
+  else screen = <Home />;
+  return <AppProvider ownRun={ownRun}>{screen}</AppProvider>;
 }
 
 export function App() {
@@ -496,15 +435,13 @@ export function App() {
 
   if (session === null) {
     return (
-      <div className="app">
-        <main className="shelf" id="main">
-          {problem && (
-            <p className="shelf-note" role="alert">
-              {problem}
-            </p>
-          )}
-        </main>
-      </div>
+      <Door skip="Skip to the message">
+        {problem && (
+          <p className="err" role="alert">
+            {problem}
+          </p>
+        )}
+      </Door>
     );
   }
   if (session.required && !session.signedIn) return <SignIn configured={session.configured} onDone={setSession} />;

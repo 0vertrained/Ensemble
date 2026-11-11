@@ -1,0 +1,15 @@
+{
+  "name": "Ensemble monitor",
+  "short_name": "Monitor",
+  "description": "The team at work, on a phone left on a stand.",
+  "start_url": "/#monitor",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#020402",
+  "theme_color": "#020402",
+  "icons": [
+    { "src": "/monitor-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/monitor-icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

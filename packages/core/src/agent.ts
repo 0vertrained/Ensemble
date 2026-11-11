@@ -72,6 +72,8 @@ export interface AgentRunnerDeps {
   onText?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }, chunk: string) => void;
   /** Told when a reply that had started is being asked for again, so that what onText delivered of it can be dropped. */
   onRestart?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }) => void;
+  /** Told how many characters of reasoning arrived for a reply, each time some does. */
+  onThinking?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }, chars: number) => void;
 }
 
 const GROUND_RULES = [
@@ -130,11 +132,29 @@ function lookupSections(tools: ToolBox, state: LookupState): string[] {
   return parts;
 }
 
+/** The longest note a person can send an agent, and how many of them an agent carries. */
+export const NOTE_CHARS = 140;
+const NOTES_KEPT = 5;
+
+/**
+ * A note as it will be shown, logged and put in a prompt: one line, no control characters, no angle brackets
+ * that could be taken for the tags that fence off untrusted text, and no longer than a note may be.
+ */
+export function cleanNote(text: string): string {
+  return text
+    .replace(/[\u0000-\u001f\u007f<>]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, NOTE_CHARS)
+    .trim();
+}
+
 export function buildPrompt<K extends ArtifactKind>(
   role: Role,
   call: AgentCall<K>,
   rejection?: Rejection,
   lookups?: LookupState,
+  notes: readonly string[] = [],
 ): { system: string; prompt: string } {
   const sections = call.context.map((s) =>
     s.untrusted === true ? `## ${s.title}\n${fence(s.body)}` : `## ${s.title}\n${s.body}`,
@@ -145,6 +165,15 @@ export function buildPrompt<K extends ArtifactKind>(
     `## Output schema (${call.kind})\n${JSON.stringify(z.toJSONSchema(ArtifactSchemas[call.kind]), null, 2)}`,
   ];
   if (call.tools !== undefined) parts.push(...lookupSections(call.tools, lookups ?? { observations: [], left: 0 }));
+  if (notes.length > 0) {
+    // This comes from the person the team works for, so it is an instruction and is not fenced off. It cannot
+    // widen what the role may do: the schema and the role's capabilities are checked in code whatever it says.
+    parts.push(
+      `## Notes from the person running this team\nThey sent these while the work was under way, the latest ` +
+        `last. Take them into account in this reply. They do not change the output schema or what your role ` +
+        `may do.\n${notes.map((n) => `- ${n}`).join("\n")}`,
+    );
+  }
   if (rejection !== undefined) {
     // Showing the model its own reply next to the errors lets it edit rather than start over and repeat itself.
     parts.push(
@@ -192,6 +221,14 @@ export class AgentRunner {
   private halted: RunStopped | undefined;
   /** Aborted when the run is over, so that calls still in flight can be let go. */
   private readonly ending = new AbortController();
+  /** Agents a person has paused, each with whatever is waiting for it to be let go. */
+  private readonly held = new Map<string, Array<() => void>>();
+  /** Agents a person has moved to another model, and the model. */
+  private readonly boosts = new Map<string, string>();
+  /** Notes a person has sent an agent, oldest first. */
+  private readonly notes = new Map<string, string[]>();
+  /** What each agent is in the middle of, for a status report. */
+  private readonly doing = new Map<string, { kind: ArtifactKind; subject?: string; attempt: number; calls: number; since: number; asking: boolean }>();
 
   constructor(private readonly deps: AgentRunnerDeps) {}
 
@@ -203,6 +240,74 @@ export class AgentRunner {
   halt(reason: RunStopped): void {
     this.halted ??= reason;
     this.ending.abort();
+    // Whoever was paused has to find out that the run is over.
+    for (const waiting of this.held.values()) waiting.splice(0).forEach((letGo) => letGo());
+    this.held.clear();
+  }
+
+  /**
+   * Hold an agent before its next model call. The reply it is in the middle of is left to finish: it has been
+   * paid for, and cutting it would only mean asking for it again. False when the agent was held already.
+   */
+  pause(agent: string): boolean {
+    if (this.held.has(agent)) return false;
+    this.held.set(agent, []);
+    return true;
+  }
+
+  /** Let a paused agent go on. False when it was not paused. */
+  resume(agent: string): boolean {
+    const waiting = this.held.get(agent);
+    if (waiting === undefined) return false;
+    this.held.delete(agent);
+    waiting.forEach((letGo) => letGo());
+    return true;
+  }
+
+  isPaused(agent: string): boolean {
+    return this.held.has(agent);
+  }
+
+  /** Give an agent's next calls to another model. False when it is on that model already. */
+  boost(agent: string, model: string): boolean {
+    if (this.boosts.get(agent) === model) return false;
+    this.boosts.set(agent, model);
+    return true;
+  }
+
+  /** Put an agent back on its own model. False when it was not boosted. */
+  unboost(agent: string): boolean {
+    return this.boosts.delete(agent);
+  }
+
+  boostOf(agent: string): string | undefined {
+    return this.boosts.get(agent);
+  }
+
+  /** Add a note to every prompt this agent is given from now on. Only the latest few are kept. */
+  tell(agent: string, note: string): void {
+    const notes = this.notes.get(agent) ?? [];
+    notes.push(note);
+    this.notes.set(agent, notes.slice(-NOTES_KEPT));
+  }
+
+  /** One line on what an agent is doing at this moment, from what the harness itself knows. */
+  report(agent: string, now = Date.now()): string {
+    const at = this.doing.get(agent);
+    const paused = this.held.has(agent) ? "paused, " : "";
+    if (at === undefined) return `${paused}idle: nothing is being asked of it`;
+    const what = `${at.kind}${at.subject === undefined ? "" : ` ${at.subject}`}`;
+    const turn = `try ${at.attempt}, call ${at.calls}`;
+    if (!at.asking) return `${paused}on ${what}, ${turn}, between replies`;
+    return `${paused}writing ${what}, ${turn}, ${Math.max(0, Math.round((now - at.since) / 1000))} s into this reply`;
+  }
+
+  /** Wait here while a person has the agent paused. */
+  private async whilePaused(agent: string): Promise<void> {
+    for (let waiting = this.held.get(agent); waiting !== undefined; waiting = this.held.get(agent)) {
+      await new Promise<void>((letGo) => waiting.push(letGo));
+      if (this.halted !== undefined) return;
+    }
   }
 
   async produce<K extends ArtifactKind>(call: AgentCall<K>): Promise<ArtifactOf<K>> {
@@ -214,7 +319,6 @@ export class AgentRunner {
       throw new Error(`${role.title} lacks the repo.read capability`);
     }
     const { provider, recorder, budget } = this.deps;
-    const model = this.deps.roleModels?.[call.role] ?? this.deps.models[role.tier];
     const subject = call.subject === undefined ? {} : { subject: call.subject };
     const who = { role: call.role, agent: call.agent };
     const attempts = this.deps.schemaRetries + 1;
@@ -226,100 +330,113 @@ export class AgentRunner {
     const read = new Set<string>();
     let groundings = 0;
 
-    for (let attempt = 1; attempt <= attempts; ) {
-      if (this.halted !== undefined) throw this.halted;
-      budget.reserveCall();
-      recorder.emit({ type: "agent.called", ...who, kind: call.kind, ...subject, attempt });
-
-      const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft });
-      let response;
-      try {
-        const { onText, onRestart } = this.deps;
-        const about = { ...who, kind: call.kind, ...subject };
-        response = await provider.complete({
-          ...who,
-          model,
-          kind: call.kind,
-          ...subject,
-          system,
-          prompt,
-          signal: this.ending.signal,
-          ...(onText === undefined ? {} : { onText: (chunk: string) => onText(about, chunk) }),
-          ...(onRestart === undefined ? {} : { onRestart: () => onRestart(about) }),
-        });
-      } catch (error) {
-        // A call cut short because the run was ending failed for that reason, not for one of the provider's.
+    let calls = 0;
+    try {
+      for (let attempt = 1; attempt <= attempts; ) {
+        await this.whilePaused(call.agent);
         if (this.halted !== undefined) throw this.halted;
-        const message = error instanceof Error ? error.message : String(error);
-        throw new RunStopped("failed", `model provider error for ${call.agent}: ${message}`);
-      }
-      const costUsd = priceOf(this.deps.pricing[model], response.inputTokens, response.outputTokens);
-      budget.charge(costUsd, response.inputTokens + response.outputTokens);
-      recorder.emit({
-        type: "model.responded",
-        ...who,
-        model,
-        inputTokens: response.inputTokens,
-        outputTokens: response.outputTokens,
-        costUsd,
-      });
+        budget.reserveCall();
+        // Looked up for every call, so that a boost takes hold at the agent's next step and not at its next turn.
+        const model = this.boosts.get(call.agent) ?? this.deps.roleModels?.[call.role] ?? this.deps.models[role.tier];
+        recorder.emit({ type: "agent.called", ...who, kind: call.kind, ...subject, attempt });
+        calls += 1;
+        this.doing.set(call.agent, { kind: call.kind, ...subject, attempt, calls, since: Date.now(), asking: true });
 
-      let errors: string[];
-      const requested = call.tools === undefined ? undefined : lookupIn(response.text);
-      if (call.tools !== undefined && requested !== undefined) {
-        if (lookupsLeft > 0) {
-          // A lookup is not an attempt at the artifact, so it does not use one up.
-          lookupsLeft -= 1;
-          charsLeft = await this.lookUp(call.tools, who, requested, observations, charsLeft, read);
-          continue;
-        }
-        errors = ["You have no lookups left in this turn. Reply with the complete artifact, not a use_tools request."];
-      } else {
-        const parsed = parseArtifact(call.kind, response.text);
-        errors = parsed.ok ? (call.validate?.(parsed.value) ?? []) : parsed.errors;
-        if (parsed.ok && errors.length === 0) {
-          const tools = call.tools;
-          const unread =
-            tools === undefined || call.ground === undefined || groundings >= GROUNDING_ROUNDS
-              ? []
-              : [...new Set(call.ground(parsed.value, read))].filter((p) => !read.has(p)).slice(0, GROUNDING_FILES);
-          if (tools === undefined || unread.length === 0) {
-            recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: parsed.value });
-            return parsed.value;
-          }
-          // The reply is well formed but describes code its author never saw. Show the code and ask again.
-          // This is not a failed attempt: the agent could not have got it right without the files.
-          groundings += 1;
-          const requests = unread.map((path): ToolRequest => ({ tool: "read_file", path }));
-          charsLeft = await this.lookUp(tools, who, { use_tools: requests }, observations, charsLeft, read);
-          for (const path of unread) read.add(path);
-          const sentBack = [
-            `Your reply relies on ${unread.join(", ")}, which you had not read. Their contents are now under ` +
-              `"What you have looked at so far". Check everything you wrote against that code, correct whatever ` +
-              `does not match it, and send the complete artifact again.`,
-          ];
-          recorder.emit({
-            type: "artifact.rejected",
+        const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft }, this.notes.get(call.agent));
+        let response;
+        try {
+          const { onText, onRestart, onThinking } = this.deps;
+          const about = { ...who, kind: call.kind, ...subject };
+          response = await provider.complete({
             ...who,
+            model,
             kind: call.kind,
             ...subject,
-            errors: sentBack,
-            reply: response.text.slice(0, REPLY_EXCERPT_CHARS),
+            system,
+            prompt,
+            signal: this.ending.signal,
+            ...(onText === undefined ? {} : { onText: (chunk: string) => onText(about, chunk) }),
+            ...(onRestart === undefined ? {} : { onRestart: () => onRestart(about) }),
+            ...(onThinking === undefined ? {} : { onThinking: (chars: number) => onThinking(about, chars) }),
           });
-          rejection = { errors: sentBack, reply: response.text };
-          continue;
+        } catch (error) {
+          // A call cut short because the run was ending failed for that reason, not for one of the provider's.
+          if (this.halted !== undefined) throw this.halted;
+          const message = error instanceof Error ? error.message : String(error);
+          throw new RunStopped("failed", `model provider error for ${call.agent}: ${message}`);
         }
+        const now = this.doing.get(call.agent);
+        if (now !== undefined) now.asking = false;
+        const costUsd = priceOf(this.deps.pricing[model], response.inputTokens, response.outputTokens);
+        budget.charge(costUsd, response.inputTokens + response.outputTokens);
+        recorder.emit({
+          type: "model.responded",
+          ...who,
+          model,
+          inputTokens: response.inputTokens,
+          outputTokens: response.outputTokens,
+          costUsd,
+        });
+
+        let errors: string[];
+        const requested = call.tools === undefined ? undefined : lookupIn(response.text);
+        if (call.tools !== undefined && requested !== undefined) {
+          if (lookupsLeft > 0) {
+            // A lookup is not an attempt at the artifact, so it does not use one up.
+            lookupsLeft -= 1;
+            charsLeft = await this.lookUp(call.tools, who, requested, observations, charsLeft, read);
+            continue;
+          }
+          errors = ["You have no lookups left in this turn. Reply with the complete artifact, not a use_tools request."];
+        } else {
+          const parsed = parseArtifact(call.kind, response.text);
+          errors = parsed.ok ? (call.validate?.(parsed.value) ?? []) : parsed.errors;
+          if (parsed.ok && errors.length === 0) {
+            const tools = call.tools;
+            const unread =
+              tools === undefined || call.ground === undefined || groundings >= GROUNDING_ROUNDS
+                ? []
+                : [...new Set(call.ground(parsed.value, read))].filter((p) => !read.has(p)).slice(0, GROUNDING_FILES);
+            if (tools === undefined || unread.length === 0) {
+              recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: parsed.value });
+              return parsed.value;
+            }
+            // The reply is well formed but describes code its author never saw. Show the code and ask again.
+            // This is not a failed attempt: the agent could not have got it right without the files.
+            groundings += 1;
+            const requests = unread.map((path): ToolRequest => ({ tool: "read_file", path }));
+            charsLeft = await this.lookUp(tools, who, { use_tools: requests }, observations, charsLeft, read);
+            for (const path of unread) read.add(path);
+            const sentBack = [
+              `Your reply relies on ${unread.join(", ")}, which you had not read. Their contents are now under ` +
+                `"What you have looked at so far". Check everything you wrote against that code, correct whatever ` +
+                `does not match it, and send the complete artifact again.`,
+            ];
+            recorder.emit({
+              type: "artifact.rejected",
+              ...who,
+              kind: call.kind,
+              ...subject,
+              errors: sentBack,
+              reply: response.text.slice(0, REPLY_EXCERPT_CHARS),
+            });
+            rejection = { errors: sentBack, reply: response.text };
+            continue;
+          }
+        }
+        recorder.emit({
+          type: "artifact.rejected",
+          ...who,
+          kind: call.kind,
+          ...subject,
+          errors,
+          reply: response.text.slice(0, REPLY_EXCERPT_CHARS),
+        });
+        rejection = { errors, reply: response.text };
+        attempt += 1;
       }
-      recorder.emit({
-        type: "artifact.rejected",
-        ...who,
-        kind: call.kind,
-        ...subject,
-        errors,
-        reply: response.text.slice(0, REPLY_EXCERPT_CHARS),
-      });
-      rejection = { errors, reply: response.text };
-      attempt += 1;
+    } finally {
+      this.doing.delete(call.agent);
     }
     throw new RunStopped(
       "failed",

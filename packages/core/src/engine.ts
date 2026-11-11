@@ -11,7 +11,7 @@
  * instead of spinning.
  */
 import { randomUUID } from "node:crypto";
-import { AgentRunner, type ContextSection } from "./agent.js";
+import { AgentRunner, cleanNote, type ContextSection } from "./agent.js";
 import type {
   Architecture,
   ArtifactKind,
@@ -34,7 +34,7 @@ import { RunStopped } from "./errors.js";
 import { MemoryEventStore, Recorder, type EventStore, type RunEvent, type RunStatus, type StageName } from "./events.js";
 import { computeWaves, planProblems } from "./plan.js";
 import type { ModelProvider } from "./provider.js";
-import { can, type Capability, type ModelTier, type RoleId } from "./roles.js";
+import { can, teamOf, type Capability, type ModelTier, type RoleId, type TeamMember } from "./roles.js";
 import { RepoTools, type ToolBox } from "./tools.js";
 import { isSensitivePath, type Workspace } from "./workspace.js";
 
@@ -117,6 +117,28 @@ export interface ApprovalDecision {
 
 export type ApprovalHandler = (request: PlanApprovalRequest) => Promise<ApprovalDecision>;
 
+/** A command the run would not carry out, with the reason in words for the person who gave it. */
+export class ControlError extends Error {}
+
+/**
+ * What a person can do to a run's agents while it is going. Each of these that changes anything is written to
+ * the run's log, with the agent it was done to.
+ */
+export interface RunControls {
+  /** The team, by the names the log uses. */
+  readonly team: readonly TeamMember[];
+  /** Holds an agent before its next model call. False when it was paused already. */
+  pause(agent: string): boolean;
+  resume(agent: string): boolean;
+  /** Gives an agent's next calls to another model. False when it is on that model already. */
+  boost(agent: string, model: string): boolean;
+  unboost(agent: string): boolean;
+  /** Asks how an agent is getting on, and gives back what the harness knows. */
+  nudge(agent: string): string;
+  /** Sends an agent a note for the rest of the run. Gives back the note as it was kept. */
+  tell(agent: string, text: string): string;
+}
+
 export interface RunOptions {
   request: { title: string; body: string };
   workspace: Workspace;
@@ -130,8 +152,12 @@ export interface RunOptions {
   onText?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }, chunk: string) => void;
   /** Told when a reply that had started is being asked for again: what onText delivered of it is to be dropped. */
   onRestart?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }) => void;
+  /** Told how many characters of reasoning arrived for a reply, each time some does. */
+  onThinking?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }, chars: number) => void;
   /** Stops the run when aborted. The agents start nothing more, and the model calls they are in are cut short. */
   signal?: AbortSignal;
+  /** Given the run's controls once it has started, for whoever lets a person reach into the run. */
+  onControls?: (controls: RunControls) => void;
   now?: () => Date;
   runId?: string;
 }
@@ -184,6 +210,8 @@ class TeamRun {
   private readonly recorder: Recorder;
   private readonly budget: BudgetTracker;
   private readonly agents: AgentRunner;
+  /** Set once the run has ended, after which its controls refuse every command. */
+  private over = false;
   private readonly workspace: Workspace;
 
   private prd: Prd | undefined;
@@ -228,6 +256,7 @@ class TeamRun {
       roleModels: this.config.roleModels,
       ...(options.onText === undefined ? {} : { onText: options.onText }),
       ...(options.onRestart === undefined ? {} : { onRestart: options.onRestart }),
+      ...(options.onThinking === undefined ? {} : { onThinking: options.onThinking }),
       pricing: this.config.pricing,
       schemaRetries: this.config.limits.schemaRetries,
       lookups: this.config.limits.lookups,
@@ -242,6 +271,7 @@ class TeamRun {
       limits: { maxModelCalls: this.config.budget.maxModelCalls, maxTokens: this.config.budget.maxTokens },
       models: { ...this.config.models, roles: this.config.roleModels },
     });
+    this.options.onControls?.(this.controls());
     // Whoever stops the run may say why; a stop with no reason is the person pressing Stop.
     const stop = (): void => {
       const why: unknown = this.options.signal?.reason;
@@ -262,6 +292,7 @@ class TeamRun {
         reason = `internal error: ${error instanceof Error ? error.message : String(error)}`;
       }
     }
+    this.over = true;
     this.recorder.emit({ type: "run.finished", status, ...(reason === undefined ? {} : { reason }) });
 
     const result: RunResult = {
@@ -283,6 +314,53 @@ class TeamRun {
       if (status === "succeeded") result.pullRequest = this.pullRequest(this.releaseNote);
     }
     return result;
+  }
+
+  /** The handles a person reaches into this run with. They stop answering when the run is over. */
+  private controls(): RunControls {
+    const team = teamOf(this.config.developers);
+    const known = (agent: string): string => {
+      if (this.over) throw new ControlError("This run has ended.");
+      if (!team.some((member) => member.agent === agent)) throw new ControlError(`This run has no agent called ${agent}.`);
+      return agent;
+    };
+    return {
+      team,
+      pause: (agent) => {
+        const done = this.agents.pause(known(agent));
+        if (done) this.recorder.emit({ type: "operator.paused", agent });
+        return done;
+      },
+      resume: (agent) => {
+        const done = this.agents.resume(known(agent));
+        if (done) this.recorder.emit({ type: "operator.resumed", agent });
+        return done;
+      },
+      boost: (agent, model) => {
+        if (model.trim() === "") throw new ControlError("Name the model to move the agent to.");
+        const done = this.agents.boost(known(agent), model.trim());
+        if (done) this.recorder.emit({ type: "operator.boosted", agent, model: model.trim() });
+        return done;
+      },
+      unboost: (agent) => {
+        const done = this.agents.unboost(known(agent));
+        if (done) this.recorder.emit({ type: "operator.unboosted", agent });
+        return done;
+      },
+      nudge: (agent) => {
+        const report = this.agents.report(known(agent));
+        this.recorder.emit({ type: "operator.nudged", agent, report });
+        return report;
+      },
+      tell: (agent, text) => {
+        known(agent);
+        const note = cleanNote(text);
+        if (note === "") throw new ControlError("Write the note to send.");
+        this.agents.tell(agent, note);
+        this.recorder.emit({ type: "operator.message", agent, text: note });
+        return note;
+      },
+    };
   }
 
   private async pipeline(): Promise<void> {

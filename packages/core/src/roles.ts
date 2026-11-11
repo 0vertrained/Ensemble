@@ -138,3 +138,25 @@ export const ROLES: Record<RoleId, Role> = {
 export function can(role: RoleId, capability: Capability): boolean {
   return ROLES[role].capabilities.includes(capability);
 }
+
+
+/** One member of a run's team: the name it goes by in the log and the role it plays. */
+export interface TeamMember {
+  agent: string;
+  role: RoleId;
+}
+
+/** Everyone a run with this many developers can call on, in the order the work reaches them. */
+export function teamOf(developers: number): TeamMember[] {
+  return [
+    { agent: "product-owner", role: "product_owner" },
+    { agent: "architect", role: "architect" },
+    { agent: "designer", role: "designer" },
+    { agent: "tech-lead", role: "tech_lead" },
+    ...Array.from({ length: developers }, (_, slot): TeamMember => ({ agent: `developer-${slot + 1}`, role: "developer" })),
+    { agent: "reviewer", role: "reviewer" },
+    { agent: "qa", role: "qa" },
+    { agent: "security", role: "security" },
+    { agent: "release", role: "release" },
+  ];
+}
