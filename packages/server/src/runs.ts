@@ -8,7 +8,7 @@
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   DEFAULT_CONFIG,
@@ -303,6 +303,12 @@ export class RunManager {
       const folder = request.folder?.trim() ?? "";
       if (!path.isAbsolute(folder)) throw new RunError(400, "Give the folder as a full path, starting from the root of the disk.");
       if (!(await stat(folder).then((s) => s.isDirectory(), () => false))) throw new RunError(400, `${folder} is not a folder on this machine.`);
+      // The app's own folder holds the saved key, the password and every run. It is never handed to a team.
+      const [given, own] = await Promise.all([realpath(folder), realpath(this.options.dataDir).catch(() => path.resolve(this.options.dataDir))]);
+      const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
+      if (inside(given, own) || inside(own, given)) {
+        throw new RunError(400, "That folder is, or holds, this app's own data. Choose the folder of a project instead.");
+      }
       from = folder;
     }
     const repo = request.repo?.trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, "") ?? "";

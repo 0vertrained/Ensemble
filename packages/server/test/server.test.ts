@@ -528,6 +528,18 @@ describe("isolation", () => {
     expect(((await refused.json()) as { error: string }).error).toContain("must be isolated");
   });
 
+  it("never hands the app's own folder to a team", async () => {
+    const { post, dataDir, root } = await boot({ provider: () => new ScriptedProvider(shopScript()), keyCheck: () => 200 });
+    await post("/api/settings/key", { key: KEY });
+    await mkdir(path.join(dataDir, "runs"), { recursive: true });
+    // The data folder itself, a folder inside it, and a folder that contains it.
+    for (const folder of [dataDir, path.join(dataDir, "runs"), root]) {
+      const refused = await post("/api/runs", { source: "folder", folder, title: "Read what is here" });
+      expect(refused.status, folder).toBe(400);
+      expect(((await refused.json()) as { error: string }).error, folder).toContain("this app's own data");
+    }
+  });
+
   it("keeps the saved key and other runs out of reach of a run's tests", async (context) => {
     // Kept next to the code: the temporary folder is emptied inside the sandbox whatever else is hidden, and
     // this is about the data folder being hidden because it is the data folder.

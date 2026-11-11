@@ -56,6 +56,8 @@ A run executes two kinds of command: the one that installs a project, and the te
 - Other processes are invisible, so the app's environment cannot be read through `/proc`.
 - There are no privileges and no way to create further namespaces.
 
+Fetching a public repository is the one step outside it: git itself does that, with no credentials, an empty environment and no shell, and only then does anything from the project run.
+
 `node packages/cli/dist/main.js sandbox` says whether this machine can do that. `ENSEMBLE_SANDBOX` chooses what happens when it cannot: `auto` (the default) runs the commands directly and says so in the app and in the run log, `required` starts no run at all, `off` never isolates. On Ubuntu 24.04, bubblewrap also needs permission to create namespaces; [`deploy/setup.sh`](deploy/setup.sh) shows how. macOS and Windows have no sandbox yet.
 
 `node scripts/build-static.mjs "Label=path/to/events.jsonl"` builds one self-contained page that replays recorded runs with no server.
