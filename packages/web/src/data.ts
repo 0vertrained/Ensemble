@@ -31,6 +31,8 @@ export interface ServerState {
   spend: Spend | null;
   /** The commit the app was built from, where that is known, and when this server started. */
   version: { commit: string | null; since: string };
+  /** The model an agent is moved to when it is boosted from the phone monitor. Null until one is chosen. */
+  boostModel: string | null;
 }
 
 export interface Spend {
@@ -155,6 +157,7 @@ export function getState(): Promise<ServerState> {
       usage: { tokens: 0, limit: 0, resetsAt: "" },
       spend: null,
       version: { commit: null, since: "" },
+      boostModel: null,
     });
   }
   return call<ServerState>("/api/state");
@@ -173,6 +176,12 @@ export const startRun = (request: StartRequest): Promise<RunSummary> => call<Run
 export const decide = (id: string, approved: boolean, note?: string): Promise<unknown> =>
   call(`/api/runs/${id}/approval`, { approved, ...(note ? { note } : {}) });
 export const stopRun = (id: string): Promise<unknown> => call(`/api/runs/${id}/stop`, {});
+
+export type OperatorAction = "pause" | "resume" | "boost" | "unboost" | "nudge" | "message";
+/** One thing done to one agent of a run that is going, from the phone monitor. The run writes it to its log. */
+export const operate = (id: string, agent: string, action: OperatorAction, text?: string): Promise<{ ok: true; report?: string; note?: string; model?: string }> =>
+  call(`/api/runs/${id}/agents/${encodeURIComponent(agent)}/${action}`, text === undefined ? {} : { text });
+export const saveBoostModel = (model: string): Promise<ServerState> => call<ServerState>("/api/settings/boost", { model });
 export const importLog = (log: string, label: string): Promise<RunSummary> => call<RunSummary>("/api/import", { log, label });
 
 export async function getChanges(id: string): Promise<FileChange[]> {

@@ -1,3 +1,4 @@
+import { Monitor } from "./monitor/Monitor.js";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   ApiError,
@@ -27,7 +28,7 @@ function useRoute(): string {
   const read = (previous: string): string => {
     const name = window.location.hash.replace(/^#/, "");
     if (name === "" || name === "runs") return "runs";
-    return name === "new" || name === "settings" || name.startsWith("run-") ? name : previous;
+    return name === "new" || name === "settings" || name === "monitor" || name.startsWith("monitor?") || name.startsWith("run-") ? name : previous;
   };
   const [route, setRoute] = useState(() => read("runs"));
   useEffect(() => {
@@ -468,6 +469,8 @@ function Screens() {
     const id = route.slice(4);
     return <RunView id={id} key={id} />;
   }
+  // The phone monitor needs a server to watch, so a recorded page has none.
+  if ((route === "monitor" || route.startsWith("monitor?")) && !isStatic) return <Monitor />;
   if (route === "new" && !isStatic) return <NewRun />;
   if (route === "settings" && !isStatic) return <Settings />;
   return <Shelf />;

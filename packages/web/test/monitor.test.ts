@@ -3,6 +3,8 @@ import { ScriptedProvider, Workspace, demoConfig, demoRequest, demoScript, runTe
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pickRun, wiresOf, wrap } from "../src/monitor/layout.js";
+import { Meter } from "../src/monitor/meter.js";
 import { LOG_CHARS, SEAT_IDS, buildMonitor, firstSeat, headline, logLine, seatOf, wrapLog, type MonitorView } from "../src/monitor/model.js";
 
 async function demoEvents(): Promise<RunEvent[]> {
@@ -204,5 +206,77 @@ describe("what the phone monitor shows of a run", () => {
     expect(long).toHaveLength(3);
     expect(long.every((line) => line.length <= LOG_CHARS)).toBe(true);
     expect(long[2]?.endsWith("..")).toBe(true);
+  });
+});
+
+describe("the monitor's room and its small arithmetic", () => {
+  const view = buildMonitor(upTo((e) => e.type === "approval.requested"));
+  /** The same room with some seats' models writing, and one of those boosted. */
+  const busy = (calling: string[], boosted: string[] = []) => view.seats.map((s) => ({ ...s, calling: calling.includes(s.id), boosted: boosted.includes(s.id) ? "big" : undefined }));
+
+  it("draws a dim wire for everyone who is there, and none for a seat nobody sits in", () => {
+    const wires = wiresOf(view.seats);
+    expect(wires.length).toBeGreaterThan(0);
+    expect(wires.every((w) => w.cls.includes("wd"))).toBe(true);
+    // Nothing flows while nobody's model is writing.
+    expect(wires.some((w) => /\bf[rldu]\b/.test(w.cls))).toBe(false);
+    // The designer is not in this run: the middle of the top row has no wire down to the core.
+    expect(wires.some((w) => w.top === 135 && w.h === 9)).toBe(false);
+    expect(wires.some((w) => w.top === 171 && w.h === 9)).toBe(true);
+    // Every wire stays inside the room.
+    for (const w of wires) {
+      expect(w.left).toBeGreaterThanOrEqual(0);
+      expect(w.left + w.w).toBeLessThanOrEqual(354);
+    }
+  });
+
+  it("lights the whole path from a writing agent to the core, amber when it is boosted", () => {
+    const one = wiresOf(busy(["developer-1"]));
+    const lit = one.filter((w) => w.cls.includes("wg"));
+    // Its own stub, both stretches of the shared wire, and the drop into the core.
+    expect(lit).toHaveLength(4);
+    expect(lit.every((w) => /\bf[ru]\b/.test(w.cls))).toBe(true);
+    expect(one.some((w) => w.cls.includes("wa"))).toBe(false);
+
+    // The seat beside it shares the inner stretch, so only its own stub and that stretch light.
+    const inner = wiresOf(busy(["developer-2"])).filter((w) => w.cls.includes("wg"));
+    expect(inner).toHaveLength(3);
+
+    // A boosted agent's path is amber, and where two share a wire the busier one shows.
+    const both = wiresOf(busy(["developer-1", "developer-2"], ["developer-1"]));
+    expect(both.filter((w) => w.cls.includes("wa"))).toHaveLength(4);
+    expect(both.filter((w) => w.cls.includes("wg"))).toHaveLength(1);
+    // The other side of the room is flowing the other way.
+    expect(wiresOf(busy(["reviewer"])).filter((w) => w.cls.includes("wg")).some((w) => w.cls.includes("fl"))).toBe(true);
+  });
+
+  it("shows the run that is going, or else the newest there is", () => {
+    const run = (id: string, startedAt: string, status: string, live: boolean) => ({ id, title: id, source: "demo", startedAt, status, modelCalls: 0, tokens: 0, live }) as Parameters<typeof pickRun>[0][number];
+    expect(pickRun([])).toBeUndefined();
+    expect(pickRun([run("old", "2026-11-10T10:00:00Z", "succeeded", false), run("new", "2026-11-11T10:00:00Z", "failed", false)])?.id).toBe("new");
+    expect(pickRun([run("going", "2026-11-10T10:00:00Z", "awaiting_approval", true), run("newer", "2026-11-11T10:00:00Z", "succeeded", false)])?.id).toBe("going");
+    // A run cut off by a restart still says "running" in its log, but nothing is going on in it.
+    expect(pickRun([run("cut", "2026-11-11T12:00:00Z", "interrupted", false), run("going", "2026-11-11T10:00:00Z", "running", true)])?.id).toBe("going");
+  });
+
+  it("breaks a sentence into lines the card can hold", () => {
+    expect(wrap("The plan is ready. Waiting for you to sign it.", 30)).toEqual(["The plan is ready. Waiting for", "you to sign it."]);
+    expect(wrap("", 30)).toEqual([]);
+    expect(wrap("one", 30)).toEqual(["one"]);
+  });
+
+  it("measures how fast a model is writing from what arrived in the last few seconds", () => {
+    const meter = new Meter();
+    expect(meter.rate("qa", 10_000)).toBe(0);
+    // 1,600 characters in four seconds is 400 tokens, or 100 a second.
+    for (let at = 6100; at <= 10_000; at += 100) meter.add("qa", 40, at);
+    expect(meter.rate("qa", 10_000)).toBe(100);
+    expect(meter.rate("developer-1", 10_000)).toBe(0);
+    // A model that has stopped writing falls back to nothing, without being told.
+    expect(meter.rate("qa", 12_050)).toBe(50);
+    expect(meter.rate("qa", 15_000)).toBe(0);
+    meter.add("qa", 0, 15_000);
+    meter.clear();
+    expect(meter.rate("qa", 10_000)).toBe(0);
   });
 });
