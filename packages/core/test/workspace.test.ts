@@ -1,8 +1,8 @@
-import { mkdtemp, symlink } from "node:fs/promises";
+import { mkdtemp, rm, statfs, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { extractJson, isSafeRelativePath, parseArtifact } from "../src/index.js";
+import { Workspace, extractJson, isSafeRelativePath, parseArtifact } from "../src/index.js";
 import { tempWorkspace } from "./helpers.js";
 
 describe("workspace", () => {
@@ -75,5 +75,43 @@ describe("reading model replies", () => {
     expect(wrongType.ok ? [] : wrongType.errors).toEqual([
       "files.0.path: must be a normalized relative path inside the workspace",
     ]);
+  });
+
+  describe("the disk", () => {
+    const freeNow = async (dir: string): Promise<number> => {
+      const s = await statfs(dir);
+      return s.bavail * s.bsize;
+    };
+
+    it("starts no command when it is nearly full", async () => {
+      const dir = await mkdtemp(path.join(tmpdir(), "ensemble-disk-"));
+      const ws = await Workspace.open(dir, { diskFloorBytes: (await freeNow(dir)) + 1_000_000_000 });
+      const result = await ws.run("echo ran > proof.txt", 10_000);
+      expect(result).toMatchObject({ exitCode: null, timedOut: false, stoppedFor: "disk" });
+      expect(result.outputTail).toMatch(/^Not run: the disk has [\d.]+ GB free/);
+      expect(await ws.list()).not.toContain("proof.txt");
+    });
+
+    it("ends a command that is filling it", async () => {
+      const dir = await mkdtemp(path.join(tmpdir(), "ensemble-disk-"));
+      // The floor sits 150 MB under what is free now; the command writes 20 MB at a time, up to 1.6 GB.
+      const ws = await Workspace.open(dir, { diskFloorBytes: (await freeNow(dir)) - 150_000_000, diskCheckMs: 100 });
+      const result = await ws.run("i=0; while [ $i -lt 80 ]; do head -c 20000000 /dev/zero > fill-$i.bin; sleep 0.1; i=$((i+1)); done; echo wrote-it-all", 120_000);
+      expect(result.stoppedFor).toBe("disk");
+      expect(result.timedOut).toBe(false);
+      expect(result.outputTail).not.toContain("wrote-it-all");
+      expect(result.outputTail).toContain("Stopped by the harness: the disk had less than");
+      const written = (await ws.list()).filter((file) => file.startsWith("fill-")).length;
+      expect(written).toBeGreaterThan(5);
+      expect(written).toBeLessThan(40);
+      await rm(dir, { recursive: true, force: true });
+    }, 120_000);
+
+    it("leaves an ordinary command alone", async () => {
+      const ws = await Workspace.open(await mkdtemp(path.join(tmpdir(), "ensemble-disk-")));
+      const result = await ws.run("echo fine", 10_000);
+      expect(result.stoppedFor).toBeUndefined();
+      expect(result.outputTail.trim()).toBe("fine");
+    });
   });
 });

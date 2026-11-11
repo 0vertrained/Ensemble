@@ -6,7 +6,7 @@
  * code.
  */
 import { spawn } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, statfs, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isSafeRelativePath, type FileWrite } from "./artifacts.js";
@@ -19,7 +19,23 @@ export interface CommandResult {
   outputTail: string;
   /** How the command was kept apart from the machine. "none" means it ran directly. */
   sandbox: "bubblewrap" | "none";
+  /** Set when the harness ended the command itself, or never started it, to keep the disk from filling. */
+  stoppedFor?: "disk";
 }
+
+/** A command is not started, and a running one is ended, when the disk it writes to has less than this free. */
+export const DISK_FLOOR_BYTES = 1_000_000_000;
+
+export interface WorkspaceOptions {
+  /** How commands are isolated. Left out, the one this process found (ENSEMBLE_SANDBOX). */
+  sandbox?: Sandbox;
+  /** Free space below which commands are stopped. Changed in tests. */
+  diskFloorBytes?: number;
+  /** How often free space is looked at while a command runs. Changed in tests. */
+  diskCheckMs?: number;
+}
+
+const gigabytes = (bytes: number): string => `${(bytes / 1_000_000_000).toFixed(1)} GB`;
 
 export interface RunCommandOptions {
   /** Let the command reach the network. Only for installing a project; tests never get it. */
@@ -60,12 +76,20 @@ export class Workspace {
   private constructor(
     readonly root: string,
     readonly sandbox: Sandbox,
+    private readonly diskFloorBytes: number,
+    private readonly diskCheckMs: number,
   ) {}
 
   /** Open a folder as a workspace. Without a sandbox of its own it uses the one this process found. */
-  static async open(dir: string, options: { sandbox?: Sandbox } = {}): Promise<Workspace> {
+  static async open(dir: string, options: WorkspaceOptions = {}): Promise<Workspace> {
     await mkdir(dir, { recursive: true });
-    return new Workspace(await realpath(dir), options.sandbox ?? (await defaultSandbox()));
+    return new Workspace(await realpath(dir), options.sandbox ?? (await defaultSandbox()), options.diskFloorBytes ?? DISK_FLOOR_BYTES, options.diskCheckMs ?? 1000);
+  }
+
+  /** The least free space on the disks a command can write to: the workspace's and the scratch home's. */
+  private async freeBytes(home: string): Promise<number> {
+    const free = await Promise.all([this.root, home].map((dir) => statfs(dir).then((s) => s.bavail * s.bsize, () => Infinity)));
+    return Math.min(...free);
   }
 
   private inside(absolute: string): boolean {
@@ -144,6 +168,13 @@ export class Workspace {
     const wrapped = this.sandbox.wrap({ command, workspace: this.root, home, network: options.network ?? false });
     const sandbox = this.sandbox.status.kind;
     const started = Date.now();
+    // A sandbox cannot cap how much a command writes to its own copy. This can: nothing starts on a disk that
+    // is nearly full, and a command that fills it is ended before the machine has none left.
+    const free = await this.freeBytes(home);
+    if (free < this.diskFloorBytes) {
+      const outputTail = `Not run: the disk has ${gigabytes(free)} free, and commands need at least ${gigabytes(this.diskFloorBytes)}.`;
+      return { exitCode: null, timedOut: false, durationMs: 0, outputTail, sandbox, stoppedFor: "disk" };
+    }
     return new Promise((resolve) => {
       const child = spawn(wrapped.file, wrapped.args, {
         cwd: this.root,
@@ -158,22 +189,36 @@ export class Workspace {
       child.stdout.on("data", collect);
       child.stderr.on("data", collect);
 
+      // The command is its own process group, so this also stops anything it started.
+      const end = (): void => {
+        if (child.pid === undefined) return;
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+      };
       let timedOut = false;
       const timer = setTimeout(() => {
         timedOut = true;
-        // The command is its own process group, so this also stops anything it started.
-        if (child.pid !== undefined) {
-          try {
-            process.kill(-child.pid, "SIGKILL");
-          } catch {
-            child.kill("SIGKILL");
-          }
-        }
+        end();
       }, timeoutMs);
+      let diskFull = false;
+      const watch = setInterval(() => {
+        void this.freeBytes(home).then((left) => {
+          if (left >= this.diskFloorBytes || diskFull) return;
+          diskFull = true;
+          end();
+        });
+      }, this.diskCheckMs);
 
       const finish = (exitCode: number | null): void => {
         clearTimeout(timer);
-        resolve({ exitCode, timedOut, durationMs: Date.now() - started, outputTail: tail, sandbox });
+        clearInterval(watch);
+        if (diskFull) {
+          tail = `${tail}\nStopped by the harness: the disk had less than ${gigabytes(this.diskFloorBytes)} free.`.slice(-OUTPUT_TAIL_BYTES);
+        }
+        resolve({ exitCode, timedOut, durationMs: Date.now() - started, outputTail: tail, sandbox, ...(diskFull ? { stoppedFor: "disk" as const } : {}) });
       };
       child.on("error", (error) => {
         tail += `\n${error.message}`;

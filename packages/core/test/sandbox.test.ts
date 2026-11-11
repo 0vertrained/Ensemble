@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { SandboxRequiredError, Workspace, detectSandbox, parseSandboxMode, type Sandbox } from "../src/index.js";
+import { MAX_PROCESSES, SandboxRequiredError, Workspace, detectSandbox, parseSandboxMode, type Sandbox } from "../src/index.js";
 
 const probe = await detectSandbox();
 const isolated = probe.status.kind === "bubblewrap";
@@ -181,6 +181,24 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
     const forbidsNamespaces = sandbox.wrap({ command: "true", workspace: ws.root, home: "/tmp/h", network: false }).args.includes("--disable-userns");
     expect(lines.slice(0, -1).filter((line) => /denied|not permitted|No space left|superuser/i.test(line))).toHaveLength(forbidsNamespaces ? 2 : 1);
   });
+
+  it("marks the command as the first thing to end when memory runs out", async () => {
+    const result = await ws.run("cat /proc/self/oom_score_adj", 20_000);
+    expect(result.outputTail.trim()).toBe("1000");
+    // The mark is the command's own: this process, which stands in for the app, keeps its score.
+    expect(readFileSync("/proc/self/oom_score_adj", "utf8").trim()).not.toBe("1000");
+  });
+
+  it("stops a command that starts processes without end", async (context) => {
+    const limited = sandbox.wrap({ command: "true", workspace: ws.root, home: "/tmp/h", network: false }).args.includes("prlimit");
+    // The kernel does not hold the administrator to this limit, so it shows only for an ordinary account.
+    if (!limited || process.getuid?.() === 0) return context.skip();
+    const result = await ws.run(`i=0; while [ $i -lt ${MAX_PROCESSES + 2000} ]; do sleep 30 & i=$((i+1)); done; echo every-one-started`, 60_000);
+    expect(result.outputTail).not.toContain("every-one-started");
+    expect(result.exitCode).not.toBe(0);
+    // And the next command still runs: nothing of the first is left behind.
+    expect((await ws.run("echo fine", 20_000)).outputTail.trim()).toBe("fine");
+  }, 90_000);
 
   it("stops everything the command started when it runs out of time", async () => {
     const result = await ws.run("sleep 31337 & sleep 31337", 400);

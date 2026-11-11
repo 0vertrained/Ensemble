@@ -12,7 +12,9 @@
  *     project;
  *   - other processes are invisible, so the app's own environment, which
  *     holds the model key, cannot be read through /proc;
- *   - there are no privileges, and no way to create further namespaces.
+ *   - there are no privileges, and no way to create further namespaces;
+ *   - the command may start only so many processes, and if the machine runs
+ *     short of memory the kernel ends the command before anything else.
  *
  * Where bubblewrap is not available the choice is the caller's: "auto" runs
  * the command directly and says so, "required" refuses to run it.
@@ -82,6 +84,15 @@ class NoSandbox implements Sandbox {
   }
 }
 
+/** Processes and threads one command may have at a time. A test suite uses a few hundred; a fork bomb stops here. */
+export const MAX_PROCESSES = 4096;
+
+/**
+ * Run inside the sandbox, in front of the command. It marks the command as the first thing the kernel should
+ * end when memory runs out (a process may always raise its own score), then hands over.
+ */
+const FIRST_TO_GO = 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$@"';
+
 class Bubblewrap implements Sandbox {
   readonly status: SandboxStatus = { kind: "bubblewrap" };
   private readonly hidden: string[];
@@ -92,6 +103,8 @@ class Bubblewrap implements Sandbox {
     hide: readonly string[],
     /** Flags an older bubblewrap does not know are left out. */
     private readonly noNestedNamespaces: boolean,
+    /** Whether this machine has prlimit, which sets the limit on processes. */
+    private readonly limitProcesses: boolean,
   ) {
     this.hidden = [...new Set(hide.map(real).filter((p): p is string => p !== null && p !== "/"))].filter((p) => existsSync(p));
     // A Node installed under a hidden folder (a version manager in the home folder) has to stay usable. The
@@ -136,7 +149,9 @@ class Bubblewrap implements Sandbox {
     }
     for (const dir of this.shown) args.push("--ro-bind-try", dir, dir);
     args.push("--bind", spec.home, spec.home, "--bind", spec.workspace, spec.workspace, "--chdir", spec.workspace);
-    args.push("--", "sh", "-c", spec.command);
+    args.push("--", "sh", "-c", FIRST_TO_GO, "ensemble");
+    if (this.limitProcesses) args.push("prlimit", `--nproc=${MAX_PROCESSES}`, "--core=0", "--");
+    args.push("sh", "-c", spec.command);
     return { file: "bwrap", args, path: [this.nodeBin, ...basePath().split(path.delimiter)].join(path.delimiter) };
   }
 }
@@ -145,7 +160,9 @@ function tryRun(file: string, args: string[], env: Record<string, string>): Prom
   return new Promise((resolve) => {
     execFile(file, args, { env, timeout: 15_000 }, (error, stdout, stderr) => {
       const missing = (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
-      resolve({ ok: error === null && stdout.includes("ensemble-sandbox-ok"), missing, output: `${stderr}`.trim() });
+      // What the program printed, or failing that why it could not be started at all.
+      const said = `${stderr}`.trim() || (error?.message ?? "").split("\n")[0] || "";
+      resolve({ ok: error === null && stdout.includes("ensemble-sandbox-ok"), missing, output: said });
     });
   });
 }
@@ -169,8 +186,9 @@ export async function detectSandbox(options: DetectOptions = {}): Promise<Sandbo
   const home = await mkdtemp(path.join(tmpdir(), "ensemble-probe-home-"));
   try {
     let last = "";
-    for (const noNestedNamespaces of [true, false]) {
-      const sandbox = new Bubblewrap(hide, noNestedNamespaces);
+    // The fullest set of protections first, then without what an older or smaller system lacks.
+    for (const [noNestedNamespaces, limitProcesses] of [[true, true], [true, false], [false, true], [false, false]] as const) {
+      const sandbox = new Bubblewrap(hide, noNestedNamespaces, limitProcesses);
       const { file, args, path: PATH } = sandbox.wrap({ command: "echo ensemble-sandbox-ok", workspace, home, network: false });
       const result = await tryRun(file, args, { PATH, HOME: home });
       if (result.ok) return sandbox;
