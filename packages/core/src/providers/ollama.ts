@@ -97,7 +97,7 @@ class Watch {
 }
 
 interface ChatReply {
-  message?: { content?: unknown };
+  message?: { content?: unknown; thinking?: unknown };
   prompt_eval_count?: unknown;
   eval_count?: unknown;
   error?: unknown;
@@ -108,7 +108,12 @@ interface ChatReply {
  * piece of text, the last one carrying the token counts. A reply sent whole,
  * as one object, reads the same way.
  */
-async function readStream(response: Response, watch: Watch, onText: (chunk: string) => void): Promise<ChatReply> {
+async function readStream(
+  response: Response,
+  watch: Watch,
+  onText: (chunk: string) => void,
+  onThinking?: (chars: number) => void,
+): Promise<ChatReply> {
   if (response.body === null) throw new Error("Ollama sent an empty reply");
   const decoder = new TextDecoder();
   let pending = "";
@@ -118,6 +123,8 @@ async function readStream(response: Response, watch: Watch, onText: (chunk: stri
     if (line.trim() === "") return;
     const part = JSON.parse(line) as ChatReply;
     if (part.error !== undefined) throw new Refused(`Ollama returned an error: ${String(part.error).slice(0, 300)}`);
+    const thought = typeof part.message?.thinking === "string" ? part.message.thinking.length : 0;
+    if (thought > 0) onThinking?.(thought);
     const piece = typeof part.message?.content === "string" ? part.message.content : "";
     if (piece !== "") {
       text += piece;
@@ -232,10 +239,15 @@ export class OllamaProvider implements ModelProvider {
         throw new Refused(`Ollama request failed (${failure})`);
       }
 
-      const reply = await readStream(response, watch, (piece) => {
-        shown = true;
-        request.onText?.(piece);
-      });
+      const reply = await readStream(
+        response,
+        watch,
+        (piece) => {
+          shown = true;
+          request.onText?.(piece);
+        },
+        request.onThinking,
+      );
       const text = typeof reply.message?.content === "string" ? reply.message.content : "";
       return {
         reply: {

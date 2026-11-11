@@ -73,6 +73,8 @@ export interface TextChunk {
   chunk: string;
   /** The reply is being asked for again from the start: what arrived of it so far is to be dropped. */
   restart?: boolean;
+  /** Characters of reasoning that arrived. They are counted, as a sign the model is at work, and not shown. */
+  thinking?: number;
 }
 
 interface Recorded {

@@ -152,6 +152,8 @@ export interface RunOptions {
   onText?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }, chunk: string) => void;
   /** Told when a reply that had started is being asked for again: what onText delivered of it is to be dropped. */
   onRestart?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }) => void;
+  /** Told how many characters of reasoning arrived for a reply, each time some does. */
+  onThinking?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }, chars: number) => void;
   /** Stops the run when aborted. The agents start nothing more, and the model calls they are in are cut short. */
   signal?: AbortSignal;
   /** Given the run's controls once it has started, for whoever lets a person reach into the run. */
@@ -254,6 +256,7 @@ class TeamRun {
       roleModels: this.config.roleModels,
       ...(options.onText === undefined ? {} : { onText: options.onText }),
       ...(options.onRestart === undefined ? {} : { onRestart: options.onRestart }),
+      ...(options.onThinking === undefined ? {} : { onThinking: options.onThinking }),
       pricing: this.config.pricing,
       schemaRetries: this.config.limits.schemaRetries,
       lookups: this.config.limits.lookups,

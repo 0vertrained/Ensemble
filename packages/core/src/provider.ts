@@ -28,6 +28,11 @@ export interface ModelRequest {
    */
   onRestart?: () => void;
   /**
+   * Told how many characters of reasoning arrived, each time some does. A model that reasons before it answers
+   * is at work long before onText has anything to deliver, and this is how a watcher can tell.
+   */
+  onThinking?: (chars: number) => void;
+  /**
    * Aborted when the run has ended or been stopped. A provider that can cut a
    * call short does so at once and does not ask again.
    */

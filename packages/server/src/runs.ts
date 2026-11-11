@@ -75,8 +75,11 @@ export interface RunSummary {
 
 export type RunMessage =
   | { type: "event"; event: RunEvent }
-  /** A piece of the reply an agent is writing. With `restart`, what was sent of that reply so far is withdrawn. */
-  | { type: "text"; agent: string; role: RoleId; kind: ArtifactKind; subject?: string; chunk: string; restart?: true }
+  /**
+   * A piece of the reply an agent is writing. With `restart`, what was sent of that reply so far is withdrawn.
+   * With `thinking`, no text: that many characters of reasoning arrived, which are counted and not shown.
+   */
+  | { type: "text"; agent: string; role: RoleId; kind: ArtifactKind; subject?: string; chunk: string; restart?: true; thinking?: number }
   | { type: "end" };
 
 export interface FileChange {
@@ -476,6 +479,8 @@ export class RunManager {
         onEvent,
         onText: (call, chunk) => say({ type: "text", ...call, chunk }),
         onRestart: (call) => say({ type: "text", ...call, chunk: "", restart: true }),
+        // Reasoning is not shown, only counted: how much of it arrived tells a watcher the model is at work.
+        onThinking: (call, chars) => say({ type: "text", ...call, chunk: "", thinking: chars }),
         onControls: (controls) => {
           run.controls = controls;
         },

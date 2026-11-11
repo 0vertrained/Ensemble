@@ -72,6 +72,8 @@ export interface AgentRunnerDeps {
   onText?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }, chunk: string) => void;
   /** Told when a reply that had started is being asked for again, so that what onText delivered of it can be dropped. */
   onRestart?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }) => void;
+  /** Told how many characters of reasoning arrived for a reply, each time some does. */
+  onThinking?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }, chars: number) => void;
 }
 
 const GROUND_RULES = [
@@ -343,7 +345,7 @@ export class AgentRunner {
         const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft }, this.notes.get(call.agent));
         let response;
         try {
-          const { onText, onRestart } = this.deps;
+          const { onText, onRestart, onThinking } = this.deps;
           const about = { ...who, kind: call.kind, ...subject };
           response = await provider.complete({
             ...who,
@@ -355,6 +357,7 @@ export class AgentRunner {
             signal: this.ending.signal,
             ...(onText === undefined ? {} : { onText: (chunk: string) => onText(about, chunk) }),
             ...(onRestart === undefined ? {} : { onRestart: () => onRestart(about) }),
+            ...(onThinking === undefined ? {} : { onThinking: (chars: number) => onThinking(about, chars) }),
           });
         } catch (error) {
           // A call cut short because the run was ending failed for that reason, not for one of the provider's.
