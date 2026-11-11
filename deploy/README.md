@@ -39,7 +39,11 @@ export GITHUB_TOKEN='PASTE-GITHUB-TOKEN'
 curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github.raw" https://api.github.com/repos/0vertrained/Ensemble/contents/deploy/setup.sh | bash
 ```
 
-Setup takes about five minutes. Then, with Tailscale switched on:
+Only the two phrases in capitals change. Keep the quote marks and leave the last line exactly as it is. Filled in, the two middle lines look like `export TAILSCALE_AUTH_KEY='tskey-auth-…'` and `export GITHUB_TOKEN='github_pat_…'`. The Ollama key does not go here.
+
+The script runs once, when the server is created, and cannot be changed afterwards. If a value was wrong or left as it was, destroy the droplet and create it again, with a new Tailscale key because each one works once.
+
+Setup takes about five minutes. You know it worked when a device named `ensemble` appears in your Tailscale app. Then, with Tailscale switched on:
 
 1. Open `http://ensemble:4317` on your phone or laptop. If the name does not open, the Tailscale app lists the server with an address in numbers: use `http://` followed by that address and `:4317`.
 2. **Choose a password.** The app asks the first person who opens it to choose one, so do this straight away. Each browser then signs in once and stays signed in for thirty days.
@@ -69,7 +73,7 @@ If the app stops opening months after it worked, and the Tailscale admin console
 
 ## If it does not come up
 
-Open the droplet's **Recovery Console**, sign in as `root` with the password from step 5, and read `/var/log/ensemble-setup.log`. The last line that starts with `==` is the step it reached.
+Open the droplet's **Recovery Console**, sign in as `root` with the password from step 5, and read `/var/log/ensemble-setup.log`. The last line that starts with `==` is the step it reached. If that file is not there, the script never started: the GitHub token was wrong or left as the placeholder, and the server is a plain one with its login open to the internet. Destroy the droplet and create it again.
 
 If the app opens but says no run can start, the sandbox could not be made to work on the server, and the app is refusing to run the team's commands without it. Step `6/8` in the same log says what it tried and what bubblewrap answered. Setup tries, in order: bubblewrap as installed, Ubuntu's own permission profile for it, a plainer profile, and last, lifting Ubuntu's restriction on namespaces for the whole server. If none works it puts that restriction back.
 
