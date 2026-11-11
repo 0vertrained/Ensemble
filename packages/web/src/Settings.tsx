@@ -1,9 +1,13 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiError, SIGNED_OUT, changePassword, getSession, getState, removeKey, saveKey, saveLimit, signOut, type ServerState, type Session } from "./data.js";
+import { ApiError, SIGNED_OUT, changePassword, getSession, getState, removeKey, saveKey, saveLimits, signOut, type ServerState, type Session } from "./data.js";
 import { Meter } from "./RunView.js";
 import { MIN_PASSWORD } from "./SignIn.js";
 
 const number = (n: number): string => n.toLocaleString("en-US");
+
+const dollars = (n: number): string => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const day = (iso: string): string => (iso === "" ? "" : new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }));
 
 const clock = (iso: string): string => (iso === "" ? "midnight" : new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }));
 
@@ -15,6 +19,8 @@ export function Settings() {
   const [keyError, setKeyError] = useState("");
   const [keyNote, setKeyNote] = useState("");
   const [limit, setLimit] = useState("");
+  const [usd, setUsd] = useState("");
+  const [limitField, setLimitField] = useState<"usd" | "tokens">("tokens");
   const [limitError, setLimitError] = useState("");
   const [limitNote, setLimitNote] = useState("");
   const [busy, setBusy] = useState<"" | "key" | "remove" | "limit" | "password" | "out">("");
@@ -27,6 +33,7 @@ export function Settings() {
   const id = useId();
   const keyRef = useRef<HTMLInputElement>(null);
   const limitRef = useRef<HTMLInputElement>(null);
+  const usdRef = useRef<HTMLInputElement>(null);
   const currentRef = useRef<HTMLInputElement>(null);
   const nextRef = useRef<HTMLInputElement>(null);
 
@@ -36,6 +43,7 @@ export function Settings() {
       (found) => {
         setState(found);
         setLimit(found.usage.limit === 0 ? "" : String(found.usage.limit));
+        setUsd(found.spend === null || found.spend.limitUsd === 0 ? "" : String(found.spend.limitUsd));
       },
       (problem: unknown) => setLoadError(problem instanceof ApiError ? problem.message : "The settings could not be loaded."),
     );
@@ -110,27 +118,32 @@ export function Settings() {
   const submitLimit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     setLimitNote("");
+    const fail = (message: string, where: "usd" | "tokens"): void => {
+      setLimitError(message);
+      setLimitField(where);
+      (where === "usd" ? usdRef : limitRef).current?.focus();
+    };
+    const wantedUsd = usd.trim() === "" ? 0 : Number(usd.replace(/[$,\s]/g, ""));
+    if (!Number.isFinite(wantedUsd) || wantedUsd < 0) return fail("Give an amount in dollars, such as 5 or 2.50. Leave it empty for no limit.", "usd");
     const wanted = limit.trim() === "" ? 0 : Number(limit.replace(/[,_\s]/g, ""));
-    if (!Number.isInteger(wanted) || wanted < 0) {
-      setLimitError("Give a whole number of tokens, such as 3000000. Leave it empty for no limit.");
-      limitRef.current?.focus();
-      return;
-    }
+    if (!Number.isInteger(wanted) || wanted < 0) return fail("Give a whole number of tokens, such as 3000000. Leave it empty for no limit.", "tokens");
     setBusy("limit");
     setLimitError("");
     try {
-      const next = await saveLimit(wanted);
+      const next = await saveLimits({ dailyTokens: wanted, dailyUsd: wantedUsd });
       setState(next);
-      setLimitNote(wanted === 0 ? "Saved. There is no daily limit now." : `Saved. All runs together may use ${number(wanted)} tokens a day.`);
+      const parts = [wantedUsd === 0 ? "no dollar limit" : `${dollars(wantedUsd)} a day`, wanted === 0 ? "no token limit" : `${number(wanted)} tokens a day`];
+      setLimitNote(`Saved: ${parts.join(", and ")}.`);
     } catch (problem) {
-      setLimitError(problem instanceof ApiError ? problem.message : "The limit could not be saved.");
-      limitRef.current?.focus();
+      fail(problem instanceof ApiError ? problem.message : "The limits could not be saved.", "tokens");
     }
     setBusy("");
   };
 
   const source = state?.key.source;
   const usedUp = state !== null && state.usage.limit > 0 && state.usage.tokens >= state.usage.limit;
+  const spend = state?.spend ?? null;
+  const spentUp = spend !== null && !spend.legacy && spend.limitUsd > 0 && spend.todayUsd !== undefined && spend.todayUsd >= spend.limitUsd;
   return (
     <div className="app">
       <a className="skip" href="#main">
@@ -216,21 +229,71 @@ export function Settings() {
               </section>
 
               <section className="setting" aria-labelledby={`${id}-limit-title`}>
-                <h2 id={`${id}-limit-title`}>Daily limit</h2>
+                <h2 id={`${id}-limit-title`}>Daily limits</h2>
+                {spend?.legacy && (
+                  <p className="now">
+                    This Ollama account is on an older plan that is not billed in dollars: {spend.legacy.sessionLeftPercent}% of the session and{" "}
+                    {spend.legacy.weeklyLeftPercent}% of the week are left. A dollar limit has no effect on it.
+                  </p>
+                )}
+                {spend && !spend.legacy && spend.todayUsd !== undefined && (
+                  <p className={`now${spentUp ? " warn" : ""}`}>
+                    Ollama reports {dollars(spend.todayUsd)} used today
+                    {spentUp ? ", which reaches the limit. No run can start until midnight." : "."}
+                    {spend.included && ` The plan has ${dollars(spend.included.leftUsd)} of ${dollars(spend.included.ofUsd)} left${spend.included.until ? ` until ${day(spend.included.until)}` : ""}.`}
+                    {spend.purchasedUsd !== undefined && spend.purchasedUsd > 0 && ` Bought credit: ${dollars(spend.purchasedUsd)}.`}
+                  </p>
+                )}
+                {spend?.problem && (
+                  <p className="now warn">
+                    {spend.problem}
+                    {spend.todayUsd === undefined ? "" : " The figures above are the last ones read."}
+                  </p>
+                )}
+                {spend && !spend.legacy && spend.limitUsd > 0 && spend.todayUsd !== undefined && (
+                  <Meter label="Dollars used today" used={spend.todayUsd} limit={spend.limitUsd} show={dollars} />
+                )}
                 <p className={`now${usedUp ? " warn" : ""}`}>
                   {state.usage.limit === 0
-                    ? `Runs have used ${number(state.usage.tokens)} tokens today. There is no limit.`
+                    ? `Runs here have used ${number(state.usage.tokens)} tokens today.`
                     : usedUp
-                      ? `Today's limit is used up. Runs can start again ${clock(state.usage.resetsAt)}.`
-                      : `The count starts again ${clock(state.usage.resetsAt)}.`}
+                      ? `Today's tokens are used up. Runs can start again ${clock(state.usage.resetsAt)}.`
+                      : `Both counts start again ${clock(state.usage.resetsAt)}.`}
                 </p>
                 {state.usage.limit > 0 && <Meter label="Tokens used today" used={state.usage.tokens} limit={state.usage.limit} />}
                 <form onSubmit={(event) => void submitLimit(event)} noValidate>
+                  {spend && (
+                    <div className="field">
+                      <label htmlFor={`${id}-usd`}>Most dollars the account may use in a day</label>
+                      <p className="hint" id={`${id}-usd-hint`}>
+                        Checked against what Ollama itself says the account has used today, from this app or anywhere else. Once it is reached no
+                        run starts, and runs that are going are stopped. Ollama's figures arrive a little late, so the token limit below is what
+                        holds in the meantime. Leave this empty for no limit.
+                      </p>
+                      <input
+                        ref={usdRef}
+                        id={`${id}-usd`}
+                        className="short"
+                        type="text"
+                        inputMode="decimal"
+                        value={usd}
+                        onChange={(event) => setUsd(event.target.value)}
+                        aria-describedby={`${id}-usd-hint${limitError && limitField === "usd" ? ` ${id}-limit-error` : ""}`}
+                        aria-invalid={Boolean(limitError) && limitField === "usd"}
+                        autoComplete="off"
+                      />
+                      {limitError && limitField === "usd" && (
+                        <p className="error" id={`${id}-limit-error`} role="alert">
+                          {limitError}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   <div className="field">
-                    <label htmlFor={`${id}-limit`}>Most tokens all runs may use in a day</label>
+                    <label htmlFor={`${id}-limit`}>Most tokens all runs here may use in a day</label>
                     <p className="hint" id={`${id}-limit-hint`}>
-                      A run is given only what is left of the day, and no run starts once it is used up. The demo is free and is not counted. Leave
-                      this empty for no limit.
+                      Counted by this app as each reply arrives. A run is given only what is left of the day, and no run starts once it is used
+                      up. The demo is free and is not counted. Leave this empty for no limit.
                     </p>
                     <input
                       ref={limitRef}
@@ -240,11 +303,11 @@ export function Settings() {
                       inputMode="numeric"
                       value={limit}
                       onChange={(event) => setLimit(event.target.value)}
-                      aria-describedby={`${id}-limit-hint${limitError ? ` ${id}-limit-error` : ""}`}
-                      aria-invalid={Boolean(limitError)}
+                      aria-describedby={`${id}-limit-hint${limitError && limitField === "tokens" ? ` ${id}-limit-error` : ""}`}
+                      aria-invalid={Boolean(limitError) && limitField === "tokens"}
                       autoComplete="off"
                     />
-                    {limitError && (
+                    {limitError && limitField === "tokens" && (
                       <p className="error" id={`${id}-limit-error`} role="alert">
                         {limitError}
                       </p>
@@ -252,7 +315,7 @@ export function Settings() {
                   </div>
                   <div className="actions">
                     <button type="submit" className="btn solid" disabled={busy !== ""}>
-                      Save the limit
+                      Save the limits
                     </button>
                   </div>
                 </form>
