@@ -1,7 +1,7 @@
 /**
  * Runs the team in the background for the web UI and keeps what a viewer
  * needs: the event log, the reply being written right now, and the plan
- * waiting for a signature.
+ * waiting for an answer.
  *
  * A run never touches the folder it was pointed at. The folder is copied to
  * a scratch workspace under the data directory and the team works there.
@@ -525,7 +525,7 @@ export class RunManager {
   approve(id: string, decision: { approved: boolean; note?: string }): void {
     this.dir(id);
     const run = this.active.get(id);
-    if (run?.decide === undefined) throw new RunError(409, "This run is not waiting for a signature.");
+    if (run?.decide === undefined) throw new RunError(409, "This run is not waiting for an answer to its plan.");
     const note = decision.note?.trim() ?? "";
     if (!decision.approved && note === "") throw new RunError(400, "Say what should change, so the team knows why the plan was declined.");
     const decide = run.decide;
@@ -582,11 +582,11 @@ export class RunManager {
   /** Stop a run that is going. Without a reason it was the person who stopped it. */
   private end(run: ActiveRun, reason?: string): void {
     run.abort.abort(reason);
-    // A run waiting for a signature would wait forever; stopping it declines the plan.
+    // A run waiting for an answer to its plan would wait forever; stopping it sends the plan back.
     if (run.decide !== undefined) {
       const decide = run.decide;
       delete run.decide;
-      decide({ approved: false, by: "you", note: reason ?? "stopped before the plan was signed" });
+      decide({ approved: false, by: "you", note: reason ?? "stopped before the plan was approved" });
     }
   }
 

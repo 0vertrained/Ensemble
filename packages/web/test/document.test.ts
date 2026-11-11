@@ -58,7 +58,7 @@ describe("the case file built from a run's events", () => {
     expect(waiting).toMatchObject({ status: "awaiting_approval", approval: { state: "waiting" } });
     expect(waiting.tasks.every((t) => t.state === "waiting")).toBe(true);
     expect(waiting.suite).toBeUndefined();
-    expect(statusLine(waiting)).toBe("Waiting for you to sign the plan.");
+    expect(statusLine(waiting)).toBe("Waiting for you to approve the plan.");
 
     const firstDraft = buildDocument(upTo((e) => e.type === "artifact.accepted" && e.kind === "change_set"));
     expect(firstDraft.tasks.some((t) => t.state === "in_review" && t.drafts[0]?.verdict === undefined)).toBe(true);

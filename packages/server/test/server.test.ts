@@ -277,7 +277,7 @@ describe("the UI server", () => {
     expect((await post(`/api/runs/${run.id}/approval`, { approved: true })).status).toBe(409);
   });
 
-  it("stops a run that is waiting for a signature", async () => {
+  it("stops a run that is waiting for an answer to its plan", async () => {
     const { post, url } = await boot();
     const run = (await (await post("/api/runs", { source: "demo" })).json()) as RunSummary;
     const heard = await listen(url, run.id, async (event) => {

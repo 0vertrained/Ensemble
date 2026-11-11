@@ -1,21 +1,31 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError, SIGNED_OUT, changePassword, getModels, getSession, getState, removeKey, saveBoostModel, saveKey, saveLimits, signOut, type ServerState, type Session } from "./data.js";
-import { Meter } from "./RunView.js";
+import { setDay, useDisplay } from "./lcd/display.js";
+import { Meter, Panel } from "./lcd/ui.js";
+import { Shell } from "./Shell.js";
 import { MIN_PASSWORD } from "./SignIn.js";
+import { useApp } from "./store.js";
 
 const number = (n: number): string => n.toLocaleString("en-US");
 
 const dollars = (n: number): string => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const day = (iso: string): string => (iso === "" ? "" : new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }));
+const dateOf = (iso: string): string => (iso === "" ? "" : new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" }));
 
 const since = (iso: string): string => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 const clock = (iso: string): string => (iso === "" ? "midnight" : new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }));
 
-/** The model key, the daily limit, how runs are isolated on this machine, and the owner's password. */
+/** How the app is lit, the model key, the daily limits, how runs are isolated on this machine, and the owner's password. */
 export function Settings() {
-  const [state, setState] = useState<ServerState | null>(null);
+  const { setState: share } = useApp();
+  const { day } = useDisplay();
+  const [state, keep] = useState<ServerState | null>(null);
+  // What is saved here changes what other screens say, so they are handed it too.
+  const setState = (next: ServerState): void => {
+    keep(next);
+    share(next);
+  };
   const [loadError, setLoadError] = useState("");
   const [key, setKey] = useState("");
   const [keyError, setKeyError] = useState("");
@@ -172,319 +182,325 @@ export function Settings() {
   const spend = state?.spend ?? null;
   const spentUp = spend !== null && !spend.legacy && spend.limitUsd > 0 && spend.todayUsd !== undefined && spend.todayUsd >= spend.limitUsd;
   return (
-    <div className="app">
-      <a className="skip" href="#main">
-        Skip to the settings
-      </a>
-      <header className="bar desk">
-        <div className="bar-title">
-          <a className="back" href="#runs">
-            All runs
-          </a>
-          <p className="bar-name">Settings</p>
-        </div>
-      </header>
-      <div className="frame single">
-        <main className="sheet" id="main">
-          <span className="crop tl" aria-hidden="true" />
-          <span className="crop tr" aria-hidden="true" />
-          <span className="crop bl" aria-hidden="true" />
-          <span className="crop br" aria-hidden="true" />
-          <h1>Settings</h1>
-          <p className="lead">What the team may spend, whose key it spends with, and how its work is kept apart from this machine.</p>
-          {loadError && (
-            <p className="error" role="alert">
-              {loadError}
-            </p>
-          )}
+    <Shell skip="Skip to the settings" form>
+      <h1 className="page-title">Settings</h1>
+      <p className="lead">How the app is lit, what the team may spend, whose key it spends with, and how its work is kept apart from this machine.</p>
+      {loadError && (
+        <p className="err" role="alert">
+          {loadError}
+        </p>
+      )}
 
-          {state && (
-            <>
-              <section className="setting" aria-labelledby={`${id}-key-title`}>
-                <h2 id={`${id}-key-title`}>Model key</h2>
-                <p className="now">
-                  {source === "saved" && <>A key is saved on this machine{state.key.hint ? `, ending in ${state.key.hint}` : ""}.</>}
-                  {source === "environment" && (
-                    <>
-                      The key was given where the app was started (OLLAMA_API_KEY){state.key.hint ? `, and ends in ${state.key.hint}` : ""}. It can only be
-                      changed there.
-                    </>
-                  )}
-                  {source === "none" && (state.canRunModels ? "No key is needed: the models are served by this machine." : "No key is saved, so only the demo can run.")}
-                </p>
-                {state.key.canChange && (
-                  <form onSubmit={(event) => void submitKey(event)} noValidate>
-                    <div className="field">
-                      <label htmlFor={`${id}-key`}>{source === "saved" ? "Replace it with another Ollama key" : "Ollama key"}</label>
-                      <p className="hint" id={`${id}-key-hint`}>
-                        Make one at ollama.com, under Settings, then Keys. It is checked with Ollama, kept in a file on this machine that no run can
-                        read, and never shown again.
-                      </p>
-                      <input
-                        ref={keyRef}
-                        id={`${id}-key`}
-                        type="password"
-                        value={key}
-                        onChange={(event) => setKey(event.target.value)}
-                        aria-describedby={`${id}-key-hint${keyError ? ` ${id}-key-error` : ""}`}
-                        aria-invalid={Boolean(keyError)}
-                        autoComplete="off"
-                        spellCheck={false}
-                        autoCapitalize="off"
-                      />
-                      {keyError && (
-                        <p className="error" id={`${id}-key-error`} role="alert">
-                          {keyError}
-                        </p>
-                      )}
-                    </div>
-                    <div className="actions">
-                      <button type="submit" className="btn solid" disabled={busy !== ""}>
-                        {busy === "key" ? "Checking the key" : "Save the key"}
-                      </button>
-                      {source === "saved" && (
-                        <button type="button" className="btn plain" onClick={() => void forget()} disabled={busy !== ""}>
-                          Remove the saved key
-                        </button>
-                      )}
-                    </div>
-                  </form>
-                )}
-                <p className="saved" role="status">
-                  {keyNote}
-                </p>
-              </section>
+      <Panel title="Display">
+        <fieldset className="fld" style={{ marginTop: 0 }}>
+          <legend>How the app is lit</legend>
+          <label className="choice">
+            <input type="radio" name={`${id}-display`} checked={!day} onChange={() => setDay(false)} />
+            <span>
+              <strong>Night</strong>
+              <span className="hint">Light on dark. Kind to a screen that stays on.</span>
+            </span>
+          </label>
+          <label className="choice">
+            <input type="radio" name={`${id}-display`} checked={day} onChange={() => setDay(true)} />
+            <span>
+              <strong>Daylight</strong>
+              <span className="hint">Dark on light, like a display read in the sun.</span>
+            </span>
+          </label>
+        </fieldset>
+        <p className="hint" style={{ marginTop: 12 }}>
+          Tapping the clock changes it too, on every screen. This browser remembers the choice.
+        </p>
+      </Panel>
 
-              <section className="setting" aria-labelledby={`${id}-limit-title`}>
-                <h2 id={`${id}-limit-title`}>Daily limits</h2>
-                {spend?.legacy && (
-                  <p className="now">
-                    This Ollama account is on an older plan that is not billed in dollars: {spend.legacy.sessionLeftPercent}% of the session and{" "}
-                    {spend.legacy.weeklyLeftPercent}% of the week are left. A dollar limit has no effect on it.
-                  </p>
-                )}
-                {spend && !spend.legacy && spend.todayUsd !== undefined && (
-                  <p className={`now${spentUp ? " warn" : ""}`}>
-                    Ollama reports {dollars(spend.todayUsd)} used today
-                    {spentUp ? ", which reaches the limit. No run can start until midnight." : "."}
-                    {spend.included && ` The plan has ${dollars(spend.included.leftUsd)} of ${dollars(spend.included.ofUsd)} left${spend.included.until ? ` until ${day(spend.included.until)}` : ""}.`}
-                    {spend.purchasedUsd !== undefined && spend.purchasedUsd > 0 && ` Bought credit: ${dollars(spend.purchasedUsd)}.`}
-                  </p>
-                )}
-                {spend?.problem && (
-                  <p className="now warn">
-                    {spend.problem}
-                    {spend.todayUsd === undefined ? "" : " The figures above are the last ones read."}
-                  </p>
-                )}
-                {spend && !spend.legacy && spend.limitUsd > 0 && spend.todayUsd !== undefined && (
-                  <Meter label="Dollars used today" used={spend.todayUsd} limit={spend.limitUsd} show={dollars} />
-                )}
-                <p className={`now${usedUp ? " warn" : ""}`}>
-                  {state.usage.limit === 0
-                    ? `Runs here have used ${number(state.usage.tokens)} tokens today.`
-                    : usedUp
-                      ? `Today's tokens are used up. Runs can start again ${clock(state.usage.resetsAt)}.`
-                      : `Both counts start again ${clock(state.usage.resetsAt)}.`}
-                </p>
-                {state.usage.limit > 0 && <Meter label="Tokens used today" used={state.usage.tokens} limit={state.usage.limit} />}
-                <form onSubmit={(event) => void submitLimit(event)} noValidate>
-                  {spend && (
-                    <div className="field">
-                      <label htmlFor={`${id}-usd`}>Most dollars the account may use in a day</label>
-                      <p className="hint" id={`${id}-usd-hint`}>
-                        Checked against what Ollama itself says the account has used today, from this app or anywhere else. Once it is reached no
-                        run starts, and runs that are going are stopped. Ollama's figures arrive a little late, so the token limit below is what
-                        holds in the meantime. Leave this empty for no limit.
-                      </p>
-                      <input
-                        ref={usdRef}
-                        id={`${id}-usd`}
-                        className="short"
-                        type="text"
-                        inputMode="decimal"
-                        value={usd}
-                        onChange={(event) => setUsd(event.target.value)}
-                        aria-describedby={`${id}-usd-hint${limitError && limitField === "usd" ? ` ${id}-limit-error` : ""}`}
-                        aria-invalid={Boolean(limitError) && limitField === "usd"}
-                        autoComplete="off"
-                      />
-                      {limitError && limitField === "usd" && (
-                        <p className="error" id={`${id}-limit-error`} role="alert">
-                          {limitError}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                  <div className="field">
-                    <label htmlFor={`${id}-limit`}>Most tokens all runs here may use in a day</label>
-                    <p className="hint" id={`${id}-limit-hint`}>
-                      Counted by this app as each reply arrives. A run is given only what is left of the day, and no run starts once it is used
-                      up. The demo is free and is not counted. Leave this empty for no limit.
-                    </p>
-                    <input
-                      ref={limitRef}
-                      id={`${id}-limit`}
-                      className="short"
-                      type="text"
-                      inputMode="numeric"
-                      value={limit}
-                      onChange={(event) => setLimit(event.target.value)}
-                      aria-describedby={`${id}-limit-hint${limitError && limitField === "tokens" ? ` ${id}-limit-error` : ""}`}
-                      aria-invalid={Boolean(limitError) && limitField === "tokens"}
-                      autoComplete="off"
-                    />
-                    {limitError && limitField === "tokens" && (
-                      <p className="error" id={`${id}-limit-error`} role="alert">
-                        {limitError}
-                      </p>
-                    )}
-                  </div>
-                  <div className="actions">
-                    <button type="submit" className="btn solid" disabled={busy !== ""}>
-                      Save the limits
-                    </button>
-                  </div>
-                </form>
-                <p className="saved" role="status">
-                  {limitNote}
-                </p>
-              </section>
-
-              <section className="setting" aria-labelledby={`${id}-box-title`}>
-                <h2 id={`${id}-box-title`}>Isolation</h2>
-                <p className={`now${state.sandbox.isolated ? "" : " warn"}`}>{state.sandbox.detail}</p>
-                <p className="hint">
-                  {state.sandbox.isolated
-                    ? "This covers the command that installs a project and every test run. Installing is the one step that may use the network. The sandbox was tried on this machine when the app started, and held."
-                    : state.sandbox.refuses
-                      ? "This machine is set to run nothing it cannot isolate, so no run can start until that is fixed."
-                      : "The tests a run writes then execute as the account this app runs under, and can read what that account can. Use it only on projects and models you trust. Linux needs bubblewrap installed for the sandbox; macOS has what it needs; on Windows, run the app inside WSL."}
-                </p>
-              </section>
-
-              <section className="setting" aria-labelledby={`${id}-monitor-title`}>
-                <h2 id={`${id}-monitor-title`}>Phone monitor</h2>
-                <p className="now">
-                  <a href="#monitor">Open the monitor</a>: the team as a small display, made for a phone left on a stand.
-                </p>
-                <p className="hint">
-                  On an iPhone, open it in Safari, then Share and Add to Home Screen: it then opens full-screen. It shows the run that is going, and
-                  lets you sign the plan or send it back.
-                </p>
-                <form onSubmit={(event) => void submitBoost(event)} noValidate>
-                  <div className="field">
-                    <label htmlFor={`${id}-boost`}>Model a boosted agent is moved to</label>
-                    <p className="hint" id={`${id}-boost-hint`}>
-                      The monitor has a second mode in which one agent can be moved to a heavier model while it works. This is that model, named as
-                      the model service names it. A heavier model costs more for each reply. Leave this empty to have no boost.
-                    </p>
-                    <input
-                      ref={boostRef}
-                      id={`${id}-boost`}
-                      type="text"
-                      list={`${id}-boost-models`}
-                      value={boost}
-                      onChange={(event) => setBoost(event.target.value)}
-                      aria-describedby={`${id}-boost-hint${boostError ? ` ${id}-boost-error` : ""}`}
-                      aria-invalid={Boolean(boostError)}
-                      autoComplete="off"
-                      autoCapitalize="off"
-                      spellCheck={false}
-                    />
-                    <datalist id={`${id}-boost-models`}>
-                      {models.map((name) => (
-                        <option key={name} value={name} />
-                      ))}
-                    </datalist>
-                    {boostError && (
-                      <p className="error" id={`${id}-boost-error`} role="alert">
-                        {boostError}
-                      </p>
-                    )}
-                  </div>
-                  <div className="actions">
-                    <button type="submit" className="btn solid" disabled={busy !== ""}>
-                      Save the model
-                    </button>
-                  </div>
-                </form>
-                <p className="saved" role="status">
-                  {boostNote}
-                </p>
-              </section>
-
-              <section className="setting" aria-labelledby={`${id}-version-title`}>
-                <h2 id={`${id}-version-title`}>Version</h2>
-                <p className="now">
-                  {state.version.commit === null ? "This app has been running" : <>Version <code>{state.version.commit}</code>, running</>} since {since(state.version.since)}.
-                </p>
-                <p className="hint">The version changes when the app is updated, and the time is when it last started. After a change is merged, this is where to see that it has arrived.</p>
-              </section>
-
-              {session?.required && (
-                <section className="setting" aria-labelledby={`${id}-password-title`}>
-                  <h2 id={`${id}-password-title`}>Password</h2>
-                  <p className="now">This app runs where other devices can reach it, so it asks for a password. This browser is signed in for thirty days.</p>
-                  <form onSubmit={(event) => void submitPassword(event)} noValidate>
-                    <input type="text" name="username" autoComplete="username" value="owner" readOnly hidden />
-                    <div className="field">
-                      <label htmlFor={`${id}-current`}>The password you use now</label>
-                      <input
-                        ref={currentRef}
-                        id={`${id}-current`}
-                        type="password"
-                        value={current}
-                        onChange={(event) => setCurrent(event.target.value)}
-                        autoComplete="current-password"
-                        aria-describedby={passwordError && passwordField === "current" ? `${id}-password-error` : undefined}
-                        aria-invalid={Boolean(passwordError) && passwordField === "current"}
-                      />
-                      {passwordError && passwordField === "current" && (
-                        <p className="error" id={`${id}-password-error`} role="alert">
-                          {passwordError}
-                        </p>
-                      )}
-                    </div>
-                    <div className="field">
-                      <label htmlFor={`${id}-next`}>A new password</label>
-                      <p className="hint" id={`${id}-next-hint`}>
-                        At least {MIN_PASSWORD} characters. Changing it signs every other browser out.
-                      </p>
-                      <input
-                        ref={nextRef}
-                        id={`${id}-next`}
-                        type="password"
-                        value={next}
-                        onChange={(event) => setNext(event.target.value)}
-                        autoComplete="new-password"
-                        aria-describedby={`${id}-next-hint${passwordError && passwordField === "next" ? ` ${id}-password-error` : ""}`}
-                        aria-invalid={Boolean(passwordError) && passwordField === "next"}
-                      />
-                      {passwordError && passwordField === "next" && (
-                        <p className="error" id={`${id}-password-error`} role="alert">
-                          {passwordError}
-                        </p>
-                      )}
-                    </div>
-                    <div className="actions">
-                      <button type="submit" className="btn solid" disabled={busy !== ""}>
-                        {busy === "password" ? "Checking" : "Change the password"}
-                      </button>
-                      <button type="button" className="btn plain" onClick={() => void leave()} disabled={busy !== ""}>
-                        Sign out of this browser
-                      </button>
-                    </div>
-                  </form>
-                  <p className="saved" role="status">
-                    {passwordNote}
-                  </p>
-                </section>
+      {state && (
+        <>
+          <Panel title="Model key">
+            <p className="prose">
+              {source === "saved" && <>A key is saved on this machine{state.key.hint ? `, ending in ${state.key.hint}` : ""}.</>}
+              {source === "environment" && (
+                <>
+                  The key was given where the app was started (OLLAMA_API_KEY){state.key.hint ? `, and ends in ${state.key.hint}` : ""}. It can only be
+                  changed there.
+                </>
               )}
-            </>
+              {source === "none" && (state.canRunModels ? "No key is needed: the models are served by this machine." : "No key is saved, so only the demo can run.")}
+            </p>
+            {state.key.canChange && (
+              <form onSubmit={(event) => void submitKey(event)} noValidate>
+                <div className="fld">
+                  <label htmlFor={`${id}-key`}>{source === "saved" ? "Replace it with another Ollama key" : "Ollama key"}</label>
+                  <p className="hint" id={`${id}-key-hint`}>
+                    Make one at ollama.com, under Settings, then Keys. It is checked with Ollama, kept in a file on this machine that no run can read,
+                    and never shown again.
+                  </p>
+                  <input
+                    ref={keyRef}
+                    id={`${id}-key`}
+                    type="password"
+                    value={key}
+                    onChange={(event) => setKey(event.target.value)}
+                    aria-describedby={`${id}-key-hint${keyError ? ` ${id}-key-error` : ""}`}
+                    aria-invalid={Boolean(keyError)}
+                    autoComplete="off"
+                    spellCheck={false}
+                    autoCapitalize="off"
+                  />
+                  {keyError && (
+                    <p className="err" id={`${id}-key-error`} role="alert">
+                      {keyError}
+                    </p>
+                  )}
+                </div>
+                <div className="keys end">
+                  <button type="submit" className="btn on" disabled={busy !== ""}>
+                    {busy === "key" ? "Checking the key" : "Save the key"}
+                  </button>
+                  {source === "saved" && (
+                    <button type="button" className="btn" onClick={() => void forget()} disabled={busy !== ""}>
+                      Remove the saved key
+                    </button>
+                  )}
+                </div>
+              </form>
+            )}
+            <p className="saved" role="status">
+              {keyNote}
+            </p>
+          </Panel>
+
+          <Panel title="Daily limits">
+            {spend?.legacy && (
+              <p className="prose">
+                This Ollama account is on an older plan that is not billed in dollars: {spend.legacy.sessionLeftPercent}% of the session and{" "}
+                {spend.legacy.weeklyLeftPercent}% of the week are left. A dollar limit has no effect on it.
+              </p>
+            )}
+            {spend && !spend.legacy && spend.todayUsd !== undefined && (
+              <p className={spentUp ? "warn" : "prose"}>
+                <span>
+                  Ollama reports {dollars(spend.todayUsd)} used today
+                  {spentUp ? ", which reaches the limit. No run can start until midnight." : "."}
+                  {spend.included && ` The plan has ${dollars(spend.included.leftUsd)} of ${dollars(spend.included.ofUsd)} left${spend.included.until ? ` until ${dateOf(spend.included.until)}` : ""}.`}
+                  {spend.purchasedUsd !== undefined && spend.purchasedUsd > 0 && ` Bought credit: ${dollars(spend.purchasedUsd)}.`}
+                </span>
+              </p>
+            )}
+            {spend?.problem && (
+              <p className="warn">
+                <span>
+                  {spend.problem}
+                  {spend.todayUsd === undefined ? "" : " The figures above are the last ones read."}
+                </span>
+              </p>
+            )}
+            {spend && !spend.legacy && spend.limitUsd > 0 && spend.todayUsd !== undefined && (
+              <Meter label="Dollars used today" used={spend.todayUsd} limit={spend.limitUsd} show={dollars} />
+            )}
+            <p className={usedUp ? "warn" : "prose"} style={{ marginTop: 12 }}>
+              <span>
+                {state.usage.limit === 0
+                  ? `Runs here have used ${number(state.usage.tokens)} tokens today.`
+                  : usedUp
+                    ? `Today's tokens are used up. Runs can start again ${clock(state.usage.resetsAt)}.`
+                    : `Both counts start again ${clock(state.usage.resetsAt)}.`}
+              </span>
+            </p>
+            {state.usage.limit > 0 && <Meter label="Tokens used today" used={state.usage.tokens} limit={state.usage.limit} />}
+            <form onSubmit={(event) => void submitLimit(event)} noValidate>
+              {spend && (
+                <div className="fld">
+                  <label htmlFor={`${id}-usd`}>Most dollars the account may use in a day</label>
+                  <p className="hint" id={`${id}-usd-hint`}>
+                    Checked against what Ollama itself says the account has used today, from this app or anywhere else. Once it is reached no run
+                    starts, and runs that are going are stopped. Ollama's figures arrive a little late, so the token limit below is what holds in the
+                    meantime. Leave this empty for no limit.
+                  </p>
+                  <input
+                    ref={usdRef}
+                    id={`${id}-usd`}
+                    className="short"
+                    type="text"
+                    inputMode="decimal"
+                    value={usd}
+                    onChange={(event) => setUsd(event.target.value)}
+                    aria-describedby={`${id}-usd-hint${limitError && limitField === "usd" ? ` ${id}-limit-error` : ""}`}
+                    aria-invalid={Boolean(limitError) && limitField === "usd"}
+                    autoComplete="off"
+                  />
+                  {limitError && limitField === "usd" && (
+                    <p className="err" id={`${id}-limit-error`} role="alert">
+                      {limitError}
+                    </p>
+                  )}
+                </div>
+              )}
+              <div className="fld">
+                <label htmlFor={`${id}-limit`}>Most tokens all runs here may use in a day</label>
+                <p className="hint" id={`${id}-limit-hint`}>
+                  Counted by this app as each reply arrives. A run is given only what is left of the day, and no run starts once it is used up. The
+                  demo is free and is not counted. Leave this empty for no limit.
+                </p>
+                <input
+                  ref={limitRef}
+                  id={`${id}-limit`}
+                  className="short"
+                  type="text"
+                  inputMode="numeric"
+                  value={limit}
+                  onChange={(event) => setLimit(event.target.value)}
+                  aria-describedby={`${id}-limit-hint${limitError && limitField === "tokens" ? ` ${id}-limit-error` : ""}`}
+                  aria-invalid={Boolean(limitError) && limitField === "tokens"}
+                  autoComplete="off"
+                />
+                {limitError && limitField === "tokens" && (
+                  <p className="err" id={`${id}-limit-error`} role="alert">
+                    {limitError}
+                  </p>
+                )}
+              </div>
+              <div className="keys end">
+                <button type="submit" className="btn on" disabled={busy !== ""}>
+                  Save the limits
+                </button>
+              </div>
+            </form>
+            <p className="saved" role="status">
+              {limitNote}
+            </p>
+          </Panel>
+
+          <Panel title="Isolation">
+            <p className={state.sandbox.isolated ? "prose" : "warn"}>
+              <span>{state.sandbox.detail}</span>
+            </p>
+            <p className="hint" style={{ marginTop: 9 }}>
+              {state.sandbox.isolated
+                ? "This covers the command that installs a project and every test run. Installing is the one step that may use the network. The sandbox was tried on this machine when the app started, and held."
+                : state.sandbox.refuses
+                  ? "This machine is set to run nothing it cannot isolate, so no run can start until that is fixed."
+                  : "The tests a run writes then execute as the account this app runs under, and can read what that account can. Use it only on projects and models you trust. Linux needs bubblewrap installed for the sandbox; macOS has what it needs; on Windows, run the app inside WSL."}
+            </p>
+          </Panel>
+
+          <Panel title="Phone monitor">
+            <p className="prose">
+              <a href="#monitor">Open the monitor</a>: the team's display by itself, made for a phone left on a stand.
+            </p>
+            <p className="hint">
+              On an iPhone, open it in Safari, then Share and Add to Home Screen: it then opens full-screen. It shows the run that is going, and lets
+              you approve the plan or send it back. Tapping the work in the middle of its room comes back to the app.
+            </p>
+            <form onSubmit={(event) => void submitBoost(event)} noValidate>
+              <div className="fld">
+                <label htmlFor={`${id}-boost`}>Model a boosted agent is moved to</label>
+                <p className="hint" id={`${id}-boost-hint`}>
+                  The team's display has a second mode in which one agent can be moved to a heavier model while it works. This is that model, named
+                  as the model service names it. A heavier model costs more for each reply. Leave this empty to have no boost.
+                </p>
+                <input
+                  ref={boostRef}
+                  id={`${id}-boost`}
+                  type="text"
+                  list={`${id}-boost-models`}
+                  value={boost}
+                  onChange={(event) => setBoost(event.target.value)}
+                  aria-describedby={`${id}-boost-hint${boostError ? ` ${id}-boost-error` : ""}`}
+                  aria-invalid={Boolean(boostError)}
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                />
+                <datalist id={`${id}-boost-models`}>
+                  {models.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+                {boostError && (
+                  <p className="err" id={`${id}-boost-error`} role="alert">
+                    {boostError}
+                  </p>
+                )}
+              </div>
+              <div className="keys end">
+                <button type="submit" className="btn on" disabled={busy !== ""}>
+                  Save the model
+                </button>
+              </div>
+            </form>
+            <p className="saved" role="status">
+              {boostNote}
+            </p>
+          </Panel>
+
+          <Panel title="Version">
+            <p className="prose">
+              {state.version.commit === null ? "This app has been running" : <>Version {state.version.commit}, running</>} since {since(state.version.since)}.
+            </p>
+            <p className="hint">The version changes when the app is updated, and the time is when it last started. After a change is merged, this is where to see that it has arrived.</p>
+          </Panel>
+
+          {session?.required && (
+            <Panel title="Password">
+              <p className="prose">This app runs where other devices can reach it, so it asks for a password. This browser is signed in for thirty days.</p>
+              <form onSubmit={(event) => void submitPassword(event)} noValidate>
+                <input type="text" name="username" autoComplete="username" value="owner" readOnly hidden />
+                <div className="fld">
+                  <label htmlFor={`${id}-current`}>The password you use now</label>
+                  <input
+                    ref={currentRef}
+                    id={`${id}-current`}
+                    type="password"
+                    value={current}
+                    onChange={(event) => setCurrent(event.target.value)}
+                    autoComplete="current-password"
+                    aria-describedby={passwordError && passwordField === "current" ? `${id}-password-error` : undefined}
+                    aria-invalid={Boolean(passwordError) && passwordField === "current"}
+                  />
+                  {passwordError && passwordField === "current" && (
+                    <p className="err" id={`${id}-password-error`} role="alert">
+                      {passwordError}
+                    </p>
+                  )}
+                </div>
+                <div className="fld">
+                  <label htmlFor={`${id}-next`}>A new password</label>
+                  <p className="hint" id={`${id}-next-hint`}>
+                    At least {MIN_PASSWORD} characters. Changing it signs every other browser out.
+                  </p>
+                  <input
+                    ref={nextRef}
+                    id={`${id}-next`}
+                    type="password"
+                    value={next}
+                    onChange={(event) => setNext(event.target.value)}
+                    autoComplete="new-password"
+                    aria-describedby={`${id}-next-hint${passwordError && passwordField === "next" ? ` ${id}-password-error` : ""}`}
+                    aria-invalid={Boolean(passwordError) && passwordField === "next"}
+                  />
+                  {passwordError && passwordField === "next" && (
+                    <p className="err" id={`${id}-password-error`} role="alert">
+                      {passwordError}
+                    </p>
+                  )}
+                </div>
+                <div className="keys end">
+                  <button type="submit" className="btn on" disabled={busy !== ""}>
+                    {busy === "password" ? "Checking" : "Change the password"}
+                  </button>
+                  <button type="button" className="btn" onClick={() => void leave()} disabled={busy !== ""}>
+                    Sign out of this browser
+                  </button>
+                </div>
+              </form>
+              <p className="saved" role="status">
+                {passwordNote}
+              </p>
+            </Panel>
           )}
-        </main>
-      </div>
-    </div>
+        </>
+      )}
+    </Shell>
   );
 }

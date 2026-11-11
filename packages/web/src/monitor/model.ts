@@ -125,6 +125,9 @@ export function seatOf(agent: string): string {
   return n === undefined ? agent : `developer-${((Number(n) - 1) % 2) + 1}`;
 }
 
+/** The row of the sprite sheets a seat's robot is drawn on. */
+export const seatRow = (agent: string): number => SEATS.find((seat) => seat.id === seatOf(agent))?.row ?? 0;
+
 const k = (tokens: number): string => (tokens >= 10_000 ? `${Math.round(tokens / 1000)}k` : tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k` : String(tokens));
 
 /** One line of the log panel: cut to the panel's width, and coloured by how it starts. */
@@ -377,7 +380,7 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
     }
 
     if (state === "gate") {
-      task = "The plan is ready. Waiting for you to sign it.";
+      task = "The plan is ready. Waiting for you to approve it.";
       next = "Developers start on it";
     } else if (state === "paused") {
       task = track.calling ? "Paused by you. The reply it is writing will finish first." : "Paused by you before its next step.";
@@ -441,7 +444,7 @@ const NEXT: Record<string, string> = {
   prd: "Architect reads them",
   architecture: "Designer draws the screens",
   design_spec: "Tech lead plans the work",
-  task_plan: "You sign the plan",
+  task_plan: "You approve the plan",
   change_set: "Reviewer checks it",
   review: "Lands if it passes",
   test_suite: "The tests run for real",
@@ -469,7 +472,7 @@ export function headline(view: MonitorView): { text: string; alarm: boolean; ste
     case "escalated":
       return { text: "ESCALATED", alarm: true, steady: true };
     case "rejected":
-      return { text: "PLAN DECLINED", alarm: false, steady: false };
+      return { text: "PLAN SENT BACK", alarm: false, steady: false };
     case "interrupted":
       return { text: "INTERRUPTED", alarm: true, steady: true };
     default:

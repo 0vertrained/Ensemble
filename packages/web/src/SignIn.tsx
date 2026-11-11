@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError, choosePassword, signIn, type Session } from "./data.js";
+import { Panel } from "./lcd/ui.js";
+import { Door } from "./Shell.js";
 
 export const MIN_PASSWORD = 10;
 
@@ -45,36 +47,29 @@ export function SignIn({ configured, onDone }: { configured: boolean; onDone: (s
   };
 
   return (
-    <div className="app">
-      <a className="skip" href="#main">
-        Skip to the form
-      </a>
-      <header className="bar desk">
-        <div className="bar-title">
-          <p className="bar-name">Ensemble</p>
-        </div>
-      </header>
-      <div className="frame single">
-        <main className="sheet" id="main">
-          <span className="crop tl" aria-hidden="true" />
-          <span className="crop tr" aria-hidden="true" />
-          <span className="crop bl" aria-hidden="true" />
-          <span className="crop br" aria-hidden="true" />
-          <h1>{configured ? "Sign in" : "Choose a password"}</h1>
-          <p className="lead">
+    <Door skip="Skip to the form">
+      <div className="door">
+        <Panel
+          level={1}
+          title={configured ? "Sign in" : "Choose a password"}
+          seat="security"
+          stance={error ? "gate" : "wait"}
+          by="Other devices can reach this app, so it asks who is there."
+        >
+          <p className="prose">
             {configured
-              ? "Other devices can reach this app, so it asks who is there. This browser stays signed in for thirty days."
-              : "Other devices can reach this app, so it asks who is there. Nobody has chosen its password yet: the one you choose now is the one it will ask for."}
+              ? "This browser stays signed in for thirty days."
+              : "Nobody has chosen its password yet: the one you choose now is the one it will ask for."}
           </p>
           <form onSubmit={(event) => void submit(event)} noValidate>
             {/* Lets a password manager file the password under a name. */}
             <input type="text" name="username" autoComplete="username" value="owner" readOnly hidden />
-            <div className="field">
+            <div className="fld">
               <label htmlFor={`${id}-password`}>Password</label>
               {!configured && (
                 <p className="hint" id={`${id}-hint`}>
-                  At least {MIN_PASSWORD} characters. A few unrelated words work well. It cannot be recovered from here; if it is lost, it is
-                  reset on the machine the app runs on.
+                  At least {MIN_PASSWORD} characters. A few unrelated words work well. It cannot be recovered from here; if it is lost, it is reset on
+                  the machine the app runs on.
                 </p>
               )}
               <input
@@ -90,13 +85,13 @@ export function SignIn({ configured, onDone }: { configured: boolean; onDone: (s
                 autoFocus
               />
               {error && field === "password" && (
-                <p className="error" id={`${id}-error`} role="alert">
+                <p className="err" id={`${id}-error`} role="alert">
                   {error}
                 </p>
               )}
             </div>
             {!configured && (
-              <div className="field">
+              <div className="fld">
                 <label htmlFor={`${id}-again`}>The same password again</label>
                 <input
                   ref={againRef}
@@ -110,20 +105,20 @@ export function SignIn({ configured, onDone }: { configured: boolean; onDone: (s
                   aria-invalid={Boolean(error) && field === "again"}
                 />
                 {error && field === "again" && (
-                  <p className="error" id={`${id}-error`} role="alert">
+                  <p className="err" id={`${id}-error`} role="alert">
                     {error}
                   </p>
                 )}
               </div>
             )}
-            <div className="actions">
-              <button type="submit" className="btn solid" disabled={busy}>
+            <div className="keys end">
+              <button type="submit" className="btn on" disabled={busy}>
                 {busy ? "Checking" : configured ? "Sign in" : "Set the password"}
               </button>
             </div>
           </form>
-        </main>
+        </Panel>
       </div>
-    </div>
+    </Door>
   );
 }

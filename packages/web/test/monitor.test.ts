@@ -61,11 +61,11 @@ describe("what the phone monitor shows of a run", () => {
     expect(view.title).toBe(demoRequest.title);
   });
 
-  it("raises the alarm for the tech lead while the plan waits for a signature", () => {
+  it("raises the alarm for the tech lead while the plan waits for an answer", () => {
     const view = buildMonitor(upTo((e) => e.type === "approval.requested"));
     expect(view.status).toBe("awaiting_approval");
     expect(view.gate).toBe("tech-lead");
-    expect(seat(view, "tech-lead")).toMatchObject({ state: "gate", task: "The plan is ready. Waiting for you to sign it.", now: 1, tot: 1 });
+    expect(seat(view, "tech-lead")).toMatchObject({ state: "gate", task: "The plan is ready. Waiting for you to approve it.", now: 1, tot: 1 });
     expect(view.stages[0]).toBe("alarm");
     expect(headline(view)).toEqual({ text: "1 NEEDS YOU", alarm: true, steady: false });
     expect(firstSeat(view)).toBe("tech-lead");
@@ -262,7 +262,7 @@ describe("the monitor's room and its small arithmetic", () => {
   });
 
   it("breaks a sentence into lines the card can hold", () => {
-    expect(wrap("The plan is ready. Waiting for you to sign it.", 30)).toEqual(["The plan is ready. Waiting for", "you to sign it."]);
+    expect(wrap("The plan is ready. Waiting for you to approve it.", 30)).toEqual(["The plan is ready. Waiting for", "you to approve it."]);
     expect(wrap("", 30)).toEqual([]);
     expect(wrap("one", 30)).toEqual(["one"]);
   });

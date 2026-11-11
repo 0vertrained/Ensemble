@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <!-- Added to a phone's home screen, the app opens full-screen on the monitor. -->
     <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="/monitor-icon-192.png" />
     <link rel="apple-touch-icon" href="/monitor-icon-180.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -12,8 +13,13 @@
     <meta name="apple-mobile-web-app-title" content="Monitor" />
     <meta name="theme-color" content="#020402" />
     <meta name="ensemble-token" content="__ENSEMBLE_TOKEN__" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="dark light" />
     <title>Ensemble</title>
+    <!-- The display's own colour from the first frame, before the app has drawn anything on it. -->
+    <style>
+      html { background: #020402; }
+      body { margin: 0; }
+    </style>
   </head>
   <body>
     <div id="root"></div>
