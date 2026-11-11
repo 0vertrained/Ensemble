@@ -344,3 +344,11 @@ a { color: var(--link); }
 .field input.short { max-width: 260px; }
 .saved { margin: 10px 0 0; font-size: 15.5px; line-height: 22px; font-weight: 700; color: var(--good); }
 .shelf-note a { color: inherit; font-weight: 700; }
+
+
+/* Opened from a phone's home screen the page has the whole display, so it keeps clear of the notch and the home bar itself. */
+@media (display-mode: standalone) {
+  body {
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+}

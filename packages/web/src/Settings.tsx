@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiError, SIGNED_OUT, changePassword, getSession, getState, removeKey, saveKey, saveLimits, signOut, type ServerState, type Session } from "./data.js";
+import { ApiError, SIGNED_OUT, changePassword, getModels, getSession, getState, removeKey, saveBoostModel, saveKey, saveLimits, signOut, type ServerState, type Session } from "./data.js";
 import { Meter } from "./RunView.js";
 import { MIN_PASSWORD } from "./SignIn.js";
 
@@ -25,7 +25,12 @@ export function Settings() {
   const [limitField, setLimitField] = useState<"usd" | "tokens">("tokens");
   const [limitError, setLimitError] = useState("");
   const [limitNote, setLimitNote] = useState("");
-  const [busy, setBusy] = useState<"" | "key" | "remove" | "limit" | "password" | "out">("");
+  const [busy, setBusy] = useState<"" | "key" | "remove" | "limit" | "boost" | "password" | "out">("");
+  const [boost, setBoost] = useState("");
+  const [boostError, setBoostError] = useState("");
+  const [boostNote, setBoostNote] = useState("");
+  const [models, setModels] = useState<string[]>([]);
+  const boostRef = useRef<HTMLInputElement>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -46,10 +51,13 @@ export function Settings() {
         setState(found);
         setLimit(found.usage.limit === 0 ? "" : String(found.usage.limit));
         setUsd(found.spend === null || found.spend.limitUsd === 0 ? "" : String(found.spend.limitUsd));
+        setBoost(found.boostModel ?? "");
       },
       (problem: unknown) => setLoadError(problem instanceof ApiError ? problem.message : "The settings could not be loaded."),
     );
     void getSession().then(setSession, () => undefined);
+    // Offered as suggestions for the boost model. Without a key there is no list, and the field takes any name.
+    void getModels().then(setModels, () => undefined);
   }, []);
 
   const submitPassword = async (event: FormEvent): Promise<void> => {
@@ -113,6 +121,23 @@ export function Settings() {
       setKeyNote("The key was removed from this machine. Only the demo can run until another is saved.");
     } catch (problem) {
       setKeyError(problem instanceof ApiError ? problem.message : "The key could not be removed.");
+    }
+    setBusy("");
+  };
+
+  const submitBoost = async (event: FormEvent): Promise<void> => {
+    event.preventDefault();
+    setBoostNote("");
+    setBoostError("");
+    setBusy("boost");
+    try {
+      const next = await saveBoostModel(boost.trim());
+      setState(next);
+      setBoost(next.boostModel ?? "");
+      setBoostNote(next.boostModel === null ? "Saved: no boost model. Boost on the monitor will say so." : `Saved: a boosted agent moves to ${next.boostModel}.`);
+    } catch (problem) {
+      setBoostError(problem instanceof ApiError ? problem.message : "The model could not be saved.");
+      boostRef.current?.focus();
     }
     setBusy("");
   };
@@ -335,6 +360,57 @@ export function Settings() {
                     : state.sandbox.refuses
                       ? "This machine is set to run nothing it cannot isolate, so no run can start until that is fixed."
                       : "The tests a run writes then execute as the account this app runs under, and can read what that account can. Use it only on projects and models you trust. Linux needs bubblewrap installed for the sandbox; macOS has what it needs; on Windows, run the app inside WSL."}
+                </p>
+              </section>
+
+              <section className="setting" aria-labelledby={`${id}-monitor-title`}>
+                <h2 id={`${id}-monitor-title`}>Phone monitor</h2>
+                <p className="now">
+                  <a href="#monitor">Open the monitor</a>: the team as a small display, made for a phone left on a stand.
+                </p>
+                <p className="hint">
+                  On an iPhone, open it in Safari, then Share and Add to Home Screen: it then opens full-screen. It shows the run that is going, and
+                  lets you sign the plan or send it back.
+                </p>
+                <form onSubmit={(event) => void submitBoost(event)} noValidate>
+                  <div className="field">
+                    <label htmlFor={`${id}-boost`}>Model a boosted agent is moved to</label>
+                    <p className="hint" id={`${id}-boost-hint`}>
+                      The monitor has a second mode in which one agent can be moved to a heavier model while it works. This is that model, named as
+                      the model service names it. A heavier model costs more for each reply. Leave this empty to have no boost.
+                    </p>
+                    <input
+                      ref={boostRef}
+                      id={`${id}-boost`}
+                      type="text"
+                      list={`${id}-boost-models`}
+                      value={boost}
+                      onChange={(event) => setBoost(event.target.value)}
+                      aria-describedby={`${id}-boost-hint${boostError ? ` ${id}-boost-error` : ""}`}
+                      aria-invalid={Boolean(boostError)}
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
+                    />
+                    <datalist id={`${id}-boost-models`}>
+                      {models.map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                    {boostError && (
+                      <p className="error" id={`${id}-boost-error`} role="alert">
+                        {boostError}
+                      </p>
+                    )}
+                  </div>
+                  <div className="actions">
+                    <button type="submit" className="btn solid" disabled={busy !== ""}>
+                      Save the model
+                    </button>
+                  </div>
+                </form>
+                <p className="saved" role="status">
+                  {boostNote}
                 </p>
               </section>
 
