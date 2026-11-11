@@ -73,6 +73,16 @@ jobs:
             accepts '(allow mach-lookup (global-name-prefix "com.apple.system."))'
             accepts '(allow file-map-executable)'
             accepts '(allow iokit-open (iokit-registry-entry-class "RootDomainUserClient"))'
+            accepts '(deny file-write-data (with no-log) (literal "/dev/tty"))'
+            accepts '(allow network-outbound (remote ip "*:*"))'
+            accepts '(deny network-outbound (require-all (subpath "/") (require-not (require-any (literal "/private/var/run/mDNSResponder")))))'
+            echo
+            echo "Where macOS puts a program's temporary files, and whether that can be moved:"
+            echo "  as it comes:        $(getconf DARWIN_USER_TEMP_DIR)"
+            echo "  with a suffix set:  $(DIRHELPER_USER_DIR_SUFFIX=ensemble-x/ getconf DARWIN_USER_TEMP_DIR 2>&1)"
+            echo "  mktemp with it set: $(DIRHELPER_USER_DIR_SUFFIX=ensemble-x/ mktemp 2>&1)"
+            echo "  mktemp with TMPDIR: $(TMPDIR=/private/tmp mktemp 2>&1)"
+            echo "  mktemp -d -t name:  $(TMPDIR=/private/tmp mktemp -d -t name 2>&1)"
           } > out/rules.txt 2>&1
           rm -f out/rule-error.txt
 
@@ -88,7 +98,8 @@ jobs:
         continue-on-error: true
         run: |
           sudo -n log show --last 12m --style compact --predicate 'sender == "Sandbox"' > raw.txt 2>&1 || true
-          grep -E "deny\([0-9]+\)" raw.txt | sed -E 's/.*Sandbox: ([^(]+)\([0-9]+\) deny\([0-9]+\) /\1 /' | sed -E 's#/private/var/folders/[^ ]*#<temp>#g; s#/Users/runner/work/[^ ]*#<checkout>#g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 250 > out/refused.txt || true
+          # Only what the run's own commands were refused, not the rest of the Mac.
+          grep -E "deny\([0-9]+\)" raw.txt | sed -E 's/.*Sandbox: ([^(]+)\([0-9]+\) deny\([0-9]+\) /\1 /' | grep -E "^(node|sh|bash|zsh|cat|ls|git|git-remote-http|curl|npm|mktemp|sudo|ps|security|osascript|open|pbpaste|touch|head|sleep|sysctl|getconf|xcrun|xcodebuild|python3?) " | sed -E 's#/private/var/folders/[^ ]*#<temp>#g; s#/Users/runner/work/[^ ]*#<checkout>#g; s#/Users/runner/\.ensemble-report-[0-9]*\.txt#<home secret>#g' | cut -c1-200 | sort | uniq -c | sort -rn | head -n 150 > out/refused.txt || true
           echo "lines in the log: $(wc -l < raw.txt)" >> out/refused.txt
           rm -f raw.txt
 

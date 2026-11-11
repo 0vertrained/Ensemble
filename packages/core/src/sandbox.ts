@@ -29,7 +29,7 @@
  * Where no sandbox is available the choice is the caller's: "auto" runs the
  * command directly and says so, "required" refuses to run it.
  */
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -181,7 +181,8 @@ function programFolders(hidden: readonly string[]): { shown: string[]; nodeBin: 
  */
 export function seatbeltProfile(counts: { hidden: number; shown: number; network: boolean }): string {
   const list = (name: string, count: number): string => Array.from({ length: count }, (_, i) => `(subpath (param "${name}_${i}"))`).join(" ");
-  const open = ['(subpath (param "WORKSPACE"))', '(subpath (param "HOME"))', list("SHOW", counts.shown)].filter((part) => part !== "").join(" ");
+  const own = '(subpath (param "WORKSPACE")) (subpath (param "HOME"))';
+  const open = [own, list("SHOW", counts.shown)].filter((part) => part !== "").join(" ");
   return [
     "(version 1)",
     "(deny default)",
@@ -197,10 +198,12 @@ export function seatbeltProfile(counts: { hidden: number; shown: number; network
     "; scratch home and the folders programs live in.",
     "(allow file-read*)",
     ...(counts.hidden === 0 ? [] : [`(deny file-read-data file-read-xattr (require-all (require-any ${list("HIDE", counts.hidden)}) (require-not (require-any ${open}))))`]),
+    "; One file every program opens as it starts. It holds a number for the text encoding, nothing else.",
+    '(allow file-read-data (literal (param "TEXT_ENCODING")))',
     "; Write only the copy and the scratch home.",
-    '(allow file-write* (subpath (param "WORKSPACE")) (subpath (param "HOME")))',
-    '(allow file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/stdout") (literal "/dev/stderr") (regex #"^/dev/fd/[0-9]+$"))',
-    '(allow file-ioctl (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
+    `(allow file-write* ${own})`,
+    '(allow file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (regex #"^/dev/fd/[0-9]+$"))',
+    '(allow file-ioctl (literal "/dev/null") (literal "/dev/dtracehelper"))',
     "; The few system services a program needs in order to start: looking up accounts, logging, time zone changes.",
     '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center") (global-name "com.apple.system.logger") (global-name "com.apple.logd") (global-name "com.apple.bsd.dirhelper"))',
     '(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))',
@@ -211,8 +214,16 @@ export function seatbeltProfile(counts: { hidden: number; shown: number; network
           "(allow network*)",
           "(allow system-socket)",
           '(allow mach-lookup (global-name "com.apple.trustd.agent") (global-name "com.apple.trustd") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.dnssd.service") (global-name "com.apple.networkd"))',
+          "; But not the socket files of other programs on this Mac, which is where a key agent or a container",
+          "; engine listens. Only the one that looks up names, and socket files in the command's own folders.",
+          `(deny network-outbound (require-all (subpath "/") (require-not (require-any (literal "/private/var/run/mDNSResponder") ${own}))))`,
         ]
-      : []),
+      : [
+          "; No network. A socket file in the command's own folders is not the network: tools talk to themselves that way.",
+          `(allow network-bind network-inbound (local unix-socket ${own}))`,
+          `(allow network-outbound (remote unix-socket ${own}))`,
+          `(allow network-bind network-inbound network-outbound ${own})`,
+        ]),
   ].join("\n");
 }
 
@@ -224,12 +235,24 @@ class Seatbelt implements Sandbox {
   private readonly hidden: string[];
   private readonly shown: string[];
   private readonly nodeBin: string;
+  private readonly textEncoding: string;
+  private readonly maxProcesses: number;
 
   constructor(hide: readonly string[]) {
     const all = [...new Set([...MAC_HIDDEN, ...hide].map(real).filter((p): p is string => p !== null && p !== "/"))];
     // A folder inside another hidden one adds nothing.
     this.hidden = all.filter((p) => !all.some((other) => other !== p && within(p, other)));
     ({ shown: this.shown, nodeBin: this.nodeBin } = programFolders(this.hidden));
+    this.textEncoding = path.join(real(homedir()) ?? homedir(), ".CFUserTextEncoding");
+    // macOS counts processes per account, not per command. Three quarters of what the account may have leaves
+    // room to open a terminal and look, should a command start processes without end.
+    let allowed = 0;
+    try {
+      allowed = Number(execFileSync("/usr/sbin/sysctl", ["-n", "kern.maxprocperuid"], { encoding: "utf8", timeout: 5000 }).trim());
+    } catch {
+      // Left without a limit of its own; the account's still applies.
+    }
+    this.maxProcesses = Number.isInteger(allowed) && allowed > 0 ? Math.floor(allowed * 0.75) : 0;
   }
 
   wrap(spec: SandboxedCommand): { file: string; args: string[]; path: string; env: Record<string, string> } {
@@ -240,15 +263,17 @@ class Seatbelt implements Sandbox {
     const define = (name: string, value: string): void => void args.push("-D", `${name}=${value}`);
     define("WORKSPACE", spec.workspace);
     define("HOME", spec.home);
+    define("TEXT_ENCODING", this.textEncoding);
     this.hidden.forEach((dir, i) => define(`HIDE_${i}`, dir));
     this.shown.forEach((dir, i) => define(`SHOW_${i}`, dir));
-    args.push("/bin/sh", "-c", spec.command);
+    if (this.maxProcesses > 0) args.push("/bin/sh", "-c", `ulimit -u ${this.maxProcesses} 2>/dev/null; exec /bin/sh -c "$1"`, "ensemble", spec.command);
+    else args.push("/bin/sh", "-c", spec.command);
     return { file: "/usr/bin/sandbox-exec", args, path: [this.nodeBin, ...basePath().split(path.delimiter)].join(path.delimiter), env: { TMPDIR: temporary } };
   }
 }
 
 /** What happened when a sandbox was put to the test on this machine. */
-interface Trial {
+export interface SandboxTrial {
   /** The command ran at all. */
   started: boolean;
   /** The sandbox program is not on this machine. */
@@ -264,7 +289,7 @@ interface Trial {
  * network, and check that the copy can be written and Node can run. `make` builds the sandbox with one more
  * folder hidden, the one holding the file it must not be able to read.
  */
-async function tryOut(make: (alsoHide: string) => Sandbox): Promise<Trial> {
+export async function trySandbox(make: (alsoHide: string) => Sandbox | Promise<Sandbox>): Promise<SandboxTrial> {
   const dirs = await Promise.all(["copy", "home", "hidden", "elsewhere"].map(async (name) => realpathSync(await mkdtemp(path.join(tmpdir(), `ensemble-try-${name}-`)))));
   const [workspace, home, hidden, elsewhere] = dirs as [string, string, string, string];
   const secret = "ensemble-secret-that-must-stay-unread";
@@ -286,14 +311,18 @@ async function tryOut(make: (alsoHide: string) => Sandbox): Promise<Trial> {
       `"${process.execPath}" -e "${node}" 2>/dev/null`,
       "true",
     ].join("\n");
-    const wrapped = make(hidden).wrap({ command, workspace, home, network: false });
-    const ran = await new Promise<{ out: string; said: string; missing: boolean }>((resolve) => {
-      execFile(wrapped.file, wrapped.args, { cwd: workspace, env: { PATH: wrapped.path, HOME: home, ...wrapped.env }, timeout: 30_000 }, (error, stdout, stderr) => {
-        // What the program printed, or failing that why it could not be started at all.
-        const said = `${stderr}`.trim() || (error?.message ?? "").split("\n")[0] || "";
-        resolve({ out: `${stdout}`, said, missing: (error as NodeJS.ErrnoException | null)?.code === "ENOENT" });
+    const sandbox = await make(hidden);
+    const run = (spec: SandboxedCommand): Promise<{ out: string; said: string; missing: boolean }> => {
+      const wrapped = sandbox.wrap(spec);
+      return new Promise((resolve) => {
+        execFile(wrapped.file, wrapped.args, { cwd: workspace, env: { PATH: wrapped.path, HOME: home, ...wrapped.env }, timeout: 30_000 }, (error, stdout, stderr) => {
+          // What the program printed, or failing that why it could not be started at all.
+          const said = `${stderr}`.trim() || (error?.message ?? "").split("\n")[0] || "";
+          resolve({ out: `${stdout}`, said, missing: (error as NodeJS.ErrnoException | null)?.code === "ENOENT" });
+        });
       });
-    });
+    };
+    const ran = await run({ command, workspace, home, network: false });
     const started = ran.out.includes("ensemble-sandbox-ok");
     const broken: string[] = [];
     if (started) {
@@ -302,6 +331,11 @@ async function tryOut(make: (alsoHide: string) => Sandbox): Promise<Trial> {
       if (!ran.out.includes("copy-written")) broken.push("the run's own copy could not be written");
       if (!ran.out.includes("node-ran")) broken.push("Node could not run inside it");
       if (port !== 0 && ran.out.includes("network-reached")) broken.push("the network could be reached");
+      // The install step runs under different rules: the network is let in, and nothing else may be.
+      const installing = await run({ command: command.split("\n").slice(0, 4).join("\n"), workspace, home, network: true });
+      if (!installing.out.includes("ensemble-sandbox-ok")) broken.push(`it could not start for the install step${installing.said === "" ? "" : ` (${installing.said.split("\n")[0]?.slice(0, 120)})`}`);
+      else if (installing.out.includes(secret) || installing.out.includes("secret.txt")) broken.push("a hidden file could be read during the install step");
+      if ((await readdir(elsewhere)).length > 0 && !broken.includes("a file outside the run's copy could be written")) broken.push("a file outside the run's copy could be written during the install step");
     }
     return { started, missing: ran.missing, broken, said: ran.said };
   } finally {
@@ -314,6 +348,8 @@ export interface DetectOptions {
   mode?: SandboxMode;
   /** Folders commands must not see. The real home folder is always among them. */
   hide?: readonly string[];
+  /** The system to act as. Left out, the one this runs on. Tests use it to stand on a system with no sandbox. */
+  platform?: NodeJS.Platform;
 }
 
 /** Find out whether commands can be isolated on this machine, by putting the sandbox to the test here. */
@@ -327,7 +363,11 @@ export async function detectSandbox(options: DetectOptions = {}): Promise<Sandbo
   let name: string;
   let install: string;
   let ways: ((alsoHide?: string) => Sandbox)[];
-  if (process.platform === "linux") {
+  const platform = options.platform ?? process.platform;
+  if (platform !== process.platform && (platform === "linux" || platform === "darwin")) {
+    return new NoSandbox(`the sandbox of ${platform === "linux" ? "Linux" : "macOS"} is not on this system`, refuses);
+  }
+  if (platform === "linux") {
     name = "bubblewrap";
     install = "bubblewrap is not installed (on Ubuntu or Debian: apt install bubblewrap)";
     // Without what an older or smaller system lacks: the flag against nested namespaces, the process limit.
@@ -335,7 +375,7 @@ export async function detectSandbox(options: DetectOptions = {}): Promise<Sandbo
       ([noNestedNamespaces, limitProcesses]) =>
         (alsoHide) => new Bubblewrap(alsoHide === undefined ? hide : [...hide, alsoHide], noNestedNamespaces, limitProcesses),
     );
-  } else if (process.platform === "darwin") {
+  } else if (platform === "darwin") {
     name = "the macOS sandbox";
     install = "sandbox-exec is not on this Mac";
     ways = [(alsoHide) => new Seatbelt(alsoHide === undefined ? hide : [...hide, alsoHide])];
@@ -345,7 +385,7 @@ export async function detectSandbox(options: DetectOptions = {}): Promise<Sandbo
 
   let last = "";
   for (const way of ways) {
-    const trial = await tryOut((alsoHide) => way(alsoHide));
+    const trial = await trySandbox((alsoHide) => way(alsoHide));
     if (trial.missing) return new NoSandbox(install, refuses);
     if (!trial.started) {
       last = trial.said.split("\n")[0] ?? "";

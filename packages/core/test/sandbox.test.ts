@@ -2,14 +2,17 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MAX_PROCESSES, SandboxRequiredError, Workspace, detectSandbox, parseSandboxMode, type Sandbox } from "../src/index.js";
+import { MAX_PROCESSES, SandboxRequiredError, Workspace, detectSandbox, parseSandboxMode, seatbeltProfile, trySandbox, type Sandbox } from "../src/index.js";
 
 const probe = await detectSandbox();
-const isolated = probe.status.kind === "bubblewrap";
+const isolated = probe.status.kind !== "none";
+const linux = process.platform === "linux";
+const mac = process.platform === "darwin";
 if (!isolated && probe.status.kind === "none") console.warn(`sandbox tests skipped: ${probe.status.reason}`);
 
 describe("choosing how commands are isolated", () => {
@@ -29,18 +32,90 @@ describe("choosing how commands are isolated", () => {
   });
 
   it("refuses to run anything when isolation is required and cannot be had", async () => {
-    const saved = process.env["PATH"];
-    // An empty PATH is a machine without bubblewrap.
-    process.env["PATH"] = await mkdtemp(path.join(tmpdir(), "ensemble-empty-path-"));
-    let sandbox: Sandbox;
-    try {
-      sandbox = await detectSandbox({ mode: "required" });
-    } finally {
-      process.env["PATH"] = saved;
-    }
+    // A system that has no sandbox at all.
+    const sandbox = await detectSandbox({ mode: "required", platform: "win32" });
     expect(sandbox.status).toMatchObject({ kind: "none", refuses: true });
     const ws = await Workspace.open(await mkdtemp(path.join(tmpdir(), "ensemble-required-")), { sandbox });
     await expect(ws.run("echo should-not-run", 10_000)).rejects.toThrow(SandboxRequiredError);
+    // The same system, asked only to isolate where it can, runs the command and says it did not isolate it.
+    const lenient = await detectSandbox({ platform: "win32" });
+    expect(lenient.status).toMatchObject({ kind: "none", refuses: false });
+  });
+
+  it.skipIf(!linux)("says so when bubblewrap is not installed", async () => {
+    const saved = process.env["PATH"];
+    // An empty PATH is a machine without bubblewrap.
+    process.env["PATH"] = await mkdtemp(path.join(tmpdir(), "ensemble-empty-path-"));
+    try {
+      const sandbox = await detectSandbox({ mode: "required" });
+      expect(sandbox.status).toMatchObject({ kind: "none", refuses: true, reason: expect.stringContaining("bubblewrap is not installed") });
+    } finally {
+      process.env["PATH"] = saved;
+    }
+  });
+});
+
+describe("a sandbox is tested on the machine before it is used", () => {
+  /** Runs commands directly: what a sandbox that does nothing would be. */
+  const nothing: Sandbox = { status: { kind: "none", reason: "a stand-in", refuses: false }, wrap: (spec) => ({ file: "sh", args: ["-c", spec.command], path: process.env["PATH"] ?? "" }) };
+
+  it("finds out a sandbox that keeps nothing in", async () => {
+    const trial = await trySandbox(() => nothing);
+    expect(trial.started).toBe(true);
+    expect(trial.broken).toEqual([
+      "a hidden file could be read",
+      "a file outside the run's copy could be written",
+      "the network could be reached",
+      // The rules for the install step are tried as well, since they are different rules.
+      "a hidden file could be read during the install step",
+    ]);
+  });
+
+  it("says so when the sandbox program is not there, or does not start", async () => {
+    const absent = await trySandbox(() => ({ ...nothing, wrap: () => ({ file: "no-such-sandbox-program", args: [], path: process.env["PATH"] ?? "" }) }));
+    expect(absent).toMatchObject({ started: false, missing: true, broken: [] });
+    const refuses = await trySandbox(() => ({ ...nothing, wrap: () => ({ file: "sh", args: ["-c", "echo cannot make a sandbox here >&2; exit 1"], path: process.env["PATH"] ?? "" }) }));
+    expect(refuses).toMatchObject({ started: false, missing: false, said: "cannot make a sandbox here" });
+  });
+
+  it.skipIf(!isolated)("passes the real one", async () => {
+    const trial = await trySandbox((alsoHide) => detectSandbox({ hide: [alsoHide] }));
+    expect(trial).toMatchObject({ started: true, missing: false, broken: [] });
+  });
+
+  it.skipIf(!isolated || !linux)("finds a single hole: the real sandbox with the network left on", async () => {
+    const trial = await trySandbox(async (alsoHide) => {
+      const real = await detectSandbox({ hide: [alsoHide] });
+      return { status: real.status, wrap: (spec) => ({ ...real.wrap(spec), args: real.wrap(spec).args.flatMap((arg) => (arg === "--unshare-all" ? [arg, "--share-net"] : [arg])) }) };
+    });
+    expect(trial.broken).toEqual(["the network could be reached"]);
+  });
+});
+
+describe("the rules given to the macOS sandbox", () => {
+  it("refuse everything that is not allowed, and name no folder themselves", () => {
+    const rules = seatbeltProfile({ hidden: 3, shown: 2, network: false });
+    expect(rules.split("\n").slice(0, 2)).toEqual(["(version 1)", "(deny default)"]);
+    // Folders arrive as parameters, so no path, however it is spelled, can become part of a rule.
+    expect(rules).toContain('(subpath (param "HIDE_2"))');
+    expect(rules).toContain('(subpath (param "SHOW_1"))');
+    expect(rules).not.toMatch(/\/Users|\/home|\/private\/var/);
+    expect(rules).toContain('(allow file-write* (subpath (param "WORKSPACE")) (subpath (param "HOME")))');
+    // No network: the only sockets allowed are socket files in the command's own two folders.
+    expect(rules).not.toContain("(allow network*)");
+    expect(rules).not.toContain(" ip ");
+    for (const line of rules.split("\n").filter((rule) => rule.startsWith("(allow network"))) {
+      expect(line).toMatch(/\(param "(WORKSPACE|HOME)"\)/);
+    }
+  });
+
+  it("let the network in only for the command that installs a project, and never other programs' socket files", () => {
+    const installing = seatbeltProfile({ hidden: 1, shown: 0, network: true });
+    expect(installing).toContain("(allow network*)");
+    // The refusal comes after the allowance, and spares only the name lookup and the command's own folders.
+    expect(installing.indexOf('(deny network-outbound (require-all (subpath "/")')).toBeGreaterThan(installing.indexOf("(allow network*)"));
+    expect(installing).toContain('(literal "/private/var/run/mDNSResponder")');
+    expect(seatbeltProfile({ hidden: 1, shown: 0, network: false })).not.toContain("(allow network*)");
   });
 });
 
@@ -65,7 +140,18 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
   });
   afterAll(() => rm(data, { recursive: true, force: true }));
 
-  it("empties the hidden folders before it lets the run's copy back in", () => {
+  it.skipIf(!mac)("hands the macOS sandbox its folders as parameters, never as part of the rules", () => {
+    const { file, args } = sandbox.wrap({ command: "true", workspace: ws.root, home: "/private/tmp/h", network: false });
+    expect(file).toBe("/usr/bin/sandbox-exec");
+    expect(args[0]).toBe("-p");
+    expect(args[1]).not.toContain(ws.root);
+    expect(args[1]).not.toContain(data);
+    expect(args).toContain(`WORKSPACE=${ws.root}`);
+    expect(args.some((arg) => /^HIDE_\d+=/.test(arg) && arg.endsWith(realpathSync(data)))).toBe(true);
+    expect(args.some((arg) => arg === "HIDE_0=/Users" || /^HIDE_\d+=\/Users$/.test(arg))).toBe(true);
+  });
+
+  it.skipIf(!linux)("empties the hidden folders before it lets the run's copy back in", () => {
     const { args } = sandbox.wrap({ command: "true", workspace: ws.root, home: "/tmp/h", network: false });
     const at = (...pair: string[]): number => args.findIndex((_, i) => pair.every((word, j) => args[i + j] === word));
     const hidden = at("--tmpfs", data);
@@ -84,11 +170,11 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
   });
 
   it("hides the app's settings and every other run", async () => {
-    const result = await ws.run(`cat "${data}/settings.json" 2>/dev/null; cat "${data}/runs/other/workspace/private.txt" 2>/dev/null; echo "runs: $(ls "${data}/runs")"`, 20_000);
+    const result = await ws.run(`cat "${data}/settings.json" 2>/dev/null; cat "${data}/runs/other/workspace/private.txt" 2>/dev/null; echo "runs: $(ls "${data}/runs" 2>/dev/null)"`, 20_000);
     expect(result.outputTail).not.toContain("sk-do-not-leak");
     expect(result.outputTail).not.toContain("another run");
-    // Only this run exists in there.
-    expect(result.outputTail.trim()).toBe("runs: this");
+    // On Linux only this run exists in there. On macOS the folder cannot be listed at all.
+    expect(result.outputTail.trim()).toBe(linux ? "runs: this" : "runs:");
   });
 
   it("hides the home folder, except folders of programs on PATH", async () => {
@@ -106,15 +192,16 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
     process.env["PATH"] = `${path.join(home, "tools", "bin")}:${saved.PATH ?? ""}`;
     try {
       const fenced = await detectSandbox();
-      expect(fenced.status.kind).toBe("bubblewrap");
+      expect(fenced.status.kind).toBe(probe.status.kind);
       const there = await Workspace.open(path.join(data, "runs", "home-check", "workspace"), { sandbox: fenced });
-      const result = await there.run(`ls -A "${home}"; cat "${home}/.ssh/id_test" "${home}/.npmrc" "${home}/.config/tool/token" 2>/dev/null; hello-tool; echo x > "${home}/tools/bin/planted" 2>&1`, 20_000);
-      const lines = result.outputTail.trim().split("\n");
-      // Only the way down to the folder on PATH is there, and that folder cannot be written to.
-      expect(lines[0]).toBe("tools");
+      // On Linux only the way down to the folder on PATH is there. On macOS the home folder cannot be listed.
+      const listing = await there.run(`ls -A "${home}" 2>/dev/null`, 20_000);
+      expect(listing.outputTail.trim()).toBe(linux ? "tools" : "");
+      const result = await there.run(`cat "${home}/.ssh/id_test" "${home}/.npmrc" "${home}/.config/tool/token" 2>/dev/null; hello-tool; echo x > "${home}/tools/bin/planted" 2>&1`, 20_000);
       expect(result.outputTail).not.toContain("do-not-leak");
+      // The folder on PATH still works, and cannot be written to.
       expect(result.outputTail).toContain("hello from a tool in the home folder");
-      expect(result.outputTail).toMatch(/Read-only file system/);
+      expect(result.outputTail).toMatch(/Read-only file system|Operation not permitted/);
       expect(await readdir(path.join(home, "tools", "bin"))).toEqual(["hello-tool"]);
     } finally {
       process.env["HOME"] = saved.HOME;
@@ -129,10 +216,28 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
     expect(await readdir(outside)).toEqual(["keep.txt"]);
     const kept = await Workspace.open(outside);
     expect(await kept.read("keep.txt")).toBe("untouched");
-    expect(result.outputTail).toMatch(/Read-only file system|No such file or directory/);
+    expect(result.outputTail).toMatch(/Read-only file system|No such file or directory|Operation not permitted/);
   });
 
-  it("cannot read the app's own environment through /proc", async () => {
+  it.skipIf(!mac)("cannot see other programs or what they were started with", async () => {
+    process.env["ENSEMBLE_TEST_SECRET"] = "do-not-leak-through-ps";
+    try {
+      const result = await ws.run(`ps eww -p ${process.pid} 2>&1; ps -axo pid,command 2>&1 | head -5; echo looked`, 20_000);
+      expect(result.outputTail).toContain("looked");
+      expect(result.outputTail).not.toContain("do-not-leak-through-ps");
+      expect(result.outputTail).not.toContain("vitest");
+    } finally {
+      delete process.env["ENSEMBLE_TEST_SECRET"];
+    }
+  });
+
+  it.skipIf(!mac)("cannot run a program that would make it the administrator", async () => {
+    const result = await ws.run("sudo -n id -u 2>&1; echo tried", 20_000);
+    expect(result.outputTail).toContain("tried");
+    expect(result.outputTail.trim().split("\n")).not.toContain("0");
+  });
+
+  it.skipIf(!linux)("cannot read the app's own environment through /proc", async () => {
     process.env["ENSEMBLE_TEST_SECRET"] = "do-not-leak-through-proc";
     try {
       const result = await ws.run("cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n' | grep -c ENSEMBLE_TEST_SECRET; ls -d /proc/[0-9]* | wc -l", 20_000);
@@ -166,14 +271,44 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
       expect(result.outputTail).toContain("got reached");
     });
 
-    it("still lets tests talk to a server they start themselves", async () => {
-      const own = `node -e "const s = require('http').createServer((q, r) => r.end('own')).listen(0, '127.0.0.1', () => fetch('http://127.0.0.1:' + s.address().port).then(r => r.text()).then(t => { console.log('got ' + t); s.close(); }))"`;
+    const own = `node -e "const s = require('http').createServer((q, r) => r.end('own')).listen(0, '127.0.0.1', () => fetch('http://127.0.0.1:' + s.address().port).then(r => r.text()).then(t => { console.log('got ' + t); s.close(); }))"`;
+
+    it.skipIf(!linux)("still lets tests talk to a server they start themselves", async () => {
       const result = await ws.run(own, 30_000);
       expect(result.outputTail).toContain("got own");
     });
+
+    it.skipIf(!mac)("on macOS, where there is no private network to give them, tests cannot open a port either", async () => {
+      const result = await ws.run(`${own} 2>&1`, 30_000);
+      expect(result.outputTail).not.toContain("got own");
+      expect(result.outputTail).toMatch(/EPERM|not permitted/);
+    });
+
+    it("lets a command talk to itself over a socket file in its own temporary folder", async () => {
+      const viaSocket = `node -e "const p = require('path').join(require('os').tmpdir(), 't.sock'); const s = require('net').createServer((c) => c.end('over-a-socket')).listen(p, () => require('net').connect(p).on('data', (d) => { console.log('got ' + d); s.close(); }))"`;
+      const result = await ws.run(`${viaSocket} 2>&1`, 30_000);
+      expect(result.outputTail).toContain("got over-a-socket");
+    });
+
+    it("keeps another program's socket file out of reach, even while installing", async () => {
+      // What a key agent or a container engine is: a program listening on a socket file somewhere on the machine.
+      const agent = createNetServer((connection) => connection.end("the-agent-answered"));
+      const socketFile = path.join(outside, "agent.sock");
+      await new Promise<void>((resolve) => agent.listen(socketFile, resolve));
+      try {
+        const reach = `node -e "require('net').connect('${socketFile}').on('data', (d) => console.log('got ' + d)).on('error', (e) => console.log('refused ' + e.code))"`;
+        for (const network of [false, true]) {
+          const result = await ws.run(reach, 30_000, { network });
+          expect(result.outputTail, `network ${network}`).toContain("refused");
+          expect(result.outputTail, `network ${network}`).not.toContain("the-agent-answered");
+        }
+      } finally {
+        agent.close();
+      }
+    });
   });
 
-  it("has no privileges and cannot make further namespaces", async () => {
+  it.skipIf(!linux)("has no privileges and cannot make further namespaces", async () => {
     const result = await ws.run("mount -t tmpfs none /mnt 2>&1; unshare --user true 2>&1; echo done", 20_000);
     const lines = result.outputTail.trim().split("\n");
     expect(lines.at(-1)).toBe("done");
@@ -182,14 +317,22 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
     expect(lines.slice(0, -1).filter((line) => /denied|not permitted|No space left|superuser/i.test(line))).toHaveLength(forbidsNamespaces ? 2 : 1);
   });
 
-  it("marks the command as the first thing to end when memory runs out", async () => {
+  it.skipIf(!linux)("marks the command as the first thing to end when memory runs out", async () => {
     const result = await ws.run("cat /proc/self/oom_score_adj", 20_000);
     expect(result.outputTail.trim()).toBe("1000");
     // The mark is the command's own: this process, which stands in for the app, keeps its score.
     expect(readFileSync("/proc/self/oom_score_adj", "utf8").trim()).not.toBe("1000");
   });
 
-  it("stops a command that starts processes without end", async (context) => {
+  // On a Mac the limit is a share of what the whole account may have, so this fills most of it for a moment.
+  // That is fine on a machine made for tests and unkind on someone's own.
+  it.skipIf(!mac || process.env["CI"] === undefined)("on macOS, stops a command that starts processes without end", async () => {
+    const result = await ws.run("i=0; while [ $i -lt 2500 ]; do sleep 30 & i=$((i+1)); done; echo every-one-started", 60_000);
+    expect(result.outputTail).not.toContain("every-one-started");
+    expect((await ws.run("echo fine", 20_000)).outputTail.trim()).toBe("fine");
+  }, 90_000);
+
+  it.skipIf(!linux)("stops a command that starts processes without end", async (context) => {
     const limited = sandbox.wrap({ command: "true", workspace: ws.root, home: "/tmp/h", network: false }).args.includes("prlimit");
     // The kernel does not hold the administrator to this limit, so it shows only for an ordinary account.
     if (!limited || process.getuid?.() === 0) return context.skip();

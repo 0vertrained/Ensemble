@@ -31,7 +31,7 @@ describe("the case file built from a run's events", () => {
     expect(doc.release?.title).toBeTruthy();
     expect(doc.testRuns.map((r) => r.passed)).toEqual([false, true]);
     // Each test run says whether it was shut in a sandbox; a log kept before that was recorded says nothing.
-    const isolated = events.some((e) => e.type === "command.ran" && e.sandbox === "bubblewrap");
+    const isolated = events.some((e) => e.type === "command.ran" && e.sandbox !== undefined && e.sandbox !== "none");
     expect(doc.testRuns.map((r) => r.isolated)).toEqual([isolated, isolated]);
     const older = events.map((e) => (e.type === "command.ran" ? (({ sandbox: _, ...rest }) => rest)(e) : e)) as RunEvent[];
     expect(buildDocument(older).testRuns.map((r) => r.isolated)).toEqual([undefined, undefined]);

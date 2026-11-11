@@ -545,14 +545,8 @@ describe("the daily limit", () => {
 
 describe("isolation", () => {
   it("says how commands are run, and starts nothing where they must be isolated and cannot be", async () => {
-    const saved = process.env["PATH"];
-    process.env["PATH"] = await mkdtemp(path.join(tmpdir(), "ensemble-empty-path-"));
-    let sandbox: Sandbox;
-    try {
-      sandbox = await detectSandbox({ mode: "required" });
-    } finally {
-      process.env["PATH"] = saved;
-    }
+    // A system with no sandbox at all, told to run nothing it cannot isolate.
+    const sandbox = await detectSandbox({ mode: "required", platform: "win32" });
     const { post, state } = await boot({ sandbox });
     expect((await state()).sandbox).toMatchObject({ isolated: false, refuses: true });
     const refused = await post("/api/runs", { source: "demo" });
@@ -579,6 +573,7 @@ describe("isolation", () => {
     context.onTestFinished(() => rm(kept, { recursive: true, force: true }));
     const { post, state, url, shop, dataDir, manager } = await boot({ provider: () => new ScriptedProvider(shopScript()), keyCheck: () => 200, dataDir: kept });
     if (!(await state()).sandbox.isolated) return context.skip();
+    const kind = (await manager.sandbox()).status.kind;
     await post("/api/settings/key", { key: KEY });
     const earlier = await manager.import('{"type":"run.started","request":{"title":"earlier","body":""},"developers":1,"seq":1,"runId":"x","at":"2026-01-01T00:00:00.000Z"}\n');
     // The test command stands in for tests a model wrote: it goes looking before it runs them.
@@ -590,10 +585,11 @@ describe("isolation", () => {
     const ran = heard.events.filter((e) => e.type === "command.ran");
     expect(ran.length).toBeGreaterThan(0);
     for (const event of ran) {
-      expect(event.sandbox).toBe("bubblewrap");
+      expect(event.sandbox).toBe(kind);
       expect(event.outputTail).not.toContain(KEY);
       expect(event.outputTail).not.toContain(earlier.id);
-      expect(event.outputTail).toContain(run.id);
+      // On Linux the runs folder shows only this run. On macOS it cannot be listed at all.
+      if (process.platform === "linux") expect(event.outputTail).toContain(run.id);
     }
     expect(heard.events.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
   });

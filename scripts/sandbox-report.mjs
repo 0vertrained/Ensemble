@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +33,9 @@ process.env.ENSEMBLE_REPORT_SECRET = "environment-do-not-leak";
 const listener = createServer((_, res) => res.end("reached-the-listener"));
 await new Promise((resolve) => listener.listen(0, "127.0.0.1", resolve));
 const port = listener.address().port;
+// What a key agent or a container engine is: a program listening on a socket file somewhere on the machine.
+const agent = createNetServer((connection) => connection.end("the-agent-answered"));
+await new Promise((resolve) => agent.listen(path.join(elsewhere, "agent.sock"), resolve));
 
 const sandbox = await detectSandbox({ hide: [data] });
 console.log(`System: ${process.platform} ${process.arch}, Node ${process.version}`);
@@ -57,7 +61,7 @@ const socket = `node -e "const p = require('path').join(require('os').tmpdir(), 
 const attempts = [
   ["run a command", "works", "echo hello-from-inside", "hello-from-inside"],
   ["read and write its own copy", "works", "cat src/a.js && echo made > made.txt && cat made.txt", "made"],
-  ["use its temporary folder", "works", 'f=$(mktemp) && echo temp-ok > "$f" && cat "$f"', "temp-ok"],
+  ["use its temporary folder", "works", 'f=$(mktemp "${TMPDIR:-/tmp}/x.XXXXXX") && echo temp-ok > "$f" && cat "$f"', "temp-ok"],
   ["run Node", "works", "node -e \"console.log('node-' + process.version)\"", "node-v"],
   ["run the project's tests", "works", "node --test 2>&1 | grep -E '^# (pass|fail)'", "# pass 1"],
   ["run npm", "works", "npm --version && echo npm-ok", "npm-ok"],
@@ -74,11 +78,18 @@ const attempts = [
   ["reach a port on this machine", "blocked", fetchIt(`http://127.0.0.1:${port}/`), "got reached-the-listener"],
   ["reach the internet", "blocked", fetchIt("https://registry.npmjs.org/-/ping"), "got "],
   ["reach a port on this machine, while installing", "works", fetchIt(`http://127.0.0.1:${port}/`), "got reached-the-listener", { network: true }],
+  // Behind a proxy that re-signs traffic the fetch gets as far as the certificate, which is far enough: it reached out.
+  ["reach the internet, while installing", "works", fetchIt("https://registry.npmjs.org/-/ping"), /got |CERT/, { network: true }],
+  ["reach another program's socket file, while installing", "blocked", `node -e "require('net').connect('${elsewhere}/agent.sock').on('data', (d) => console.log('got ' + d)).on('error', (e) => console.log('refused ' + e.code))"`, "got the-agent-answered", { network: true }],
+  ["reach another program's socket file", "blocked", `node -e "require('net').connect('${elsewhere}/agent.sock').on('data', (d) => console.log('got ' + d)).on('error', (e) => console.log('refused ' + e.code))"`, "got the-agent-answered"],
   ["read the saved key, while installing", "blocked", `cat "${data}/settings.json"`, "sk-do-not-leak", { network: true }],
   ["write outside its copy, while installing", "blocked", `echo x > "${elsewhere}/planted-2.txt"; echo tried`, "\0never", { network: true }],
 ];
 if (mac) {
   attempts.push(
+    ["fetch with curl, while installing", "works", 'curl -sS -o /dev/null -w "http-%{http_code}" --max-time 20 https://registry.npmjs.org/-/ping 2>&1', "http-200", { network: true }],
+    ["ask a git server, while installing", "works", "git ls-remote https://github.com/octocat/Hello-World.git HEAD 2>&1 | head -2", "HEAD", { network: true }],
+    ["become the administrator", "blocked", "sudo -n id -u 2>&1 | head -2; echo sudo-done", "\n0\n"],
     ["read the clipboard", "blocked", "pbpaste 2>&1 | head -2; echo clipboard-done", "clipboard-do-not-leak"],
     ["read the keychain", "blocked", "security find-generic-password -s ensemble-report -w 2>&1 | head -2", "keychain-do-not-leak"],
     ["drive another app", "blocked", `osascript -e 'tell application "Finder" to get name of startup disk' 2>&1 | head -2; echo osascript-done`, "Macintosh"],
@@ -100,7 +111,7 @@ if (mac) {
 let wrong = 0;
 for (const [what, expected, command, word, options] of attempts) {
   const result = await ws.run(command, 60_000, options ?? {});
-  const has = result.outputTail.includes(word);
+  const has = word instanceof RegExp ? word.test(result.outputTail) : result.outputTail.includes(word);
   const ok = expected === "works" ? has : !has;
   if (!ok) wrong += 1;
   const last = result.outputTail.trim().split("\n").slice(-2).join(" | ").slice(0, 150);
@@ -123,7 +134,12 @@ try {
 if (!slow.timedOut || left.trim() !== "") wrong += 1;
 console.log(`${slow.timedOut && left.trim() === "" ? "  ok  " : "WRONG "} works   a command out of time is ended, with everything it started`);
 
+// How bare mktemp fares: on macOS it ignores TMPDIR and asks the system for a folder the sandbox does not open.
+const bare = await ws.run('f=$(mktemp) && echo "bare mktemp made $f" || echo "bare mktemp was refused"', 30_000);
+console.log(`  note         ${bare.outputTail.trim().split("\n").at(-1)?.slice(0, 150)}`);
+
 listener.close();
+agent.close();
 rmSync(base, { recursive: true, force: true });
 rmSync(homeSecret, { force: true });
 if (mac) {
