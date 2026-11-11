@@ -187,6 +187,18 @@ echo "Updated to $(git rev-parse --short HEAD)."
 UPDATE
 chmod 0700 /usr/local/sbin/ensemble-update
 
+# For an owner who has lost the app's password: run this in the server's console. The next person to open the
+# app chooses a new one.
+cat > /usr/local/sbin/ensemble-reset-password <<'RESET'
+#!/usr/bin/env bash
+set -euo pipefail
+systemctl stop ensemble.service
+runuser -u ensemble -- env -i PATH=/usr/bin:/bin HOME=/var/lib/ensemble \
+  /usr/bin/node /opt/ensemble/packages/cli/dist/main.js reset-password --data /var/lib/ensemble/data
+systemctl start ensemble.service
+RESET
+chmod 0700 /usr/local/sbin/ensemble-reset-password
+
 cat > /etc/systemd/system/ensemble-update.service <<'UNIT'
 [Unit]
 Description=Update Ensemble from the main branch
@@ -249,4 +261,4 @@ else
   echo "WARNING: the app is up but cannot use the sandbox, so it will refuse to start runs."
 fi
 systemctl --no-pager --lines=8 status ensemble.service || true
-echo "Done. With Tailscale on, open http://ensemble:${PORT} (or http://${TS_NAME}:${PORT}), then add the model key under Settings."
+echo "Done. With Tailscale on, open http://ensemble:${PORT} (or http://${TS_NAME}:${PORT}), choose the app's password, then add the model key under Settings."

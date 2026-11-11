@@ -42,6 +42,7 @@ This builds everything and opens the app at `http://localhost:4317`. Without a k
 - **Every run can be replayed.** The page at any moment is a function of the events up to that moment, so a finished run plays back and scrubs like a recording. **Open a run log** loads one recorded elsewhere, such as on a GitHub runner.
 - **The team works on a copy.** The folder you choose is copied to a scratch workspace first and is never changed.
 - **It answers this computer only.** The server listens on localhost, refuses requests addressed to any other name, and needs the page's own token for anything that changes state.
+- **A password where others can reach it.** Started with `--listen` on a private network address, the app asks for the owner's password before it answers anything. The first person to open it chooses the password. It is kept as an scrypt hash, a browser is signed in by a cookie scripts cannot read, and five wrong tries in a row lock sign-in for a growing while. `reset-password` forgets it for an owner who is locked out.
 - **The key stays put.** A key entered in Settings is checked with Ollama, kept in one file only your account can read, and never sent back to a page. No agent and no command of a run can read it.
 - **A day has a ceiling.** Settings holds a daily token limit for all runs together. A run is given only what is left of the day, and nothing starts once it is used up.
 
@@ -188,6 +189,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | `core/src/provider.ts` | The model interface and the scripted provider |
 | `core/src/providers/ollama.ts` | Ollama Cloud and local Ollama |
 | `server/src/settings.ts` | The saved model key and the daily limit |
+| `server/src/owner.ts` | The owner's password, sessions and lockout |
 
 ## Roadmap
 
@@ -196,7 +198,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | M0 (done) | Orchestrator kernel, scripted provider, CLI, tests |
 | M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux (done); other providers, a sandbox on macOS, git worktrees per developer, resume from the log |
 | M2 | GitHub App: issue in, draft pull request out |
-| M3 (started) | Web UI: live run view, signing and declining, replay, new-run form (done); key and daily limit in Settings (done); benchmark results, team settings, a hosted version with sign-in |
+| M3 (started) | Web UI: live run view, signing and declining, replay, new-run form (done); key and daily limit in Settings, owner password on a server (done); benchmark results, team settings, accounts for more than one person |
 | M4 (started) | Evals: reviewer check and team benchmark with hidden checks (done); more and larger tasks, team versus single agent, role ablations |
 | M5 | Hardening, deployment, write-up |
 
@@ -207,7 +209,7 @@ benchmarks      tasks with hidden checks and reference solutions
 - Installing a project runs that project's install scripts with the network on. They are shut in like everything else, but they can send out whatever is in the copy of the project.
 - The daily limit counts tokens, not money, and can be passed by the one reply that is being written when it is reached. Set a spending limit on the model account as well.
 - Work in an existing repository has been tested with a scripted model and on small projects. How well a given model uses the tools on a large codebase is not measured yet.
-- The app has no sign-in. It runs on your own computer or on a private server reachable only over Tailscale, and refuses to listen anywhere wider. It is for one person.
+- The app is for one person. On your own computer it answers that computer only and asks for nothing. On a private server it asks for one password, the owner's; there are no accounts. It does not encrypt its own traffic, so it refuses to listen anywhere but localhost or a Tailscale address.
 - Automated accessibility checks pass on every screen. They cover only part of what the standard asks; the app has not been tested by hand with a screen reader.
 - The benchmark is small: seven tasks, six of them on one project of about a hundred lines. It can tell a model that fails from one that copes, not rank models that both cope.
 - Agents cannot run commands, so a developer cannot try its change before review; the test run after implementation is the first execution.

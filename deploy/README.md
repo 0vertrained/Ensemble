@@ -42,19 +42,24 @@ curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.
 Setup takes about five minutes. Then, with Tailscale switched on:
 
 1. Open `http://ensemble:4317` on your phone or laptop.
-2. Open **Settings** and paste the Ollama key under **Model key**. It is checked with Ollama and saved on the server.
-3. Still in Settings, read **Isolation**. It should say that commands run isolated. If it says no run can start, see the last section.
-4. **Daily limit** starts at 3,000,000 tokens for all runs together. Change it there if you want.
+2. **Choose a password.** The app asks the first person who opens it to choose one, so do this straight away. Each browser then signs in once and stays signed in for thirty days.
+3. Open **Settings** and paste the Ollama key under **Model key**. It is checked with Ollama and saved on the server.
+4. Still in Settings, read **Isolation**. It should say that commands run isolated. If it says no run can start, see the last section.
+5. **Daily limit** starts at 3,000,000 tokens for all runs together. Change it there if you want.
 
 ## What is protected, and what is not
 
-- **The app has no sign-in.** Its protection is that only devices on your Tailscale network can reach it. Do not share that network with people you would not hand the app to, and never turn on Tailscale Funnel for this server.
+- **Two locks.** Only devices on your Tailscale network can reach the app, and the app asks each browser for the password you chose. The password is kept only as a hash, five wrong tries in a row lock sign-in for a while, and changing it signs every other browser out. Until you choose it, anyone on your Tailscale network could, which is why step 2 comes first. Never turn on Tailscale Funnel for this server: the app does not encrypt its own traffic and counts on Tailscale to do it.
 - **Test runs are sandboxed.** The tests a model wrote, and a project's install command, cannot read the model key, the app's settings, other runs or the GitHub token, cannot change anything but the run's own copy, and tests cannot reach the network. The sandbox is bubblewrap, the one Flatpak uses. It rests on the Linux kernel and is not a virtual machine, so keep the server for this app alone.
 - **Installing a project uses the network.** A project's own install scripts run shut in, but with the network on, and could send out the copy of that project. Point it at projects you would be willing to install on a spare computer.
 - **The model key** is entered in the app and kept in one file on the server that only the app's account can read. It travels to the server inside Tailscale's encryption and is never sent back to a page.
 - **The two values you paste** stay in the provider's record of how the server was created. One is a Tailscale key that worked once and is now spent. The other is the GitHub token, which can only read the Ensemble repository. The app and its tests are blocked from reading that record.
 - **The daily limit** counts tokens. The reply being written when it is reached still finishes. Keep the spending limit on the Ollama account as the backstop.
 - **The GitHub token** can only read the Ensemble repository. When it expires, updates stop until you replace it in `/etc/ensemble/update.env`.
+
+## If you lose the password
+
+Open the droplet's **Recovery Console**, sign in as `root`, and run `ensemble-reset-password`. It forgets the password and signs every browser out. Then open the app and choose a new one. The saved model key and your runs are kept.
 
 ## If it does not come up
 
