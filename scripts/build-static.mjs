@@ -39,7 +39,13 @@ const runs = inputs.map((input, index) => {
 });
 
 execFileSync("npx", ["vite", "build", "--mode", "static"], { cwd: path.join(root, "packages/web"), stdio: "inherit" });
-const page = readFileSync(path.join(root, "packages/web/dist-static/index.html"), "utf8");
+// The page stands alone, so nothing in it may point at a file beside it: the icon goes in with it, and the
+// links that only mean something on a server (the home-screen app) are left out.
+const icon = readFileSync(path.join(root, "packages/web/public/monitor-icon-192.png")).toString("base64");
+const page = readFileSync(path.join(root, "packages/web/dist-static/index.html"), "utf8")
+  .replace(/<link rel="icon"[^>]*>/, () => `<link rel="icon" type="image/png" href="data:image/png;base64,${icon}" />`)
+  .replace(/\s*<link rel="(manifest|apple-touch-icon)"[^>]*>/g, "")
+  .replace(/\s*<meta name="(apple-mobile-web-app-[a-z-]+|mobile-web-app-capable)"[^>]*>/g, "");
 // "<" is escaped so nothing inside a run's text can end the script element early.
 const data = JSON.stringify(runs).replace(/</g, "\\u003c");
 const holder = `<script id="ensemble-runs" type="application/json">${data}</script>`;
