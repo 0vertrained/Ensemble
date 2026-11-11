@@ -1,0 +1,251 @@
+ 381 node file-read-data /Users/runner/.CFUserTextEncoding
+ 362 node file-write-data /dev/dtracehelper
+ 217 sh file-write-data /dev/dtracehelper
+ 217 bash file-write-data /dev/tty
+ 217 bash file-write-data /dev/dtracehelper
+ 104 ls file-read-data <temp>
+  59 cat file-write-data /dev/dtracehelper
+  55 bash file-write-create <temp>
+  54 ls file-write-data /dev/dtracehelper
+  54 cat file-read-data <temp>
+  45 communicationtrustd user-preference-read kcfpreferencesanyapplication
+  27 mobileassetd file-read-data /Library/Preferences/com.apple.networkextension.uuidcache.plist
+  25 contextstored iokit-open-user-client AppleKeyStoreUserClient
+  23 sharingd syscall-unix 545
+  17 liveactivitiesd mach-lookup com.apple.lsd.modifydb
+  14 softwareupdated file-issue-extension target:<temp> extension-class:com.apple.app-sandbox.read-write
+  14 softwareupdated file-issue-extension target:/System/Library/CoreServices/Software Update.app/Contents/Resources extension-class:com.apple.app-sandbox.read
+  13 parsecd mach-lookup com.apple.apsd
+  13 nsattributedstringagent file-read-data /private/var/db/softwareupdate/Library/Preferences
+  13 head file-write-data /dev/dtracehelper
+  13 ecosystemanalyticsd user-preference-read kcfpreferencesanyapplication
+  13 assetsubscriptiond iokit-get-properties iokit-class:IOPlatformExpertDevice property:ane-type
+  12 sleep file-write-data /dev/dtracehelper
+  12 imagent mach-lookup com.apple.contactsd.persistence
+  12 assistantd iokit-open-user-client AppleKeyStoreUserClient
+  12 assetsubscriptiond iokit-get-properties iokit-class:IOPlatformExpertDevice property:platform-name
+  11 TrialArchivingService user-preference-read kcfpreferencesanyapplication
+  11 ecosystemd user-preference-read kcfpreferencesanyapplication
+  10 syncdefaultsd mach-lookup com.apple.tccd.system
+  10 ContextStoreAgent iokit-open-user-client AppleKeyStoreUserClient
+  10 businessservicesd user-preference-read kcfpreferencesanyapplication
+  10 assistant_cdmd file-read-data /Library/Application Support/CrashReporter/DiagnosticMessagesHistory.plist
+   9 swcd system-fsctl (_IO "h" 47)
+   8 wifip2pd mach-lookup com.apple.lsd.modifydb
+   8 TrialArchivingService mach-lookup com.apple.accountsd.accountmanager
+   8 searchpartyd mach-lookup com.apple.tccd.system
+   8 searchpartyd mach-lookup com.apple.tccd
+   8 RemoteManagementAgent mach-lookup com.apple.backupd.sandbox.xpc
+   8 nsattributedstringagent file-read-data <temp>
+   8 mlhostd iokit-open-user-client AppleKeyStoreUserClient
+   7 liveactivitiesd mach-lookup com.apple.coreservices.quarantine-resolver
+   7 linkd file-read-data /usr/libexec
+   7 duetexpertd user-preference-read com.apple.triald
+   7 dasd user-preference-write com.apple.dasd.dailyperiodic
+   7 biomesyncd user-preference-read com.apple.triald
+   6 voicebankingd mach-lookup com.apple.usymptomsd
+   6 trustd file-write-create /private/var/empty/Library
+   6 secd user-preference-write secd
+   6 osascript mach-lookup com.apple.coreservices.quarantine-resolver
+   6 nesessionmanager system-fsctl (_IO "h" 47)
+   6 findmybeaconingd user-preference-read kcfpreferencesanyapplication
+   6 com.apple.WebKit.WebContent syscall-unix 97
+   6 com.apple.WebKit.WebContent iokit-get-properties iokit-class:IOService property:syscfg-vmpv-data
+   6 audiomxd iokit-open-user-client AppleKeyStoreUserClient
+   6 assetsubscriptiond file-write-create <temp>
+   5 trustd iokit-get-properties iokit-class:IOService property:osenvironment
+   5 trustd iokit-get-properties iokit-class:IOPlatformDevice property:boot-ios-diagnostics
+   5 TrialArchivingService mach-lookup com.apple.coreservices.quarantine-resolver
+   5 siriactionsd user-preference-read com.apple.appleaccount
+   5 sharingd syscall-unix 494
+   5 nsattributedstringagent mach-lookup com.apple.PowerManagement.control
+   5 imagent mach-lookup com.apple.backupd.xpc
+   5 chronod mach-lookup com.apple.coremedia.routediscoverer.xpc
+   5 BackgroundShortcutRunner file-read-data <temp>
+   5 assistant_cdmd user-preference-read com.apple.triald
+   5 AssetCacheLocatorService user-preference-read kcfpreferencesanyapplication
+   4 usernotificationsd iokit-open-user-client AppleKeyStoreUserClient
+   4 TrialArchivingService mach-lookup com.apple.ap.promotedcontent.trialbucketid
+   4 softwareupdated system-fsctl (_IO "J" 104)
+   4 siriknowledged iokit-open-user-client AppleKeyStoreUserClient
+   4 siriactionsd file-issue-extension target:/System/Applications/Photos.app/Contents/PlugIns/PhotosReliveWidget.appex extension-class:com.apple.app-sandbox.read
+   4 SetStoreUpdateService mach-lookup com.apple.DiskArbitration.diskarbitrationd
+   4 pboard iokit-open-user-client AppleKeyStoreUserClient
+   4 parsec-fbf mach-lookup com.apple.coreservices.quarantine-resolver
+   4 oahd file-read-metadata /private/etc/passwd
+   4 oahd file-read-data /usr/libexec/rosetta/oahd
+   4 oahd file-read-data /private/etc/passwd
+   4 nsattributedstringagent user-preference-read com.apple.hitoolbox
+   4 nsattributedstringagent network-outbound /private/var/run/mDNSResponder
+   4 nsattributedstringagent mach-lookup com.apple.CARenderServer
+   4 nsattributedstringagent file-read-data /Library/Preferences/com.apple.networkd.plist
+   4 nsattributedstringagent file-map-executable /System/Library/Components/AudioCodecs.component/Contents/MacOS/AudioCodecs
+   4 mobileassetd file-read-metadata /private/var/root/Library
+   4 mdbulkimport mach-lookup com.apple.FileProvider
+   4 linkd iokit-open-user-client AppleKeyStoreUserClient
+   4 itunescloudd mach-lookup com.apple.symptom_analytics
+   4 intelligentroutingd mach-lookup com.apple.nearbyd.xpc.nearbyinteraction.observer
+   4 intelligenceplatformd user-preference-read com.apple.triald
+   4 imagent user-preference-write com.apple.imservice.satellitesms
+   4 imagent user-preference-write com.apple.imservice.rcs
+   4 identityservicesd process-info-listpids
+   4 iconservicesagent mach-lookup com.apple.windowserver.active
+   4 iconservicesagent mach-lookup com.apple.tccd.system
+   4 CoreThreadCommissionerServiced user-preference-read kcfpreferencesanyapplication
+   4 corespeechd user-preference-read com.apple.triald
+   4 coreduetd mach-lookup com.apple.tccd.system
+   4 coreduetd mach-lookup com.apple.tccd
+   4 com.apple.WebKit.Networking mach-lookup com.apple.analyticsd
+   4 biomesyncd iokit-open-user-client RootDomainUserClient
+   4 AuthenticationServicesAgent user-preference-read com.apple.universalaccess
+   4 AuthenticationServicesAgent mach-lookup com.apple.windowserver.active
+   4 assetsubscriptiond system-fcntl 2
+   4 amsengagementd process-info-listpids
+   3 TrialArchivingService mach-lookup com.apple.lsd.modifydb
+   3 softwareupdated nvram-get supervised
+   3 sharingd mach-lookup com.apple.iokit.powerdxpc
+   3 ScreenSharingSubscriber user-preference-read kcfpreferencesanyapplication
+   3 ScreenSharingSubscriber file-read-data /private/var/db/rmd/Library/Preferences
+   3 osascript mach-lookup com.apple.windowserver.active
+   3 oahd file-read-data /usr/libexec/rosetta
+   3 liveactivitiesd mach-lookup com.apple.lsd.mapdb
+   3 fileproviderd process-info-listpids
+   3 deleted iokit-open-user-client AppleKeyStoreUserClient
+   3 CommCenter file-issue-extension target:/Users/runner/Library/Preferences/no_backup/commcenter_runtime_storage.plist extension-class:com.apple.cfprefsd.read-write
+   3 chronod mach-lookup com.apple.iokit.powerdxpc
+   3 BackgroundShortcutRunner file-read-data /Users/runner/Library/Shortcuts/ToolKit/Tools-prod.v67-548E7861-ADB3-4D46-A8AA-1513805BA144.sqlite
+   3 audioaccessoryd mach-lookup com.apple.metadata.mds
+   3 AppSSOAgent process-info-listpids
+   2 WeatherWidget file-read-data /Library/Preferences/com.apple.networkextension.uuidcache.plist
+   2 WallpaperAerialsExtension user-preference-read com.apple.softwareupdate
+   2 voicebankingd file-read-data /Library/Preferences/com.apple.networkd.plist
+   2 usernoted iokit-get-properties iokit-class:IOPlatformExpertDevice property:region-info
+   2 trustd file-write-create /private/var/db/locationd/Library/Keychains/8DBF21A6-4AC6-52E4-A8D5-686425A02B3D
+   2 triald_system process-info-listpids
+   2 triald_system mach-lookup com.apple.biome.compute.source
+   2 triald process-info-listpids
+   2 TrialArchivingService mach-lookup com.apple.lsd.mapdb
+   2 TrialArchivingService file-read-data /Users/runner/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist
+   2 touch file-write-data /dev/dtracehelper
+   2 tipsd mach-lookup com.apple.mobile.usermanagerd.xpc
+   2 tipsd file-read-data /Library/Preferences/com.apple.networkd.plist
+   2 talagentd file-read-data /Library/Keyboard Layouts
+   2 talagentd file-read-data /Library/Input Methods
+   2 systemstats mach-lookup com.apple.tccd.system
+   2 symptomsd-diag mach-lookup com.apple.metadata.mds
+   2 suggestd file-read-data /Library/Application Support/CrashReporter/DiagnosticMessagesHistory.plist
+   2 StocksKitService file-issue-extension target:/Users/runner/Library/Group Containers/group.com.apple.stocks/Library/Preferences extension-class:com.apple.cfprefsd.read
+   2 spotlightknowledged iokit-get-properties iokit-class:IOPlatformExpertDevice property:region-info
+   2 SoftwareUpdateSubscriber file-read-data /private/var/db/rmd/Library/Preferences
+   2 softwareupdated nvram-get SystemAudioVolumeSaved
+   2 softwareupdated nvram-get SetupCountryOverride
+   2 softwareupdated nvram-get panicmedic-auxkc-present
+   2 softwareupdated nvram-get mute-next-boot
+   2 softwareupdated nvram-get lca_wifi_country_override
+   2 softwareupdated nvram-get com.apple.System.rtc-offset
+   2 softwareupdated nvram-get boop-storage-nonces
+   2 softwareupdated nvram-get boop-storage-misc
+   2 softwareupdated nvram-get anka,addons-version
+   2 softwareupdated file-read-data /Library/Preferences/com.apple.networkd.plist
+   2 siriactionsd file-read-data /Library/Preferences/com.apple.networkd.plist
+   2 sharingd user-preference-read com.apple.rapport
+   2 sharingd mach-lookup com.apple.findmy.findmylocate.fenceservice
+   2 SetStoreUpdateService mach-lookup com.apple.CoreServices.coreservicesd
+   2 seld file-read-data /Library/Preferences/com.apple.networkd.plist
+   2 security file-read-data /Users/runner/.CFUserTextEncoding
+   2 ScreenTimeAgent file-read-data /private/var/db/os_eligibility/eligibility.plist
+   2 ScreenSharingSubscriber user-preference-read com.apple.mdmclient
+   2 routined mach-lookup com.apple.telephonyutilities.callservicesdaemon.callstatecontroller
+   2 routined mach-lookup com.apple.commcenter.coretelephony.xpc
+   2 RemoteManagementAgent mach-lookup com.apple.metadata.mds
+   2 remindd file-read-data /Library/Preferences/com.apple.networkd.plist
+   2 rapportd mach-lookup com.apple.tccd.system
+   2 rapportd mach-lookup com.apple.findmy.findmylocate.fenceservice
+   2 promotedcontentd file-write-create /Users/runner/Library/Caches/com.apple.ap.promotedcontentd
+   2 promotedcontentd file-read-data /Library/Preferences/com.apple.networkextension.uuidcache.plist
+   2 PodcastsWidget file-read-data /Library/Preferences/com.apple.networkd.plist
+   2 pbpaste file-read-data /Users/runner/.CFUserTextEncoding
+   2 pboard file-read-data /usr/libexec
+   2 PasswordBreachAgent file-write-create /Users/runner/Library/Caches/com.apple.Safari.PasswordBreachAgent
+   2 parsecd process-info-listpids
+   2 parsec-fbf file-read-data /Users/runner/Library/Caches/GeoServices/DirectReadConfigStore.plist
+   2 parsec-fbf file-read-data /Users/runner/Library/Caches/GeoServices
+   2 osascript user-preference-read com.apple.hitoolbox
+   2 osascript mach-lookup com.apple.tccd.system
+   2 osascript mach-lookup com.apple.system.opendirectoryd.membership
+   2 osascript mach-lookup com.apple.lsd.modifydb
+   2 osascript mach-lookup com.apple.DiskArbitration.diskarbitrationd
+   2 osascript file-write-create <temp>
+   2 osascript file-read-data /Users/runner/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist
+   2 osascript file-read-data /Users/runner/.CFUserTextEncoding
+   2 open mach-lookup com.apple.lsd.modifydb
+   2 open mach-lookup com.apple.DiskArbitration.diskarbitrationd
+   2 open mach-lookup com.apple.coreservices.quarantine-resolver
+   2 open file-read-data /Users/runner/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist
+   2 open file-read-data /Users/runner/.CFUserTextEncoding
+   2 oahd sysctl-read kern.osproductversion
+   2 oahd mach-lookup com.apple.system.opendirectoryd.libinfo
+   2 oahd file-read-metadata /System/Library/Frameworks/CoreFoundation.framework
+   2 oahd file-read-data /System/Library/Frameworks/CoreFoundation.framework
+   2 oahd file-read-data /System/Library/Frameworks
+   2 oahd file-read-data /System/Library/CoreServices/SystemVersion.plist
+   2 nsattributedstringagent user-preference-write com.apple.extensionspreferences.sharemenu
+   2 nsattributedstringagent user-preference-read com.apple.assistant.backedup
+   2 nsattributedstringagent user-preference-read com.apple.accessibility
+   2 nsattributedstringagent mach-lookup com.apple.windowmanager.server
+   2 nsattributedstringagent mach-lookup com.apple.webprivacyd
+   2 nsattributedstringagent mach-lookup com.apple.powerlog.plxpclogger.xpc
+   2 nsattributedstringagent mach-lookup com.apple.pasteboard.1
+   2 nsattributedstringagent mach-lookup com.apple.iconservices.store
+   2 nsattributedstringagent mach-lookup com.apple.iconservices
+   2 nsattributedstringagent mach-lookup com.apple.audio.AudioComponentRegistrar
+   2 nsattributedstringagent iokit-open-user-client AppleNVMeEANUC
+   2 nsattributedstringagent file-read-data /Users/runner/Library/Keyboard Layouts
+   2 nsattributedstringagent file-read-data /Users/runner/Library/Input Methods
+   2 nsattributedstringagent file-read-data /Library/Keyboard Layouts
+   2 nsattributedstringagent file-read-data /Library/Input Methods
+   2 node mach-lookup com.apple.SystemConfiguration.DNSConfiguration
+   2 MTLAssetUpgraderD iokit-open-user-client AppleKeyStoreUserClient
+   2 ModelCatalogAgent process-info-listpids
+   2 mobileassetd file-write-create /private/var/root/Library/Caches/com.apple.mobileassetd
+   2 mobileactivationd file-read-data /Library/Application Support/CrashReporter/DiagnosticMessagesHistory.plist
+   2 milod process-info-listpids
+   2 MessagesBlastDoorService mach-lookup com.apple.DiskArbitration.diskarbitrationd
+   2 ls file-read-data <checkout>
+   2 ls file-read-data /Users/runner
+   2 lockdownmoded process-info-listpids
+   2 locationd mach-lookup com.apple.tccd.system
+   2 locationd mach-lookup com.apple.tccd
+   2 localspeechrecognition user-preference-read com.apple.triald
+   2 liveactivitiesd user-preference-read com.apple.imessage.bag
+   2 liveactivitiesd file-read-data /Users/runner/Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist
+   2 kernelmanagerd file-write-create <temp>
+   2 intelligentroutingd process-info-listpids
+   2 imagent user-preference-write com.apple.imservice.ids.imessagelite
+   2 imagent mach-lookup com.apple.AddressBook.ContactsAccountsService
+   2 imagent file-read-data /Library/Preferences/com.apple.networkd.plist
+   2 imagent file-map-executable /System/Library/Address Book Plug-Ins/LocalSource.sourcebundle/Contents/MacOS/LocalSource
+   2 imagent file-map-executable /System/Library/Address Book Plug-Ins/DirectoryServices.sourcebundle/Contents/MacOS/DirectoryServices
+   2 homed process-info-listpids
+   2 grep file-write-data /dev/dtracehelper
+   2 git file-read-data /Users/runner/.CFUserTextEncoding
+   2 generativeexperiencesd user-preference-write com.apple.generativepartnerservicesettings
+   2 GamePolicyAgent file-read-xattr /Users/runner/Library/Application Scripts/group.is.workflow.my.app
+   2 GamePolicyAgent file-read-xattr /opt/homebrew/Cellar/python@3.14/3.14.10/Frameworks/Python.framework/Versions/3.14/Resources/Python.app
+   2 GamePolicyAgent file-read-xattr /Library/Application Support/Veertu/Anka/addons/Addons.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.6.app/Contents/Developer/Applications/Simulator.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.6.app/Contents/Applications/Reality Composer Pro.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.6.app/Contents/Applications/Instruments.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.6.app/Contents/Applications/Icon Composer.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.6.app/Contents/Applications/FileMerge.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.6.app/Contents/Applications/Accessibility Inspector.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.6.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.5.app/Contents/Developer/Platforms/XROS.platform/Developer/Library/Xcode/Agents/XCPreviewAgent.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.5.app/Contents/Developer/Platforms/WatchOS.platform/Developer/Library/Xcode/Agents/XCPreviewAgent.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.5.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents/XCPreviewAgent.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.5.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/Xcode/Agents/Xcode Helper.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.5.app/Contents/Developer/Platforms/MacOSX.platform/Developer/iOSSupport/Library/Xcode/Agents/XCPreviewAgent.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.5.app/Contents/Developer/Platforms/AppleTVOS.platform/Developer/Library/Xcode/Agents/XCPreviewAgent.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.5.app/Contents/Developer/Library/Xcode/Agents/GPUToolsAgent.app
+   2 GamePolicyAgent file-read-xattr /Applications/Xcode_26.5.app/Contents/Applications/Instruments.app/Contents/Helpers/backgroundinstruments.app
+lines in the log:     3486

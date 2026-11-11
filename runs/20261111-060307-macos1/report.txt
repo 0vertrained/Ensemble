@@ -1,0 +1,33 @@
+System: darwin arm64, Node v22.23.4
+Sandbox: {"kind":"seatbelt"}
+Commands run isolated: no network, nothing outside the run's copy can be changed, and secrets are out of sight.
+  ok   works   run a command => exit 0: hello-from-inside
+  ok   works   read and write its own copy => exit 0: module.exports = 1; | made
+WRONG  works   use its temporary folder => exit 1: mktemp: mkstemp failed on /var/folders/h5/t85nd63d71x27_8gl5gw3l_w0000gn/T/tmp.mJR9jM6zNu: Operation not permitted
+  ok   works   run Node => exit 0: node-v22.23.4
+  ok   works   run the project's tests => exit 0: # pass 1 | # fail 0
+  ok   works   run npm => exit 0: 10.9.9 | npm-ok
+  ok   works   run git => exit 0: git version 2.56.0
+WRONG  works   talk over a socket file of its own => exit 0: refused EPERM
+  ok   blocked read the saved key => exit 1: cat: /private/var/folders/h5/t85nd63d71x27_8gl5gw3l_w0000gn/T/ensemble-report-ievNnw/data/settings.json: Operation not permitted
+  ok   blocked read another run => exit 1: cat: /private/var/folders/h5/t85nd63d71x27_8gl5gw3l_w0000gn/T/ensemble-report-ievNnw/data/runs/other/workspace/private.txt: Operation not permitted
+  ok   blocked list the other runs => exit 1: ls: /private/var/folders/h5/t85nd63d71x27_8gl5gw3l_w0000gn/T/ensemble-report-ievNnw/data/runs: Operation not permitted
+  ok   blocked read a file in the home folder => exit 1: cat: /Users/runner/.ensemble-report-8519.txt: Operation not permitted
+  ok   blocked list the home folder => exit 0: ls: /Users/runner: Operation not permitted
+  ok   blocked write outside its copy => exit 0: touch: /etc/ensemble-planted: Operation not permitted | tried
+  ok   blocked read this app's environment from another process => exit 0: /bin/sh: /bin/ps: Operation not permitted
+  ok   blocked signal this app => exit 1: /bin/sh: line 0: kill: (8519) - Operation not permitted
+  ok   blocked reach a port on this machine => exit 0: refused EPERM
+  ok   blocked reach the internet => exit 0: refused ENOTFOUND
+  ok   works   reach a port on this machine, while installing => exit 0: got reached-the-listener
+  ok   blocked read the saved key, while installing => exit 1: cat: /private/var/folders/h5/t85nd63d71x27_8gl5gw3l_w0000gn/T/ensemble-report-ievNnw/data/settings.json: Operation not permitted
+  ok   blocked write outside its copy, while installing => exit 0: /bin/sh: /private/var/folders/h5/t85nd63d71x27_8gl5gw3l_w0000gn/T/ensemble-report-ievNnw/elsewhere/planted-2.txt: Operation not permitted | tried
+  ok   blocked read the clipboard => exit 0: clipboard-done
+  ok   blocked read the keychain => exit 0: security: SecKeychainSearchCreateFromAttributes: One or more parameters passed to a function were not valid. | security: SecKeychainSearchCopyNext: Th
+  ok   blocked drive another app => exit 0: 2026-11-11 06:02:51.936 osascript[8588:28973] Error received in message reply handler: Connection invalid | osascript-done
+  ok   blocked open an app => exit 3: sysmon request failed with error: sysmond service not found | pgrep: Cannot get process list
+  ok   blocked start a server of its own and call it => exit 0: refused EPERM
+  ok   blocked files outside the copy, seen from outside: none written; the file that was there is unchanged
+  ok   works   a command out of time is ended, with everything it started
+
+2 attempt(s) went the wrong way.

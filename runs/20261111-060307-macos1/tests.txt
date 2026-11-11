@@ -1,0 +1,221 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.1.0 [39m[90m/Users/runner/work/Ensemble/Ensemble[39m
+
+ [32m✓[39m packages/core/test/agent.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 196[2mms[22m[39m
+ [31m❯[39m packages/core/test/sandbox.test.ts [2m([22m[2m16 tests[22m[2m | [22m[31m1 failed[39m[2m | [22m[33m13 skipped[39m[2m)[22m[32m 129[2mms[22m[39m
+   [31m❯[39m choosing how commands are isolated [2m(3)[22m
+     [32m✓[39m reads the mode, and turns down a word it does not know[32m 3[2mms[22m[39m
+     [32m✓[39m runs commands directly when isolation is turned off, and says so[32m 44[2mms[22m[39m
+[31m     [31m×[31m refuses to run anything when isolation is required and cannot be had[39m[32m 81[2mms[22m[39m
+   [2m[90m↓[39m[22m inside the sandbox [2m(13)[22m
+     [2m[90m↓[39m[22m empties the hidden folders before it lets the run's copy back in
+     [2m[90m↓[39m[22m lets a command read and change the run's own copy
+     [2m[90m↓[39m[22m hides the app's settings and every other run
+     [2m[90m↓[39m[22m hides the home folder, except folders of programs on PATH
+     [2m[90m↓[39m[22m cannot change anything outside the copy
+     [2m[90m↓[39m[22m cannot read the app's own environment through /proc
+     [2m[90m↓[39m[22m the network [2m(3)[22m
+       [2m[90m↓[39m[22m is cut off for tests
+       [2m[90m↓[39m[22m is there for the command that installs a project
+       [2m[90m↓[39m[22m still lets tests talk to a server they start themselves
+     [2m[90m↓[39m[22m has no privileges and cannot make further namespaces
+     [2m[90m↓[39m[22m marks the command as the first thing to end when memory runs out
+     [2m[90m↓[39m[22m stops a command that starts processes without end
+     [2m[90m↓[39m[22m stops everything the command started when it runs out of time
+ [32m✓[39m packages/core/test/rework.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 1900[2mms[22m[39m
+   [32m✓[39m a task reopened after a failed test run [2m(2)[22m
+     [33m[2m✓[22m[39m keeps the reason in front of the developer through every review round[33m 465[2mms[22m[39m
+     [33m[2m✓[22m[39m tells the reviewer why the task was reopened and what it said before[33m 311[2mms[22m[39m
+   [32m✓[39m a file that more than one task owns [2m(2)[22m
+     [33m[2m✓[22m[39m keeps the second task's work when the first task is reopened[33m 334[2mms[22m[39m
+ [32m✓[39m packages/core/test/existing-repo.test.ts [2m([22m[2m12 tests[22m[2m)[22m[33m 1905[2mms[22m[39m
+ [32m✓[39m packages/core/test/ollama.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 32[2mms[22m[39m
+ [32m✓[39m packages/core/test/tools.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 240[2mms[22m[39m
+ [32m✓[39m packages/core/test/reviewer-check.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 53[2mms[22m[39m
+ [32m✓[39m packages/core/test/benchmark.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 1296[2mms[22m[39m
+   [32m✓[39m the benchmark [2m(6)[22m
+     [33m[2m✓[22m[39m counts a task as solved when every hidden check passes[33m 515[2mms[22m[39m
+     [33m[2m✓[22m[39m catches a run that passed its own tests and is still wrong[33m 365[2mms[22m[39m
+     [33m[2m✓[22m[39m scores against the original tests, not the team's[33m 379[2mms[22m[39m
+ [31m❯[39m packages/web/test/document.test.ts [2m([22m[2m5 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 8[2mms[22m[39m
+   [31m❯[39m the case file built from a run's events [2m(5)[22m
+[31m     [31m×[31m shows the finished run[39m[32m 6[2mms[22m[39m
+     [32m✓[39m keeps every draft of a task, with what the reviewer said about each[32m 1[2mms[22m[39m
+     [32m✓[39m can be rebuilt at any earlier moment, which is what replay is[32m 0[2mms[22m[39m
+     [32m✓[39m gives each agent its own ink and counts what was spent[32m 0[2mms[22m[39m
+     [32m✓[39m says plainly why a run stopped[32m 0[2mms[22m[39m
+ [32m✓[39m packages/core/test/edits.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m packages/core/test/workspace.test.ts [2m([22m[2m12 tests[22m[2m)[22m[33m 1898[2mms[22m[39m
+   [32m✓[39m reading model replies [2m(5)[22m
+     [32m✓[39m the disk [2m(3)[22m
+       [33m[2m✓[22m[39m ends a command that is filling it[33m 1541[2mms[22m[39m
+ [32m✓[39m packages/core/test/diff.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 223[2mms[22m[39m
+ [32m✓[39m packages/core/test/plan.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 3[2mms[22m[39m
+ [32m✓[39m packages/core/test/engine.test.ts [2m([22m[2m30 tests[22m[2m)[22m[33m 5510[2mms[22m[39m
+   [32m✓[39m a full team run [2m(4)[22m
+     [33m[2m✓[22m[39m ships tested code through schema retry, review rework and a test-driven fix[33m 439[2mms[22m[39m
+   [32m✓[39m gates [2m(10)[22m
+     [33m[2m✓[22m[39m escalates when the tests keep failing[33m 438[2mms[22m[39m
+     [33m[2m✓[22m[39m passes each reply on as it is written, without putting it in the log[33m 520[2mms[22m[39m
+ [31m❯[39m packages/server/test/server.test.ts [2m([22m[2m45 tests[22m[2m | [22m[31m2 failed[39m[2m)[22m[33m 7469[2mms[22m[39m
+   [32m✓[39m the UI server [2m(11)[22m
+     [33m[2m✓[22m[39m runs the demo: streams the writing, waits for a signature, and finishes[33m 515[2mms[22m[39m
+     [32m✓[39m works on a copy and never touches the folder it was given[32m 269[2mms[22m[39m
+     [32m✓[39m declines a plan only with a reason, and the run ends rejected[32m 112[2mms[22m[39m
+     [32m✓[39m stops a run that is waiting for a signature[32m 109[2mms[22m[39m
+     [33m[2m✓[22m[39m keeps a log recorded somewhere else[33m 449[2mms[22m[39m
+     [32m✓[39m explains what is wrong with a request it cannot start[32m 87[2mms[22m[39m
+     [32m✓[39m refuses to change anything without the page's token, or for another site[32m 13[2mms[22m[39m
+     [33m[2m✓[22m[39m works on a copy of a public repository, fetched with no way to push back[33m 474[2mms[22m[39m
+     [32m✓[39m listens only on this machine or a private Tailscale address[32m 2[2mms[22m[39m
+     [32m✓[39m answers to a private-network name only when it has been told that name[32m 8[2mms[22m[39m
+     [32m✓[39m serves the app with its token and keeps requests inside the web folder[32m 7[2mms[22m[39m
+   [32m✓[39m the model key [2m(6)[22m
+     [32m✓[39m is entered in the app, checked, kept in a private file, and never sent back[32m 97[2mms[22m[39m
+     [32m✓[39m is still there after the app restarts[32m 96[2mms[22m[39m
+     [32m✓[39m is not saved when the model service turns it down or cannot be asked[32m 174[2mms[22m[39m
+     [32m✓[39m accepts a key when the service is busy or lacks the model: neither says the key is wrong[32m 231[2mms[22m[39m
+     [32m✓[39m cannot be changed in the app when it was given where the app was started[32m 80[2mms[22m[39m
+     [32m✓[39m can only be set by the page itself[32m 71[2mms[22m[39m
+   [32m✓[39m the daily limit [2m(6)[22m
+     [33m[2m✓[22m[39m counts what real runs use, and refuses a new run once it is used up[33m 588[2mms[22m[39m
+     [32m✓[39m gives a run only what is left of the day[32m 104[2mms[22m[39m
+     [32m✓[39m holds when runs go side by side: a run still going keeps what it was given[32m 81[2mms[22m[39m
+     [33m[2m✓[22m[39m holds when two runs are asked for in the same instant[33m 409[2mms[22m[39m
+     [32m✓[39m gives back what a run held when the run ends or never gets going[32m 249[2mms[22m[39m
+     [32m✓[39m is a whole number of tokens, and the app's own setting wins over the one it was started with[32m 79[2mms[22m[39m
+   [31m❯[39m isolation [2m(3)[22m
+[31m     [31m×[31m says how commands are run, and starts nothing where they must be isolated and cannot be[39m[32m 63[2mms[22m[39m
+     [32m✓[39m never hands the app's own folder to a team[32m 64[2mms[22m[39m
+[31m     [31m×[31m keeps the saved key and other runs out of reach of a run's tests[39m[32m 205[2mms[22m[39m
+   [32m✓[39m the owner's password [2m(9)[22m
+     [32m✓[39m is not asked for on this computer, where only this computer can reach the app[32m 66[2mms[22m[39m
+     [32m✓[39m must be chosen before anything else can be done, by the first person to open the app[32m 172[2mms[22m[39m
+     [32m✓[39m signs a browser in and out, and a made-up cookie gets nowhere[32m 287[2mms[22m[39m
+     [32m✓[39m cannot be tried from another site, or without the page[32m 5[2mms[22m[39m
+     [33m[2m✓[22m[39m locks after five wrong passwords in a row, for longer each time, and the right one does not get in early[33m 619[2mms[22m[39m
+     [32m✓[39m keeps a browser signed in across a restart, for thirty days[32m 137[2mms[22m[39m
+     [33m[2m✓[22m[39m can be changed by someone who knows it, which signs every other browser out[33m 568[2mms[22m[39m
+     [32m✓[39m can be reset on the machine itself by an owner who is locked out[32m 73[2mms[22m[39m
+     [32m✓[39m is always asked for when the app listens beyond this computer[32m 1[2mms[22m[39m
+   [32m✓[39m what the model account has spent [2m(10)[22m
+     [32m✓[39m is read from the model service, in dollars, and shown beside what is left[32m 55[2mms[22m[39m
+     [32m✓[39m is asked for at most once a minute, however often the page is opened[32m 118[2mms[22m[39m
+     [32m✓[39m is asked once and then left alone where the model service keeps no accounts, such as Ollama on this machine[32m 65[2mms[22m[39m
+     [32m✓[39m reads today's spending again for a limit check after fifteen seconds, and what is left only every minute[32m 1[2mms[22m[39m
+     [32m✓[39m is not asked for without a key[32m 59[2mms[22m[39m
+     [32m✓[39m refuses a new run once the day's dollars are used, and lets the demo through[32m 72[2mms[22m[39m
+     [33m[2m✓[22m[39m stops the runs that are going when the limit is reached[33m 325[2mms[22m[39m
+     [32m✓[39m starts nothing while a limit is set and the figures cannot be read[32m 63[2mms[22m[39m
+     [32m✓[39m leaves an older plan, which is not billed in dollars, to that plan's own limits[32m 80[2mms[22m[39m
+     [32m✓[39m takes dollars and tokens together, and changes neither when one is wrong[32m 65[2mms[22m[39m
+ [32m✓[39m packages/core/test/benchmark-tasks.test.ts [2m([22m[2m9 tests[22m[2m | [22m[33m1 skipped[39m[2m)[22m[33m 5054[2mms[22m[39m
+   [32m✓[39m benchmark tasks [2m(9)[22m
+     [33m[2m✓[22m[39m due-dates: unsolved at the start, solved by the reference solution[33m 891[2mms[22m[39m
+     [33m[2m✓[22m[39m filters: unsolved at the start, solved by the reference solution[33m 833[2mms[22m[39m
+     [33m[2m✓[22m[39m id-reuse: unsolved at the start, solved by the reference solution[33m 623[2mms[22m[39m
+     [33m[2m✓[22m[39m priorities: unsolved at the start, solved by the reference solution[33m 850[2mms[22m[39m
+     [33m[2m✓[22m[39m rename: unsolved at the start, solved by the reference solution[33m 694[2mms[22m[39m
+     [33m[2m✓[22m[39m undo: unsolved at the start, solved by the reference solution[33m 1159[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 4 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m packages/core/test/sandbox.test.ts[2m > [22mchoosing how commands are isolated[2m > [22mrefuses to run anything when isolation is required and cannot be had
+[31m[1mAssertionError[22m: expected { kind: 'seatbelt' } to match object { kind: 'none', refuses: true }[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[32m-   "kind": "none",[39m
+[32m-   "refuses": true,[39m
+[31m+   "kind": "seatbelt",[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/core/test/sandbox.test.ts:[2m41:28[22m[39m
+    [90m 39|[39m       process[33m.[39menv[[32m"PATH"[39m] [33m=[39m saved[33m;[39m
+    [90m 40|[39m     }
+    [90m 41|[39m     expect(sandbox.status).toMatchObject({ kind: "none", refuses: true…
+    [90m   |[39m                            [31m^[39m
+    [90m 42|[39m     const ws = await Workspace.open(await mkdtemp(path.join(tmpdir(), …
+    [90m 43|[39m     await expect(ws.run("echo should-not-run", 10_000)).rejects.toThro…
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/web/test/document.test.ts[2m > [22mthe case file built from a run's events[2m > [22mshows the finished run
+[31m[1mAssertionError[22m: expected [ true, true ] to deeply equal [ false, false ][39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  [[22m
+[32m-   false,[39m
+[32m-   false,[39m
+[31m+   true,[39m
+[31m+   true,[39m
+[2m  ][22m
+
+[36m [2m❯[22m packages/web/test/document.test.ts:[2m35:49[22m[39m
+    [90m 33|[39m     // Each test run says whether it was shut in a sandbox; a log kept…
+    [90m 34|[39m     const isolated = events.some((e) => e.type === "command.ran" && e.…
+    [90m 35|[39m     expect(doc.testRuns.map((r) => r.isolated)).toEqual([isolated, iso…
+    [90m   |[39m                                                 [31m^[39m
+    [90m 36|[39m     const older = events.map((e) => (e.type === "command.ran" ? (({ sa…
+    [90m 37|[39m     expect(buildDocument(older).testRuns.map((r) => r.isolated)).toEqu…
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/server/test/server.test.ts[2m > [22misolation[2m > [22msays how commands are run, and starts nothing where they must be isolated and cannot be
+[31m[1mAssertionError[22m: expected { Object (isolated, refuses, ...) } to match object { isolated: false, refuses: true }
+(1 matching property omitted from actual)[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[2m  {[22m
+[32m-   "isolated": false,[39m
+[32m-   "refuses": true,[39m
+[31m+   "isolated": true,[39m
+[31m+   "refuses": false,[39m
+[2m  }[22m
+
+[36m [2m❯[22m packages/server/test/server.test.ts:[2m557:37[22m[39m
+    [90m555|[39m     }
+    [90m556|[39m     [35mconst[39m { post[33m,[39m state } [33m=[39m [35mawait[39m [34mboot[39m({ sandbox })[33m;[39m
+    [90m557|[39m     expect((await state()).sandbox).toMatchObject({ isolated: false, r…
+    [90m   |[39m                                     [31m^[39m
+    [90m558|[39m     [35mconst[39m refused [33m=[39m [35mawait[39m [34mpost[39m([32m"/api/runs"[39m[33m,[39m { source[33m:[39m [32m"demo"[39m })[33m;[39m
+    [90m559|[39m     [34mexpect[39m(refused[33m.[39mstatus)[33m.[39m[34mtoBe[39m([34m503[39m)[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m packages/server/test/server.test.ts[2m > [22misolation[2m > [22mkeeps the saved key and other runs out of reach of a run's tests
+[31m[1mAssertionError[22m: expected 'seatbelt' to be 'bubblewrap' // Object.is equality[39m
+
+Expected: [32m"bubblewrap"[39m
+Received: [31m"seatbelt"[39m
+
+[36m [2m❯[22m packages/server/test/server.test.ts:[2m593:29[22m[39m
+    [90m591|[39m     [34mexpect[39m(ran[33m.[39mlength)[33m.[39m[34mtoBeGreaterThan[39m([34m0[39m)[33m;[39m
+    [90m592|[39m     [35mfor[39m ([35mconst[39m event [35mof[39m ran) {
+    [90m593|[39m       [34mexpect[39m(event[33m.[39msandbox)[33m.[39m[34mtoBe[39m([32m"bubblewrap"[39m)[33m;[39m
+    [90m   |[39m                             [31m^[39m
+    [90m594|[39m       [34mexpect[39m(event[33m.[39moutputTail)[33m.[39mnot[33m.[39m[34mtoContain[39m([33mKEY[39m)[33m;[39m
+    [90m595|[39m       [34mexpect[39m(event[33m.[39moutputTail)[33m.[39mnot[33m.[39m[34mtoContain[39m(earlier[33m.[39mid)[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m3 failed[39m[22m[2m | [22m[1m[32m13 passed[39m[22m[90m (16)[39m
+[2m      Tests [22m [1m[31m4 failed[39m[22m[2m | [22m[1m[32m202 passed[39m[22m[2m | [22m[33m14 skipped[39m[90m (220)[39m
+[2m   Start at [22m 06:02:55
+[2m   Duration [22m 10.63s[2m (tests 90%, import 5%, transform 4%)[22m
+
+
+::error file=/Users/runner/work/Ensemble/Ensemble/packages/core/test/sandbox.test.ts,title=packages/core/test/sandbox.test.ts > choosing how commands are isolated > refuses to run anything when isolation is required and cannot be had,line=41,column=28::AssertionError: expected { kind: 'seatbelt' } to match object { kind: 'none', refuses: true }%0A%0A- Expected%0A+ Received%0A%0A  {%0A-   "kind": "none",%0A-   "refuses": true,%0A+   "kind": "seatbelt",%0A  }%0A%0A ❯ packages/core/test/sandbox.test.ts:41:28%0A%0A
+
+::error file=/Users/runner/work/Ensemble/Ensemble/packages/web/test/document.test.ts,title=packages/web/test/document.test.ts > the case file built from a run's events > shows the finished run,line=35,column=49::AssertionError: expected [ true, true ] to deeply equal [ false, false ]%0A%0A- Expected%0A+ Received%0A%0A  [%0A-   false,%0A-   false,%0A+   true,%0A+   true,%0A  ]%0A%0A ❯ packages/web/test/document.test.ts:35:49%0A%0A
+
+::error file=/Users/runner/work/Ensemble/Ensemble/packages/server/test/server.test.ts,title=packages/server/test/server.test.ts > isolation > says how commands are run%2C and starts nothing where they must be isolated and cannot be,line=557,column=37::AssertionError: expected { Object (isolated, refuses, ...) } to match object { isolated: false, refuses: true }%0A(1 matching property omitted from actual)%0A%0A- Expected%0A+ Received%0A%0A  {%0A-   "isolated": false,%0A-   "refuses": true,%0A+   "isolated": true,%0A+   "refuses": false,%0A  }%0A%0A ❯ packages/server/test/server.test.ts:557:37%0A%0A
+
+::error file=/Users/runner/work/Ensemble/Ensemble/packages/server/test/server.test.ts,title=packages/server/test/server.test.ts > isolation > keeps the saved key and other runs out of reach of a run's tests,line=593,column=29::AssertionError: expected 'seatbelt' to be 'bubblewrap' // Object.is equality%0A%0AExpected: "bubblewrap"%0AReceived: "seatbelt"%0A%0A ❯ packages/server/test/server.test.ts:593:29%0A%0A
