@@ -226,7 +226,7 @@ async function isolation(): Promise<string> {
 async function sandboxCommand(): Promise<number> {
   const { status } = await defaultSandbox();
   console.log(describeSandbox(status));
-  return status.kind === "bubblewrap" ? 0 : 1;
+  return status.kind === "none" ? 1 : 0;
 }
 
 function positiveInt(value: string | undefined, flag: string): number | undefined {

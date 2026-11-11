@@ -210,7 +210,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       canRunModels: options.access?.canRun ?? false,
       defaultModel: options.defaultModel ?? "",
       key: { source: options.access?.keySource ?? "none", hint: options.access?.keyHint ?? "", canChange: options.access !== undefined && options.access.keySource !== "environment" },
-      sandbox: { isolated: sandbox.kind === "bubblewrap", refuses: sandbox.kind === "none" && sandbox.refuses, detail: describeSandbox(sandbox) },
+      sandbox: { isolated: sandbox.kind !== "none", refuses: sandbox.kind === "none" && sandbox.refuses, detail: describeSandbox(sandbox) },
       usage: await manager.usage(),
       // What the model account itself reports, in dollars. Null where there is no account to ask.
       spend: await spend(),

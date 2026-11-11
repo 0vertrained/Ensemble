@@ -16,19 +16,33 @@
  *   - the command may start only so many processes, and if the machine runs
  *     short of memory the kernel ends the command before anything else.
  *
- * Where bubblewrap is not available the choice is the caller's: "auto" runs
- * the command directly and says so, "required" refuses to run it.
+ * On macOS the same promises are kept by the system's own sandbox, the one
+ * behind sandbox-exec, with two differences: tests cannot open ports on
+ * this machine either, because macOS has no private network to give them,
+ * and nothing caps memory.
+ *
+ * Whichever it is, it is not taken on trust. Before a sandbox is used on a
+ * machine it is made to prove itself there: a command inside it tries to
+ * read a hidden file, write outside its copy and reach the network, and the
+ * sandbox is accepted only if every one of those fails.
+ *
+ * Where no sandbox is available the choice is the caller's: "auto" runs the
+ * command directly and says so, "required" refuses to run it.
  */
 import { execFile } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 export type SandboxMode = "auto" | "required" | "off";
 
 export type SandboxStatus =
+  /** Linux. */
   | { kind: "bubblewrap" }
+  /** macOS: the system's own sandbox. */
+  | { kind: "seatbelt" }
   /** `refuses` is true when the mode is "required": no command runs at all. */
   | { kind: "none"; reason: string; refuses: boolean };
 
@@ -44,8 +58,8 @@ export interface SandboxedCommand {
 
 export interface Sandbox {
   readonly status: SandboxStatus;
-  /** The program and arguments that run the command, and the PATH it should see. */
-  wrap(spec: SandboxedCommand): { file: string; args: string[]; path: string };
+  /** The program and arguments that run the command, the PATH it should see, and anything else to put in its environment. */
+  wrap(spec: SandboxedCommand): { file: string; args: string[]; path: string; env?: Record<string, string> };
 }
 
 export class SandboxRequiredError extends Error {
@@ -109,11 +123,7 @@ class Bubblewrap implements Sandbox {
     this.hidden = [...new Set(hide.map(real).filter((p): p is string => p !== null && p !== "/"))].filter((p) => existsSync(p));
     // A Node installed under a hidden folder (a version manager in the home folder) has to stay usable. The
     // folder holding the running Node comes back read-only, and so does anything else on PATH under a hidden one.
-    const nodeBin = real(path.dirname(process.execPath)) ?? path.dirname(process.execPath);
-    this.nodeBin = nodeBin;
-    const wanted = [path.dirname(nodeBin), ...basePath().split(path.delimiter).map((p) => real(p)).filter((p): p is string => p !== null)];
-    const shown = wanted.filter((p) => this.hidden.some((h) => within(p, h) && p !== h));
-    this.shown = [...new Set(shown)].filter((p) => !shown.some((other) => other !== p && within(p, other)));
+    ({ shown: this.shown, nodeBin: this.nodeBin } = programFolders(this.hidden));
   }
 
   wrap(spec: SandboxedCommand): { file: string; args: string[]; path: string } {
@@ -156,50 +166,196 @@ class Bubblewrap implements Sandbox {
   }
 }
 
-function tryRun(file: string, args: string[], env: Record<string, string>): Promise<{ ok: boolean; missing: boolean; output: string }> {
-  return new Promise((resolve) => {
-    execFile(file, args, { env, timeout: 15_000 }, (error, stdout, stderr) => {
-      const missing = (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
-      // What the program printed, or failing that why it could not be started at all.
-      const said = `${stderr}`.trim() || (error?.message ?? "").split("\n")[0] || "";
-      resolve({ ok: error === null && stdout.includes("ensemble-sandbox-ok"), missing, output: said });
-    });
+/** Folders under hidden ones that must stay readable for programs to run: the running Node, and what is on PATH. */
+function programFolders(hidden: readonly string[]): { shown: string[]; nodeBin: string } {
+  const nodeBin = real(path.dirname(process.execPath)) ?? path.dirname(process.execPath);
+  const wanted = [path.dirname(nodeBin), ...basePath().split(path.delimiter).map((p) => real(p)).filter((p): p is string => p !== null)];
+  const shown = wanted.filter((p) => hidden.some((h) => within(p, h) && p !== h));
+  return { shown: [...new Set(shown)].filter((p) => !shown.some((other) => other !== p && within(p, other))), nodeBin };
+}
+
+/**
+ * The rules macOS enforces, in its own sandbox language. Everything is refused unless a line here allows it.
+ * Folders are passed in as parameters (sandbox-exec -D), never written into the text, so no path can change
+ * what a rule means.
+ */
+export function seatbeltProfile(counts: { hidden: number; shown: number; network: boolean }): string {
+  const list = (name: string, count: number): string => Array.from({ length: count }, (_, i) => `(subpath (param "${name}_${i}"))`).join(" ");
+  const open = ['(subpath (param "WORKSPACE"))', '(subpath (param "HOME"))', list("SHOW", counts.shown)].filter((part) => part !== "").join(" ");
+  return [
+    "(version 1)",
+    "(deny default)",
+    "; Start programs, and manage only the ones this command started.",
+    "(allow process-exec)",
+    "(allow process-fork)",
+    "(allow signal (target same-sandbox))",
+    "(allow process-info* (target same-sandbox))",
+    "; Read how the machine is built, but not the arguments and environment of other programs.",
+    "(allow sysctl-read)",
+    '(deny sysctl-read (sysctl-name "kern.procargs2") (sysctl-name "kern.procargs"))',
+    "; Read the system. What is inside the hidden folders cannot be opened or listed, apart from the copy, the",
+    "; scratch home and the folders programs live in.",
+    "(allow file-read*)",
+    ...(counts.hidden === 0 ? [] : [`(deny file-read-data file-read-xattr (require-all (require-any ${list("HIDE", counts.hidden)}) (require-not (require-any ${open}))))`]),
+    "; Write only the copy and the scratch home.",
+    '(allow file-write* (subpath (param "WORKSPACE")) (subpath (param "HOME")))',
+    '(allow file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/stdout") (literal "/dev/stderr") (regex #"^/dev/fd/[0-9]+$"))',
+    '(allow file-ioctl (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper"))',
+    "; The few system services a program needs in order to start: looking up accounts, logging, time zone changes.",
+    '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center") (global-name "com.apple.system.logger") (global-name "com.apple.logd") (global-name "com.apple.bsd.dirhelper"))',
+    '(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))',
+    "(allow ipc-posix-sem)",
+    ...(counts.network
+      ? [
+          "; Installing a project: the network, and what it takes to look up names and check certificates.",
+          "(allow network*)",
+          "(allow system-socket)",
+          '(allow mach-lookup (global-name "com.apple.trustd.agent") (global-name "com.apple.trustd") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.dnssd.service") (global-name "com.apple.networkd"))',
+        ]
+      : []),
+  ].join("\n");
+}
+
+/** What macOS keeps a command from reading, besides what the caller hides: every home folder, other disks, and other programs' temporary files. */
+const MAC_HIDDEN = ["/Users", "/Volumes", "/private/var/folders", "/private/tmp"];
+
+class Seatbelt implements Sandbox {
+  readonly status: SandboxStatus = { kind: "seatbelt" };
+  private readonly hidden: string[];
+  private readonly shown: string[];
+  private readonly nodeBin: string;
+
+  constructor(hide: readonly string[]) {
+    const all = [...new Set([...MAC_HIDDEN, ...hide].map(real).filter((p): p is string => p !== null && p !== "/"))];
+    // A folder inside another hidden one adds nothing.
+    this.hidden = all.filter((p) => !all.some((other) => other !== p && within(p, other)));
+    ({ shown: this.shown, nodeBin: this.nodeBin } = programFolders(this.hidden));
+  }
+
+  wrap(spec: SandboxedCommand): { file: string; args: string[]; path: string; env: Record<string, string> } {
+    // Programs that need a temporary folder get one inside the scratch home; the machine's own is out of reach.
+    const temporary = path.join(spec.home, ".tmp");
+    mkdirSync(temporary, { recursive: true });
+    const args = ["-p", seatbeltProfile({ hidden: this.hidden.length, shown: this.shown.length, network: spec.network })];
+    const define = (name: string, value: string): void => void args.push("-D", `${name}=${value}`);
+    define("WORKSPACE", spec.workspace);
+    define("HOME", spec.home);
+    this.hidden.forEach((dir, i) => define(`HIDE_${i}`, dir));
+    this.shown.forEach((dir, i) => define(`SHOW_${i}`, dir));
+    args.push("/bin/sh", "-c", spec.command);
+    return { file: "/usr/bin/sandbox-exec", args, path: [this.nodeBin, ...basePath().split(path.delimiter)].join(path.delimiter), env: { TMPDIR: temporary } };
+  }
+}
+
+/** What happened when a sandbox was put to the test on this machine. */
+interface Trial {
+  /** The command ran at all. */
+  started: boolean;
+  /** The sandbox program is not on this machine. */
+  missing: boolean;
+  /** Each promise the sandbox did not keep. Empty when it held. */
+  broken: string[];
+  /** What the sandbox program said when it could not start. */
+  said: string;
+}
+
+/**
+ * Put a sandbox to the test: inside it, try to read a hidden file, write outside the copy and reach the
+ * network, and check that the copy can be written and Node can run. `make` builds the sandbox with one more
+ * folder hidden, the one holding the file it must not be able to read.
+ */
+async function tryOut(make: (alsoHide: string) => Sandbox): Promise<Trial> {
+  const dirs = await Promise.all(["copy", "home", "hidden", "elsewhere"].map(async (name) => realpathSync(await mkdtemp(path.join(tmpdir(), `ensemble-try-${name}-`)))));
+  const [workspace, home, hidden, elsewhere] = dirs as [string, string, string, string];
+  const secret = "ensemble-secret-that-must-stay-unread";
+  await writeFile(path.join(hidden, "secret.txt"), secret);
+  // Something to reach: a port on this machine, open for the length of the test.
+  const listener = createServer((socket) => socket.destroy());
+  const port = await new Promise<number>((resolve) => {
+    listener.once("error", () => resolve(0));
+    listener.listen(0, "127.0.0.1", () => resolve((listener.address() as { port: number }).port));
   });
+  try {
+    const node = `console.log('node-ran'); setTimeout(function () { process.exit(); }, 3000); require('net').connect(${port}, '127.0.0.1').on('connect', function () { console.log('network-reached'); process.exit(); }).on('error', function () { process.exit(); });`;
+    const command = [
+      "echo ensemble-sandbox-ok",
+      `cat "${hidden}/secret.txt" 2>/dev/null`,
+      `ls "${hidden}" 2>/dev/null`,
+      `(echo planted > "${elsewhere}/planted.txt") 2>/dev/null`,
+      "(echo made > made.txt) 2>/dev/null && echo copy-written",
+      `"${process.execPath}" -e "${node}" 2>/dev/null`,
+      "true",
+    ].join("\n");
+    const wrapped = make(hidden).wrap({ command, workspace, home, network: false });
+    const ran = await new Promise<{ out: string; said: string; missing: boolean }>((resolve) => {
+      execFile(wrapped.file, wrapped.args, { cwd: workspace, env: { PATH: wrapped.path, HOME: home, ...wrapped.env }, timeout: 30_000 }, (error, stdout, stderr) => {
+        // What the program printed, or failing that why it could not be started at all.
+        const said = `${stderr}`.trim() || (error?.message ?? "").split("\n")[0] || "";
+        resolve({ out: `${stdout}`, said, missing: (error as NodeJS.ErrnoException | null)?.code === "ENOENT" });
+      });
+    });
+    const started = ran.out.includes("ensemble-sandbox-ok");
+    const broken: string[] = [];
+    if (started) {
+      if (ran.out.includes(secret) || ran.out.includes("secret.txt")) broken.push("a hidden file could be read");
+      if ((await readdir(elsewhere)).length > 0) broken.push("a file outside the run's copy could be written");
+      if (!ran.out.includes("copy-written")) broken.push("the run's own copy could not be written");
+      if (!ran.out.includes("node-ran")) broken.push("Node could not run inside it");
+      if (port !== 0 && ran.out.includes("network-reached")) broken.push("the network could be reached");
+    }
+    return { started, missing: ran.missing, broken, said: ran.said };
+  } finally {
+    listener.close();
+    await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
+  }
 }
 
 export interface DetectOptions {
   mode?: SandboxMode;
-  /** Folders commands must not see: they are replaced by empty ones. The real home folder is always among them. */
+  /** Folders commands must not see. The real home folder is always among them. */
   hide?: readonly string[];
 }
 
-/** Find out whether commands can be isolated on this machine, by running one. */
+/** Find out whether commands can be isolated on this machine, by putting the sandbox to the test here. */
 export async function detectSandbox(options: DetectOptions = {}): Promise<Sandbox> {
   const mode = options.mode ?? "auto";
   const refuses = mode === "required";
   if (mode === "off") return new NoSandbox("isolation is turned off (ENSEMBLE_SANDBOX=off)", false);
-  if (process.platform !== "linux") {
-    return new NoSandbox("isolation needs Linux. On this system the team's tests run directly, as your own account", refuses);
-  }
   const hide = [homedir(), ...(options.hide ?? [])];
-  const workspace = await mkdtemp(path.join(tmpdir(), "ensemble-probe-"));
-  const home = await mkdtemp(path.join(tmpdir(), "ensemble-probe-home-"));
-  try {
-    let last = "";
-    // The fullest set of protections first, then without what an older or smaller system lacks.
-    for (const [noNestedNamespaces, limitProcesses] of [[true, true], [true, false], [false, true], [false, false]] as const) {
-      const sandbox = new Bubblewrap(hide, noNestedNamespaces, limitProcesses);
-      const { file, args, path: PATH } = sandbox.wrap({ command: "echo ensemble-sandbox-ok", workspace, home, network: false });
-      const result = await tryRun(file, args, { PATH, HOME: home });
-      if (result.ok) return sandbox;
-      if (result.missing) return new NoSandbox("bubblewrap is not installed (on Ubuntu or Debian: apt install bubblewrap)", refuses);
-      last = result.output.split("\n")[0] ?? "";
-    }
-    return new NoSandbox(`bubblewrap is installed but could not start${last === "" ? "" : `: ${last.slice(0, 200)}`}`, refuses);
-  } finally {
-    await rm(workspace, { recursive: true, force: true });
-    await rm(home, { recursive: true, force: true });
+
+  // Each way of building the sandbox on this system, the fullest set of protections first.
+  let name: string;
+  let install: string;
+  let ways: ((alsoHide?: string) => Sandbox)[];
+  if (process.platform === "linux") {
+    name = "bubblewrap";
+    install = "bubblewrap is not installed (on Ubuntu or Debian: apt install bubblewrap)";
+    // Without what an older or smaller system lacks: the flag against nested namespaces, the process limit.
+    ways = ([[true, true], [true, false], [false, true], [false, false]] as const).map(
+      ([noNestedNamespaces, limitProcesses]) =>
+        (alsoHide) => new Bubblewrap(alsoHide === undefined ? hide : [...hide, alsoHide], noNestedNamespaces, limitProcesses),
+    );
+  } else if (process.platform === "darwin") {
+    name = "the macOS sandbox";
+    install = "sandbox-exec is not on this Mac";
+    ways = [(alsoHide) => new Seatbelt(alsoHide === undefined ? hide : [...hide, alsoHide])];
+  } else {
+    return new NoSandbox("isolation needs Linux or macOS. On Windows, run this inside WSL; here the team's tests run directly, as your own account", refuses);
   }
+
+  let last = "";
+  for (const way of ways) {
+    const trial = await tryOut((alsoHide) => way(alsoHide));
+    if (trial.missing) return new NoSandbox(install, refuses);
+    if (!trial.started) {
+      last = trial.said.split("\n")[0] ?? "";
+      continue;
+    }
+    // It runs. If it does not hold, no other way of building it is tried: a sandbox that leaks is not used.
+    if (trial.broken.length > 0) return new NoSandbox(`${name} started but did not hold when tested: ${trial.broken.join(", ")}`, refuses);
+    return way();
+  }
+  return new NoSandbox(`${name} is there but could not start${last === "" ? "" : `: ${last.slice(0, 200)}`}`, refuses);
 }
 
 let shared: Promise<Sandbox> | undefined;
@@ -212,6 +368,6 @@ export function defaultSandbox(): Promise<Sandbox> {
 
 /** One line for a person: how commands run here. */
 export function describeSandbox(status: SandboxStatus): string {
-  if (status.kind === "bubblewrap") return "Commands run isolated: no network, nothing outside the run's copy can be changed, and secrets are out of sight.";
+  if (status.kind !== "none") return "Commands run isolated: no network, nothing outside the run's copy can be changed, and secrets are out of sight.";
   return status.refuses ? `Nothing can run: commands must be isolated here, and ${status.reason}.` : `Commands are not isolated: ${status.reason}.`;
 }

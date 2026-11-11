@@ -18,7 +18,7 @@ export interface CommandResult {
   durationMs: number;
   outputTail: string;
   /** How the command was kept apart from the machine. "none" means it ran directly. */
-  sandbox: "bubblewrap" | "none";
+  sandbox: "bubblewrap" | "seatbelt" | "none";
   /** Set when the harness ended the command itself, or never started it, to keep the disk from filling. */
   stoppedFor?: "disk";
 }
@@ -178,7 +178,7 @@ export class Workspace {
     return new Promise((resolve) => {
       const child = spawn(wrapped.file, wrapped.args, {
         cwd: this.root,
-        env: { PATH: wrapped.path, HOME: home, CI: "1", NODE_ENV: "test" },
+        env: { PATH: wrapped.path, HOME: home, CI: "1", NODE_ENV: "test", ...wrapped.env },
         stdio: ["ignore", "pipe", "pipe"],
         detached: true,
       });
