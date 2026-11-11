@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   ApiError,
+  SIGNED_OUT,
   getModels,
+  getSession,
   getState,
   importLog,
   isStatic,
@@ -9,10 +11,12 @@ import {
   startRun,
   type RunSummary,
   type ServerState,
+  type Session,
   type StartRequest,
 } from "./data.js";
 import { RunView } from "./RunView.js";
 import { Settings } from "./Settings.js";
+import { SignIn } from "./SignIn.js";
 
 /**
  * The view named by the address: "runs", "new", "settings" or "run-<id>". Plain names, because that is all a hosted page is
@@ -452,7 +456,8 @@ function NewRun() {
   );
 }
 
-export function App() {
+/** The screens of the app, for someone the server knows. */
+function Screens() {
   const route = useRoute();
   if (route.startsWith("run-")) {
     const id = route.slice(4);
@@ -461,4 +466,42 @@ export function App() {
   if (route === "new" && !isStatic) return <NewRun />;
   if (route === "settings" && !isStatic) return <Settings />;
   return <Shelf />;
+}
+
+export function App() {
+  // A recorded page has no server and nobody to sign in to.
+  const [session, setSession] = useState<Session | null>(isStatic ? { required: false, configured: false, signedIn: true } : null);
+  const [problem, setProblem] = useState("");
+
+  useEffect(() => {
+    if (isStatic) return;
+    const ask = (): void =>
+      void getSession().then(
+        (found) => {
+          setSession(found);
+          setProblem("");
+        },
+        (error: unknown) => setProblem(error instanceof ApiError ? error.message : "The app is not answering."),
+      );
+    ask();
+    // Any answer of "not signed in", from any screen, brings the sign-in screen back.
+    window.addEventListener(SIGNED_OUT, ask);
+    return () => window.removeEventListener(SIGNED_OUT, ask);
+  }, []);
+
+  if (session === null) {
+    return (
+      <div className="app">
+        <main className="shelf" id="main">
+          {problem && (
+            <p className="shelf-note" role="alert">
+              {problem}
+            </p>
+          )}
+        </main>
+      </div>
+    );
+  }
+  if (session.required && !session.signedIn) return <SignIn configured={session.configured} onDone={setSession} />;
+  return <Screens />;
 }

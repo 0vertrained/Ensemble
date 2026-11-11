@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiError, getState, removeKey, saveKey, saveLimit, type ServerState } from "./data.js";
+import { ApiError, SIGNED_OUT, changePassword, getSession, getState, removeKey, saveKey, saveLimit, signOut, type ServerState, type Session } from "./data.js";
 import { Meter } from "./RunView.js";
+import { MIN_PASSWORD } from "./SignIn.js";
 
 const number = (n: number): string => n.toLocaleString("en-US");
 
 const clock = (iso: string): string => (iso === "" ? "midnight" : new Date(iso).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }));
 
-/** The model key, the daily limit, and how runs are isolated on this machine. */
+/** The model key, the daily limit, how runs are isolated on this machine, and the owner's password. */
 export function Settings() {
   const [state, setState] = useState<ServerState | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -16,10 +17,18 @@ export function Settings() {
   const [limit, setLimit] = useState("");
   const [limitError, setLimitError] = useState("");
   const [limitNote, setLimitNote] = useState("");
-  const [busy, setBusy] = useState<"" | "key" | "remove" | "limit">("");
+  const [busy, setBusy] = useState<"" | "key" | "remove" | "limit" | "password" | "out">("");
+  const [session, setSession] = useState<Session | null>(null);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const [passwordField, setPasswordField] = useState<"current" | "next">("current");
+  const [passwordNote, setPasswordNote] = useState("");
   const id = useId();
   const keyRef = useRef<HTMLInputElement>(null);
   const limitRef = useRef<HTMLInputElement>(null);
+  const currentRef = useRef<HTMLInputElement>(null);
+  const nextRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     document.title = "Settings · Ensemble";
@@ -30,7 +39,38 @@ export function Settings() {
       },
       (problem: unknown) => setLoadError(problem instanceof ApiError ? problem.message : "The settings could not be loaded."),
     );
+    void getSession().then(setSession, () => undefined);
   }, []);
+
+  const submitPassword = async (event: FormEvent): Promise<void> => {
+    event.preventDefault();
+    setPasswordNote("");
+    const fail = (message: string, where: "current" | "next"): void => {
+      setPasswordError(message);
+      setPasswordField(where);
+      (where === "current" ? currentRef : nextRef).current?.focus();
+    };
+    if (current === "") return fail("Type the password you use now.", "current");
+    if (next.length < MIN_PASSWORD) return fail(`The new password needs at least ${MIN_PASSWORD} characters.`, "next");
+    setBusy("password");
+    setPasswordError("");
+    try {
+      setSession(await changePassword(current, next));
+      setCurrent("");
+      setNext("");
+      setPasswordNote("The password is changed. Every other browser was signed out.");
+    } catch (problem) {
+      fail(problem instanceof ApiError ? problem.message : "The password could not be changed.", "current");
+    }
+    setBusy("");
+  };
+
+  const leave = async (): Promise<void> => {
+    setBusy("out");
+    await signOut().catch(() => undefined);
+    // The app asks the server who is there, and shows the sign-in screen.
+    window.dispatchEvent(new Event(SIGNED_OUT));
+  };
 
   const submitKey = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
@@ -232,6 +272,66 @@ export function Settings() {
                       : "The tests a run writes then execute as the account this app runs under, and can read what that account can. Use it only on projects and models you trust, or run the app on a Linux machine with bubblewrap installed."}
                 </p>
               </section>
+
+              {session?.required && (
+                <section className="setting" aria-labelledby={`${id}-password-title`}>
+                  <h2 id={`${id}-password-title`}>Password</h2>
+                  <p className="now">This app runs where other devices can reach it, so it asks for a password. This browser is signed in for thirty days.</p>
+                  <form onSubmit={(event) => void submitPassword(event)} noValidate>
+                    <input type="text" name="username" autoComplete="username" value="owner" readOnly hidden />
+                    <div className="field">
+                      <label htmlFor={`${id}-current`}>The password you use now</label>
+                      <input
+                        ref={currentRef}
+                        id={`${id}-current`}
+                        type="password"
+                        value={current}
+                        onChange={(event) => setCurrent(event.target.value)}
+                        autoComplete="current-password"
+                        aria-describedby={passwordError && passwordField === "current" ? `${id}-password-error` : undefined}
+                        aria-invalid={Boolean(passwordError) && passwordField === "current"}
+                      />
+                      {passwordError && passwordField === "current" && (
+                        <p className="error" id={`${id}-password-error`} role="alert">
+                          {passwordError}
+                        </p>
+                      )}
+                    </div>
+                    <div className="field">
+                      <label htmlFor={`${id}-next`}>A new password</label>
+                      <p className="hint" id={`${id}-next-hint`}>
+                        At least {MIN_PASSWORD} characters. Changing it signs every other browser out.
+                      </p>
+                      <input
+                        ref={nextRef}
+                        id={`${id}-next`}
+                        type="password"
+                        value={next}
+                        onChange={(event) => setNext(event.target.value)}
+                        autoComplete="new-password"
+                        aria-describedby={`${id}-next-hint${passwordError && passwordField === "next" ? ` ${id}-password-error` : ""}`}
+                        aria-invalid={Boolean(passwordError) && passwordField === "next"}
+                      />
+                      {passwordError && passwordField === "next" && (
+                        <p className="error" id={`${id}-password-error`} role="alert">
+                          {passwordError}
+                        </p>
+                      )}
+                    </div>
+                    <div className="actions">
+                      <button type="submit" className="btn solid" disabled={busy !== ""}>
+                        {busy === "password" ? "Checking" : "Change the password"}
+                      </button>
+                      <button type="button" className="btn plain" onClick={() => void leave()} disabled={busy !== ""}>
+                        Sign out of this browser
+                      </button>
+                    </div>
+                  </form>
+                  <p className="saved" role="status">
+                    {passwordNote}
+                  </p>
+                </section>
+              )}
             </>
           )}
         </main>
