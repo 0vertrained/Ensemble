@@ -1,4 +1,4 @@
-"""Pixel art for the phone monitor: the robots, the clock digits and the status icons.
+"""Pixel art for the app: the robots, the clock digits and the status icons.
 
 Everything is drawn at "art pixel" resolution and exported with nearest-neighbour
 scaling (1 art pixel = 3 CSS px). build_sprites.py writes the sheets the app loads.
@@ -433,11 +433,38 @@ LCD_ICONS = {
         "..########.",
         "....####...",
     ],
+    # The two below are for the app's own screens: what the harness found when it checked something itself.
+    'ok': [
+        "...........",
+        ".........##",
+        "........###",
+        ".......###.",
+        "##....###..",
+        "###..###...",
+        ".######....",
+        "..####.....",
+        "...##......",
+        "...........",
+        "...........",
+    ],
+    'no': [
+        "...........",
+        ".##.....##.",
+        ".###...###.",
+        "..###.###..",
+        "...#####...",
+        "....###....",
+        "...#####...",
+        "..###.###..",
+        ".###...###.",
+        ".##.....##.",
+        "...........",
+    ],
 }
 
 
 def lcd_icons(ink='#b9f08a'):
-    names = ['link', 'chip', 'bell', 'moon']
+    names = ['link', 'chip', 'bell', 'moon', 'ok', 'no']
     cv = Cv(12 * len(names), 12)
     for i, n in enumerate(names):
         cv.spr(i * 12, 0, LCD_ICONS[n], {'#': ink})
