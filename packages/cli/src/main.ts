@@ -74,10 +74,11 @@ const USAGE = `ensemble <command>
   sandbox
         Say how the commands of a run (installing a project, running its
         tests) are kept apart from this machine. On Linux with bubblewrap
-        installed they run isolated: no network, nothing outside the run's
-        copy can be changed, and secrets are out of sight. ENSEMBLE_SANDBOX
-        chooses: auto (isolate when possible, the default), required (run
-        nothing that cannot be isolated) or off.
+        installed, and on macOS, they run isolated: no network, nothing
+        outside the run's copy can be changed, and secrets are out of
+        sight. The sandbox is tested on this machine before it is trusted.
+        ENSEMBLE_SANDBOX chooses: auto (isolate when possible, the default),
+        required (run nothing that cannot be isolated) or off.
 
   ui [--port <n>] [--data <path>] [--listen <address>] [--allow-host <name>]
         Open the web app on this computer: start runs, watch the team write,

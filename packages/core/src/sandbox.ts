@@ -204,6 +204,8 @@ export function seatbeltProfile(counts: { hidden: number; shown: number; network
     `(allow file-write* ${own})`,
     '(allow file-write-data (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper") (literal "/dev/stdout") (literal "/dev/stderr") (regex #"^/dev/fd/[0-9]+$"))',
     '(allow file-ioctl (literal "/dev/null") (literal "/dev/dtracehelper"))',
+    "; Shells try the terminal as they start. There is none; refusing it is not worth a line in the system log each time.",
+    '(deny file-write-data (with no-log) (literal "/dev/tty"))',
     "; The few system services a program needs in order to start: looking up accounts, logging, time zone changes.",
     '(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center") (global-name "com.apple.system.logger") (global-name "com.apple.logd") (global-name "com.apple.bsd.dirhelper"))',
     '(allow ipc-posix-shm-read-data (ipc-posix-name "apple.shm.notification_center"))',
@@ -237,6 +239,8 @@ class Seatbelt implements Sandbox {
   private readonly nodeBin: string;
   private readonly textEncoding: string;
   private readonly maxProcesses: number;
+  /** Where macOS itself puts this account's temporary files. */
+  private readonly systemTemp: string | null;
 
   constructor(hide: readonly string[]) {
     const all = [...new Set([...MAC_HIDDEN, ...hide].map(real).filter((p): p is string => p !== null && p !== "/"))];
@@ -253,10 +257,17 @@ class Seatbelt implements Sandbox {
       // Left without a limit of its own; the account's still applies.
     }
     this.maxProcesses = Number.isInteger(allowed) && allowed > 0 ? Math.floor(allowed * 0.75) : 0;
+    let systemTemp: string | null = null;
+    try {
+      systemTemp = real(execFileSync("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], { encoding: "utf8", timeout: 5000 }).trim());
+    } catch {
+      // Programs that ask macOS for a temporary folder, and not TMPDIR, are then refused one.
+    }
+    this.systemTemp = systemTemp;
   }
 
   wrap(spec: SandboxedCommand): { file: string; args: string[]; path: string; env: Record<string, string> } {
-    // Programs that need a temporary folder get one inside the scratch home; the machine's own is out of reach.
+    // Programs that need a temporary folder get one inside the scratch home; the account's own is out of reach.
     const temporary = path.join(spec.home, ".tmp");
     mkdirSync(temporary, { recursive: true });
     const args = ["-p", seatbeltProfile({ hidden: this.hidden.length, shown: this.shown.length, network: spec.network })];
@@ -268,7 +279,14 @@ class Seatbelt implements Sandbox {
     this.shown.forEach((dir, i) => define(`SHOW_${i}`, dir));
     if (this.maxProcesses > 0) args.push("/bin/sh", "-c", `ulimit -u ${this.maxProcesses} 2>/dev/null; exec /bin/sh -c "$1"`, "ensemble", spec.command);
     else args.push("/bin/sh", "-c", spec.command);
-    return { file: "/usr/bin/sandbox-exec", args, path: [this.nodeBin, ...basePath().split(path.delimiter)].join(path.delimiter), env: { TMPDIR: temporary } };
+    const env: Record<string, string> = { TMPDIR: temporary };
+    // Most programs take TMPDIR. Some, mktemp among them, ask macOS instead, which answers with the account's
+    // shared temporary folder. macOS lets a suffix be added to that answer, and the scratch home is made inside
+    // that folder, so the suffix can point the answer at the command's own temporary folder.
+    if (this.systemTemp !== null && within(temporary, this.systemTemp) && temporary !== this.systemTemp) {
+      env["DIRHELPER_USER_DIR_SUFFIX"] = `${path.relative(this.systemTemp, temporary)}/`;
+    }
+    return { file: "/usr/bin/sandbox-exec", args, path: [this.nodeBin, ...basePath().split(path.delimiter)].join(path.delimiter), env };
   }
 }
 

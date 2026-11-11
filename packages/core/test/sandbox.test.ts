@@ -147,8 +147,10 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
     expect(args[1]).not.toContain(ws.root);
     expect(args[1]).not.toContain(data);
     expect(args).toContain(`WORKSPACE=${ws.root}`);
-    expect(args.some((arg) => /^HIDE_\d+=/.test(arg) && arg.endsWith(realpathSync(data)))).toBe(true);
-    expect(args.some((arg) => arg === "HIDE_0=/Users" || /^HIDE_\d+=\/Users$/.test(arg))).toBe(true);
+    // The data folder is hidden, by name or by a folder it is inside of. Every home folder is.
+    const hiddenFolders = args.filter((arg) => /^HIDE_\d+=/.test(arg)).map((arg) => arg.slice(arg.indexOf("=") + 1));
+    expect(hiddenFolders.some((folder) => realpathSync(data) === folder || realpathSync(data).startsWith(`${folder}/`))).toBe(true);
+    expect(hiddenFolders).toContain("/Users");
   });
 
   it.skipIf(!linux)("empties the hidden folders before it lets the run's copy back in", () => {
@@ -164,7 +166,7 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
 
   it("lets a command read and change the run's own copy", async () => {
     const result = await ws.run("cat src/a.js && echo made > made.txt && cat made.txt", 20_000);
-    expect(result).toMatchObject({ exitCode: 0, sandbox: "bubblewrap" });
+    expect(result).toMatchObject({ exitCode: 0, sandbox: probe.status.kind });
     expect(result.outputTail).toContain("module.exports = 1;");
     expect(await ws.read("made.txt")).toBe("made\n");
   });
@@ -282,6 +284,15 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
       const result = await ws.run(`${own} 2>&1`, 30_000);
       expect(result.outputTail).not.toContain("got own");
       expect(result.outputTail).toMatch(/EPERM|not permitted/);
+    });
+
+    it.skipIf(!mac)("gives macOS programs that ask the system for a temporary folder the command's own", async () => {
+      const result = await ws.run('f=$(mktemp) && echo made-here > "$f" && cat "$f" && echo "$f" && d=$(mktemp -d -t build) && echo "$d"', 30_000);
+      const [said, file, folder] = result.outputTail.trim().split("\n");
+      expect(said).toBe("made-here");
+      // Inside the scratch home, not in the folder every program of the account shares.
+      expect(file).toMatch(/\/ensemble-home-[^/]+\/\.tmp\/+tmp\./);
+      expect(folder).toMatch(/\/ensemble-home-[^/]+\/\.tmp\/+build\./);
     });
 
     it("lets a command talk to itself over a socket file in its own temporary folder", async () => {

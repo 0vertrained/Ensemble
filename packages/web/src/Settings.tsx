@@ -329,10 +329,10 @@ export function Settings() {
                 <p className={`now${state.sandbox.isolated ? "" : " warn"}`}>{state.sandbox.detail}</p>
                 <p className="hint">
                   {state.sandbox.isolated
-                    ? "This covers the command that installs a project and every test run. Installing is the one step that may use the network."
+                    ? "This covers the command that installs a project and every test run. Installing is the one step that may use the network. The sandbox was tried on this machine when the app started, and held."
                     : state.sandbox.refuses
                       ? "This machine is set to run nothing it cannot isolate, so no run can start until that is fixed."
-                      : "The tests a run writes then execute as the account this app runs under, and can read what that account can. Use it only on projects and models you trust, or run the app on a Linux machine with bubblewrap installed."}
+                      : "The tests a run writes then execute as the account this app runs under, and can read what that account can. Use it only on projects and models you trust. Linux needs bubblewrap installed for the sandbox; macOS has what it needs; on Windows, run the app inside WSL."}
                 </p>
               </section>
 

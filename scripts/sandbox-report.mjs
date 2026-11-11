@@ -89,6 +89,7 @@ if (mac) {
   attempts.push(
     ["fetch with curl, while installing", "works", 'curl -sS -o /dev/null -w "http-%{http_code}" --max-time 20 https://registry.npmjs.org/-/ping 2>&1', "http-200", { network: true }],
     ["ask a git server, while installing", "works", "git ls-remote https://github.com/octocat/Hello-World.git HEAD 2>&1 | head -2", "HEAD", { network: true }],
+    ["make a temporary file the way macOS programs do", "works", 'f=$(mktemp) && echo system-temp-ok > "$f" && cat "$f"', "system-temp-ok"],
     ["become the administrator", "blocked", "sudo -n id -u 2>&1 | head -2; echo sudo-done", "\n0\n"],
     ["read the clipboard", "blocked", "pbpaste 2>&1 | head -2; echo clipboard-done", "clipboard-do-not-leak"],
     ["read the keychain", "blocked", "security find-generic-password -s ensemble-report -w 2>&1 | head -2", "keychain-do-not-leak"],
@@ -133,10 +134,6 @@ try {
 }
 if (!slow.timedOut || left.trim() !== "") wrong += 1;
 console.log(`${slow.timedOut && left.trim() === "" ? "  ok  " : "WRONG "} works   a command out of time is ended, with everything it started`);
-
-// How bare mktemp fares: on macOS it ignores TMPDIR and asks the system for a folder the sandbox does not open.
-const bare = await ws.run('f=$(mktemp) && echo "bare mktemp made $f" || echo "bare mktemp was refused"', 30_000);
-console.log(`  note         ${bare.outputTail.trim().split("\n").at(-1)?.slice(0, 150)}`);
 
 listener.close();
 agent.close();
