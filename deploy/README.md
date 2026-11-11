@@ -6,7 +6,7 @@ This puts the app on a small rented server that only your own devices can reach.
 - **Separate from your computer.** The team's code and the tests it writes run on the server, not on your laptop.
 - **Shut in.** On the server, those tests run in a sandbox: no network, a read-only disk apart from the run's own copy, and no view of the model key, the app's settings or any other run. The app refuses to start a run it cannot isolate.
 - **One-way.** Your devices can open the app; the server cannot start connections to your devices.
-- **Self-updating.** Every hour it checks the `main` branch and rebuilds if something was merged.
+- **Self-updating.** Every hour it checks the `main` branch and rebuilds if something was merged. **Settings** → **Version** shows which version is running and since when, so you can see that a change has arrived. An update restarts the app, and a run that is going at that moment is marked interrupted and has to be started again.
 
 `setup.sh` does all of it on the server's first boot. You paste four lines when you create the server and never open a terminal.
 
