@@ -4,7 +4,7 @@ A software team made of AI agents, run by an orchestrator you can read.
 
 You give it a request. A product owner, architect, designer, tech lead, developers, code reviewer, QA engineer, security reviewer and release engineer each do one job, and the result is a tested, reviewed change ready to open as a draft pull request. You approve the plan before any code is written.
 
-> Status: milestone 1 in progress. The orchestrator kernel is complete and tested end to end with a scripted model, runs with a real model through Ollama, and can now work inside a repository that already has code. The sandbox, GitHub and the web UI come next (see Roadmap).
+> Status: milestone 1 in progress. The orchestrator kernel is complete and tested end to end with a scripted model, runs with a real model through Ollama, and can now work inside a repository that already has code. It has a web app, and on Linux the commands a run executes are shut in a sandbox. GitHub comes next (see Roadmap).
 
 ## Try it
 
@@ -34,7 +34,7 @@ npm install
 npm run ui
 ```
 
-This builds everything and opens the app at `http://localhost:4317`. Without a key, **Watch the demo** runs the scripted team so you can see the whole thing work. With `OLLAMA_API_KEY` set, **Start a run** points the team at the sample project or at a copy of a folder on your computer.
+This builds everything and opens the app at `http://localhost:4317`. Without a key, **Watch the demo** runs the scripted team so you can see the whole thing work. Add an Ollama key under **Settings** (or start the app with `OLLAMA_API_KEY` set) and **Start a run** points the team at the sample project, a copy of a folder on your computer, or a copy of a public GitHub repository.
 
 - **A run is a case file.** The page is the document the team writes: the request, the requirements, the architecture, the plan, each task with every draft and what the reviewer said about it, the tests, the harness's own test runs, security and the release note.
 - **You watch it being written.** Each agent writes in its own ink, the reply appears as the model produces it, and the text settles to black once it is in.
@@ -42,6 +42,20 @@ This builds everything and opens the app at `http://localhost:4317`. Without a k
 - **Every run can be replayed.** The page at any moment is a function of the events up to that moment, so a finished run plays back and scrubs like a recording. **Open a run log** loads one recorded elsewhere, such as on a GitHub runner.
 - **The team works on a copy.** The folder you choose is copied to a scratch workspace first and is never changed.
 - **It answers this computer only.** The server listens on localhost, refuses requests addressed to any other name, and needs the page's own token for anything that changes state.
+- **The key stays put.** A key entered in Settings is checked with Ollama, kept in one file only your account can read, and never sent back to a page. No agent and no command of a run can read it.
+- **A day has a ceiling.** Settings holds a daily token limit for all runs together. A run is given only what is left of the day, and nothing starts once it is used up.
+
+### Isolation
+
+A run executes two kinds of command: the one that installs a project, and the test command, which runs tests a model wrote. On Linux with [bubblewrap](https://github.com/containers/bubblewrap) installed, both run in a sandbox:
+
+- The disk is read-only, except the run's own copy of the project and a scratch home folder.
+- Your home folder and the app's data folder (the saved key, every other run) are replaced by empty folders. Folders on `PATH` under your home folder stay visible, read-only, so a Node installed there still works.
+- Tests have no network. Installing a project is the one step that does.
+- Other processes are invisible, so the app's environment cannot be read through `/proc`.
+- There are no privileges and no way to create further namespaces.
+
+`node packages/cli/dist/main.js sandbox` says whether this machine can do that. `ENSEMBLE_SANDBOX` chooses what happens when it cannot: `auto` (the default) runs the commands directly and says so in the app and in the run log, `required` starts no run at all, `off` never isolates. On Ubuntu 24.04, bubblewrap also needs permission to create namespaces; [`deploy/setup.sh`](deploy/setup.sh) shows how. macOS and Windows have no sandbox yet.
 
 `node scripts/build-static.mjs "Label=path/to/events.jsonl"` builds one self-contained page that replays recorded runs with no server.
 
@@ -144,6 +158,7 @@ The rules the engine enforces:
 - **Read-only tools.** Agents can look at the repository but cannot run anything. Search takes plain text, not a pattern, so a model cannot hand the process an expression that stalls it.
 - **Every loop is bounded.** Rework and fix rounds have limits. Running out escalates to a human instead of looping.
 - **Budgets.** A run has a ceiling on model calls, tokens and cost, checked before every call.
+- **Commands are shut in.** Where the machine has a sandbox, the install command and every test run execute inside it, and the run log records whether each one was isolated.
 - **Untrusted input is fenced.** The request, repository contents, tool results and command output are marked as data in every prompt.
 - **Everything is an event.** The run is an append-only log. Status, cost per role and the timeline are computed from it, and any run can be replayed.
 
@@ -153,7 +168,7 @@ The rules the engine enforces:
 packages/core   the orchestrator: artifacts, roles, engine, event log, workspace
 packages/server the local server behind the app: runs, live stream, approvals
 packages/web    the app: a run shown as a case file, live or replayed
-packages/cli    the ui, run, bench, check-reviewer, models, demo and replay commands
+packages/cli    the ui, run, bench, check-reviewer, models, sandbox, demo and replay commands
 examples        a small existing project for the team to work on
 benchmarks      tasks with hidden checks and reference solutions
 ```
@@ -168,27 +183,31 @@ benchmarks      tasks with hidden checks and reference solutions
 | `core/src/edits.ts`, `diff.ts` | Applying a developer's edits; the diff a reviewer sees |
 | `core/src/plan.ts` | Deterministic plan checks and wave scheduling |
 | `core/src/workspace.ts` | Path-safe file access and command execution |
+| `core/src/sandbox.ts` | The sandbox every command of a run executes in |
 | `core/src/events.ts`, `projection.ts` | The event log and the state computed from it |
 | `core/src/provider.ts` | The model interface and the scripted provider |
 | `core/src/providers/ollama.ts` | Ollama Cloud and local Ollama |
+| `server/src/settings.ts` | The saved model key and the daily limit |
 
 ## Roadmap
 
 | Milestone | Scope |
 | --- | --- |
 | M0 (done) | Orchestrator kernel, scripted provider, CLI, tests |
-| M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); other providers, container sandbox, git worktrees per developer, resume from the log |
+| M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux (done); other providers, a sandbox on macOS, git worktrees per developer, resume from the log |
 | M2 | GitHub App: issue in, draft pull request out |
-| M3 (started) | Web UI: live run view, signing and declining, replay, new-run form (done); benchmark results, team settings, a hosted version with sign-in |
+| M3 (started) | Web UI: live run view, signing and declining, replay, new-run form (done); key and daily limit in Settings (done); benchmark results, team settings, a hosted version with sign-in |
 | M4 (started) | Evals: reviewer check and team benchmark with hidden checks (done); more and larger tasks, team versus single agent, role ablations |
 | M5 | Hardening, deployment, write-up |
 
 ## Known limits
 
-- Commands run on the host with a stripped environment, not in a container. Do not point it at code you do not trust.
+- The sandbox is Linux only. On macOS and Windows, and on Linux without bubblewrap, commands run on the host with a stripped environment: do not point it at code or models you do not trust there. The app says which of the two a machine is.
+- The sandbox limits what a command can see and reach. It does not limit memory or processor time beyond the time limit of each command, and it rests on the Linux kernel: it is not a virtual machine.
+- Installing a project runs that project's install scripts with the network on. They are shut in like everything else, but they can send out whatever is in the copy of the project.
+- The daily limit counts tokens, not money, and can be passed by the one reply that is being written when it is reached. Set a spending limit on the model account as well.
 - Work in an existing repository has been tested with a scripted model and on small projects. How well a given model uses the tools on a large codebase is not measured yet.
 - The app has no sign-in. It runs on your own computer or on a private server reachable only over Tailscale, and refuses to listen anywhere wider. It is for one person.
-- Test runs are not sandboxed. On a server they run as an unprivileged account, but that account can read the model key.
 - Automated accessibility checks pass on every screen. They cover only part of what the standard asks; the app has not been tested by hand with a screen reader.
 - The benchmark is small: seven tasks, six of them on one project of about a hundred lines. It can tell a model that fails from one that copes, not rank models that both cope.
 - Agents cannot run commands, so a developer cannot try its change before review; the test run after implementation is the first execution.
