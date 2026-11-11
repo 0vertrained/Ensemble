@@ -44,7 +44,7 @@ This builds everything and opens the app at `http://localhost:4317`. Without a k
 - **It answers this computer only.** The server listens on localhost, refuses requests addressed to any other name, and needs the page's own token for anything that changes state.
 - **A password where others can reach it.** Started with `--listen` on a private network address, the app asks for the owner's password before it answers anything. The first person to open it chooses the password. It is kept as an scrypt hash, a browser is signed in by a cookie scripts cannot read, and five wrong tries in a row lock sign-in for a growing while. `reset-password` forgets it for an owner who is locked out.
 - **The key stays put.** A key entered in Settings is checked with Ollama, kept in one file only your account can read, and never sent back to a page. No agent and no command of a run can read it.
-- **A day has a ceiling.** Settings holds a daily token limit for all runs together. A run is given only what is left of the day, and nothing starts once it is used up.
+- **A day has a ceiling, in dollars and in tokens.** Ollama bills per token and reports what an account has used. Settings shows that figure and what is left on the plan, and holds a daily dollar limit checked against it: once reached, no run starts and the runs that are going are stopped. It counts spending from anywhere, such as a GitHub workflow using the same account. Ollama's figures arrive late, so a daily token limit, counted here as each reply arrives, holds in the meantime: a run is given only what is left of it.
 
 ### Isolation
 
@@ -55,6 +55,9 @@ A run executes two kinds of command: the one that installs a project, and the te
 - Tests have no network. Installing a project is the one step that does.
 - Other processes are invisible, so the app's environment cannot be read through `/proc`.
 - There are no privileges and no way to create further namespaces.
+- A command may have 4,096 processes at most, which stops a fork bomb, and it marks itself as the first thing the kernel should end when memory runs out, so the app outlives it.
+
+On any system, with or without the sandbox, no command starts on a disk with less than 1 GB free, and a command that fills the disk is ended.
 
 Fetching a public repository is the one step outside it: git itself does that, with no credentials, an empty environment and no shell, and only then does anything from the project run.
 
@@ -62,7 +65,7 @@ Fetching a public repository is the one step outside it: git itself does that, w
 
 `node scripts/build-static.mjs "Label=path/to/events.jsonl"` builds one self-contained page that replays recorded runs with no server.
 
-To use it away from your computer, [`deploy/README.md`](deploy/README.md) puts it on a small private server that only your own devices can reach.
+To use it away from your computer, [`deploy/README.md`](deploy/README.md) puts it on a small private server that only your own devices can reach. [`deploy/rehearsal/run.sh`](deploy/rehearsal/run.sh) rehearses that setup on a real Ubuntu 24.04 system in an emulator, tries to break out of a run under the service's own restrictions, and forces each fallback in turn.
 
 ## Run it from the command line
 
@@ -190,7 +193,8 @@ benchmarks      tasks with hidden checks and reference solutions
 | `core/src/events.ts`, `projection.ts` | The event log and the state computed from it |
 | `core/src/provider.ts` | The model interface and the scripted provider |
 | `core/src/providers/ollama.ts` | Ollama Cloud and local Ollama |
-| `server/src/settings.ts` | The saved model key and the daily limit |
+| `server/src/settings.ts` | The saved model key and the daily limits |
+| `server/src/account.ts` | What the Ollama account reports: dollars used today and what is left |
 | `server/src/owner.ts` | The owner's password, sessions and lockout |
 
 ## Roadmap
@@ -206,10 +210,11 @@ benchmarks      tasks with hidden checks and reference solutions
 
 ## Known limits
 
-- The sandbox is Linux only. On macOS and Windows, and on Linux without bubblewrap, commands run on the host with a stripped environment: do not point it at code or models you do not trust there. The app says which of the two a machine is.
-- The sandbox limits what a command can see and reach. It does not limit memory or processor time beyond the time limit of each command, and it rests on the Linux kernel: it is not a virtual machine.
+- The sandbox is Linux only. On macOS, and on Linux without bubblewrap, commands run on the host with a stripped environment: do not point it at code or models you do not trust there. The app says which of the two a machine is. On Windows, run it inside WSL, where the Linux sandbox applies; that has not been tried.
+- The sandbox rests on the Linux kernel: it is not a virtual machine.
+- A cap on memory comes from the system the app runs under. The server setup sets one for the app and everything it runs; started by hand, there is none, only the mark that makes a run's command the first to be ended.
 - Installing a project runs that project's install scripts with the network on. They are shut in like everything else, but they can send out whatever is in the copy of the project.
-- The daily limit counts tokens, not money, and can be passed by the one reply that is being written when it is reached. Set a spending limit on the model account as well.
+- The dollar limit works from Ollama's own figures, which arrive late and are read at most every fifteen seconds, so the account can pass it by what was spent in that gap. The token limit bounds the gap, and can itself be passed by the one reply being written when it is reached.
 - Work in an existing repository has been tested with a scripted model and on small projects. How well a given model uses the tools on a large codebase is not measured yet.
 - The app is for one person. On your own computer it answers that computer only and asks for nothing. On a private server it asks for one password, the owner's; there are no accounts. It does not encrypt its own traffic, so it refuses to listen anywhere but localhost or a Tailscale address.
 - Automated accessibility checks pass on every screen. They cover only part of what the standard asks; the app has not been tested by hand with a screen reader.
