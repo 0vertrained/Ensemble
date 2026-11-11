@@ -72,6 +72,18 @@ export type EventBody =
       /** Set when the harness ended the command, or never started it, to keep the disk from filling. */
       stoppedFor?: "disk";
     }
+  /**
+   * What the person running the team did to one agent while it worked. Each of these is in the log so that a run
+   * shows every time a person reached into it, when, and to whom.
+   */
+  | { type: "operator.paused"; agent: string }
+  | { type: "operator.resumed"; agent: string }
+  | { type: "operator.boosted"; agent: string; model: string }
+  | { type: "operator.unboosted"; agent: string }
+  /** The person asked how the agent was getting on. `report` is what the harness knew of it at that moment. */
+  | { type: "operator.nudged"; agent: string; report: string }
+  /** A note the person sent the agent. It goes into every prompt that agent is given from then on. */
+  | { type: "operator.message"; agent: string; text: string }
   | { type: "approval.requested"; gate: "plan" }
   | { type: "approval.resolved"; gate: "plan"; approved: boolean; by: string; note?: string }
   | { type: "run.finished"; status: RunStatus; reason?: string };
