@@ -54,14 +54,14 @@ Setup takes about five minutes. You know it worked when a device named `ensemble
 
 ## A phone as the team's display
 
-The monitor is one fixed screen that shows the team at work and tells you when the plan needs your signature. It is made for a phone left on a charging stand.
+The whole app works on a phone. The monitor is the part made to be left on: one fixed screen that shows the team at work and tells you when the plan needs you, for a phone on a charging stand.
 
 1. On the phone, with Tailscale switched on, open `http://ensemble:4317` in Safari and sign in.
-2. **Settings** → **Phone monitor** → **Open the monitor**.
+2. Tap **Phone monitor**.
 3. **Share** → **Add to Home Screen**. Open it from the new icon. A home-screen app keeps its own sign-in, so it asks for the password once more.
 4. For a phone that stays on its stand: **Settings** → **Display & Brightness** → **Auto-Lock** → **Never**; **Accessibility** → **Guided Access** on, then triple-click the side button with the monitor open to keep the phone on it; and **Battery** → **Charging** → the 80% limit, since it never leaves the charger.
 
-The display is dark by default, and the whole screen moves by a few pixels every few minutes, both to spare a screen that never switches off. Tap the clock for the daylight display.
+The display is dark by default, and the whole screen moves by a few pixels every few minutes, both to spare a screen that never switches off. Tap the clock for the daylight display. Tap the work in the middle of the room to go from the monitor into the app, where a run can be started and read.
 
 Three taps on the chip icon open the controls for pausing, boosting, nudging and writing to one agent; the main guide says what each does. To use **BOOST**, first name the model a boosted agent moves to, under **Settings** → **Phone monitor**. A boosted agent spends from the same daily limits as everything else.
 
