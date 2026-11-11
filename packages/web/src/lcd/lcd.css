@@ -1,0 +1,155 @@
+/*
+ * The display the team is drawn on: a one-colour segment display, three
+ * screen pixels to one pixel of its art.
+ *
+ * Its three colourings, the robots, the digits, the icons and the ways things
+ * move are kept here, apart from any one screen, so that every screen can be
+ * drawn on it. The phone monitor is the first.
+ *
+ * Three rules hold everywhere. There is one ink: things differ by being lit,
+ * half lit or unlit, by size, and by being inverted. Inverted and still is a
+ * key to press or an end to look at; inverted and blinking is someone who
+ * needs a person. Nothing eases: frames flip, text types, segments light.
+ */
+@font-face {
+  font-family: "VT323";
+  src:
+    url(../monitor/assets/fonts/vt323-latin-400-normal.woff2) format("woff2"),
+    url(../monitor/assets/fonts/vt323-latin-400-normal.woff) format("woff");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+.th-night { --bg: #020402; --ink: #b9f08a; --mid: #6aa655; --ghost: rgba(185, 240, 138, 0.16); --dot: rgba(185, 240, 138, 0.2); --al: #b9f08a; --over: rgba(185, 240, 138, 0.16); }
+.th-day { --bg: #a3b18a; --ink: #161c10; --mid: #2f3a22; --ghost: rgba(22, 28, 16, 0.14); --dot: rgba(22, 28, 16, 0.16); --al: #161c10; --over: rgba(22, 28, 16, 0.07); }
+.th-den { --bg: #000000; --ink: #39ff9c; --mid: #1fae6b; --ghost: rgba(57, 255, 156, 0.18); --dot: rgba(57, 255, 156, 0.1); --al: #ffd166; --over: rgba(57, 255, 156, 0.18); }
+
+/* --over is what lies under the pointer. By day it is fainter than an unlit segment, so half-lit text on it still reads. */
+.lcd {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "VT323", "Courier New", monospace;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.lcd button {
+  font-family: inherit;
+  letter-spacing: 0;
+  border-radius: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.lcd button:focus-visible,
+.lcd input:focus-visible,
+.lcd textarea:focus-visible,
+.lcd a:focus-visible,
+.lcd summary:focus-visible,
+.lcd pre:focus-visible,
+.lcd [tabindex="-1"]:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+}
+
+/* The art is baked in the night ink. The other two colourings recolour it. */
+.lcd .ink { image-rendering: pixelated; background-repeat: no-repeat; }
+.th-day .ink { filter: brightness(0) opacity(0.9) drop-shadow(2px 2px 0 rgba(0, 0, 0, 0.2)); }
+.th-day .lt { text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.16); }
+.th-den .ink { filter: hue-rotate(50deg) saturate(1.8) drop-shadow(0 0 4px rgba(57, 255, 156, 0.6)); }
+.th-den .ink.hot { filter: hue-rotate(-75deg) saturate(3) brightness(1.15) drop-shadow(0 0 5px rgba(255, 90, 60, 0.85)); }
+.th-den .lt { text-shadow: 0 0 6px rgba(57, 255, 156, 0.5); }
+.th-den .panel { box-shadow: 0 0 12px 0 rgba(57, 255, 156, 0.4), inset 0 0 18px 0 rgba(57, 255, 156, 0.1); }
+.lcd .ghost { opacity: 0.13; }
+
+/* Robots: one row a role, two frames a state. */
+.lcd .mb { display: block; width: 60px; height: 72px; background-image: url(../monitor/assets/robots_mono.png); }
+.lcd .mb2 { display: block; width: 120px; height: 96px; background-image: url(../monitor/assets/robots_mono.png); background-size: 960px 1440px; }
+.lcd .mbc { display: block; width: 60px; height: 72px; background-image: url(../monitor/assets/robots_den.png); background-repeat: no-repeat; image-rendering: pixelated; }
+.lcd .s-work { background-position-x: 0; animation: mon-fwork 0.6s step-end infinite; }
+.lcd .s-wait { background-position-x: -120px; animation: mon-fwait 1.8s step-end infinite; }
+.lcd .s-gate { background-position-x: -240px; animation: mon-fgate 0.5s step-end infinite; }
+.lcd .s-done { background-position-x: -360px; animation: mon-fdone 2.4s step-end infinite; }
+/* A seat nobody sits in this run: the shape is on the glass, and it does not move. */
+.lcd .s-off { background-position-x: -360px; }
+.lcd .fast { animation-duration: 0.25s; }
+@keyframes mon-fwork { 0% { background-position-x: 0; } 50% { background-position-x: -60px; } }
+@keyframes mon-fwait { 0% { background-position-x: -120px; } 50% { background-position-x: -180px; } }
+@keyframes mon-fgate { 0% { background-position-x: -240px; } 50% { background-position-x: -300px; } }
+@keyframes mon-fdone { 0% { background-position-x: -360px; } 50% { background-position-x: -420px; } }
+
+.lcd .dg { display: block; width: 30px; height: 48px; background-image: url(../monitor/assets/digits.png); }
+.lcd .ic { display: block; width: 36px; height: 36px; background-image: url(../monitor/assets/lcd_icons.png); }
+
+.lcd .alarm { background: var(--al); color: var(--bg); animation: mon-alarm 1s step-end infinite; }
+/* An end that wants a look but not a siren: lit, and still. */
+.lcd .alarm.steady { animation: none; }
+@keyframes mon-alarm { 0% { background: var(--al); color: var(--bg); } 50% { background: transparent; color: var(--al); } }
+.lcd .blink { animation: mon-bl 1s step-end infinite; }
+@keyframes mon-bl { 0% { opacity: 1; } 50% { opacity: 0.13; } }
+
+.lcd .room { background-image: linear-gradient(90deg, var(--bg) 9px, transparent 9px), linear-gradient(var(--bg) 9px, var(--dot) 9px); background-size: 12px 12px; }
+.th-den .room { background-image: none; }
+.lcd .mkb { color: #ffd166; }
+.lcd .mkp { color: #39d9ff; }
+
+/* Wires from each agent to the model core, in Overclock. */
+.lcd .w { position: absolute; pointer-events: none; }
+.lcd .wh { background-image: repeating-linear-gradient(90deg, var(--wc) 0 6px, transparent 6px 12px); }
+.lcd .wv { background-image: repeating-linear-gradient(180deg, var(--wc) 0 6px, transparent 6px 12px); }
+.lcd .wg { --wc: #39ff9c; filter: drop-shadow(0 0 3px #39ff9c); }
+.lcd .wa { --wc: #ffd166; filter: drop-shadow(0 0 4px #ffd166); }
+.lcd .wd { --wc: rgba(57, 255, 156, 0.25); }
+.lcd .fr { animation: mon-wfr 0.4s steps(4, end) infinite; }
+.lcd .fl { animation: mon-wfl 0.4s steps(4, end) infinite; }
+.lcd .fd { animation: mon-wfd 0.4s steps(4, end) infinite; }
+.lcd .fu { animation: mon-wfu 0.4s steps(4, end) infinite; }
+.lcd .wa.fr, .lcd .wa.fl, .lcd .wa.fd, .lcd .wa.fu { animation-duration: 0.2s; }
+@keyframes mon-wfr { from { background-position-x: 0; } to { background-position-x: 12px; } }
+@keyframes mon-wfl { from { background-position-x: 0; } to { background-position-x: -12px; } }
+@keyframes mon-wfd { from { background-position-y: 0; } to { background-position-y: 12px; } }
+@keyframes mon-wfu { from { background-position-y: 0; } to { background-position-y: -12px; } }
+
+.lcd .rain { position: absolute; top: 0; width: 3px; height: 282px; opacity: 0.3; pointer-events: none; background-image: repeating-linear-gradient(180deg, #39ff9c 0 3px, #1f7a4d 3px 9px, transparent 9px 36px); animation: mon-rainfall 1.8s steps(12, end) infinite; }
+@keyframes mon-rainfall { from { background-position-y: 0; } to { background-position-y: 36px; } }
+.lcd .core { animation: mon-corep 1s step-end infinite; }
+@keyframes mon-corep { 0% { box-shadow: 0 0 0 0 rgba(57, 255, 156, 0); } 50% { box-shadow: 0 0 12px 3px rgba(57, 255, 156, 0.55); } }
+.lcd .glitch { animation: mon-gl 2.6s step-end infinite; }
+@keyframes mon-gl {
+  0% { text-shadow: 3px 0 0 #ff4fa3, -3px 0 0 #39d9ff; transform: none; }
+  88% { text-shadow: 3px 0 0 #ff4fa3, -3px 0 0 #39d9ff; transform: none; }
+  90% { text-shadow: -6px 0 0 #ff4fa3, 6px 0 0 #39d9ff; transform: translateX(3px); }
+  93% { text-shadow: 6px 3px 0 #ff4fa3, -6px -3px 0 #39d9ff; transform: translateX(-3px); }
+  96% { text-shadow: 3px 0 0 #ff4fa3, -3px 0 0 #39d9ff; transform: none; }
+}
+.lcd .lg { color: #39ff9c; }
+.lcd .la { color: #ffd166; }
+.lcd .lc { color: #39d9ff; }
+.lcd .ld { color: #1fae6b; }
+.lcd .cmd { -webkit-user-select: text; user-select: text; }
+.lcd .cmd::placeholder { color: #1fae6b; opacity: 1; }
+.lcd .cmd:focus { outline: 3px solid #39d9ff; outline-offset: 0; }
+
+/* Text that types itself out. */
+@keyframes mon-tw { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+.lcd .tw { animation: mon-tw 0.4s steps(15, end) both; }
+
+.lcd .boot { opacity: 0; animation: mon-boot 3.2s step-end forwards; }
+@keyframes mon-boot { 0% { opacity: 1; } 4% { opacity: 0.25; } 7% { opacity: 1; } 11% { opacity: 0.5; } 14% { opacity: 1; } 88% { opacity: 1; } 92% { opacity: 0.5; } 96% { opacity: 0.2; } 100% { opacity: 0; } }
+.lcd .bl1 { animation: mon-tw 0.45s steps(18, end) 0.5s both; }
+.lcd .bl2 { animation: mon-tw 0.35s steps(12, end) 1s both; }
+.lcd .bl3 { animation: mon-tw 0.5s steps(22, end) 1.45s both; }
+.lcd .bl4 { animation: mon-tw 0.5s steps(20, end) 2s both; }
+.lcd .cool { opacity: 0; animation: mon-cool 0.9s step-end forwards; }
+@keyframes mon-cool { 0% { opacity: 1; } 55% { opacity: 0.6; } 75% { opacity: 0.3; } 100% { opacity: 0; } }
+.lcd .key:active { transform: translateY(3px); }
+.lcd .key[aria-disabled="true"] { cursor: default; }
+.lcd .key[aria-disabled="true"]:active { transform: none; }
+
+/* With reduced motion every animation stops, and everything they would have shown stays visible. */
+@media (prefers-reduced-motion: reduce) {
+  .lcd, .lcd *, .lcd *::before, .lcd *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

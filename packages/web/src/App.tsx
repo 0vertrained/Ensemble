@@ -18,6 +18,7 @@ import {
 import { RunView } from "./RunView.js";
 import { Settings } from "./Settings.js";
 import { SignIn } from "./SignIn.js";
+import { AppProvider } from "./store.js";
 
 /**
  * The view named by the address: "runs", "new", "settings" or "run-<id>". Plain names, because that is all a hosted page is
@@ -470,7 +471,13 @@ function Screens() {
     return <RunView id={id} key={id} />;
   }
   // The phone monitor needs a server to watch, so a recorded page has none.
-  if ((route === "monitor" || route.startsWith("monitor?")) && !isStatic) return <Monitor />;
+  if ((route === "monitor" || route.startsWith("monitor?")) && !isStatic) {
+    return (
+      <AppProvider ownRun={false}>
+        <Monitor />
+      </AppProvider>
+    );
+  }
   if (route === "new" && !isStatic) return <NewRun />;
   if (route === "settings" && !isStatic) return <Settings />;
   return <Shelf />;
