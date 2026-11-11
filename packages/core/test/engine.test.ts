@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ScriptedProvider, demoConfig, demoRequest, demoScript, projectRun, runTeam, type RunEvent } from "../src/index.js";
+import { ScriptedProvider, demoConfig, demoRequest, demoScript, projectRun, runTeam, type ModelProvider, type RunEvent } from "../src/index.js";
 import { runDemo, tempWorkspace } from "./helpers.js";
 
 const ofType = <T extends RunEvent["type"]>(events: RunEvent[], type: T) =>
@@ -146,6 +146,73 @@ describe("gates", () => {
     expect(result.events.some((e) => (e.type as string) === "text")).toBe(false);
     const started = result.events[0];
     expect(started?.type === "run.started" && started.limits).toEqual({ maxModelCalls: 80, maxTokens: 2_000_000 });
+  });
+
+  it("says so when a reply starts over, so that what was written of it can be dropped", async () => {
+    const scripted = new ScriptedProvider(demoScript());
+    let brokeOff = false;
+    // The first reply breaks off after a few words and is asked for again, as a lost connection would have it.
+    const provider: ModelProvider = {
+      name: "breaks off once",
+      complete: async (request) => {
+        const reply = await scripted.complete(request);
+        if (!brokeOff) {
+          brokeOff = true;
+          request.onText?.("half a re");
+          request.onRestart?.();
+        }
+        request.onText?.(reply.text);
+        return reply;
+      },
+    };
+    const heard: string[] = [];
+    const result = await runTeam({
+      request: demoRequest,
+      workspace: await tempWorkspace(),
+      provider,
+      config: demoConfig,
+      approve: async () => ({ approved: true, by: "test" }),
+      onText: (call, chunk) => heard.push(`${call.agent}/${call.kind}: ${chunk.slice(0, 9)}`),
+      onRestart: (call) => heard.push(`${call.agent}/${call.kind} starts over`),
+    });
+
+    expect(result.status).toBe("succeeded");
+    expect(heard.slice(0, 2)).toEqual(["product-owner/prd: half a re", "product-owner/prd starts over"]);
+    // Then the whole reply comes, from its first character.
+    expect(heard[2]).toMatch(/^product-owner\/prd: \{/);
+    expect(heard.filter((line) => line.endsWith("starts over"))).toHaveLength(1);
+  });
+
+  it("cuts short the model call it is in when asked to stop", async () => {
+    const controller = new AbortController();
+    const scripted = new ScriptedProvider(demoScript());
+    let cut = false;
+    // The second reply would never come. Only the end of the run can get this call back.
+    const provider: ModelProvider = {
+      name: "never answers the architect",
+      complete: (request) =>
+        request.kind !== "architecture"
+          ? scripted.complete(request)
+          : new Promise((_, reject) => {
+              request.signal?.addEventListener("abort", () => {
+                cut = true;
+                reject(new Error("cut short"));
+              });
+              controller.abort();
+            }),
+    };
+    const result = await runTeam({
+      request: demoRequest,
+      workspace: await tempWorkspace(),
+      provider,
+      config: demoConfig,
+      approve: async () => ({ approved: true, by: "test" }),
+      signal: controller.signal,
+    });
+
+    expect(cut).toBe(true);
+    // It ended because it was stopped, and says that, not that the model failed.
+    expect(result).toMatchObject({ status: "failed", reason: "stopped by you" });
   });
 
   it("stops when asked, without starting another model call", async () => {

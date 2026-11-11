@@ -6,7 +6,7 @@ This puts the app on a small rented server that only your own devices can reach.
 - **Separate from your computer.** The team's code and the tests it writes run on the server, not on your laptop.
 - **Shut in.** On the server, those tests run in a sandbox: no network, a read-only disk apart from the run's own copy, and no view of the model key, the app's settings or any other run. The app refuses to start a run it cannot isolate.
 - **One-way.** Your devices can open the app; the server cannot start connections to your devices.
-- **Self-updating.** Every hour it checks the `main` branch and rebuilds if something was merged.
+- **Self-updating.** Every hour it checks the `main` branch and rebuilds if something was merged. **Settings** → **Version** shows which version is running and since when, so you can see that a change has arrived. An update restarts the app, and a run that is going at that moment is marked interrupted and has to be started again.
 
 `setup.sh` does all of it on the server's first boot. You paste four lines when you create the server and never open a terminal.
 
@@ -28,9 +28,9 @@ These steps are for DigitalOcean. Any provider that runs Ubuntu 24.04 and accept
 3. **Image**: Ubuntu 24.04 (LTS) x64.
 4. **Size**: Basic, Regular, 2 GB memory / 1 CPU. Choose 4 GB / 2 CPUs if the projects you will point it at have large test suites.
 5. **Authentication**: Password, long and random. It is only a fallback for the provider's recovery console.
-6. **Advanced options** → **Add Initialization scripts** → paste the four lines below with your two values in place of the capitals.
+6. **Advanced options** → **Add Initialization scripts** → paste the four lines below with your two values in place of the capitals. Keep the address on IPv4 and leave IPv6 off; nothing here uses it.
 7. **Hostname**: `ensemble`. Then **Create Droplet**.
-8. **Networking** → **Firewalls** → **Create Firewall**: delete every inbound rule, keep the outbound rules, and apply it to the droplet. This is a second lock in front of the server's own.
+8. Add DigitalOcean's own firewall. It is not on the droplet's page and not in the form you just filled in: once the droplet exists, open the **Create** menu at the top and choose **Cloud Firewalls** (the same page is under **Networking** → **Firewalls** in the main menu). Give it a name, delete the SSH rule under **Inbound Rules** so that list is empty, leave **Outbound Rules** as they are, pick `ensemble` under **Apply to Droplets**, and create it. This is a second lock in front of the server's own, which setup closes by itself in its first step.
 
 ```bash
 #!/bin/bash
@@ -39,13 +39,18 @@ export GITHUB_TOKEN='PASTE-GITHUB-TOKEN'
 curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github.raw" https://api.github.com/repos/0vertrained/Ensemble/contents/deploy/setup.sh | bash
 ```
 
-Setup takes about five minutes. Then, with Tailscale switched on:
+Only the two phrases in capitals change. Keep the quote marks and leave the last line exactly as it is. Filled in, the two middle lines look like `export TAILSCALE_AUTH_KEY='tskey-auth-…'` and `export GITHUB_TOKEN='github_pat_…'`. The Ollama key does not go here.
 
-1. Open `http://ensemble:4317` on your phone or laptop.
+The script runs once, when the server is created, and cannot be changed afterwards. If a value was wrong or left as it was, destroy the droplet and create it again, with a new Tailscale key because each one works once.
+
+Setup takes about five minutes. You know it worked when a device named `ensemble` appears in your Tailscale app. Then, with Tailscale switched on:
+
+1. Open `http://ensemble:4317` on your phone or laptop. If the name does not open, the Tailscale app lists the server with an address in numbers: use `http://` followed by that address and `:4317`.
 2. **Choose a password.** The app asks the first person who opens it to choose one, so do this straight away. Each browser then signs in once and stays signed in for thirty days.
 3. Open **Settings** and paste the Ollama key under **Model key**. It is checked with Ollama and saved on the server.
-4. Still in Settings, read **Isolation**. It should say that commands run isolated. If it says no run can start, see the last section.
+4. Still in Settings, read **Isolation**. It should say that commands run isolated. If it says no run can start, see "If it does not come up" below.
 5. **Daily limits** start at $5 and 3,000,000 tokens. Once the key is saved, the page also shows what Ollama says the account has used today and what is left on the plan. Change the limits there if you want.
+6. **Stop the server's Tailscale key from expiring.** In the Tailscale admin console, open **Machines**, find `ensemble`, open its **⋯** menu and choose **Disable key expiry**. Tailscale otherwise makes every device sign in again after 180 days, and a server that accepts nothing from the internet would drop off your network that day.
 
 ## What is protected, and what is not
 
@@ -62,9 +67,13 @@ Setup takes about five minutes. Then, with Tailscale switched on:
 
 Open the droplet's **Recovery Console**, sign in as `root`, and run `ensemble-reset-password`. It forgets the password and signs every browser out. Then open the app and choose a new one. The saved model key and your runs are kept.
 
+## If the server drops off your network
+
+If the app stops opening months after it worked, and the Tailscale admin console shows `ensemble` as expired, step 6 was skipped. On the **Machines** page, open the server's **⋯** menu and choose **Temporarily extend key**, then choose **Disable key expiry** in the same menu within the half hour. Nothing on the server is lost.
+
 ## If it does not come up
 
-Open the droplet's **Recovery Console**, sign in as `root` with the password from step 5, and read `/var/log/ensemble-setup.log`. The last line that starts with `==` is the step it reached.
+Open the droplet's **Recovery Console**, sign in as `root` with the password from step 5, and read `/var/log/ensemble-setup.log`. The last line that starts with `==` is the step it reached. If that file is not there, the script never started: the GitHub token was wrong or left as the placeholder, and the server is a plain one with its login open to the internet. Destroy the droplet and create it again.
 
 If the app opens but says no run can start, the sandbox could not be made to work on the server, and the app is refusing to run the team's commands without it. Step `6/8` in the same log says what it tried and what bubblewrap answered. Setup tries, in order: bubblewrap as installed, Ubuntu's own permission profile for it, a plainer profile, and last, lifting Ubuntu's restriction on namespaces for the whole server. If none works it puts that restriction back.
 

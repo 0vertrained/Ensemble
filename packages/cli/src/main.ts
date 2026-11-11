@@ -31,7 +31,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
-import { ModelAccess, Owner, RunManager, SettingsStore, startUiServer } from "@ensemble/server";
+import { ModelAccess, Owner, RunManager, SettingsStore, readCommit, startUiServer } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 
 const DEFAULT_MODEL = "gemma4:31b";
@@ -430,6 +430,7 @@ async function ui(argv: string[]): Promise<number> {
   const sandbox = await manager.sandbox();
   const signIn = (env["ENSEMBLE_SIGN_IN"] ?? "").trim().toLowerCase();
   if (signIn !== "" && signIn !== "on") throw new Error('ENSEMBLE_SIGN_IN can only be "on". The password cannot be switched off where the app listens beyond this computer.');
+  const commit = await readCommit(root);
   const server = await startUiServer({
     manager,
     webRoot: path.join(root, "packages", "web", "dist"),
@@ -439,6 +440,7 @@ async function ui(argv: string[]): Promise<number> {
     ...(signIn === "on" ? { requireSignIn: true } : {}),
     defaultModel,
     allowHosts,
+    ...(commit === undefined ? {} : { commit }),
     ...(values.listen ?? process.env["ENSEMBLE_LISTEN"] ? { listen: (values.listen ?? process.env["ENSEMBLE_LISTEN"]) as string } : {}),
   });
   console.log(`Ensemble is open at ${server.url}`);

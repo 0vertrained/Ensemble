@@ -173,6 +173,7 @@ The rules the engine enforces:
 - **Read-only tools.** Agents can look at the repository but cannot run anything. Search takes plain text, not a pattern, so a model cannot hand the process an expression that stalls it.
 - **Every loop is bounded.** Rework and fix rounds have limits. Running out escalates to a human instead of looping.
 - **Budgets.** A run has a ceiling on model calls, tokens and cost, checked before every call.
+- **A slow model is not a dead one.** Every reply is read as it arrives, and there is no limit on how long one may take while it keeps coming, so a model that reasons for many minutes is left to finish. A reply that goes quiet for ten minutes, or breaks off, is asked for again, twice at most. When a run is stopped or fails, the calls it was still in are cut short instead of being waited and paid for.
 - **Commands are shut in.** Where the machine has a sandbox, the install command and every test run execute inside it, and the run log records whether each one was isolated.
 - **Untrusted input is fenced.** The request, repository contents, tool results and command output are marked as data in every prompt.
 - **Everything is an event.** The run is an append-only log. Status, cost per role and the timeline are computed from it, and any run can be replayed.
@@ -205,6 +206,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | `server/src/settings.ts` | The saved model key and the daily limits |
 | `server/src/account.ts` | What the Ollama account reports: dollars used today and what is left |
 | `server/src/owner.ts` | The owner's password, sessions and lockout |
+| `server/src/version.ts` | Which commit the app is running, for the Settings page |
 
 ## Roadmap
 
@@ -225,6 +227,7 @@ benchmarks      tasks with hidden checks and reference solutions
 - On macOS a test that opens a port of its own, or writes straight to `/tmp`, is refused, so a project that passes on Linux can fail there. The macOS sandbox uses `sandbox-exec`, which Apple marks as deprecated though its own tools still rely on it; it was tested on macOS 26 on Apple silicon only.
 - Installing a project runs that project's install scripts with the network on. They are shut in like everything else, but they can send out whatever is in the copy of the project.
 - The dollar limit works from Ollama's own figures, which arrive late and are read at most every fifteen seconds, so the account can pass it by what was spent in that gap. The token limit bounds the gap, and can itself be passed by the one reply being written when it is reached.
+- The app learns how many tokens a reply took only when the reply is complete. One that is cut short or asked for again was still charged for by the model service, so today's token count can run under what the account was billed. The dollar limit reads the account itself and is not affected.
 - Work in an existing repository has been tested with a scripted model and on small projects. How well a given model uses the tools on a large codebase is not measured yet.
 - The app is for one person. On your own computer it answers that computer only and asks for nothing. On a private server it asks for one password, the owner's; there are no accounts. It does not encrypt its own traffic, so it refuses to listen anywhere but localhost or a Tailscale address.
 - Automated accessibility checks pass on every screen. They cover only part of what the standard asks; the app has not been tested by hand with a screen reader.

@@ -128,7 +128,9 @@ export interface RunOptions {
   onEvent?: (event: RunEvent) => void;
   /** Receives each model reply as it is written, for a live view. */
   onText?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }, chunk: string) => void;
-  /** Stops the run when aborted. The agents finish the call they are in and start no other. */
+  /** Told when a reply that had started is being asked for again: what onText delivered of it is to be dropped. */
+  onRestart?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }) => void;
+  /** Stops the run when aborted. The agents start nothing more, and the model calls they are in are cut short. */
   signal?: AbortSignal;
   now?: () => Date;
   runId?: string;
@@ -225,6 +227,7 @@ class TeamRun {
       models: this.config.models,
       roleModels: this.config.roleModels,
       ...(options.onText === undefined ? {} : { onText: options.onText }),
+      ...(options.onRestart === undefined ? {} : { onRestart: options.onRestart }),
       pricing: this.config.pricing,
       schemaRetries: this.config.limits.schemaRetries,
       lookups: this.config.limits.lookups,
@@ -495,7 +498,7 @@ class TeamRun {
     }
   }
 
-  /** Run tasks side by side; if one ends the run, stop the others at their next step. */
+  /** Run tasks side by side; if one ends the run, stop the others where they are. */
   private async inParallel(tasks: readonly Task[], work: (task: Task, slot: number) => Promise<void>): Promise<void> {
     await pool(tasks, this.config.developers, async (task, slot) => {
       try {
