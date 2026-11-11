@@ -69,6 +69,8 @@ export interface TextChunk {
   kind: string;
   subject?: string;
   chunk: string;
+  /** The reply is being asked for again from the start: what arrived of it so far is to be dropped. */
+  restart?: boolean;
 }
 
 interface Recorded {

@@ -2,13 +2,9 @@ import type { RunEvent } from "@ensemble/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isStatic, openStream } from "./data.js";
 import { buildDocument, inkOf, kindWords, type RunDocument } from "./model/document.js";
+import { withChunk, without, type LiveText } from "./model/live.js";
 
-export interface LiveText {
-  agent: string;
-  kind: string;
-  subject?: string;
-  text: string;
-}
+export type { LiveText };
 
 export interface RunState {
   doc: RunDocument;
@@ -147,22 +143,11 @@ export function useRun(id: string): RunState {
         setEvents((all) => [...all, ...batch]);
         // A reply that has been answered or rejected is no longer being written.
         const done = batch.flatMap((e) => (e.type === "model.responded" || e.type === "agent.called" ? [e.agent] : []));
-        if (done.length > 0) {
-          setLiveText((current) => {
-            const next = new Map(current);
-            done.forEach((agent) => next.delete(agent));
-            return next;
-          });
-        }
+        if (done.length > 0) setLiveText((current) => without(current, done));
       },
       onText: (chunk) => {
         if (!caughtUp.current) return;
-        setLiveText((current) => {
-          const next = new Map(current);
-          const text = (next.get(chunk.agent)?.text ?? "") + chunk.chunk;
-          next.set(chunk.agent, { agent: chunk.agent, kind: chunk.kind, ...(chunk.subject === undefined ? {} : { subject: chunk.subject }), text });
-          return next;
-        });
+        setLiveText((current) => withChunk(current, chunk));
       },
       onCaughtUp: () => {
         caughtUp.current = true;

@@ -126,14 +126,17 @@ async function boot(options: BootOptions = {}) {
 
 interface Heard {
   events: RunEvent[];
+  /** The writing as a page would be showing it at the end. */
   text: string;
+  /** Every piece of writing that was sent, in order, with "<again>" where a reply started over. */
+  pieces: string[];
   caughtUpAfter: number;
 }
 
 /** Read a run's stream until it ends. `onEvent` can act on the run while it is going. */
 async function listen(url: string, id: string, onEvent?: (event: RunEvent) => void | Promise<void>): Promise<Heard> {
   const response = await fetch(`${url}/api/runs/${id}/stream`);
-  const heard: Heard = { events: [], text: "", caughtUpAfter: -1 };
+  const heard: Heard = { events: [], text: "", pieces: [], caughtUpAfter: -1 };
   const decoder = new TextDecoder();
   let pending = "";
   for await (const bytes of response.body as unknown as AsyncIterable<Uint8Array>) {
@@ -148,7 +151,11 @@ async function listen(url: string, id: string, onEvent?: (event: RunEvent) => vo
         const event = JSON.parse(data) as RunEvent;
         heard.events.push(event);
         await onEvent?.(event);
-      } else if (name === "text") heard.text += (JSON.parse(data) as { chunk: string }).chunk;
+      } else if (name === "text") {
+        const piece = JSON.parse(data) as { chunk: string; restart?: boolean };
+        heard.pieces.push(piece.restart === true ? "<again>" : piece.chunk);
+        heard.text = piece.restart === true ? "" : heard.text + piece.chunk;
+      }
       else if (name === "caught-up") heard.caughtUpAfter = heard.events.length;
       else if (name === "end") return heard;
     }
@@ -190,6 +197,33 @@ describe("the UI server", () => {
     expect(late.caughtUpAfter).toBe(heard.events.length);
     const list = (await (await get("/api/runs")).json()) as { runs: RunSummary[] };
     expect(list.runs.map((r) => r.id)).toEqual([run.id]);
+  });
+
+  it("tells an open page when a reply starts over", async () => {
+    // The first reply breaks off after a few words and is asked for again, as a lost connection would have it.
+    class BreaksOffOnce extends ScriptedProvider {
+      private brokeOff = false;
+      override async complete(request: Parameters<ScriptedProvider["complete"]>[0]): ReturnType<ScriptedProvider["complete"]> {
+        if (!this.brokeOff) {
+          this.brokeOff = true;
+          request.onText?.("half a re");
+          request.onRestart?.();
+          request.onText?.("the whole reply");
+        }
+        return super.complete(request);
+      }
+    }
+    const { post, url, shop } = await boot({ provider: () => new BreaksOffOnce(shopScript()) });
+    const run = (await (await post("/api/runs", { source: "folder", folder: shop, title: "Add discount codes", body: "SAVE10 takes 10% off.", testCommand: "node --test" })).json()) as RunSummary;
+    const heard = await listen(url, run.id, async (event) => {
+      if (event.type === "approval.requested") await post(`/api/runs/${run.id}/approval`, { approved: true });
+    });
+
+    expect(heard.events.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
+    expect(heard.pieces).toEqual(["half a re", "<again>", "the whole reply"]);
+    expect(heard.text).toBe("the whole reply");
+    // Like the writing itself, it is for watching: none of it is in the run's record.
+    expect(heard.events.some((e) => JSON.stringify(e).includes("half a re"))).toBe(false);
   });
 
   it("works on a copy and never touches the folder it was given", async () => {

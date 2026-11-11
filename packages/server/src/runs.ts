@@ -73,7 +73,8 @@ export interface RunSummary {
 
 export type RunMessage =
   | { type: "event"; event: RunEvent }
-  | { type: "text"; agent: string; role: RoleId; kind: ArtifactKind; subject?: string; chunk: string }
+  /** A piece of the reply an agent is writing. With `restart`, what was sent of that reply so far is withdrawn. */
+  | { type: "text"; agent: string; role: RoleId; kind: ArtifactKind; subject?: string; chunk: string; restart?: true }
   | { type: "end" };
 
 export interface FileChange {
@@ -468,6 +469,7 @@ export class RunManager {
         runId: meta.id,
         onEvent,
         onText: (call, chunk) => say({ type: "text", ...call, chunk }),
+        onRestart: (call) => say({ type: "text", ...call, chunk: "", restart: true }),
         signal: run.abort.signal,
         approve: () =>
           new Promise<ApprovalDecision>((resolve) => {
