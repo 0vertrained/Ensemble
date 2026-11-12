@@ -34,12 +34,18 @@ export function useApp(): AppData {
   return data;
 }
 
-/** The events of one run as they arrive. A stream that drops finds its own way back. */
-function useFeed(id: string | undefined, meter: Meter): RunEvent[] {
+/**
+ * The events of one run as they arrive. A stream that drops finds its own way back, and so does one that had
+ * ended when the run is picked up again: `live` is whether the server says the run is going.
+ */
+function useFeed(id: string | undefined, live: boolean, meter: Meter): RunEvent[] {
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [again, setAgain] = useState(0);
+  const held = useRef<string | undefined>(undefined);
   useEffect(() => {
-    setEvents([]);
+    // Another run starts from nothing. The same run, listened to again, keeps what it has and takes what is new.
+    if (held.current !== id) setEvents([]);
+    held.current = id;
     meter.clear();
     if (id === undefined) return;
     let timer = 0;
@@ -63,7 +69,7 @@ function useFeed(id: string | undefined, meter: Meter): RunEvent[] {
       window.clearTimeout(timer);
       close();
     };
-  }, [id, again, meter]);
+  }, [id, live, again, meter]);
   return events;
 }
 
@@ -109,7 +115,7 @@ export function AppProvider({ ownRun, children }: { ownRun: boolean; children: R
   }, []);
 
   const shown = useMemo(() => (runs === null ? undefined : pickRun(runs)), [runs]);
-  const events = useFeed(ownRun ? undefined : shown?.id, meter);
+  const events = useFeed(ownRun ? undefined : shown?.id, shown?.live === true, meter);
   const take = useCallback((next: ServerState) => setState(next), []);
   const data = useMemo<AppData>(() => ({ runs, runsError, linked, state, setState: take, shown, events, meter }), [runs, runsError, linked, state, take, shown, events, meter]);
   return <Context.Provider value={data}>{children}</Context.Provider>;

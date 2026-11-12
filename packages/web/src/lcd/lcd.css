@@ -289,6 +289,11 @@
 .app .stop { margin: 12px 0 0; border: 3px solid var(--al); }
 .app .stop > h2 { margin: 0; padding: 3px 12px; background: var(--al); color: var(--bg); font-size: 30px; line-height: 30px; font-weight: 400; text-transform: uppercase; }
 .app .stop > p { margin: 0; padding: 9px 12px 12px; overflow-wrap: anywhere; }
+.app .stop > .stop-in { margin: 0; padding: 0 12px 12px; max-width: none; }
+.app .stop > .stop-in > .prose { margin: 0 0 9px; }
+.app .stop > .stop-in.fld > label { margin-top: 3px; }
+.app .stop > .stop-in.keys { margin-top: 0; }
+.app .stop > .err.stop-in { margin-top: 0; }
 .app .notice { display: flex; align-items: baseline; gap: 12px; max-width: 96ch; margin: 12px 0 0; padding: 9px 12px; border: 3px solid var(--ink); }
 .app .notice::before, .app .err::before, .app .warn::before { content: "!"; flex: none; width: 21px; text-align: center; background: var(--al); color: var(--bg); }
 .app .err, .app .warn { display: flex; align-items: baseline; gap: 12px; max-width: 86ch; margin: 9px 0 0; }

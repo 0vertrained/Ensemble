@@ -114,9 +114,38 @@ describe("what the phone monitor shows of a run", () => {
     expect(view.budgetPercent).toBeLessThanOrEqual(100);
 
     const failed = buildMonitor(and(upTo((e) => e.type === "agent.called" && e.kind === "change_set"), { type: "run.finished", status: "failed", reason: "stopped by you" }));
-    expect(headline(failed)).toEqual({ text: "RUN FAILED", alarm: true, steady: true });
+    // A run a person stopped did not fail.
+    expect(headline(failed)).toEqual({ text: "RUN STOPPED", alarm: true, steady: true });
     expect(failed.reason).toBe("stopped by you");
     expect(failed.seats.filter((s) => s.present).every((s) => s.state === "done")).toBe(true);
+    const broke = buildMonitor(and(upTo((e) => e.type === "agent.called" && e.kind === "change_set"), { type: "run.finished", status: "failed", reason: "model provider error for developer-1: timeout" }));
+    expect(headline(broke)).toEqual({ text: "RUN FAILED", alarm: true, steady: true });
+  });
+
+  it("lights the room again when a run that stopped is picked up", () => {
+    const limits = { maxModelCalls: 160, maxTokens: 2_000_000, maxCostUsd: 5, reviewRounds: 2, testRounds: 2 };
+    const writing = upTo((e) => e.type === "agent.called" && e.kind === "change_set");
+    const stopped = and(writing, { type: "run.finished", status: "failed", reason: "stopped by you" });
+    const going = buildMonitor(and(stopped, { type: "run.resumed", by: "you", note: "Keep it small.", limits }));
+    expect(going.status).toBe("running");
+    expect(going.reason).toBeUndefined();
+    expect(headline(going).text).toBe("ALL CLEAR");
+    // Whoever was writing lost that reply, and is not shown writing until asked again.
+    expect(going.seats.every((s) => !s.calling)).toBe(true);
+    const dev = going.seats.find((s) => s.id.startsWith("developer") && s.log.some((l) => l.t.startsWith("[cut]")));
+    expect(dev).toBeDefined();
+    expect(seat(going, "tech-lead").log.at(-1)?.t).toBe("[resume] continued by operator");
+    // The meter measures against the limits the run goes on under.
+    expect(going.budgetPercent).toBe(Math.round(buildMonitor(writing).budgetPercent / 2));
+
+    // Cut off while the plan waited, and picked up by the app: the plan still waits, and still needs a person.
+    const atGate = upTo((e) => e.type === "approval.requested");
+    expect(buildMonitor(atGate, { interrupted: true }).gate).toBeUndefined();
+    const back = buildMonitor(and(atGate, { type: "run.resumed", by: "restart", limits }));
+    expect(back.status).toBe("awaiting_approval");
+    expect(back.gate).toBe("tech-lead");
+    expect(headline(back)).toMatchObject({ text: "1 NEEDS YOU", alarm: true });
+    expect(seat(back, "tech-lead").log.at(-1)?.t).toBe("[resume] after a restart");
   });
 
   it("says a run was cut off when the server stopped under it", () => {

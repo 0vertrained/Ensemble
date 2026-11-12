@@ -3,7 +3,9 @@
  * the static build there is no server: the runs are recorded ones that were
  * written into the page, and nothing can be started.
  */
-import type { RunEvent } from "@ensemble/core";
+import type { EndCause, RunEvent } from "@ensemble/core";
+
+export type { EndCause };
 
 export interface RunSummary {
   id: string;
@@ -15,6 +17,12 @@ export interface RunSummary {
   modelCalls: number;
   tokens: number;
   live: boolean;
+  /** The run stopped short and can be picked up where it stopped. */
+  canContinue: boolean;
+  /** The run can be started over, as a new run with the same request. */
+  canRestart: boolean;
+  /** Why a run that stopped short ended. Absent when it was cut off without an ending. */
+  cause?: EndCause;
 }
 
 export interface ServerState {
@@ -176,6 +184,10 @@ export const startRun = (request: StartRequest): Promise<RunSummary> => call<Run
 export const decide = (id: string, approved: boolean, note?: string): Promise<unknown> =>
   call(`/api/runs/${id}/approval`, { approved, ...(note ? { note } : {}) });
 export const stopRun = (id: string): Promise<unknown> => call(`/api/runs/${id}/stop`, {});
+/** Pick a run up where it stopped. A note, when there is one, goes to the whole team. */
+export const continueRun = (id: string, note?: string): Promise<RunSummary> => call<RunSummary>(`/api/runs/${id}/continue`, note ? { note } : {});
+/** Start a run over: a new run with what this one was started with. */
+export const startAgain = (id: string): Promise<RunSummary> => call<RunSummary>(`/api/runs/${id}/again`, {});
 
 export type OperatorAction = "pause" | "resume" | "boost" | "unboost" | "nudge" | "message";
 /** One thing done to one agent of a run that is going, from the phone monitor. The run writes it to its log. */

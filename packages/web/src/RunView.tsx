@@ -3,7 +3,7 @@
  * with a deck under it that plays the run back.
  */
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ApiError, decide, getChanges, isStatic, stopRun, type FileChange } from "./data.js";
+import { ApiError, continueRun, decide, getChanges, isStatic, startAgain, stopRun, type EndCause, type FileChange, type RunSummary } from "./data.js";
 import { Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
 import {
   kindWords,
@@ -17,6 +17,7 @@ import {
   type TestRun,
 } from "./model/document.js";
 import { Shell, type DeviceSource } from "./Shell.js";
+import { useApp } from "./store.js";
 import { useRun, type LiveText } from "./useRun.js";
 
 const WHO: Record<Ink, string> = {
@@ -504,9 +505,155 @@ function FinalChanges({ runId, when }: { runId: string; when: number }) {
   );
 }
 
+/** What picking the run up will do, said before the person decides: it depends on what ended the run. */
+function continueSays(cause: EndCause | undefined): string {
+  const kept = "Everything that was finished is kept.";
+  switch (cause?.kind) {
+    case "budget":
+      return cause.limit === "calls"
+        ? `The run used all of its model calls. Continuing gives it as many again as it started with. ${kept}`
+        : cause.limit === "tokens"
+          ? `The run used all of its tokens. Continuing gives it another allowance, within what is left of today. ${kept}`
+          : `The run reached its spending limit. Continuing gives it the same amount again. ${kept}`;
+    case "attempts":
+      return `Continuing gives the agent a fresh set of tries at the answer it could not get right. ${kept}`;
+    case "review":
+      return `Continuing gives ${cause.taskId} more rounds between its developer and the reviewer. ${kept}`;
+    case "tests":
+      return `Continuing gives the team more rounds to fix what the tests found. ${kept}`;
+    case "security":
+      return `Continuing asks for the security review again. The code is not changed first, so say in the note why it should pass, or start again. ${kept}`;
+    case "provider":
+      return `Continuing makes the call that failed again, and goes on from there. ${kept}`;
+    default:
+      return `Continuing picks the run up where its log ends. ${kept} A reply that was being written when it stopped is asked for again.`;
+  }
+}
+
+interface StoppedProps {
+  id: string;
+  doc: RunDocument;
+  /** The log ends without an ending: the app stopped under the run. */
+  cut: boolean;
+  /** What the server says can be done to the run. Absent while it has not said, and on a page with no server. */
+  summary: RunSummary | undefined;
+  onContinued: () => void;
+}
+
+/** A run that stopped short: why, and the two things a person can do about it. */
+function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
+  const [mode, setMode] = useState<"idle" | "continue" | "again">("idle");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const noteId = useId();
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  const againRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (mode === "continue") noteRef.current?.focus();
+    if (mode === "again") againRef.current?.focus();
+  }, [mode]);
+
+  const title = cut ? "The run was interrupted" : doc.status === "escalated" ? "The team stopped and asked for help" : doc.status === "rejected" ? "The plan was sent back" : "The run stopped";
+  const why = cut ? "The app stopped while this run was going." : doc.status === "rejected" ? "Sending the plan back ended this run. Nothing was written." : sentence(doc.reason ?? "No reason was recorded.");
+  const canContinue = summary?.canContinue === true;
+  const canRestart = summary?.canRestart === true;
+  const act = async (work: () => Promise<void>): Promise<void> => {
+    setBusy(true);
+    setError("");
+    try {
+      await work();
+    } catch (problem) {
+      setError(problem instanceof ApiError ? problem.message : "That did not go through. Try again.");
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="stop" role="group" aria-label="This run stopped">
+      <h2>{title}</h2>
+      <p role="status">{why}</p>
+      {mode === "continue" && (
+        <form
+          className="stop-in fld"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void act(async () => {
+              await continueRun(id, note.trim() === "" ? undefined : note.trim());
+              setMode("idle");
+              setNote("");
+              onContinued();
+            });
+          }}
+        >
+          <p className="prose">{continueSays(summary?.cause ?? doc.cause)}</p>
+          <label htmlFor={noteId}>Tell the team something first</label>
+          <p className="hint" id={`${noteId}-hint`}>
+            Not needed. One line, up to 140 characters, that every agent reads from here on.
+          </p>
+          <textarea id={noteId} ref={noteRef} value={note} maxLength={140} rows={2} style={{ minHeight: 78 }} onChange={(event) => setNote(event.target.value)} aria-describedby={`${noteId}-hint`} />
+          <div className="keys end">
+            <button type="submit" className="btn on" disabled={busy}>
+              Continue the run
+            </button>
+            <button type="button" className="btn" onClick={() => setMode("idle")} disabled={busy}>
+              Not now
+            </button>
+          </div>
+        </form>
+      )}
+      {mode === "again" && (
+        <div className="stop-in">
+          <p className="prose">A new run starts from the same request, in a fresh copy of the project. This run stays as it is, for reading.</p>
+          <div className="keys end">
+            <button
+              type="button"
+              className="btn on"
+              ref={againRef}
+              disabled={busy}
+              onClick={() =>
+                void act(async () => {
+                  const started = await startAgain(id);
+                  location.hash = `#run-${started.id}`;
+                })
+              }
+            >
+              Start the new run
+            </button>
+            <button type="button" className="btn" onClick={() => setMode("idle")} disabled={busy}>
+              Not now
+            </button>
+          </div>
+        </div>
+      )}
+      {mode === "idle" && (canContinue || canRestart) && (
+        <div className="stop-in keys">
+          {canContinue && (
+            <button type="button" className="btn on" onClick={() => setMode("continue")}>
+              Continue
+            </button>
+          )}
+          {canRestart && (
+            <button type="button" className={canContinue ? "btn" : "btn on"} onClick={() => setMode("again")}>
+              Start again
+            </button>
+          )}
+        </div>
+      )}
+      {error && (
+        <p className="err stop-in" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function RunView({ id }: { id: string }) {
   const run = useRun(id);
   const { doc } = run;
+  const { runs } = useApp();
+  const summary = useMemo(() => runs?.find((found) => found.id === id), [runs, id]);
   const [stopError, setStopError] = useState("");
   const [asking, setAsking] = useState(false);
   const scrubId = useId();
@@ -516,8 +663,18 @@ export function RunView({ id }: { id: string }) {
   // A run whose log stops without an ending was cut off: the app closed, or restarted, while it was going.
   const cut = run.loaded && !run.live && atEnd && (doc.status === "running" || doc.status === "awaiting_approval");
   const over = cut || (doc.status !== "running" && doc.status !== "awaiting_approval");
-  const status = cut ? "Interrupted. The app stopped while this run was going, so it never finished. It has to be started again." : statusLine(doc);
+  const status = cut ? "Interrupted. The app stopped while this run was going. It can be picked up where it stopped." : statusLine(doc);
   const canAct = run.live && run.following && !isStatic;
+
+  // The run may be picked up from somewhere else: another screen, or the app itself when it starts again. When
+  // the server's list says it is going and this page has stopped listening, the page goes back to listen. It
+  // looks once each time the list changes, so a list that is a moment out of date cannot make it ask in a loop.
+  const listening = useRef(run.live);
+  listening.current = run.live || !run.loaded;
+  const { reopen } = run;
+  useEffect(() => {
+    if (summary?.live === true && !listening.current) reopen();
+  }, [summary, reopen]);
 
   useEffect(() => {
     document.title = doc.title ? `${doc.title} · Ensemble` : "Ensemble";
@@ -645,11 +802,8 @@ export function RunView({ id }: { id: string }) {
 
       <Track chips={chips} />
 
-      {(doc.status === "failed" || doc.status === "escalated" || cut) && (
-        <div className="stop" role="status">
-          <h2>{cut ? "The run was interrupted" : doc.status === "escalated" ? "The team stopped and asked for help" : "The run stopped"}</h2>
-          <p>{cut ? "The app stopped while this run was going. A stopped run cannot be picked up again yet: start it again from the runs." : sentence(doc.reason ?? "No reason was recorded.")}</p>
-        </div>
+      {(doc.status === "failed" || doc.status === "escalated" || cut || (doc.status === "rejected" && atEnd && summary?.canRestart === true)) && (
+        <Stopped id={id} doc={doc} cut={cut} summary={atEnd && !isStatic ? summary : undefined} onContinued={run.reopen} />
       )}
 
       <Panel id="sec-request" title="Request" by="From you" fold open={!prd}>
@@ -1011,14 +1165,25 @@ export function RunView({ id }: { id: string }) {
         ) : undefined}
       </Panel>
 
-      {(doc.sentBack.length > 0 || doc.lookups.length > 0) && (
+      {(doc.sentBack.length > 0 || doc.lookups.length > 0 || doc.resumes.length > 0) && (
         <Panel
           id="sec-harness"
           title="What the harness did"
-          by={`${plural(doc.sentBack.length, "reply", "replies")} sent back, ${plural(doc.lookups.length, "file lookup")}`}
+          by={`${plural(doc.sentBack.length, "reply", "replies")} sent back, ${plural(doc.lookups.length, "file lookup")}${doc.resumes.length > 0 ? `, picked up ${doc.resumes.length === 1 ? "once" : `${doc.resumes.length} times`}` : ""}`}
           fold
           open={false}
         >
+          {doc.resumes.length > 0 && (
+            <ul className="lines">
+              {doc.resumes.map((resume) => (
+                <li key={resume.seq}>
+                  <span className="lbl">{clock(resume.at)}</span>
+                  {resume.by === "restart" ? "The app started again and picked the run up where its log ended." : "You continued the run from where it had stopped."}
+                  {resume.note !== undefined && <> You told the team: <q>{resume.note}</q></>}
+                </li>
+              ))}
+            </ul>
+          )}
           {doc.sentBack.length > 0 && (
             <ul className="lines">
               {doc.sentBack.map((item) => (
