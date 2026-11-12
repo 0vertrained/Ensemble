@@ -51,6 +51,7 @@ Setup takes about five minutes. You know it worked when a device named `ensemble
 4. Still in Settings, read **Isolation**. It should say that commands run isolated. If it says no run can start, see "If it does not come up" below.
 5. **Daily limits** start at $5 and 3,000,000 tokens. Once the key is saved, the page also shows what Ollama says the account has used today and what is left on the plan. Change the limits there if you want.
 6. **Stop the server's Tailscale key from expiring.** In the Tailscale admin console, open **Machines**, find `ensemble`, open its **⋯** menu and choose **Disable key expiry**. Tailscale otherwise makes every device sign in again after 180 days, and a server that accepts nothing from the internet would drop off your network that day.
+7. Read **Wiki search** in Settings. It says whether the team's wiki is searched by meaning as well as by words. If it names a reason instead, see "If the key cannot make embeddings" below. The app works either way.
 
 ## A phone as the team's display
 
@@ -85,6 +86,24 @@ Open the droplet's **Recovery Console**, sign in as `root`, and run `ensemble-re
 ## If the server drops off your network
 
 If the app stops opening months after it worked, and the Tailscale admin console shows `ensemble` as expired, step 6 was skipped. On the **Machines** page, open the server's **⋯** menu and choose **Temporarily extend key**, then choose **Disable key expiry** in the same menu within the half hour. Nothing on the server is lost.
+
+## If the key cannot make embeddings
+
+The wiki is always searched by its words. Search by meaning, which also finds a page that says the right thing in other words, needs the model service to make embeddings, and a key that is allowed chat is not always allowed those. **Settings** → **Wiki search** says which you have, and gives the service's own answer when it refused.
+
+Two things can switch it on:
+
+- **Another embedding model.** Type its name under **Embedding model** and press **Save and try it**. The app asks for one embedding and tells you what came back. The app starts with `embeddinggemma`.
+- **A small embedding model on the server itself.** This costs nothing on the model account and is not counted toward the daily limits. It is not part of `setup.sh` and was not part of the rehearsal below, so treat it as untried on this setup. In the droplet's **Recovery Console**, signed in as `root`:
+
+  ```
+  curl -fsSL https://ollama.com/install.sh | sh
+  ollama pull all-minilm
+  printf 'ENSEMBLE_EMBED_HOST=http://127.0.0.1:11434\nENSEMBLE_EMBED_MODEL=all-minilm\n' >> /etc/ensemble/env
+  systemctl restart ensemble
+  ```
+
+  The embedding server answers this machine only, and is never sent the model key. A run that was going when the app restarts is picked up again.
 
 ## If it does not come up
 
