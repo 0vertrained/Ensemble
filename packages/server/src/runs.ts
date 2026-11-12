@@ -44,6 +44,7 @@ import {
   type Sandbox,
   type Standing,
   type TeamConfigInput,
+  type Wiki,
 } from "@ensemble/core";
 
 export interface StartRequest {
@@ -125,6 +126,8 @@ export interface RunManagerOptions {
   dailyUsd?: () => number;
   /** The model a boosted agent is moved to, when one has been chosen. */
   boostModel?: () => string | undefined;
+  /** The team's wiki. Every run is shown the pages that bear on its request; no run writes to it. */
+  wiki?: Wiki;
   account?: { read(options?: { fresh?: boolean }): Promise<AccountReading | null> };
   /** How often the account is read while runs are going. */
   watchMs?: number;
@@ -211,6 +214,8 @@ interface ActiveRun {
   controls?: RunControls;
   /** The most tokens this run may still use, counted against the day. 0 for the demo. */
   allowance: number;
+  /** For a run that was told to go on: how long its log was then. Until the log grows, it still ends with the stop. */
+  continuedAt?: number;
 }
 
 const tokensOf = (events: readonly RunEvent[], since = 0): number =>
@@ -271,6 +276,17 @@ export class RunManager {
     if (available !== undefined && available <= 0) {
       throw new RunError(429, "Today's token limit is used up, so the aide cannot answer until midnight. The limit can be raised in Settings.");
     }
+  }
+
+  /**
+   * Whether the day has anything left for the wiki's embeddings, which spend from the same day as the runs. What
+   * this throws is shown as the reason pages are being found by their words alone.
+   */
+  async mayEmbed(): Promise<void> {
+    const over = await this.overSpent();
+    if (over !== undefined) throw new RunError(over.status, over.status === 429 ? "Today's spending limit is reached, so no embeddings are made until midnight." : "Today's spending cannot be checked right now, so no embeddings are made.");
+    const available = await this.available();
+    if (available !== undefined && available <= 0) throw new RunError(429, "Today's token limit is used up, so no embeddings are made until midnight.");
   }
 
   /** What real runs have used today, and what they may. */
@@ -396,19 +412,23 @@ export class RunManager {
 
   async summary(id: string): Promise<RunSummary> {
     const meta = await this.meta(id);
-    const live = this.active.has(id);
+    const run = this.active.get(id);
+    const live = run !== undefined;
     const events = await this.events(id);
     const view = projectRun(events);
     const unfinished = view.status === "running" || view.status === "awaiting_approval";
     const at = standing(events);
     const stopped = !live && view.status !== "succeeded";
+    // A run that was just told to go on has not written that into its log yet. Its log still ends with the stop,
+    // and it is going all the same.
+    const pickingUp = run?.continuedAt !== undefined && run.events.length === run.continuedAt;
     return {
       id,
       title: meta.title,
       source: meta.source,
       startedAt: meta.startedAt,
-      status: unfinished && !live ? "interrupted" : view.status,
-      ...(view.reason === undefined ? {} : { reason: view.reason }),
+      status: pickingUp ? "running" : unfinished && !live ? "interrupted" : view.status,
+      ...(view.reason === undefined || pickingUp ? {} : { reason: view.reason }),
       modelCalls: view.modelCalls,
       tokens: view.tokens,
       live,
@@ -646,7 +666,7 @@ export class RunManager {
       }
       const before = await snapshotWorkspace(workspace);
       await writeFile(path.join(this.dir(meta.id), "before.json"), JSON.stringify([...before]), "utf8");
-      await runTeam({ request: { title, body }, workspace, provider, config, ...wired.wiring });
+      await runTeam({ request: { title, body }, workspace, provider, config, ...wired.wiring, ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }) });
     });
     return this.summary(meta.id);
   }
@@ -674,7 +694,7 @@ export class RunManager {
       throw new RunError(503, `Runs are switched off on this machine: the commands of a run must be isolated here, and ${sandbox.status.reason}.`);
     }
     const demo = request.source === "demo";
-    const run: ActiveRun = { events: [...events], listeners: new Set(), abort: new AbortController(), allowance: 0 };
+    const run: ActiveRun = { events: [...events], listeners: new Set(), abort: new AbortController(), allowance: 0, continuedAt: events.length };
     // The day's limits hold for a run that goes on as they do for one that starts.
     if (!demo) await this.admit(run);
     try {
@@ -694,6 +714,7 @@ export class RunManager {
           provider,
           config,
           ...wired.wiring,
+          ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }),
           resume: { events, before, by: options.by ?? "you", ...(note.trim() === "" ? {} : { note }), ...(tokensLeft === undefined ? {} : { tokensLeft }) },
         }),
       );

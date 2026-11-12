@@ -433,11 +433,14 @@ export function GateKeys({ c }: { c: Console }): ReactNode {
 export function NavKeys({ c }: { c: Console }): ReactNode {
   return (
     <div style={{ width: 360, display: "flex", gap: 12 }}>
-      <button type="button" className="key" onClick={() => c.step(-1)} aria-label="Previous agent" style={hollow}>
-        &lt; PREV
+      {/* The arrows are drawn by the stylesheet, so each key's name starts with the word it shows. */}
+      <button type="button" className="key" onClick={() => c.step(-1)} aria-label="Prev: the agent before this one" style={hollow}>
+        <span aria-hidden="true" data-mark="< " />
+        PREV
       </button>
-      <button type="button" className="key" onClick={() => c.step(1)} aria-label="Next agent" style={hollow}>
-        NEXT &gt;
+      <button type="button" className="key" onClick={() => c.step(1)} aria-label="Next: the agent after this one" style={hollow}>
+        NEXT
+        <span aria-hidden="true" data-mark=" >" />
       </button>
     </div>
   );

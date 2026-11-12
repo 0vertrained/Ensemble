@@ -16,6 +16,7 @@
  */
 import { appendFile, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Retriever, type Embedder, type Hit, type KeptVectors, type SearchStatus } from "./retrieval.js";
 
 export const WIKI_LIMITS = { title: 80, summary: 200, body: 20_000, pages: 2_000 } as const;
 
@@ -112,18 +113,33 @@ This is the team's knowledge base. Agents write it, and so can you.
 
 export class Wiki {
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly retriever: Retriever;
 
   private constructor(
     readonly dir: string,
     private readonly now: () => Date,
-  ) {}
+    embedder: Embedder | undefined,
+  ) {
+    // The vectors are kept beside the pages, so a passage is embedded once and again only when it changes.
+    const kept = path.join(dir, "vectors.json");
+    this.retriever = new Retriever({
+      embedder,
+      now: () => now().getTime(),
+      load: async () => JSON.parse(await readFile(kept, "utf8")) as KeptVectors,
+      save: async (vectors) => {
+        await writeFile(`${kept}.tmp`, JSON.stringify(vectors), "utf8");
+        await rename(`${kept}.tmp`, kept);
+      },
+    });
+  }
 
-  static async open(dir: string, options: { now?: () => Date } = {}): Promise<Wiki> {
+  /** `embedder` turns search by meaning on, where the model service can make embeddings. Without it pages are found by their words. */
+  static async open(dir: string, options: { now?: () => Date; embedder?: Embedder } = {}): Promise<Wiki> {
     await mkdir(path.join(dir, "pages"), { recursive: true });
     await mkdir(path.join(dir, "raw"), { recursive: true });
     const schema = path.join(dir, "SCHEMA.md");
     await readFile(schema, "utf8").catch(() => writeFile(schema, STARTER_SCHEMA, "utf8"));
-    return new Wiki(dir, options.now ?? (() => new Date()));
+    return new Wiki(dir, options.now ?? (() => new Date()), options.embedder);
   }
 
   private file(slug: string): string {
@@ -191,6 +207,7 @@ export class Wiki {
       await writeFile(`${file}.tmp`, text, "utf8");
       await rename(`${file}.tmp`, file);
       await this.afterChange(`${isNew ? "new" : "update"} | ${title} (by ${by})`);
+      this.indexSoon();
       return (await this.read(slug)) as WikiPage;
     });
   }
@@ -203,6 +220,7 @@ export class Wiki {
       if (page === undefined) return false;
       await rm(this.file(slug), { force: true });
       await this.afterChange(`remove | ${page.title}`);
+      this.indexSoon();
       return true;
     });
   }
@@ -256,6 +274,51 @@ export class Wiki {
       hits.push({ slug: page.slug, title: page.title, summary: page.summary, line: line.trim().slice(0, 200), score });
     }
     return hits.sort((a, b) => b.score - a.score || a.slug.localeCompare(b.slug)).slice(0, most).map(({ score: _score, ...hit }) => hit);
+  }
+
+  /**
+   * The passages that answer a question, best first: found by their words and, where the model service makes
+   * embeddings, by their meaning as well. Unlike `search`, not every word has to be there, so a whole request can
+   * be handed in, and with search by meaning a page that says the right thing in other words is found too.
+   */
+  async passages(question: string, most = 6, signal?: AbortSignal): Promise<Hit[]> {
+    return this.retriever.search(await this.load(), question, most, signal);
+  }
+
+  /** The pages a piece of text is about, best first: the pages of its best passages. */
+  async related(text: string, most = 3, signal?: AbortSignal): Promise<{ slug: string; title: string; summary: string; by: Hit["by"] }[]> {
+    const pages: { slug: string; title: string; summary: string; by: Hit["by"] }[] = [];
+    for (const hit of await this.passages(text, most * 4, signal)) {
+      if (pages.length < most && !pages.some((page) => page.slug === hit.slug)) pages.push({ slug: hit.slug, title: hit.title, summary: hit.summary, by: hit.by });
+    }
+    return pages;
+  }
+
+  /** Whether pages are being found by meaning as well as by words, and why not when they are not. */
+  searchStatus(): SearchStatus {
+    return this.retriever.status();
+  }
+
+  /**
+   * Ask the model service for one embedding, to learn whether search by meaning can be had. Where it can, the
+   * pages not embedded yet are embedded afterwards, without this waiting for them. Done when the app starts and
+   * when the key or the embedding model changes.
+   */
+  async prepareSearch(signal?: AbortSignal): Promise<SearchStatus> {
+    const status = await this.retriever.check(signal);
+    this.indexSoon();
+    return status;
+  }
+
+  /** Embed every passage that is not embedded yet, and say where search stands once that is done. */
+  async reindex(signal?: AbortSignal): Promise<SearchStatus> {
+    return this.retriever.index(await this.load(), signal);
+  }
+
+  /** Embed what a change left unembedded, without making the change wait for it. */
+  private indexSoon(): void {
+    if (!this.retriever.status().meaning) return;
+    void this.reindex().catch(() => undefined);
   }
 
   /** The pages and the links between them, for drawing. A link to a page nobody has written is a node too. */

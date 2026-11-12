@@ -1,0 +1,140 @@
+{
+  "about": "A small wiki of the kind the aide files from runs, and requests to try against it. Used to check that the right pages are found, by words and by meaning. want lists the pages a person would hand over for the request; hard marks a request no embedding model tried so far answers.",
+  "pages": [
+    {
+      "title": "Text utilities",
+      "summary": "Conventions for the slugify and truncate helpers.",
+      "body": "Helpers live in src/text, one function to a module, each an ES module with a default export.\n\n## Slugs\n\nA slug is lower case, words joined by single hyphens, with accents folded to plain letters. It never starts or ends with a hyphen. An empty title gives an empty slug, not an error.\n\n## Truncating\n\nTruncate cuts at a word boundary and adds one ellipsis character. A limit shorter than the ellipsis returns the ellipsis alone.\n\nSee [[testing]] for how these are tested."
+    },
+    {
+      "title": "Testing",
+      "summary": "How tests are written and run in this project.",
+      "body": "Tests are run with node --test from the repository root. There is no test framework beyond the one Node ships with.\n\nEach source module has one test file beside the tests folder, named after it. Tests never touch the network and never sleep: time is passed in as a clock.\n\n## Fixtures\n\nFixtures are plain files under tests/fixtures. A test builds what it needs in a temporary folder and removes it afterwards."
+    },
+    {
+      "title": "Release checklist",
+      "summary": "What has to be true before a new version goes out.",
+      "body": "Before tagging a version:\n\n- The changelog has an entry for every change a user can see.\n- The version number is bumped in package.json and nowhere else.\n- The full test run is green on a clean checkout.\n- Someone other than the author has read the diff.\n\nA release is cut from main only. Hotfixes go to main first and are then tagged."
+    },
+    {
+      "title": "Error handling",
+      "summary": "How failures are raised and reported.",
+      "body": "Functions throw typed error classes, never bare strings. Every error message is written for the person who will read it: it says what happened and what to do next.\n\nInput that is missing or empty is not an error where an empty result makes sense. A function that cannot do its job says so at once rather than returning a half answer.\n\nErrors that cross the HTTP boundary carry a status and a message, and nothing about the server's insides."
+    },
+    {
+      "title": "Dates and times",
+      "summary": "Time zones, storage and display.",
+      "body": "Every moment is stored in UTC as an ISO 8601 string. Conversion to a person's own zone happens only when something is drawn on screen or printed, never before.\n\nNo date library is used: Intl.DateTimeFormat covers display. A day is never computed by cutting a string; a day belongs to a zone, so the zone is always named."
+    },
+    {
+      "title": "Accessibility rules",
+      "summary": "What every screen must meet.",
+      "body": "Text contrast is at least 4.5 to 1 against its background. Every control that can be clicked can be reached and used with the keyboard, and shows a visible focus ring when it is.\n\nEvery input has a label that is read out. Movement stops for anyone who has asked their device to reduce motion. Nothing is conveyed by color alone."
+    },
+    {
+      "title": "Lunch",
+      "summary": "Where the team eats.",
+      "body": "Tuesdays are for the noodle place on the corner. Fridays someone cooks. Nothing here is about the code."
+    },
+    {
+      "title": "API pagination",
+      "summary": "How list endpoints hand out long results.",
+      "body": "List endpoints return at most 100 items and a cursor. The cursor is opaque: clients send it back unchanged to get what follows. There are no page numbers and no offsets, because rows move while someone is reading.\n\nAn endpoint with nothing more to give returns no cursor."
+    },
+    {
+      "title": "Logging",
+      "summary": "What is written to the log and what never is.",
+      "body": "Logs are one JSON object a line with a time, a level and an event name. Keys, tokens and passwords are never logged, not even shortened. Request bodies are not logged.\n\nDebug level is off in production."
+    },
+    {
+      "title": "Database migrations",
+      "summary": "How the schema changes.",
+      "body": "Migrations only go forward. Each one is a single file with a timestamp in its name and does one thing. A migration is tried on a copy of production data before it is merged.\n\nColumns are added as nullable first, filled, and only then made required."
+    },
+    {
+      "title": "How Rami likes changes made",
+      "summary": "Preferences for commits and pull requests.",
+      "body": "Commit messages are sentence case and imperative, with no trailing period. A pull request does one thing and says why in its first line. Generated files are not committed."
+    },
+    {
+      "title": "Run 14 lessons",
+      "summary": "What a run on the text helpers got wrong, and the fix.",
+      "body": "The reviewer sent the truncate change back twice: the first draft cut words in half, and the second forgot a limit of zero. QA's first suite imported a function the architecture never named.\n\nWhat to do next time: name every exported function in the architecture, and list the edge cases of each input in the requirements."
+    }
+  ],
+  "requests": [
+    {
+      "ask": "Add a slugify function to the text utilities\nIt should turn a title into a URL slug.",
+      "want": [
+        "text-utilities"
+      ],
+      "kind": "same words"
+    },
+    {
+      "ask": "Make a helper that turns a blog post headline into something safe to put in a web address",
+      "want": [
+        "text-utilities"
+      ],
+      "kind": "other words"
+    },
+    {
+      "ask": "What do we have to check before we ship?",
+      "want": [
+        "release-checklist"
+      ],
+      "kind": "other words"
+    },
+    {
+      "ask": "The form is too faint to read and people who tab through it cannot see where they are",
+      "want": [
+        "accessibility-rules"
+      ],
+      "kind": "other words"
+    },
+    {
+      "ask": "Customers in Tokyo see yesterday on their invoices",
+      "want": [
+        "dates-and-times"
+      ],
+      "kind": "other words",
+      "hard": true
+    },
+    {
+      "ask": "The orders list should hand back results a chunk at a time instead of all at once",
+      "want": [
+        "api-pagination"
+      ],
+      "kind": "other words"
+    },
+    {
+      "ask": "Shorten long product names on the card so they fit, without chopping a word",
+      "want": [
+        "text-utilities",
+        "run-14-lessons"
+      ],
+      "kind": "other words"
+    },
+    {
+      "ask": "Stop writing customer passwords into the server output",
+      "want": [
+        "logging"
+      ],
+      "kind": "other words"
+    },
+    {
+      "ask": "Write a haiku about autumn rain",
+      "want": [],
+      "kind": "unrelated"
+    },
+    {
+      "ask": "Build a command line tool that converts Celsius to Fahrenheit",
+      "want": [],
+      "kind": "unrelated software"
+    },
+    {
+      "ask": "What is the capital of Australia?",
+      "want": [],
+      "kind": "unrelated"
+    }
+  ]
+}

@@ -8,7 +8,7 @@
  */
 import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { OLLAMA_CLOUD_URL, OllamaProvider } from "@ensemble/core";
+import { OLLAMA_CLOUD_URL, OllamaEmbedder, OllamaProvider } from "@ensemble/core";
 import { OllamaAccount } from "./account.js";
 import { RunError } from "./runs.js";
 
@@ -17,7 +17,11 @@ interface Saved {
   dailyTokens?: number;
   dailyUsd?: number;
   boostModel?: string;
+  embedModel?: string;
 }
+
+/** The embedding model the wiki's search by meaning starts with. Any model the service embeds with can take its place. */
+export const DEFAULT_EMBED_MODEL = "embeddinggemma";
 
 export class SettingsStore {
   private constructor(
@@ -53,6 +57,11 @@ export class SettingsStore {
     return typeof this.saved.boostModel === "string" && this.saved.boostModel !== "" ? this.saved.boostModel : undefined;
   }
 
+  /** The embedding model the owner chose. An empty name is a choice too: search by words alone. */
+  get embedModel(): string | undefined {
+    return typeof this.saved.embedModel === "string" ? this.saved.embedModel : undefined;
+  }
+
   async update(change: (saved: Saved) => void): Promise<void> {
     const next = { ...this.saved };
     change(next);
@@ -76,6 +85,13 @@ export interface ModelAccessOptions {
   envDailyTokens?: number;
   /** ENSEMBLE_DAILY_USD: the same, in dollars, checked against what the model service says the account spent. */
   envDailyUsd?: number;
+  /** ENSEMBLE_EMBED_MODEL: the embedding model for the wiki's search, until the owner names one in the app. */
+  envEmbedModel?: string;
+  /**
+   * ENSEMBLE_EMBED_HOST: an Ollama that makes the embeddings, where the one that serves the team does not. It is
+   * never sent the model key: that key belongs to the service the team talks to.
+   */
+  embedHost?: string;
   /** The clock, for the account's figures. Replaced in tests. */
   now?: () => Date;
   /** The least time between two reads of the account's figures. */
@@ -132,6 +148,35 @@ export class ModelAccess {
 
   listModels(): Promise<string[]> {
     return this.canRun ? this.provider().listModels() : Promise.resolve([]);
+  }
+
+  /** The model the wiki's search by meaning embeds with. Empty when the owner chose to search by words alone. */
+  get embedModel(): string {
+    return this.options.store.embedModel ?? this.options.envEmbedModel ?? DEFAULT_EMBED_MODEL;
+  }
+
+  /** Whether embeddings come from a server of their own, which the model account is not billed for. */
+  get embedsElsewhere(): boolean {
+    return this.options.embedHost !== undefined;
+  }
+
+  /** Where embeddings are asked for, with the key and the model as they stand now. */
+  embedder(onUsage?: (tokens: number) => void): OllamaEmbedder {
+    const shared = { model: this.embedModel, ...(this.options.fetch ? { fetch: this.options.fetch } : {}), ...(onUsage ? { onUsage } : {}) };
+    if (this.options.embedHost !== undefined) return new OllamaEmbedder({ ...shared, baseUrl: this.options.embedHost });
+    const key = this.key;
+    if (key === undefined && this.options.host === undefined) throw new Error("No model key is set, so the model service cannot be asked for embeddings.");
+    return new OllamaEmbedder({ ...shared, baseUrl: this.base, ...(key ? { apiKey: key } : {}) });
+  }
+
+  /** Choose the embedding model. An empty name turns search by meaning off. Whether the service embeds with it is found out by trying. */
+  async setEmbedModel(given: unknown): Promise<void> {
+    if (typeof given !== "string" || given.length > 100 || /[\u0000-\u0020\u007f]/.test(given.trim())) {
+      throw new RunError(400, "Give the embedding model's name as the model service spells it, such as embeddinggemma. Leave it empty to find pages by their words alone.");
+    }
+    await this.options.store.update((saved) => {
+      saved.embedModel = given.trim();
+    });
   }
 
   /** Keep a key, after asking the model service whether it accepts it. */

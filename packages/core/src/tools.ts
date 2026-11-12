@@ -8,6 +8,8 @@
  */
 import { z } from "zod";
 import { isSafeRelativePath } from "./artifacts.js";
+import type { Capability } from "./roles.js";
+import type { Wiki } from "./wiki.js";
 import { isIgnoredPath, isSensitivePath, type Workspace } from "./workspace.js";
 
 /** Most requests one reply may carry. */
@@ -35,6 +37,9 @@ export const ToolRequest = z.discriminatedUnion("tool", [
     dir: z.string().optional(),
     caseSensitive: z.boolean().optional(),
   }),
+  /** The team's wiki: find the passages that answer a question, or open a page by name. */
+  z.object({ tool: z.literal("wiki_search"), query: z.string().min(2).max(300) }),
+  z.object({ tool: z.literal("wiki_read"), page: z.string().min(1).max(120) }),
 ]);
 export type ToolRequest = z.infer<typeof ToolRequest>;
 
@@ -50,6 +55,12 @@ export interface ToolBox {
   /** How to ask for each tool, written for the model. */
   describe(): string;
   run(request: ToolRequest): Promise<ToolResult>;
+  /** Whether this box is the one a request is for. Left out, it takes every request. */
+  handles?(tool: ToolRequest["tool"]): boolean;
+  /** How the prompt introduces these tools. Left out, they are introduced as a look at the repository. */
+  about?: { heading: string; invite: string; example: string } | undefined;
+  /** What a role must be allowed to do to be handed these tools. Left out, it must be allowed to read the repository. */
+  needs?: readonly Capability[];
 }
 
 /** The thing a request points at, for the run log. */
@@ -60,7 +71,10 @@ export function toolTarget(request: ToolRequest): string {
     case "read_file":
       return request.path;
     case "search":
+    case "wiki_search":
       return request.query;
+    case "wiki_read":
+      return request.page;
   }
 }
 
@@ -96,6 +110,12 @@ export class RepoTools implements ToolBox {
     private readonly options: RepoToolsOptions = {},
   ) {}
 
+  readonly needs = ["repo.read"] as const;
+
+  handles(tool: ToolRequest["tool"]): boolean {
+    return tool === "list_files" || tool === "read_file" || tool === "search";
+  }
+
   describe(): string {
     return [
       `- {"tool": "list_files", "dir": "src"} lists the files under a directory. Leave dir out for the whole repository.`,
@@ -115,6 +135,8 @@ export class RepoTools implements ToolBox {
           return await this.readFile(request.path, request.startLine, request.endLine);
         case "search":
           return await this.search(request.query, request.dir, request.caseSensitive ?? false);
+        default:
+          return fail(`${request.tool} is not a way of looking at the repository`);
       }
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
@@ -233,5 +255,81 @@ export class RepoTools implements ToolBox {
     if (matches.length === 0) return { ok: true, output: `No line contains "${query}"${where}.` };
     const note = capped ? " Stopped at the limit; narrow the search with dir or a longer query." : "";
     return { ok: true, output: `"${query}"${where}: found in ${filesWithMatches} file(s).${note}\n${matches.join("\n")}` };
+  }
+}
+
+const WIKI_PAGE_CHARS = 6_000;
+
+/**
+ * What an agent of the team can do to look in the wiki: find the passages that answer a question, and open a
+ * page. Both only read. A role is handed the pages the harness found for the request; these are for the ones
+ * it did not think to hand over.
+ */
+export class WikiLookup implements ToolBox {
+  readonly needs = ["wiki.read"] as const;
+  readonly about = {
+    heading: "Looking in the team's wiki",
+    invite: "You can look in the team's wiki before you answer.",
+    example: `{"use_tools": [{"tool": "wiki_search", "query": "how the tests are run"}, {"tool": "wiki_read", "page": "page-name"}]}`,
+  };
+
+  constructor(private readonly wiki: Pick<Wiki, "passages" | "read">) {}
+
+  handles(tool: ToolRequest["tool"]): boolean {
+    return tool === "wiki_search" || tool === "wiki_read";
+  }
+
+  describe(): string {
+    return [
+      `- {"tool": "wiki_search", "query": "what you want to know"} finds the passages of the team's wiki that answer a question. Ask in plain words; it need not use the page's own.`,
+      `- {"tool": "wiki_read", "page": "page-name"} returns a wiki page whole. The name is the one in double brackets in the wiki's index.`,
+    ].join("\n");
+  }
+
+  async run(request: ToolRequest): Promise<ToolResult> {
+    try {
+      if (request.tool === "wiki_search") {
+        const hits = await this.wiki.passages(request.query, 5);
+        if (hits.length === 0) return { ok: true, output: `Nothing in the wiki answers "${request.query}".` };
+        return { ok: true, output: hits.map((hit) => `### [[${hit.slug}]] ${hit.title}\n${hit.summary}\n${hit.text.slice(0, 700)}`).join("\n\n") };
+      }
+      if (request.tool === "wiki_read") {
+        const page = await this.wiki.read(request.page);
+        if (page === undefined) return fail(`There is no wiki page called "${request.page}". Search the wiki to find the name.`);
+        const text = page.body.length > WIKI_PAGE_CHARS ? `${page.body.slice(0, WIKI_PAGE_CHARS)}\n[cut: the page goes on]` : page.body;
+        return { ok: true, output: `# ${page.title} ([[${page.slug}]])\n${page.summary}\n\n${text}` };
+      }
+      return fail(`${request.tool} is not a way of looking in the wiki`);
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : String(error));
+    }
+  }
+}
+
+/** Several boxes of tools as one: each request goes to the box it is for. */
+export class Toolkit implements ToolBox {
+  readonly about: NonNullable<ToolBox["about"]> | undefined;
+  readonly needs: readonly Capability[];
+
+  constructor(private readonly boxes: readonly ToolBox[]) {
+    this.needs = [...new Set(boxes.flatMap((box) => box.needs ?? (["repo.read"] as const)))];
+    // One box is introduced as itself. Two are a look at the repository and at the wiki together.
+    this.about =
+      boxes.length === 1
+        ? boxes[0]?.about
+        : {
+            heading: "Looking at the repository and the team's wiki",
+            invite: "You can look at the repository and in the team's wiki before you answer.",
+            example: `{"use_tools": [{"tool": "read_file", "path": "src/app.js"}, {"tool": "wiki_search", "query": "how the tests are run"}]}`,
+          };
+  }
+
+  describe(): string {
+    return this.boxes.map((box) => box.describe()).join("\n");
+  }
+
+  run(request: ToolRequest): Promise<ToolResult> {
+    const box = this.boxes.find((candidate) => candidate.handles?.(request.tool) ?? true);
+    return box === undefined ? Promise.resolve(fail(`${request.tool} is not something this agent can use here`)) : box.run(request);
   }
 }

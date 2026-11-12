@@ -117,7 +117,7 @@ const KIND: Record<string, { short: string; doing: string }> = {
   release_note: { short: "release", doing: "Writing the release note." },
 };
 
-const TOOL: Record<string, string> = { read_file: "read", search: "grep", list_dir: "ls", list_files: "ls" };
+const TOOL: Record<string, string> = { read_file: "read", search: "grep", list_dir: "ls", list_files: "ls", wiki_search: "wiki?", wiki_read: "wiki" };
 
 /** The seat an agent sits in. Developers beyond the second share the two developer seats in turn. */
 export function seatOf(agent: string): string {

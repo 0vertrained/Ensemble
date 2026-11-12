@@ -2,7 +2,9 @@
  * The team. A role is a charter, the one artifact kind it may produce, and
  * the capabilities the engine will honor for it. Capabilities are enforced in
  * code: a role without "workspace.write" cannot land a file no matter what
- * its model outputs.
+ * its model outputs. The roles that plan and build may look in the team's
+ * wiki ("wiki.read"); the ones that judge finished work are not given it, so
+ * that they judge the work against its requirements and nothing else.
  */
 import type { ArtifactKind } from "./artifacts.js";
 
@@ -17,7 +19,7 @@ export type RoleId =
   | "security"
   | "release";
 
-export type Capability = "repo.read" | "workspace.write" | "tests.write" | "github.write";
+export type Capability = "repo.read" | "wiki.read" | "workspace.write" | "tests.write" | "github.write";
 
 /** Routine roles run on the cheap model, judgment-heavy roles on the strong one. */
 export type ModelTier = "fast" | "strong";
@@ -40,7 +42,7 @@ export const ROLES: Record<RoleId, Role> = {
       "behavior a test can prove true or false by using the result. State what is out of scope. Do not " +
       "design the solution.",
     produces: ["prd"],
-    capabilities: ["repo.read"],
+    capabilities: ["repo.read", "wiki.read"],
     tier: "fast",
   },
   architect: {
@@ -52,7 +54,7 @@ export const ROLES: Record<RoleId, Role> = {
       "implementation. Record each real decision with its rationale. Prefer the smallest design that meets " +
       "the acceptance criteria.",
     produces: ["architecture"],
-    capabilities: ["repo.read"],
+    capabilities: ["repo.read", "wiki.read"],
     tier: "strong",
   },
   designer: {
@@ -75,7 +77,7 @@ export const ROLES: Record<RoleId, Role> = {
       "When the test run fails you decide who fixes each failure. You are the one role that sees both the " +
       "tests and the code, so judge between them on the evidence: a failing test can be wrong.",
     produces: ["task_plan", "defect_report"],
-    capabilities: ["repo.read"],
+    capabilities: ["repo.read", "wiki.read"],
     tier: "strong",
   },
   developer: {
@@ -86,7 +88,7 @@ export const ROLES: Record<RoleId, Role> = {
       "nothing else. Follow the architecture's contracts exactly. When you receive review findings or a " +
       "defect, fix the cause, not the symptom.",
     produces: ["change_set"],
-    capabilities: ["repo.read", "workspace.write"],
+    capabilities: ["repo.read", "wiki.read", "workspace.write"],
     tier: "strong",
   },
   reviewer: {
@@ -108,7 +110,7 @@ export const ROLES: Record<RoleId, Role> = {
       "the implementation, on purpose: your tests check what was required, not what was built. Call the " +
       "code only in ways the contracts describe.",
     produces: ["test_suite"],
-    capabilities: ["repo.read", "tests.write"],
+    capabilities: ["repo.read", "wiki.read", "tests.write"],
     tier: "strong",
   },
   security: {

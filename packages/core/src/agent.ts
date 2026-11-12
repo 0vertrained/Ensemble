@@ -116,10 +116,15 @@ export interface LookupState {
 const fence = (body: string): string => `<untrusted>\n${body.replaceAll("</untrusted>", "<\\/untrusted>")}\n</untrusted>`;
 
 function lookupSections(tools: ToolBox, state: LookupState): string[] {
+  const about = tools.about ?? {
+    heading: "Looking at the repository",
+    invite: "You can look at the repository before you answer.",
+    example: `{"use_tools": [{"tool": "read_file", "path": "src/app.js"}, {"tool": "search", "query": "exact text"}]}`,
+  };
   const parts = [
-    `## Looking at the repository\nYou can look at the repository before you answer. To do that, reply with only ` +
+    `## ${about.heading}\n${about.invite} To do that, reply with only ` +
       `this JSON object in place of the artifact:\n` +
-      `{"use_tools": [{"tool": "read_file", "path": "src/app.js"}, {"tool": "search", "query": "exact text"}]}\n` +
+      `${about.example}\n` +
       `The requests you can make:\n${tools.describe()}\n` +
       `One reply may carry up to ${MAX_REQUESTS_PER_LOOKUP} requests, so ask for everything you need together. ` +
       `Look only at what the job needs, then reply with the artifact.`,
@@ -347,8 +352,8 @@ export class AgentRunner {
     if (!role.produces.includes(call.kind)) {
       throw new Error(`${role.title} is not allowed to produce ${call.kind}`);
     }
-    if (call.tools !== undefined && !can(call.role, "repo.read")) {
-      throw new Error(`${role.title} lacks the repo.read capability`);
+    for (const needed of call.tools === undefined ? [] : (call.tools.needs ?? (["repo.read"] as const))) {
+      if (!can(call.role, needed)) throw new Error(`${role.title} lacks the ${needed} capability`);
     }
     if (this.halted !== undefined) throw this.halted;
     // A run that is being continued already holds this answer: hand it back, and call nothing.
@@ -562,5 +567,9 @@ function describeRequest(request: ToolRequest): string {
       return `read_file ${request.path}${request.startLine === undefined ? "" : ` from line ${request.startLine}`}`;
     case "search":
       return `search "${request.query}"${request.dir === undefined ? "" : ` in ${request.dir}`}`;
+    case "wiki_search":
+      return `wiki_search "${request.query}"`;
+    case "wiki_read":
+      return `wiki_read ${request.page}`;
   }
 }

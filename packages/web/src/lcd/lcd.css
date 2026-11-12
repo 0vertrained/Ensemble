@@ -299,6 +299,10 @@
 .app .err, .app .warn { display: flex; align-items: baseline; gap: 12px; max-width: 86ch; margin: 9px 0 0; }
 .app .saved { margin: 9px 0 0; }
 .app .saved:empty { display: none; }
+/* What a search of the wiki found: one line that says so, then the passages. */
+.app .found-says { margin: 15px 0 0; }
+.app .found-says:empty { display: none; }
+.app .runs.found { margin: 9px 0 0; border-top: 3px dotted var(--mid); }
 .app .saved::before { content: "OK"; margin-right: 12px; padding: 0 6px; border: 3px solid var(--ink); font-size: 20px; }
 
 /* Forms. */

@@ -16,7 +16,7 @@ import { SkillError, WikiError, describeSandbox, type Skills, type Wiki } from "
 import type { ChatManager } from "./chats.js";
 import type { Owner } from "./owner.js";
 import { RunError, type RunManager, type StartRequest } from "./runs.js";
-import type { ModelAccess } from "./settings.js";
+import { DEFAULT_EMBED_MODEL, type ModelAccess } from "./settings.js";
 
 export interface UiServerOptions {
   manager: RunManager;
@@ -262,8 +262,22 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       version: { commit: options.commit ?? null, since },
       // The model a boost moves an agent to, or null while none has been chosen.
       boostModel: options.access?.boostModel ?? null,
+      // How the wiki's pages are found, the embedding model search by meaning is set to, and whether embeddings come
+      // from a server of their own rather than the one the team's key is for. Null without a wiki.
+      search:
+        options.wiki === undefined
+          ? null
+          : { ...options.wiki.searchStatus(), chosen: options.access?.embedModel ?? "", standard: DEFAULT_EMBED_MODEL, elsewhere: options.access?.embedsElsewhere ?? false },
     };
   }
+
+  /**
+   * Learn again whether search by meaning can be had, after something it depends on changed. This asks the model
+   * service for one embedding and waits for the answer, so that what is sent back to the page already says it.
+   */
+  const lookAgain = async (): Promise<void> => {
+    await options.wiki?.prepareSearch().catch(() => undefined);
+  };
 
   async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const parts = url.pathname.split("/").filter(Boolean).slice(1);
@@ -308,9 +322,18 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
     if (parts[0] === "settings" && method === "POST") {
       const access = options.access;
       if (access === undefined) throw new RunError(409, "This server has no settings to change.");
-      if (parts[1] === "key" && parts[2] === undefined) await access.setKey(String((await readJson<{ key?: unknown }>(req)).key ?? ""));
-      else if (parts[1] === "key" && parts[2] === "remove") await access.removeKey();
-      else if (parts[1] === "limit") {
+      if (parts[1] === "key" && parts[2] === undefined) {
+        await access.setKey(String((await readJson<{ key?: unknown }>(req)).key ?? ""));
+        // Another key may be allowed what the last one was not.
+        await lookAgain();
+      } else if (parts[1] === "key" && parts[2] === "remove") {
+        await access.removeKey();
+        await lookAgain();
+      } else if (parts[1] === "embedding") {
+        // The model the wiki's search by meaning embeds with. The model service is asked at once whether it will.
+        await access.setEmbedModel((await readJson<{ model?: unknown }>(req)).model);
+        await lookAgain();
+      } else if (parts[1] === "limit") {
         const body = await readJson<{ dailyTokens?: unknown; dailyUsd?: unknown }>(req);
         if (body.dailyTokens === undefined && body.dailyUsd === undefined) throw new RunError(400, "Give a limit to set.");
         // Both are checked before either is kept, so a form with one bad number changes nothing.
@@ -339,8 +362,18 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
     if (parts[0] === "wiki" && options.wiki !== undefined) {
       const wiki = options.wiki;
       try {
-        if (parts[1] === undefined && method === "GET") return send(res, 200, { pages: await wiki.list(), health: await wiki.health(), log: await wiki.log(30), schema: await wiki.schema() });
+        if (parts[1] === undefined && method === "GET") {
+          return send(res, 200, { pages: await wiki.list(), health: await wiki.health(), log: await wiki.log(30), schema: await wiki.schema(), search: wiki.searchStatus() });
+        }
         if (parts[1] === "graph" && method === "GET") return send(res, 200, await wiki.graph());
+        if (parts[1] === "search" && method === "POST") {
+          // The same search the team's roles and the aide use, so a person can see what a question would find. It
+          // may ask the model service for an embedding, which spends, so like everything that does it is the page's to ask.
+          const question = String((await readJson<{ question?: unknown }>(req)).question ?? "").trim().slice(0, 300);
+          if (question === "") throw new RunError(400, "Say what to look for.");
+          const hits = await wiki.passages(question, 8);
+          return send(res, 200, { hits: hits.map((hit) => ({ slug: hit.slug, title: hit.title, summary: hit.summary, text: hit.text.slice(0, 400), by: hit.by })), search: wiki.searchStatus() });
+        }
         if (parts[1] === "pages" && parts[2] === undefined && method === "POST") {
           // A page written by the person. Text is kept as text: nothing in it is ever run or rendered as markup.
           const body = await readJson<{ title?: unknown; summary?: unknown; body?: unknown }>(req);
