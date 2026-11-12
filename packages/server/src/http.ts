@@ -307,6 +307,11 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       } else if (parts[2] === "stop" && method === "POST") {
         manager.stop(id);
         return send(res, 200, { ok: true });
+      } else if (parts[2] === "continue" && method === "POST") {
+        // Picks the run up where its log ends. A note, when one is given, goes to the whole team.
+        return send(res, 200, await manager.continue(id, { note: (await readJson<{ note?: unknown }>(req)).note }));
+      } else if (parts[2] === "again" && method === "POST") {
+        return send(res, 201, await manager.again(id));
       } else if (parts[2] === "agents" && parts[3] !== undefined && parts[4] !== undefined && parts[5] === undefined && method === "POST") {
         // What a person does to one agent from the monitor. Like every other change, it needs the page's token
         // and, where the server asks for one, the owner's sign-in: both were checked before this point.

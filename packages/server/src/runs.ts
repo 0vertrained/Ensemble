@@ -8,7 +8,7 @@
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AccountReading } from "./account.js";
 import {
@@ -26,17 +26,23 @@ import {
   projectRun,
   readJsonl,
   ControlError,
+  resolveConfig,
+  resumeTerms,
   runTeam,
   snapshotWorkspace,
+  standing,
   unifiedDiff,
   type ApprovalDecision,
   type ArtifactKind,
+  type EndCause,
   type ModelProvider,
   type RoleId,
   type RunControls,
   type RunEvent,
+  type RunOptions,
   type RunStatus,
   type Sandbox,
+  type Standing,
   type TeamConfigInput,
 } from "@ensemble/core";
 
@@ -71,6 +77,12 @@ export interface RunSummary {
   tokens: number;
   /** Still running in this server, so its stream can deliver more. */
   live: boolean;
+  /** The run stopped short and can be picked up where it stopped. */
+  canContinue: boolean;
+  /** The run can be started over, as a new run with the same request. */
+  canRestart: boolean;
+  /** Why a run that stopped short ended, for saying what continuing it will do. Absent when it was cut off. */
+  cause?: EndCause;
 }
 
 export type RunMessage =
@@ -136,6 +148,58 @@ interface Meta {
   startedAt: string;
   /** Whether the run called a real model. Absent from runs kept before this was recorded. */
   spends?: boolean;
+  /** What the run was started with, for continuing it or starting it again. Absent from runs kept before this was recorded. */
+  request?: StartRequest;
+}
+
+/** What a run's work needs to reach its log and the people watching it. */
+type Wiring = Pick<RunOptions, "store" | "runId" | "onEvent" | "onText" | "onRestart" | "onThinking" | "onControls" | "signal" | "approve">;
+
+/** What a run was started with, and how much of it is known. */
+interface Known {
+  request: StartRequest;
+  /** Everything it was started with is known, so it can be started again as it was. */
+  whole: boolean;
+  /** The command that runs its tests is known, so it can go on to run them. */
+  tests: boolean;
+}
+
+/**
+ * What a run was started with. Runs kept before that was recorded are read from their label and their log: the
+ * demo and the bundled samples are always started the same way, and for any other run the test command is the
+ * one the log saw run and the test folder is where its suite was written. What installs such a project is not
+ * in the log at all, so it cannot be started again as it was.
+ */
+function known(meta: Meta, events: readonly RunEvent[]): Known | undefined {
+  if (meta.request !== undefined) return { request: meta.request, whole: true, tests: true };
+  const started = events.find((e) => e.type === "run.started");
+  const sample = /^sample: (.+)$/.exec(meta.source)?.[1];
+  const repo = /^copy of github\.com\/(.+)$/.exec(meta.source)?.[1];
+  const folder = /^copy of (.+)$/.exec(meta.source)?.[1];
+  const where: Pick<StartRequest, "source" | "sample" | "repo" | "folder"> | undefined =
+    meta.source === "demo" ? { source: "demo" } : sample !== undefined ? { source: "sample", sample } : repo !== undefined ? { source: "github", repo } : folder !== undefined ? { source: "folder", folder } : undefined;
+  if (where === undefined) return undefined;
+  const bundled = where.source === "demo" || where.source === "sample";
+  const ran = events.find((e) => e.type === "command.ran");
+  const testCommand = ran?.type === "command.ran" ? ran.command : where.source === "sample" ? "node --test" : undefined;
+  const suite = events.find((e) => e.type === "artifact.accepted" && e.kind === "test_suite");
+  const firstTest = suite?.type === "artifact.accepted" ? (suite.artifact as { files?: { path?: string }[] }).files?.[0]?.path : undefined;
+  const testDir = bundled || firstTest === undefined || !firstTest.includes("/") ? undefined : firstTest.slice(0, firstTest.indexOf("/") + 1);
+  const models = started?.type === "run.started" ? started.models : undefined;
+  const calls = started?.type === "run.started" ? started.limits?.maxModelCalls : undefined;
+  return {
+    request: {
+      ...where,
+      title: started?.type === "run.started" ? started.request.title : meta.title,
+      body: started?.type === "run.started" ? started.request.body : "",
+      ...(testCommand === undefined ? {} : { testCommand }),
+      ...(testDir === undefined ? {} : { testDir }),
+      ...(models === undefined ? {} : { models: { strong: models.strong, fast: models.fast, roles: models.roles } }),
+      ...(calls === undefined || calls === DEFAULT_CONFIG.budget.maxModelCalls ? {} : { maxModelCalls: calls }),
+    },
+    whole: bundled,
+    tests: bundled || ran !== undefined,
+  };
 }
 
 interface ActiveRun {
@@ -309,9 +373,12 @@ export class RunManager {
 
   async summary(id: string): Promise<RunSummary> {
     const meta = await this.meta(id);
-    const view = projectRun(await this.events(id));
     const live = this.active.has(id);
+    const events = await this.events(id);
+    const view = projectRun(events);
     const unfinished = view.status === "running" || view.status === "awaiting_approval";
+    const at = standing(events);
+    const stopped = !live && view.status !== "succeeded";
     return {
       id,
       title: meta.title,
@@ -322,7 +389,25 @@ export class RunManager {
       modelCalls: view.modelCalls,
       tokens: view.tokens,
       live,
+      canContinue: stopped && (await this.cannotContinue(id, at, known(meta, events))) === undefined,
+      canRestart: stopped && known(meta, events)?.whole === true,
+      ...(stopped && at.ended?.cause !== undefined ? { cause: at.ended.cause } : {}),
     };
+  }
+
+  /** Why a run that is not going cannot be picked up where it stopped, or undefined when it can. */
+  private async cannotContinue(id: string, at: Standing, from: Known | undefined): Promise<string | undefined> {
+    if (at.ended?.status === "succeeded") return "This run finished. There is nothing left of it to continue.";
+    if (at.ended?.status === "rejected") return "This run ended when its plan was sent back. Start it again for a new plan.";
+    if (at.started === undefined || at.started.developers < 1) return "This run stopped before its team had started, so there is nothing to pick up. Start it again instead.";
+    if (!(await exists(path.join(this.dir(id), "workspace"))) || !(await exists(path.join(this.dir(id), "before.json")))) {
+      return "This run was recorded somewhere else. It can be read here, and not continued.";
+    }
+    if (from === undefined) return "This run was recorded somewhere else. It can be read here, and not continued.";
+    if (!from.tests) {
+      return "This run was started before the app kept the command that runs a project's tests, and it stopped before it had run them. Start it again from New run.";
+    }
+    return undefined;
   }
 
   /** Every run, newest first. */
@@ -345,10 +430,10 @@ export class RunManager {
     return () => run.listeners.delete(listener);
   }
 
-  private async create(title: string, source: string, spends: boolean): Promise<Meta> {
+  private async create(title: string, source: string, spends: boolean, request?: StartRequest): Promise<Meta> {
     const startedAt = (this.options.now ?? (() => new Date()))().toISOString();
     const id = `${startedAt.slice(0, 19).replace(/[-:T]/g, "")}-${randomBytes(3).toString("hex")}`;
-    const meta: Meta = { id, title, source, startedAt, spends };
+    const meta: Meta = { id, title, source, startedAt, spends, ...(request === undefined ? {} : { request }) };
     await mkdir(this.dir(id), { recursive: true });
     await writeFile(path.join(this.dir(id), "meta.json"), JSON.stringify(meta, null, 2), "utf8");
     return meta;
@@ -395,23 +480,98 @@ export class RunManager {
     }
   }
 
+  /** The settings a run's team works under, from what the run was started with. */
+  private configFor(request: StartRequest, maxTokens: number): TeamConfigInput {
+    if (request.source === "demo") return demoConfig;
+    const model = this.options.defaultModel ?? "strong";
+    return {
+      models: { strong: request.models?.strong || request.models?.fast || model, fast: request.models?.fast || request.models?.strong || model },
+      roleModels: request.models?.roles ?? {},
+      ...(request.testCommand ? { testCommand: request.testCommand } : {}),
+      ...(request.testDir ? { testDir: request.testDir.endsWith("/") ? request.testDir : `${request.testDir}/` } : {}),
+      testTimeoutMs: 900_000,
+      budget: { ...(request.maxModelCalls ? { maxModelCalls: request.maxModelCalls } : {}), maxTokens },
+    };
+  }
+
+  /** The model a run talks to: the scripted one for the demo, the real one otherwise. */
+  private providerFor(demo: boolean, past: readonly RunEvent[] = []): ModelProvider {
+    if (demo) return new ScriptedProvider(demoScript(), this.options.demoPace ?? { chunkChars: 14, delayMs: 30 }).resumeAfter(past);
+    if (this.options.provider === undefined) throw new RunError(400, "This server has no model provider. Only the demo can run.");
+    try {
+      return this.options.provider();
+    } catch (error) {
+      throw new RunError(400, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** Connect a run to its log on disk and to whoever is watching it. */
+  private wire(id: string, run: ActiveRun): { wiring: Wiring; store: JsonlEventStore; onEvent: (event: RunEvent) => void } {
+    // Someone watching must never be able to break the run they watch.
+    const say = (message: RunMessage): void => {
+      for (const listener of run.listeners) {
+        try {
+          listener(message);
+        } catch {
+          run.listeners.delete(listener);
+        }
+      }
+    };
+    const onEvent = (event: RunEvent): void => {
+      run.events.push(event);
+      say({ type: "event", event });
+    };
+    const store = new JsonlEventStore(path.join(this.dir(id), "events.jsonl"));
+    const wiring: Wiring = {
+      store,
+      runId: id,
+      onEvent,
+      onText: (call, chunk) => say({ type: "text", ...call, chunk }),
+      onRestart: (call) => say({ type: "text", ...call, chunk: "", restart: true }),
+      // Reasoning is not shown, only counted: how much of it arrived tells a watcher the model is at work.
+      onThinking: (call, chars) => say({ type: "text", ...call, chunk: "", thinking: chars }),
+      onControls: (controls) => {
+        run.controls = controls;
+      },
+      signal: run.abort.signal,
+      approve: () =>
+        new Promise<ApprovalDecision>((resolve) => {
+          run.decide = resolve;
+        }),
+    };
+    return { wiring, store, onEvent };
+  }
+
+  /** The file that says a run was going. It outlives the app only when the app stopped under the run. */
+  private marker(id: string): string {
+    return path.join(this.dir(id), "going");
+  }
+
+  /** Set a run's work going in the background, and clear up after it however it ends. */
+  private go(id: string, run: ActiveRun, wired: { store: JsonlEventStore; onEvent: (event: RunEvent) => void }, work: () => Promise<unknown>): void {
+    this.active.set(id, run);
+    void writeFile(this.marker(id), "", "utf8")
+      .then(work)
+      .catch((error: unknown) => {
+        const last = run.events.reduce((seq, event) => Math.max(seq, event.seq), 0);
+        const recorder = new Recorder(id, wired.store, () => new Date(), wired.onEvent, last);
+        recorder.emit({ type: "run.finished", status: "failed", reason: `internal error: ${error instanceof Error ? error.message : String(error)}`, cause: { kind: "internal" } });
+      })
+      .finally(async () => {
+        this.holding.delete(run);
+        this.active.delete(id);
+        await unlink(this.marker(id)).catch(() => undefined);
+        for (const listener of run.listeners) listener({ type: "end" });
+      });
+  }
+
   private async begin(
     request: StartRequest,
     run: ActiveRun,
     { demo, title, from, repo, sandbox }: { demo: boolean; title: string; from: string | undefined; repo: string; sandbox: Sandbox },
   ): Promise<RunSummary> {
-    const allowance = run.allowance;
     // Asked for before anything is created, so a missing key is an error message and not a broken run.
-    let provider: ModelProvider;
-    if (demo) provider = new ScriptedProvider(demoScript(), this.options.demoPace ?? { chunkChars: 14, delayMs: 30 });
-    else {
-      if (this.options.provider === undefined) throw new RunError(400, "This server has no model provider. Only the demo can run.");
-      try {
-        provider = this.options.provider();
-      } catch (error) {
-        throw new RunError(400, error instanceof Error ? error.message : String(error));
-      }
-    }
+    const provider = this.providerFor(demo);
 
     const sourceLabel = demo
       ? "demo"
@@ -420,7 +580,21 @@ export class RunManager {
         : request.source === "github"
           ? `copy of github.com/${repo}`
           : `copy of ${from}`;
-    const meta = await this.create(title, sourceLabel, !demo);
+    // Kept with the run, so that it can be continued, or started again, with what it was given.
+    const kept: StartRequest = {
+      source: request.source,
+      ...(request.sample ? { sample: request.sample } : {}),
+      ...(from !== undefined && request.source === "folder" ? { folder: from } : {}),
+      ...(request.source === "github" ? { repo } : {}),
+      title,
+      body: demo ? demoRequest.body : (request.body ?? ""),
+      ...(request.setup ? { setup: request.setup } : {}),
+      ...(request.testCommand ? { testCommand: request.testCommand } : {}),
+      ...(request.testDir ? { testDir: request.testDir } : {}),
+      ...(request.models ? { models: request.models } : {}),
+      ...(request.maxModelCalls ? { maxModelCalls: request.maxModelCalls } : {}),
+    };
+    const meta = await this.create(title, sourceLabel, !demo, kept);
     const workspace = await Workspace.open(path.join(this.dir(meta.id), "workspace"), { sandbox });
     if (from !== undefined) await copyProject(from, workspace.root);
     if (request.source === "github") {
@@ -432,76 +606,115 @@ export class RunManager {
       }
     }
 
-    this.active.set(meta.id, run);
-    const say = (message: RunMessage): void => {
-      for (const listener of run.listeners) listener(message);
-    };
-    const onEvent = (event: RunEvent): void => {
-      run.events.push(event);
-      say({ type: "event", event });
-    };
-    const store = new JsonlEventStore(path.join(this.dir(meta.id), "events.jsonl"));
-
-    const model = this.options.defaultModel ?? "strong";
-    const config: TeamConfigInput = demo
-      ? demoConfig
-      : {
-          models: { strong: request.models?.strong || request.models?.fast || model, fast: request.models?.fast || request.models?.strong || model },
-          roleModels: request.models?.roles ?? {},
-          ...(request.testCommand ? { testCommand: request.testCommand } : {}),
-          ...(request.testDir ? { testDir: request.testDir.endsWith("/") ? request.testDir : `${request.testDir}/` } : {}),
-          testTimeoutMs: 900_000,
-          budget: { ...(request.maxModelCalls ? { maxModelCalls: request.maxModelCalls } : {}), maxTokens: allowance },
-        };
-
-    const work = async (): Promise<void> => {
-      const body = demo ? demoRequest.body : (request.body ?? "");
+    const wired = this.wire(meta.id, run);
+    const config = this.configFor(kept, run.allowance);
+    this.go(meta.id, run, wired, async () => {
+      const body = kept.body ?? "";
       if (request.setup && !demo) {
         // Installing a project is the one command that gets the network. It is still shut in everywhere else.
         const setup = await workspace.run(request.setup, 900_000, { network: true });
         if (setup.exitCode !== 0) {
           // Recorded as a run that failed at once, so the viewer has one shape to deal with.
-          const recorder = new Recorder(meta.id, store, () => new Date(), onEvent);
+          const recorder = new Recorder(meta.id, wired.store, () => new Date(), wired.onEvent);
           recorder.emit({ type: "run.started", request: { title, body }, developers: 0 });
-          recorder.emit({ type: "run.finished", status: "failed", reason: `setup failed: \`${request.setup}\`: ${setup.outputTail.slice(-600)}` });
+          recorder.emit({ type: "run.finished", status: "failed", reason: `setup failed: \`${request.setup}\`: ${setup.outputTail.slice(-600)}`, cause: { kind: "internal" } });
           return;
         }
       }
       const before = await snapshotWorkspace(workspace);
       await writeFile(path.join(this.dir(meta.id), "before.json"), JSON.stringify([...before]), "utf8");
-      await runTeam({
-        request: { title, body },
-        workspace,
-        provider,
-        config,
-        store,
-        runId: meta.id,
-        onEvent,
-        onText: (call, chunk) => say({ type: "text", ...call, chunk }),
-        onRestart: (call) => say({ type: "text", ...call, chunk: "", restart: true }),
-        // Reasoning is not shown, only counted: how much of it arrived tells a watcher the model is at work.
-        onThinking: (call, chars) => say({ type: "text", ...call, chunk: "", thinking: chars }),
-        onControls: (controls) => {
-          run.controls = controls;
-        },
-        signal: run.abort.signal,
-        approve: () =>
-          new Promise<ApprovalDecision>((resolve) => {
-            run.decide = resolve;
-          }),
-      });
-    };
-    void work()
-      .catch((error: unknown) => {
-        const recorder = new Recorder(meta.id, store, () => new Date(), onEvent);
-        recorder.emit({ type: "run.finished", status: "failed", reason: `internal error: ${error instanceof Error ? error.message : String(error)}` });
-      })
-      .finally(() => {
-        this.holding.delete(run);
-        this.active.delete(meta.id);
-        say({ type: "end" });
-      });
+      await runTeam({ request: { title, body }, workspace, provider, config, ...wired.wiring });
+    });
     return this.summary(meta.id);
+  }
+
+  /**
+   * Pick a run up where it stopped. Everything its log holds is kept: the team goes on from there, in the same
+   * copy of the project, and what happens next is added to the same log. `by` is "restart" when the app does
+   * this itself, for a run that was going when it last stopped.
+   */
+  async continue(id: string, options: { note?: unknown; by?: "you" | "restart" } = {}): Promise<RunSummary> {
+    this.dir(id);
+    if (this.active.has(id)) throw new RunError(409, "This run is going. There is nothing to continue.");
+    const meta = await this.meta(id);
+    const events = await this.events(id);
+    const from = known(meta, events);
+    const refusal = await this.cannotContinue(id, standing(events), from);
+    if (refusal !== undefined || from === undefined) throw new RunError(409, refusal ?? "This run cannot be continued.");
+    const started = events[0];
+    if (started?.type !== "run.started") throw new RunError(409, "This run's log does not begin with its start, so it cannot be continued.");
+    const request = from.request;
+    const note = typeof options.note === "string" ? options.note : "";
+
+    const sandbox = await this.sandbox();
+    if (sandbox.status.kind === "none" && sandbox.status.refuses) {
+      throw new RunError(503, `Runs are switched off on this machine: the commands of a run must be isolated here, and ${sandbox.status.reason}.`);
+    }
+    const demo = request.source === "demo";
+    const run: ActiveRun = { events: [...events], listeners: new Set(), abort: new AbortController(), allowance: 0 };
+    // The day's limits hold for a run that goes on as they do for one that starts.
+    if (!demo) await this.admit(run);
+    try {
+      const provider = this.providerFor(demo, events);
+      const tokensLeft = demo ? undefined : run.allowance;
+      const config = this.configFor(request, DEFAULT_CONFIG.budget.maxTokens);
+      const given = resolveConfig(config);
+      // What the run may have used in all once it goes on, so that the day's count sees what it still holds.
+      run.allowance = demo ? 0 : resumeTerms(events, { budget: given.budget, reviewRounds: given.limits.reviewRounds, testRounds: given.limits.testRounds }, tokensLeft).limits.maxTokens;
+      const before = new Map(JSON.parse(await readFile(path.join(this.dir(id), "before.json"), "utf8")) as [string, string][]);
+      const workspace = await Workspace.open(path.join(this.dir(id), "workspace"), { sandbox });
+      const wired = this.wire(id, run);
+      this.go(id, run, wired, () =>
+        runTeam({
+          request: started.request,
+          workspace,
+          provider,
+          config,
+          ...wired.wiring,
+          resume: { events, before, by: options.by ?? "you", ...(note.trim() === "" ? {} : { note }), ...(tokensLeft === undefined ? {} : { tokensLeft }) },
+        }),
+      );
+    } catch (error) {
+      this.holding.delete(run);
+      throw error;
+    }
+    return this.summary(id);
+  }
+
+  /** Start a run over: a new run, in a fresh copy of the project, with what this one was started with. */
+  async again(id: string): Promise<RunSummary> {
+    this.dir(id);
+    const meta = await this.meta(id);
+    const from = known(meta, await this.events(id));
+    if (from === undefined) throw new RunError(409, "This run was recorded somewhere else, so there is nothing here to start it from.");
+    if (!from.whole) throw new RunError(409, "This run was started before the app kept what a run is started with. Start it again from New run.");
+    return this.start(from.request);
+  }
+
+  /**
+   * Called once when the app starts. A run that was going when the app last stopped is picked up where its log
+   * ends, so that a restart, such as the one an update makes, costs a run no more than the replies that were
+   * being written. A run is left for a person when the last time this was done for it, it started calls and none
+   * came back: that run may be what takes the app down. Returns the runs that were picked up.
+   */
+  async recover(): Promise<string[]> {
+    const root = path.join(this.options.dataDir, "runs");
+    if (!(await exists(root))) return [];
+    const picked: string[] = [];
+    for (const entry of await readdir(root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^[a-z0-9-]+$/.test(entry.name) || this.active.has(entry.name) || !(await exists(this.marker(entry.name)))) continue;
+      const id = entry.name;
+      try {
+        const at = standing(await this.events(id));
+        if (at.ended !== undefined || at.stalled) throw new Error("left as it is");
+        await this.continue(id, { by: "restart" });
+        picked.push(id);
+      } catch {
+        // Whatever stood in the way, the run stays as it was, for a person to continue or start again.
+        await unlink(this.marker(id)).catch(() => undefined);
+      }
+    }
+    return picked;
   }
 
   /**

@@ -453,6 +453,10 @@ async function ui(argv: string[]): Promise<number> {
   const listensBeyond = !["127.0.0.1", "::1", "localhost"].includes((values.listen ?? env["ENSEMBLE_LISTEN"] ?? "127.0.0.1").trim());
   if (listensBeyond || signIn === "on") console.log("It asks for the owner's password. The first person to open it chooses one.");
   console.log(listensBeyond ? "It answers the devices on its private network. Press Ctrl+C to close it." : "It answers this computer only. Press Ctrl+C to close it.");
+  // A run that was going when the app last stopped goes on from its log: a restart costs it only the replies
+  // that were being written.
+  const picked = await manager.recover();
+  if (picked.length > 0) console.log(`Picked up ${picked.length === 1 ? "the run" : `${picked.length} runs`} that ${picked.length === 1 ? "was" : "were"} going when the app last stopped.`);
   await new Promise<void>((resolve) => process.once("SIGINT", resolve));
   await server.close();
   return 0;
