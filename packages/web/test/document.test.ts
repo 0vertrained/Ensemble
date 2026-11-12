@@ -85,6 +85,21 @@ describe("the case file built from a run's events", () => {
     expect(buildDocument(events).wiki).toBeUndefined();
     const shown = { type: "wiki.consulted", pages: [{ slug: "text-utilities", title: "Text utilities" }], of: 7, seq: 2, runId: "r", at: "2026-01-01T00:00:00Z" } as RunEvent;
     expect(buildDocument([events[0] as RunEvent, shown, ...events.slice(1)]).wiki).toEqual({ pages: [{ slug: "text-utilities", title: "Text utilities" }], of: 7 });
+    // A newer log also says how each page was found, and whether the search could go by meaning.
+    const found = { ...shown, pages: [{ slug: "text-utilities", title: "Text utilities", by: "meaning" }], meaning: true } as RunEvent;
+    expect(buildDocument([events[0] as RunEvent, found, ...events.slice(1)]).wiki).toEqual({ pages: [{ slug: "text-utilities", title: "Text utilities", by: "meaning" }], of: 7, meaning: true });
+  });
+
+  it("keeps what a role looked up in the wiki beside what it read in the repository", () => {
+    const at = { runId: "r", at: "2026-01-01T00:00:00Z" };
+    const looked = [
+      { type: "tool.used", role: "product_owner", agent: "product-owner", tool: "wiki_search", target: "how tests are run", ok: true, chars: 120, seq: 3, ...at },
+      { type: "tool.used", role: "product_owner", agent: "product-owner", tool: "wiki_read", target: "testing", ok: true, chars: 300, seq: 4, ...at },
+    ] as RunEvent[];
+    expect(buildDocument([events[0] as RunEvent, ...looked]).lookups).toMatchObject([
+      { agent: "product-owner", tool: "wiki_search", target: "how tests are run", ok: true },
+      { agent: "product-owner", tool: "wiki_read", target: "testing", ok: true },
+    ]);
   });
 
   it("says plainly why a run stopped", () => {

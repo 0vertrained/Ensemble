@@ -33,6 +33,16 @@ const WHO: Record<Ink, string> = {
   re: "Release",
 };
 /** The seat in the team's room each of them has, which is also which robot is theirs. */
+/** What an agent did when it looked something up, and how a wiki page handed to the team was found. */
+const LOOKED: Record<string, string> = {
+  read_file: "read",
+  search: "searched for",
+  list_files: "listed",
+  wiki_search: "searched the wiki for",
+  wiki_read: "read the wiki page",
+};
+const FOUND_BY = { words: "its words", meaning: "its meaning", both: "its words and its meaning" } as const;
+
 const SEAT: Record<Ink, string> = {
   po: "product-owner",
   ar: "architect",
@@ -850,15 +860,17 @@ export function RunView({ id }: { id: string }) {
           <p className="facts-note">
             <Labelled name="Wiki">
               {doc.wiki.pages.length === 0
-                ? `The team was shown the index of its ${plural(doc.wiki.of, "page")}. None of them shared enough with this request to be shown in full.`
-                : `The team was shown ${doc.wiki.pages.length === 1 ? "this page" : `these ${doc.wiki.pages.length} pages`} of its wiki, out of ${doc.wiki.of}: `}
+                ? `The team was shown the index of its ${plural(doc.wiki.of, "page")}, and could search them. None answered this request closely enough to be handed over.`
+                : `The team was handed ${doc.wiki.pages.length === 1 ? "this page" : `these ${doc.wiki.pages.length} pages`} of its wiki, out of ${doc.wiki.of}: `}
               {doc.wiki.pages.map((page, i) => (
                 <span key={page.slug}>
                   {i > 0 && ", "}
                   {isStatic ? page.title : <a href={`#wiki-${page.slug}`}>{page.title}</a>}
+                  {page.by !== undefined && ` (found by ${FOUND_BY[page.by]})`}
                 </span>
               ))}
               {doc.wiki.pages.length > 0 && "."}
+              {doc.wiki.meaning === false && " The search went by words alone."}
             </Labelled>
           </p>
         )}
@@ -1234,7 +1246,7 @@ export function RunView({ id }: { id: string }) {
         <Panel
           id="sec-harness"
           title="What the harness did"
-          by={`${plural(doc.sentBack.length, "reply", "replies")} sent back, ${plural(doc.lookups.length, "file lookup")}${doc.resumes.length > 0 ? `, picked up ${doc.resumes.length === 1 ? "once" : `${doc.resumes.length} times`}` : ""}`}
+          by={`${plural(doc.sentBack.length, "reply", "replies")} sent back, ${plural(doc.lookups.length, "lookup")}${doc.resumes.length > 0 ? `, picked up ${doc.resumes.length === 1 ? "once" : `${doc.resumes.length} times`}` : ""}`}
           fold
           open={false}
         >
@@ -1264,7 +1276,7 @@ export function RunView({ id }: { id: string }) {
               {doc.lookups.map((lookup) => (
                 <li key={lookup.seq}>
                   <span className="lbl">{WHO[lookup.ink]}</span>
-                  {lookup.tool === "read_file" ? "read" : lookup.tool === "search" ? "searched for" : "listed"} <span className="path">{lookup.target}</span>
+                  {LOOKED[lookup.tool] ?? "asked for"} <span className="path">{lookup.target}</span>
                   {lookup.ok ? "" : " (refused)"}
                 </li>
               ))}

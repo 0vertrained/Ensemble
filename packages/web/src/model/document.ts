@@ -101,8 +101,11 @@ export interface RunDocument {
   reason?: string;
   /** Why a run that stopped short ended, where the log says so in a form the page can explain. */
   cause?: EndCause;
-  /** What the team was shown of its wiki: these pages in full, out of `of` pages in all. */
-  wiki?: { pages: { slug: string; title: string }[]; of: number };
+  /**
+   * What the team was shown of its wiki: these pages, out of `of` pages in all, with how each was found.
+   * `meaning` says whether the search could go by meaning as well as by words; older logs do not say.
+   */
+  wiki?: { pages: { slug: string; title: string; by?: "words" | "meaning" | "both" }[]; of: number; meaning?: boolean };
   /** Each time the run was picked up after it had stopped. */
   resumes: { seq: number; at: string; by: "you" | "restart"; note?: string }[];
   limits?: { maxModelCalls: number; maxTokens: number };
@@ -325,7 +328,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         });
         break;
       case "wiki.consulted":
-        doc.wiki = { pages: event.pages, of: event.of };
+        doc.wiki = { pages: event.pages, of: event.of, ...(event.meaning === undefined ? {} : { meaning: event.meaning }) };
         break;
       case "approval.requested":
         doc.approval = { state: "waiting" };

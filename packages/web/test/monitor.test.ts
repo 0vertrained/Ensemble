@@ -171,6 +171,19 @@ describe("what the phone monitor shows of a run", () => {
     expect(alerts.every((l) => l.tone === "a")).toBe(true);
   });
 
+  it("shows an agent looking in the wiki, in a line that fits", () => {
+    const start = upTo((e) => e.type === "agent.called");
+    const looked = and(
+      start,
+      { type: "tool.used", role: "product_owner", agent: "product-owner", tool: "wiki_search", target: "how the tests are run and what must never be touched by them", ok: true, chars: 200 },
+      { type: "tool.used", role: "product_owner", agent: "product-owner", tool: "wiki_read", target: "testing", ok: true, chars: 300 },
+      { type: "tool.used", role: "product_owner", agent: "product-owner", tool: "wiki_read", target: "no such page", ok: false, chars: 0 },
+    );
+    const log = seat(buildMonitor(looked), "product-owner").log.map((l) => l.t);
+    expect(log.slice(-3)).toEqual([expect.stringMatching(/^> wiki\? how the tests are run/), "> wiki testing", "[fail] wiki no such page"]);
+    for (const line of log) expect(line.length).toBeLessThanOrEqual(LOG_CHARS);
+  });
+
   it("shows what a person did to an agent: paused, boosted, asked and told", () => {
     const base = upTo((e) => e.type === "approval.requested");
     const view = buildMonitor(
