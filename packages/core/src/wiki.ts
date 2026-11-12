@@ -77,6 +77,26 @@ export function linksIn(body: string): string[] {
   return found;
 }
 
+/** Words too common to say what a text is about. */
+const COMMON = new Set(
+  ("the and for are but not you all any can had her was one our out has have this that with from they will would there their what " +
+    "about which when make like time just know take into your some could them than then now only its over also back after use two how " +
+    "work first well way even new want because these give most add adds added need needs should must each both more when where while " +
+    "does done being been were shall may might such via per same other another every many much very too yet still so if or as at by " +
+    "in is it of on to up we an be do no a i").split(" "),
+);
+
+/** The words of a text that say what it is about: lower case, plurals folded, common words left out. */
+function wordsOf(text: string): Set<string> {
+  const words = new Set<string>();
+  for (const raw of text.toLowerCase().match(/[a-z0-9][a-z0-9_]{2,}/g) ?? []) {
+    const word = raw.length > 3 && raw.endsWith("s") && !raw.endsWith("ss") ? raw.slice(0, -1) : raw;
+    if (!COMMON.has(word) && !COMMON.has(raw)) words.add(word);
+    if (words.size >= 200) break;
+  }
+  return words;
+}
+
 const oneLine = (text: string, most: number): string => text.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, most).trim();
 
 function parse(slug: string, text: string): WikiEntry & { body: string } {
@@ -254,6 +274,25 @@ export class Wiki {
       const score = words.reduce((sum, word) => sum + (head.includes(word) ? 3 : 0) + Math.min(3, text.split(word).length - 1), 0);
       const line = page.body.split("\n").find((l) => words.some((word) => l.toLowerCase().includes(word))) ?? "";
       hits.push({ slug: page.slug, title: page.title, summary: page.summary, line: line.trim().slice(0, 200), score });
+    }
+    return hits.sort((a, b) => b.score - a.score || a.slug.localeCompare(b.slug)).slice(0, most).map(({ score: _score, ...hit }) => hit);
+  }
+
+  /**
+   * The pages a piece of text is about, best first: the ones that share its words, where a word in a page's
+   * title or summary counts for more than one in its text. Unlike `search`, not every word has to be there, so a
+   * whole request can be handed in. A page has to share more than one passing word to count.
+   */
+  async related(text: string, most = 3): Promise<{ slug: string; title: string; summary: string }[]> {
+    const wanted = wordsOf(text);
+    if (wanted.size === 0) return [];
+    const hits: { slug: string; title: string; summary: string; score: number }[] = [];
+    for (const page of await this.load()) {
+      const head = wordsOf(`${page.title} ${page.summary} ${page.slug.replaceAll("-", " ")}`);
+      const body = wordsOf(page.body);
+      let score = 0;
+      for (const word of wanted) score += head.has(word) ? 3 : body.has(word) ? 1 : 0;
+      if (score >= 4) hits.push({ slug: page.slug, title: page.title, summary: page.summary, score });
     }
     return hits.sort((a, b) => b.score - a.score || a.slug.localeCompare(b.slug)).slice(0, most).map(({ score: _score, ...hit }) => hit);
   }

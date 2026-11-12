@@ -120,6 +120,11 @@ export type EventBody =
   | { type: "operator.nudged"; agent: string; report: string }
   /** A note the person sent the agent. It goes into every prompt that agent is given from then on. */
   | { type: "operator.message"; agent: string; text: string }
+  /**
+   * The team was shown its wiki: every page as one line, and these pages in full, picked by the harness for
+   * sharing the request's words. `of` is how many pages the wiki held.
+   */
+  | { type: "wiki.consulted"; pages: { slug: string; title: string }[]; of: number }
   | { type: "approval.requested"; gate: "plan" }
   | { type: "approval.resolved"; gate: "plan"; approved: boolean; by: string; note?: string }
   /**

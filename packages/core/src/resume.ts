@@ -221,6 +221,9 @@ function identity(body: EventBody): string | undefined {
       return `${body.type}|${body.command}`;
     case "approval.requested":
       return `${body.type}|${body.gate}`;
+    case "wiki.consulted":
+      // Once a run. A run that is continued looks again, since the wiki may have grown, and does not say so twice.
+      return body.type;
     case "approval.resolved":
       return `${body.type}|${body.gate}|${body.approved}`;
     default:
