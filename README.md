@@ -41,6 +41,8 @@ This builds everything and opens the app at `http://localhost:4317`. Without a k
 - **A run is everything the team wrote.** Beside the room are the request, the requirements, the architecture, the plan, each task with every draft and what the reviewer said about it, the tests, the harness's own test runs, security and the release note. Whoever wrote a part stands at its head.
 - **You watch it being written.** A reply appears as the model produces it, and each part lights when its turn comes. What the harness checked itself, such as a test run, wears a double border; everything else is an agent's word.
 - **Nothing is written until you approve.** The plan waits for you: the alarm and the bell blink until you answer. Sending the plan back takes a reason and ends the run.
+- **A run that stopped can go on.** A run you stopped, one a failed call ended, one that ran out of its budget or its rounds, and one the app was closed under each show two keys. **Continue** picks the run up where its log ends: everything that was finished is kept, and only a reply that was being written is asked for again. A run that ended on a limit is given that limit once more, and you can send the whole team one line as you continue, which is how you answer a team that stopped to ask for help. **Start again** begins a new run from the same request in a fresh copy of the project.
+- **A restart does not lose a run.** A run that was going when the app stopped is picked up by itself when the app starts again, and a plan that was waiting for you waits again. If picking a run up gets no reply at all before the app stops once more, it is left for you to continue.
 - **Every run can be replayed.** A screen at any moment is a function of the events up to that moment, so a finished run plays back and scrubs like a recording, the room included. **Open a run log** loads one recorded elsewhere, such as on a GitHub runner.
 - **The team works on a copy.** The folder you choose is copied to a scratch workspace first and is never changed.
 - **It answers this computer only.** The server listens on localhost, refuses requests addressed to any other name, and needs the page's own token for anything that changes state.
@@ -208,6 +210,8 @@ The rules the engine enforces:
 - **Commands are shut in.** Where the machine has a sandbox, the install command and every test run execute inside it, and the run log records whether each one was isolated.
 - **Untrusted input is fenced.** The request, repository contents, tool results and command output are marked as data in every prompt.
 - **Everything is an event.** The run is an append-only log. Status, cost per role and the timeline are computed from it, and any run can be replayed.
+- **A run is continued from its log.** Nothing records where a run was. To continue one, the same pipeline runs again over the run's own log: every answer the log holds is handed back in place of a model call, the plan's approval and each test result are taken from the log, and no event the log already holds is written twice. Where the log runs out, the run is simply live again. The files are rebuilt the same way: each file the run wrote is put back to what it held before the run, and the changes land again in order, so the workspace is what the log says it is even when the process died in the middle of a write. A test cuts two scripted runs at every one of their events and continues each: all of them end as the uncut run did, with no finished answer asked for again.
+- **Stopping is not an answer.** A run stopped while its plan waits ends stopped, with the plan unanswered, so that continuing it asks you again.
 
 ## Layout
 
@@ -232,6 +236,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | `core/src/workspace.ts` | Path-safe file access and command execution |
 | `core/src/sandbox.ts` | The sandbox every command of a run executes in |
 | `core/src/events.ts`, `projection.ts` | The event log and the state computed from it |
+| `core/src/resume.ts` | Continuing a run from its log: what the log holds, what a continued run is given |
 | `core/src/provider.ts` | The model interface and the scripted provider |
 | `core/src/providers/ollama.ts` | Ollama Cloud and local Ollama |
 | `server/src/settings.ts` | The saved model key and the daily limits |
@@ -252,7 +257,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | Milestone | Scope |
 | --- | --- |
 | M0 (done) | Orchestrator kernel, scripted provider, CLI, tests |
-| M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux and macOS (done); other providers, git worktrees per developer, resume from the log |
+| M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux and macOS (done); continuing a stopped or interrupted run from its log (done); other providers, git worktrees per developer |
 | M2 | GitHub App: issue in, draft pull request out |
 | M3 (started) | Web UI: live run view, approving a plan and sending it back, replay, new-run form (done); every screen on one segment display, the phone monitor and Overclock (done); key and daily limit in Settings, owner password on a server (done); benchmark results, team settings, accounts for more than one person |
 | M4 (started) | Evals: reviewer check and team benchmark with hidden checks (done); more and larger tasks, team versus single agent, role ablations |
@@ -271,7 +276,11 @@ benchmarks      tasks with hidden checks and reference solutions
 - The app is for one person. On your own computer it answers that computer only and asks for nothing. On a private server it asks for one password, the owner's; there are no accounts. It does not encrypt its own traffic, so it refuses to listen anywhere but localhost or a Tailscale address.
 - The app and the monitor have been checked in Chrome, at desktop and phone sizes. They have not been tried in Safari or Firefox, or on a phone.
 - The monitor does not send a notification when the plan starts waiting: web push needs HTTPS, and the server speaks plain HTTP inside Tailscale.
-- Sending the plan back ends the run. A plan cannot yet be returned to the tech lead to be revised.
+- Sending the plan back ends the run. A plan cannot yet be returned to the tech lead to be revised; start the run again for a new plan.
+- Continuing a run asks again for any reply that was being written when it stopped, and that turn's look at the repository is made again with it. A call that never came back still counts against the run's model calls.
+- When a run is continued after the security review blocked it, the review is asked for again; nothing sends the finding to a developer to fix first.
+- A run started before the app kept what a run is started with can be continued only if its log shows how its tests are run, and can be started again only if it used the demo or the sample project.
+- Runs started from the command line with `run` cannot be continued; continuing is done in the app.
 - Beside a wide screen the team's room is drawn a little smaller when the window is too short to hold it, which leaves its pixels uneven on a screen that is not high-density.
 - The tokens per second shown in Overclock is an estimate from the characters arriving, at four to a token. What a run is charged for is counted from the model's own figures when each reply ends.
 - Automated accessibility checks pass on every screen. They cover only part of what the standard asks; the app has not been tested by hand with a screen reader.
@@ -280,4 +289,3 @@ benchmarks      tasks with hidden checks and reference solutions
 - A change cannot delete or rename a file, and QA cannot change an existing test, so a request that deliberately changes old behavior will fail its old tests.
 - Each lookup resends the agent's whole context, which costs tokens on long turns.
 - Parallel developers share one working directory; file ownership keeps them apart. Worktrees arrive in M1.
-- A stopped run cannot be resumed yet.
