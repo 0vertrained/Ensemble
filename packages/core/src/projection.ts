@@ -23,6 +23,8 @@ export interface RunView {
   lookups: number;
   testRuns: { passed: boolean; durationMs: number }[];
   filesWritten: string[];
+  /** Times the run was picked up again after it had stopped. */
+  resumed: number;
 }
 
 export function projectRun(events: readonly RunEvent[]): RunView {
@@ -41,8 +43,10 @@ export function projectRun(events: readonly RunEvent[]): RunView {
     lookups: 0,
     testRuns: [],
     filesWritten: [],
+    resumed: 0,
   };
   const files = new Set<string>();
+  let waiting = false;
 
   for (const event of events) {
     switch (event.type) {
@@ -94,14 +98,22 @@ export function projectRun(events: readonly RunEvent[]): RunView {
         view.testRuns.push({ passed: event.exitCode === 0 && !event.timedOut, durationMs: event.durationMs });
         break;
       case "approval.requested":
+        waiting = true;
         view.status = "awaiting_approval";
         break;
       case "approval.resolved":
+        waiting = false;
         view.status = "running";
         break;
       case "run.finished":
         view.status = event.status;
         if (event.reason !== undefined) view.reason = event.reason;
+        break;
+      case "run.resumed":
+        // Going again, and still waiting on the plan if that is where it had stopped.
+        view.status = waiting ? "awaiting_approval" : "running";
+        delete view.reason;
+        view.resumed += 1;
         break;
       default:
         break;

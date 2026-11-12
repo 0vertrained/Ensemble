@@ -9,6 +9,7 @@ export * from "./events.js";
 export * from "./plan.js";
 export * from "./projection.js";
 export * from "./provider.js";
+export * from "./resume.js";
 export * from "./roles.js";
 export * from "./sandbox.js";
 export * from "./workspace.js";

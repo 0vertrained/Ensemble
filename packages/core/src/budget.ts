@@ -22,23 +22,39 @@ export function priceOf(price: ModelPrice | undefined, inputTokens: number, outp
   return (inputTokens * price.inputPerMTok + outputTokens * price.outputPerMTok) / 1_000_000;
 }
 
-export class BudgetTracker {
-  private calls = 0;
-  private costUsd = 0;
-  private tokens = 0;
+/** What a run has spent so far. */
+export interface Spent {
+  /** Model calls started, whether or not each one came back. */
+  calls: number;
+  costUsd: number;
+  tokens: number;
+}
 
-  constructor(private readonly limits: BudgetLimits) {}
+export class BudgetTracker {
+  private calls: number;
+  private costUsd: number;
+  private tokens: number;
+
+  /** `spent` is what the run had used before this process took it up, for a run that is being continued. */
+  constructor(
+    private readonly limits: BudgetLimits,
+    spent: Spent = { calls: 0, costUsd: 0, tokens: 0 },
+  ) {
+    this.calls = spent.calls;
+    this.costUsd = spent.costUsd;
+    this.tokens = spent.tokens;
+  }
 
   /** Call before a model request. Throws when the run has no budget left. */
   reserveCall(): void {
     if (this.calls >= this.limits.maxModelCalls) {
-      throw new RunStopped("failed", `budget: reached the limit of ${this.limits.maxModelCalls} model calls`);
+      throw new RunStopped("failed", `budget: reached the limit of ${this.limits.maxModelCalls} model calls`, { kind: "budget", limit: "calls" });
     }
     if (this.costUsd >= this.limits.maxCostUsd) {
-      throw new RunStopped("failed", `budget: spent $${this.costUsd.toFixed(4)} of $${this.limits.maxCostUsd.toFixed(2)}`);
+      throw new RunStopped("failed", `budget: spent $${this.costUsd.toFixed(4)} of $${this.limits.maxCostUsd.toFixed(2)}`, { kind: "budget", limit: "cost" });
     }
     if (this.tokens >= this.limits.maxTokens) {
-      throw new RunStopped("failed", `budget: used ${this.tokens} of ${this.limits.maxTokens} tokens`);
+      throw new RunStopped("failed", `budget: used ${this.tokens} of ${this.limits.maxTokens} tokens`, { kind: "budget", limit: "tokens" });
     }
     this.calls += 1;
   }

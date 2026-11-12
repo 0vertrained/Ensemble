@@ -3,7 +3,7 @@
  * order. The log is the source of truth: the UI, cost reports and replay are
  * all projections of it.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import type { ArtifactKind } from "./artifacts.js";
 import type { RoleId } from "./roles.js";
@@ -19,6 +19,39 @@ export type StageName =
   | "release";
 
 export type RunStatus = "succeeded" | "failed" | "escalated" | "rejected";
+
+/**
+ * Why a run ended short of success, in a form code can act on: continuing a run gives back the one thing that
+ * ended it. The sentence for people is the event's `reason`.
+ */
+export type EndCause =
+  /** A limit on spending was reached. */
+  | { kind: "budget"; limit: "calls" | "cost" | "tokens" }
+  /** An agent used up its attempts without an answer the harness could accept. */
+  | { kind: "attempts"; agent: string }
+  /** A task was still not approved when its rework rounds ran out. */
+  | { kind: "review"; taskId: string }
+  /** The tests still failed when the fix rounds ran out. */
+  | { kind: "tests" }
+  /** The security review blocked the change. */
+  | { kind: "security" }
+  /** The person sent the plan back. */
+  | { kind: "plan" }
+  /** A call to the model service failed. */
+  | { kind: "provider"; agent: string }
+  /** A person stopped the run, or the app did on their behalf, as when the day's limit is reached. */
+  | { kind: "stopped" }
+  /** The harness itself could not go on. */
+  | { kind: "internal" };
+
+/** The limits a run goes on under after it has been continued. */
+export interface ResumedLimits {
+  maxModelCalls: number;
+  maxTokens: number;
+  maxCostUsd: number;
+  reviewRounds: number;
+  testRounds: number;
+}
 
 export type EventBody =
   | {
@@ -37,6 +70,9 @@ export type EventBody =
       type: "model.responded";
       role: RoleId;
       agent: string;
+      /** What the reply was for. Absent from logs written before this was recorded. */
+      kind?: ArtifactKind;
+      subject?: string;
       model: string;
       inputTokens: number;
       outputTokens: number;
@@ -86,7 +122,23 @@ export type EventBody =
   | { type: "operator.message"; agent: string; text: string }
   | { type: "approval.requested"; gate: "plan" }
   | { type: "approval.resolved"; gate: "plan"; approved: boolean; by: string; note?: string }
-  | { type: "run.finished"; status: RunStatus; reason?: string };
+  /**
+   * A run that had stopped goes on from where its log ends. Everything before this event is kept: no answer the
+   * log already holds is asked for again. `by` is who picked it up: a person, or the app when it started and
+   * found the run cut off.
+   */
+  | {
+      type: "run.resumed";
+      by: "you" | "restart";
+      /** What the person told the whole team as they continued. It goes into every prompt from then on. */
+      note?: string;
+      /** The limits in force from here on. They are wider than the run's first ones when it had ended on one. */
+      limits: ResumedLimits;
+      /** An answer the run ended on that is asked for again, such as a security review that blocked the change. */
+      again?: { kind: ArtifactKind; subject?: string };
+    }
+  /** `cause` is absent from logs written before it was recorded; `endCause` works it out from the reason. */
+  | { type: "run.finished"; status: RunStatus; reason?: string; cause?: EndCause };
 
 export type RunEvent = EventBody & { seq: number; runId: string; at: string };
 
@@ -105,10 +157,14 @@ export class MemoryEventStore implements EventStore {
   }
 }
 
-/** One JSON object per line. Synchronous appends keep the log ordered and crash-safe. */
+/**
+ * One JSON object per line. Synchronous appends keep the log ordered and crash-safe: a process that dies in the
+ * middle of a line leaves that one line torn, and opening the log again cuts it off so the next line starts clean.
+ */
 export class JsonlEventStore implements EventStore {
   constructor(private readonly file: string) {
     mkdirSync(dirname(file), { recursive: true });
+    mendJsonl(file);
   }
   append(event: RunEvent): void {
     appendFileSync(this.file, JSON.stringify(event) + "\n");
@@ -118,22 +174,55 @@ export class JsonlEventStore implements EventStore {
   }
 }
 
-export function readJsonl(file: string): RunEvent[] {
-  return readFileSync(file, "utf8")
-    .split("\n")
-    .filter((line) => line.trim().length > 0)
-    .map((line) => JSON.parse(line) as RunEvent);
+/** Cut a log back to its last whole line. A line is torn only when the process died while writing it. */
+export function mendJsonl(file: string): void {
+  if (!existsSync(file)) return;
+  const size = statSync(file).size;
+  if (size === 0) return;
+  const fd = openSync(file, "r+");
+  try {
+    const last = Buffer.alloc(1);
+    readSync(fd, last, 0, 1, size - 1);
+    if (last[0] === 10) return;
+    const whole = readFileSync(file);
+    ftruncateSync(fd, whole.lastIndexOf(10) + 1);
+  } finally {
+    closeSync(fd);
+  }
 }
 
-/** Stamps events with sequence, run id and time, stores them, and fans them out. */
+/** The events of a log. A torn last line, left by a process that died while writing it, is not an event. */
+export function readJsonl(file: string): RunEvent[] {
+  const lines = readFileSync(file, "utf8").split("\n");
+  const torn = lines.at(-1) !== "";
+  const events: RunEvent[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (line.trim().length === 0) continue;
+    try {
+      events.push(JSON.parse(line) as RunEvent);
+    } catch (error) {
+      if (torn && index === lines.length - 1) break;
+      throw error;
+    }
+  }
+  return events;
+}
+
+/**
+ * Stamps events with sequence, run id and time, stores them, and fans them out. `after` is the last sequence
+ * number the log already holds, for a run that is being continued.
+ */
 export class Recorder {
-  private seq = 0;
+  private seq: number;
   constructor(
     readonly runId: string,
     private readonly store: EventStore,
     private readonly now: () => Date,
     private readonly listener?: (event: RunEvent) => void,
-  ) {}
+    after = 0,
+  ) {
+    this.seq = after;
+  }
 
   emit(body: EventBody): RunEvent {
     const event = { ...body, seq: ++this.seq, runId: this.runId, at: this.now().toISOString() } as RunEvent;

@@ -5,6 +5,8 @@
  * it with canned answers so the whole engine can be tested without a key.
  */
 import type { ArtifactKind } from "./artifacts.js";
+import type { RunEvent } from "./events.js";
+import { repliesUsed } from "./resume.js";
 import type { RoleId } from "./roles.js";
 
 export interface ModelRequest {
@@ -70,10 +72,28 @@ export class ScriptedProvider implements ModelProvider {
     private readonly pace: { chunkChars: number; delayMs: number } | undefined = undefined,
   ) {}
 
+  /** The queue a request reads from: its own when the script has one for the subject, else its kind's. */
+  private keyFor(kind: ArtifactKind, subject: string | undefined): string {
+    const specific = subject === undefined ? undefined : `${kind}:${subject}`;
+    return specific !== undefined && this.script[specific] !== undefined ? specific : kind;
+  }
+
+  /**
+   * Take up a script where a run's log leaves it, for continuing that run: the replies the finished work used
+   * are passed over, and work that was cut off gets its replies from the start again.
+   */
+  resumeAfter(events: readonly RunEvent[]): this {
+    for (const { kind, subject, replies } of repliesUsed(events).values()) {
+      const key = this.keyFor(kind, subject);
+      this.cursor.set(key, (this.cursor.get(key) ?? 0) + replies);
+    }
+    return this;
+  }
+
   async complete(request: ModelRequest): Promise<ModelResponse> {
     this.requests.push(request);
     const specific = request.subject === undefined ? undefined : `${request.kind}:${request.subject}`;
-    const key = specific !== undefined && this.script[specific] !== undefined ? specific : request.kind;
+    const key = this.keyFor(request.kind, request.subject);
     const queue = this.script[key];
     if (queue === undefined || queue.length === 0) {
       throw new Error(`scripted provider has no reply for "${specific ?? request.kind}"`);

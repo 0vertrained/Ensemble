@@ -31,12 +31,13 @@ import { json, renderFiles, reviewCall, specSections, type Spec } from "./calls.
 import { renderChange } from "./diff.js";
 import { resolveChange } from "./edits.js";
 import { RunStopped } from "./errors.js";
-import { MemoryEventStore, Recorder, type EventStore, type RunEvent, type RunStatus, type StageName } from "./events.js";
+import { MemoryEventStore, Recorder, type EndCause, type EventBody, type EventStore, type RunEvent, type RunStatus, type StageName } from "./events.js";
 import { computeWaves, planProblems } from "./plan.js";
 import type { ModelProvider } from "./provider.js";
+import { Replay, resumeTerms, type ResumeOptions, type ResumeTerms } from "./resume.js";
 import { can, teamOf, type Capability, type ModelTier, type RoleId, type TeamMember } from "./roles.js";
 import { RepoTools, type ToolBox } from "./tools.js";
-import { isSensitivePath, type Workspace } from "./workspace.js";
+import { isSensitivePath, type CommandResult, type Workspace } from "./workspace.js";
 
 export interface TeamConfig {
   /** How many developer agents work in parallel. */
@@ -160,6 +161,11 @@ export interface RunOptions {
   onControls?: (controls: RunControls) => void;
   now?: () => Date;
   runId?: string;
+  /**
+   * Continue a run that stopped, from its log. The request, the run's id and the number of developers are the
+   * log's own; `store` must be the store that log is kept in, so that what happens next is added to it.
+   */
+  resume?: ResumeOptions;
 }
 
 export interface RunResult {
@@ -187,12 +193,29 @@ export function runTeam(options: RunOptions): Promise<RunResult> {
   return new TeamRun(options).execute();
 }
 
-/** Run `work` over `items` with at most `width` in flight. Each worker keeps a stable slot number. */
-async function pool<T>(items: readonly T[], width: number, work: (item: T, slot: number) => Promise<void>): Promise<void> {
-  const queue = [...items];
+/**
+ * Run `work` over `items` with at most `width` in flight. Each worker keeps a stable slot number. `seat` names
+ * the slot an item already belongs to, for a run that is being continued: that worker takes it, before it takes
+ * anything nobody has had yet.
+ */
+async function pool<T>(
+  items: readonly T[],
+  width: number,
+  work: (item: T, slot: number) => Promise<void>,
+  seat: (item: T) => number | undefined = () => undefined,
+): Promise<void> {
+  const queue: T[] = [];
+  const kept = new Map<number, T[]>();
+  for (const item of items) {
+    const slot = seat(item);
+    if (slot === undefined) queue.push(item);
+    else kept.set(slot, [...(kept.get(slot) ?? []), item]);
+  }
   let failure: unknown;
   const worker = async (slot: number): Promise<void> => {
-    for (let item = queue.shift(); item !== undefined && failure === undefined; item = queue.shift()) {
+    const own = kept.get(slot) ?? [];
+    const next = (): T | undefined => own.shift() ?? queue.shift();
+    for (let item = next(); item !== undefined && failure === undefined; item = next()) {
       try {
         await work(item, slot);
       } catch (error) {
@@ -200,7 +223,8 @@ async function pool<T>(items: readonly T[], width: number, work: (item: T, slot:
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(width, items.length) }, (_, slot) => worker(slot)));
+  const workers = Math.max(Math.min(width, items.length), ...[...kept.keys()].map((slot) => slot + 1));
+  await Promise.all(Array.from({ length: workers }, (_, slot) => worker(slot)));
   if (failure !== undefined) throw failure;
 }
 
@@ -213,6 +237,10 @@ class TeamRun {
   /** Set once the run has ended, after which its controls refuse every command. */
   private over = false;
   private readonly workspace: Workspace;
+  /** The run's own log, when this is a run being continued. */
+  private readonly replay: Replay | undefined;
+  /** What the run is continued with: its limits, and anything it is to be asked again. */
+  private readonly terms: ResumeTerms | undefined;
 
   private prd: Prd | undefined;
   private architecture: Architecture | undefined;
@@ -235,19 +263,41 @@ class TeamRun {
   private readonly beforeRun = new Map<string, string | null>();
 
   constructor(private readonly options: RunOptions) {
-    this.config = resolveConfig(options.config);
+    const given = resolveConfig(options.config);
+    const resume = options.resume;
+    if (resume === undefined) {
+      this.config = given;
+    } else {
+      const replay = new Replay(resume.events);
+      const started = replay.at.started;
+      if (started === undefined || resume.events[0] !== started) throw new Error("a run can only be continued from a log that begins with its start");
+      const terms = resumeTerms(resume.events, { budget: given.budget, reviewRounds: given.limits.reviewRounds, testRounds: given.limits.testRounds }, resume.tokensLeft);
+      if (terms.again !== undefined) replay.setAside(terms.again.kind, terms.again.subject);
+      this.replay = replay;
+      this.terms = terms;
+      const { maxModelCalls, maxTokens, maxCostUsd, reviewRounds, testRounds } = terms.limits;
+      this.config = {
+        ...given,
+        // Tasks went to developers by name; the same names have to exist for the work to go back to them.
+        developers: started.developers >= 1 ? started.developers : given.developers,
+        budget: { maxModelCalls, maxTokens, maxCostUsd },
+        limits: { ...given.limits, reviewRounds, testRounds },
+      };
+    }
     if (this.config.requirePlanApproval && options.approve === undefined) {
       throw new Error("an approve handler is required when requirePlanApproval is on");
     }
     this.workspace = options.workspace;
     this.store = options.store ?? new MemoryEventStore();
     this.recorder = new Recorder(
-      options.runId ?? randomUUID(),
+      this.replay?.at.started?.runId ?? options.runId ?? randomUUID(),
       this.store,
       options.now ?? (() => new Date()),
       options.onEvent,
+      this.replay?.lastSeq ?? 0,
     );
-    this.budget = new BudgetTracker(this.config.budget);
+    this.budget = new BudgetTracker(this.config.budget, this.replay?.at.spent);
+    const replay = this.replay;
     this.agents = new AgentRunner({
       provider: options.provider,
       recorder: this.recorder,
@@ -260,40 +310,72 @@ class TeamRun {
       pricing: this.config.pricing,
       schemaRetries: this.config.limits.schemaRetries,
       lookups: this.config.limits.lookups,
+      ...(replay === undefined ? {} : { recorded: (kind: ArtifactKind, subject: string | undefined) => replay.artifact(kind, subject) }),
+    });
+  }
+
+  /** Write an event, unless this run is being continued and its log already holds it. */
+  private emit(body: EventBody): void {
+    if (this.replay?.holds(body) === true) return;
+    this.recorder.emit(body);
+  }
+
+  /** The first event of this stretch of the run: its start, or its being picked up again. */
+  private open(): void {
+    const { replay, terms } = this;
+    const resume = this.options.resume;
+    if (replay === undefined || terms === undefined || resume === undefined) {
+      this.recorder.emit({
+        type: "run.started",
+        request: this.options.request,
+        developers: this.config.developers,
+        limits: { maxModelCalls: this.config.budget.maxModelCalls, maxTokens: this.config.budget.maxTokens },
+        models: { ...this.config.models, roles: this.config.roleModels },
+      });
+      return;
+    }
+    // What a person had done to the agents still holds: a pause, another model, the notes they sent.
+    const team = teamOf(this.config.developers).map((member) => member.agent);
+    this.agents.restore(replay, team);
+    const note = cleanNote(resume.note ?? "");
+    if (note !== "") for (const agent of team) this.agents.tell(agent, note);
+    this.recorder.emit({
+      type: "run.resumed",
+      by: resume.by,
+      ...(note === "" ? {} : { note }),
+      limits: terms.limits,
+      ...(terms.again === undefined ? {} : { again: terms.again }),
     });
   }
 
   async execute(): Promise<RunResult> {
-    this.recorder.emit({
-      type: "run.started",
-      request: this.options.request,
-      developers: this.config.developers,
-      limits: { maxModelCalls: this.config.budget.maxModelCalls, maxTokens: this.config.budget.maxTokens },
-      models: { ...this.config.models, roles: this.config.roleModels },
-    });
+    this.open();
     this.options.onControls?.(this.controls());
     // Whoever stops the run may say why; a stop with no reason is the person pressing Stop.
     const stop = (): void => {
       const why: unknown = this.options.signal?.reason;
-      this.agents.halt(new RunStopped("failed", typeof why === "string" && why !== "" ? why : "stopped by you"));
+      this.agents.halt(new RunStopped("failed", typeof why === "string" && why !== "" ? why : "stopped by you", { kind: "stopped" }));
     };
     if (this.options.signal?.aborted === true) stop();
     this.options.signal?.addEventListener("abort", stop, { once: true });
     let status: RunStatus = "succeeded";
     let reason: string | undefined;
+    let cause: EndCause | undefined;
     try {
       await this.pipeline();
     } catch (error) {
       if (error instanceof RunStopped) {
         status = error.status;
         reason = error.reason;
+        cause = error.why;
       } else {
         status = "failed";
         reason = `internal error: ${error instanceof Error ? error.message : String(error)}`;
+        cause = { kind: "internal" };
       }
     }
     this.over = true;
-    this.recorder.emit({ type: "run.finished", status, ...(reason === undefined ? {} : { reason }) });
+    this.recorder.emit({ type: "run.finished", status, ...(reason === undefined ? {} : { reason }), ...(cause === undefined ? {} : { cause }) });
 
     const result: RunResult = {
       runId: this.recorder.runId,
@@ -328,28 +410,28 @@ class TeamRun {
       team,
       pause: (agent) => {
         const done = this.agents.pause(known(agent));
-        if (done) this.recorder.emit({ type: "operator.paused", agent });
+        if (done) this.emit({ type: "operator.paused", agent });
         return done;
       },
       resume: (agent) => {
         const done = this.agents.resume(known(agent));
-        if (done) this.recorder.emit({ type: "operator.resumed", agent });
+        if (done) this.emit({ type: "operator.resumed", agent });
         return done;
       },
       boost: (agent, model) => {
         if (model.trim() === "") throw new ControlError("Name the model to move the agent to.");
         const done = this.agents.boost(known(agent), model.trim());
-        if (done) this.recorder.emit({ type: "operator.boosted", agent, model: model.trim() });
+        if (done) this.emit({ type: "operator.boosted", agent, model: model.trim() });
         return done;
       },
       unboost: (agent) => {
         const done = this.agents.unboost(known(agent));
-        if (done) this.recorder.emit({ type: "operator.unboosted", agent });
+        if (done) this.emit({ type: "operator.unboosted", agent });
         return done;
       },
       nudge: (agent) => {
         const report = this.agents.report(known(agent));
-        this.recorder.emit({ type: "operator.nudged", agent, report });
+        this.emit({ type: "operator.nudged", agent, report });
         return report;
       },
       tell: (agent, text) => {
@@ -357,14 +439,34 @@ class TeamRun {
         const note = cleanNote(text);
         if (note === "") throw new ControlError("Write the note to send.");
         this.agents.tell(agent, note);
-        this.recorder.emit({ type: "operator.message", agent, text: note });
+        this.emit({ type: "operator.message", agent, text: note });
         return note;
       },
     };
   }
 
+  /**
+   * Put every file the run has written back to what it held before the run, or take it away when the run
+   * created it. The changes land again as the pipeline passes them, in the order the log holds them, so the
+   * files end up as the log says they are, whatever state the process left them in when it stopped.
+   */
+  private async rewind(before: ReadonlyMap<string, string>, touched: ReadonlySet<string>): Promise<void> {
+    for (const path of touched) {
+      const was = before.get(path);
+      if (was === undefined) await this.workspace.remove([path]);
+      else await this.workspace.write([{ path, content: was }]);
+    }
+  }
+
   private async pipeline(): Promise<void> {
-    this.startFiles = (await this.workspace.list(20_000)).filter((p) => !isSensitivePath(p));
+    const resume = this.options.resume;
+    if (resume !== undefined && this.replay !== undefined) {
+      await this.rewind(resume.before, this.replay.touched);
+      // The files that were there before the run, from the record of them: the folder now holds the run's own.
+      this.startFiles = [...resume.before.keys()].filter((p) => !isSensitivePath(p));
+    } else {
+      this.startFiles = (await this.workspace.list(20_000)).filter((p) => !isSensitivePath(p));
+    }
     if (this.startFiles.length > 0) {
       this.tools = new RepoTools(this.workspace);
       // QA tests what was required, not what was built, so the files this run changes stay closed to it.
@@ -380,7 +482,7 @@ class TeamRun {
     if (this.must(this.prd).hasUserInterface) {
       await this.stage("design", () => this.designUi());
     } else {
-      this.recorder.emit({ type: "stage.skipped", stage: "design", reason: "the work has no user interface" });
+      this.emit({ type: "stage.skipped", stage: "design", reason: "the work has no user interface" });
     }
     await this.stage("planning", () => this.planning());
     await this.stage("implementation", () => this.implementation());
@@ -390,9 +492,9 @@ class TeamRun {
   }
 
   private async stage(stage: StageName, work: () => Promise<void>): Promise<void> {
-    this.recorder.emit({ type: "stage.started", stage });
+    this.emit({ type: "stage.started", stage });
     await work();
-    this.recorder.emit({ type: "stage.completed", stage });
+    this.emit({ type: "stage.completed", stage });
   }
 
   private must<T>(value: T | undefined): T {
@@ -460,7 +562,7 @@ class TeamRun {
   private async land(role: RoleId, agent: string, capability: Capability, files: readonly FileWrite[]): Promise<void> {
     if (!can(role, capability)) throw new Error(`${role} lacks the ${capability} capability`);
     await this.workspace.write(files);
-    this.recorder.emit({ type: "files.written", agent, paths: files.map((f) => f.path) });
+    this.emit({ type: "files.written", agent, paths: files.map((f) => f.path) });
   }
 
   // ---- stages --------------------------------------------------------------------------
@@ -539,53 +641,81 @@ class TeamRun {
     });
 
     if (!this.config.requirePlanApproval) return;
-    this.recorder.emit({ type: "approval.requested", gate: "plan" });
-    const decision = await this.must(this.options.approve)({
-      runId: this.recorder.runId,
-      prd,
-      architecture: this.must(this.architecture),
-      design: this.design,
-      plan: this.plan,
-    });
-    this.recorder.emit({
+    this.emit({ type: "approval.requested", gate: "plan" });
+    // A person may take as long as they like, and the run may be stopped while it waits. Stopping is not an
+    // answer: the plan stays unanswered, so a run that is continued asks for it again.
+    const decision =
+      this.replay?.decision() ??
+      (await Promise.race([
+        this.must(this.options.approve)({
+          runId: this.recorder.runId,
+          prd,
+          architecture: this.must(this.architecture),
+          design: this.design,
+          plan: this.plan,
+        }),
+        this.agents.whenStopped().then((why): never => {
+          throw why;
+        }),
+      ]));
+    if (this.agents.stoppedFor !== undefined) throw this.agents.stoppedFor;
+    this.emit({
       type: "approval.resolved",
       gate: "plan",
       approved: decision.approved,
       by: decision.by,
       ...(decision.note === undefined ? {} : { note: decision.note }),
     });
-    this.recorder.emit({
+    this.emit({
       type: "gate.evaluated",
       gate: "plan_approval",
       passed: decision.approved,
       detail: decision.approved ? `approved by ${decision.by}` : `declined by ${decision.by}`,
     });
-    if (!decision.approved) throw new RunStopped("rejected", decision.note ?? "the plan was not approved");
+    if (!decision.approved) throw new RunStopped("rejected", decision.note ?? "the plan was not approved", { kind: "plan" });
   }
 
   private async implementation(): Promise<void> {
     const waves = this.must(computeWaves(this.must(this.plan)) ?? undefined);
+    // In a run that is being continued, a task that had gone to a developer goes back to the same one.
+    const seat = (task: Task): number | undefined => {
+      const slot = /^developer-(\d+)$/.exec(this.replay?.assigned.get(task.id) ?? "")?.[1];
+      return slot === undefined ? undefined : Number(slot) - 1;
+    };
     for (const wave of waves) {
-      await this.inParallel(wave, async (task, slot) => {
-        const agent = `developer-${slot + 1}`;
-        this.developerOf.set(task.id, agent);
-        this.recorder.emit({ type: "task.assigned", taskId: task.id, agent });
-        await this.implementTask(task, []);
-        this.recorder.emit({ type: "task.completed", taskId: task.id, agent });
-      });
+      await this.inParallel(
+        wave,
+        async (task, slot) => {
+          const agent = `developer-${slot + 1}`;
+          this.developerOf.set(task.id, agent);
+          this.emit({ type: "task.assigned", taskId: task.id, agent });
+          await this.implementTask(task, []);
+          this.emit({ type: "task.completed", taskId: task.id, agent });
+        },
+        seat,
+      );
     }
   }
 
   /** Run tasks side by side; if one ends the run, stop the others where they are. */
-  private async inParallel(tasks: readonly Task[], work: (task: Task, slot: number) => Promise<void>): Promise<void> {
-    await pool(tasks, this.config.developers, async (task, slot) => {
-      try {
-        await work(task, slot);
-      } catch (error) {
-        this.agents.halt(error instanceof RunStopped ? error : new RunStopped("failed", String(error)));
-        throw error;
-      }
-    });
+  private async inParallel(
+    tasks: readonly Task[],
+    work: (task: Task, slot: number) => Promise<void>,
+    seat?: (task: Task) => number | undefined,
+  ): Promise<void> {
+    await pool(
+      tasks,
+      this.config.developers,
+      async (task, slot) => {
+        try {
+          await work(task, slot);
+        } catch (error) {
+          this.agents.halt(error instanceof RunStopped ? error : new RunStopped("failed", String(error), { kind: "internal" }));
+          throw error;
+        }
+      },
+      seat,
+    );
   }
 
   /**
@@ -698,7 +828,7 @@ class TeamRun {
       // stated a preference, and a preference does not send work back.
       const blocking = review.findings.filter((f) => f.severity !== "minor");
       const passed = review.verdict === "approve" || blocking.length === 0;
-      this.recorder.emit({
+      this.emit({
         type: "gate.evaluated",
         gate: "review",
         subject: task.id,
@@ -720,12 +850,13 @@ class TeamRun {
         throw new RunStopped(
           "escalated",
           `${task.id} was still not approved after ${this.config.limits.reviewRounds} rework round(s)`,
+          { kind: "review", taskId: task.id },
         );
       }
       fromReview = blocking.map((f) => `[${f.severity}]${f.file ? ` ${f.file}:` : ""} ${f.comment}`);
       earlierFindings.push(fromReview);
       reworking = true;
-      this.recorder.emit({
+      this.emit({
         type: "rework.requested",
         taskId: task.id,
         source: "review",
@@ -775,7 +906,7 @@ class TeamRun {
 
     for (let round = 0; ; round++) {
       const report = await this.runTests();
-      this.recorder.emit({
+      this.emit({
         type: "gate.evaluated",
         gate: "tests",
         passed: report.passed,
@@ -783,7 +914,7 @@ class TeamRun {
       });
       if (report.passed) return;
       if (round >= this.config.limits.testRounds) {
-        throw new RunStopped("escalated", `tests were still failing after ${this.config.limits.testRounds} fix round(s)`);
+        throw new RunStopped("escalated", `tests were still failing after ${this.config.limits.testRounds} fix round(s)`, { kind: "tests" });
       }
 
       // QA wrote the tests and has never seen the code, so it is not the one to say which of the two is wrong.
@@ -817,14 +948,16 @@ class TeamRun {
         if (defect.owner === "qa") forQa.push(defect.description);
         else byTask.set(defect.owner, [...(byTask.get(defect.owner) ?? []), defect.description]);
       }
-      await this.inParallel(
-        plan.tasks.filter((t) => byTask.has(t.id)),
-        async (task) => {
+      // Reopened tasks go in the plan's own order: two that share a file never run side by side, here either.
+      for (const wave of this.must(computeWaves(plan) ?? undefined)) {
+        const reopened = wave.filter((t) => byTask.has(t.id));
+        if (reopened.length === 0) continue;
+        await this.inParallel(reopened, async (task) => {
           const reasons = byTask.get(task.id) ?? [];
-          this.recorder.emit({ type: "rework.requested", taskId: task.id, source: "tests", round: round + 1, reasons });
+          this.emit({ type: "rework.requested", taskId: task.id, source: "tests", round: round + 1, reasons });
           await this.implementTask(task, reasons);
-        },
-      );
+        });
+      }
       if (forQa.length > 0) await this.writeSuite(forQa);
     }
   }
@@ -900,8 +1033,9 @@ class TeamRun {
   }
 
   private async runTests(): Promise<TestReport> {
-    const result = await this.workspace.run(this.config.testCommand, this.config.testTimeoutMs);
-    this.recorder.emit({ type: "command.ran", command: this.config.testCommand, ...result });
+    // A test run the log already holds is not run again: what it found is what the run went on from.
+    const result: CommandResult = this.replay?.command() ?? (await this.workspace.run(this.config.testCommand, this.config.testTimeoutMs));
+    this.emit({ type: "command.ran", command: this.config.testCommand, ...result });
     this.testReport = { passed: result.exitCode === 0 && !result.timedOut, ...result };
     return this.testReport;
   }
@@ -924,14 +1058,14 @@ class TeamRun {
       ],
     });
     const passed = review.verdict === "pass";
-    this.recorder.emit({
+    this.emit({
       type: "gate.evaluated",
       gate: "security",
       passed,
       detail: passed ? "no blocking findings" : `${review.findings.length} blocking finding(s)`,
     });
     if (!passed) {
-      throw new RunStopped("escalated", `security review blocked the change: ${review.findings.map((f) => f.comment).join("; ")}`);
+      throw new RunStopped("escalated", `security review blocked the change: ${review.findings.map((f) => f.comment).join("; ")}`, { kind: "security" });
     }
   }
 

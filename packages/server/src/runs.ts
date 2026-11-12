@@ -581,13 +581,9 @@ export class RunManager {
 
   /** Stop a run that is going. Without a reason it was the person who stopped it. */
   private end(run: ActiveRun, reason?: string): void {
+    // Stopping is not an answer to the plan. A run stopped while its plan waits can be continued, and asks again.
+    delete run.decide;
     run.abort.abort(reason);
-    // A run waiting for an answer to its plan would wait forever; stopping it sends the plan back.
-    if (run.decide !== undefined) {
-      const decide = run.decide;
-      delete run.decide;
-      decide({ approved: false, by: "you", note: reason ?? "stopped before the plan was approved" });
-    }
   }
 
   /** Keep a run recorded somewhere else, such as a GitHub runner, so it can be read here. */

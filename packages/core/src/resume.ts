@@ -1,0 +1,371 @@
+/**
+ * Picking a run up from its log.
+ *
+ * A run that stopped short (the app closed, a call failed, a person stopped
+ * it, a limit ran out) is continued by running the same pipeline again over
+ * its own log. Every answer the log holds is handed back in place of a model
+ * call, the plan's approval and each test result are taken from the log, and
+ * no event the log already holds is written a second time. Where the log
+ * runs out, the pipeline is simply live again. Nothing has to say where the
+ * run was: the code finds its own place by doing what it did before.
+ *
+ * The files are rebuilt the same way. Each file the run had written is put
+ * back to what it held before the run, and the changes land again in order
+ * as the pipeline passes them, so the workspace is what the log says it is
+ * even when the process died in the middle of writing.
+ */
+import type { ArtifactKind } from "./artifacts.js";
+import type { BudgetLimits, Spent } from "./budget.js";
+import type { EndCause, EventBody, ResumedLimits, RunEvent, RunStatus } from "./events.js";
+import type { CommandResult } from "./workspace.js";
+
+export interface ResumeOptions {
+  /** The run's log so far. */
+  events: readonly RunEvent[];
+  /**
+   * What the workspace's text files held before the run began, by path. Files the run has written are put back
+   * to this, or removed when they are not in it, before the changes land again.
+   */
+  before: ReadonlyMap<string, string>;
+  /** Who is picking the run up: a person, or the app when it starts and finds the run cut off. */
+  by: "you" | "restart";
+  /** Something the person tells the whole team as they continue. */
+  note?: string;
+  /** The most tokens the run may use from here on, when something outside it sets a bound, such as a daily limit. */
+  tokensLeft?: number;
+}
+
+type Started = Extract<RunEvent, { type: "run.started" }>;
+type Finished = Extract<RunEvent, { type: "run.finished" }>;
+type Resumed = Extract<RunEvent, { type: "run.resumed" }>;
+
+/** Why a finished run ended. Logs written before the cause was recorded are read from their reason. */
+export function endCause(finished: Pick<Finished, "status" | "reason" | "cause">): EndCause | undefined {
+  if (finished.status === "succeeded") return undefined;
+  if (finished.cause !== undefined) return finished.cause;
+  const reason = finished.reason ?? "";
+  if (finished.status === "rejected") return { kind: "plan" };
+  if (reason.startsWith("budget: reached the limit of")) return { kind: "budget", limit: "calls" };
+  if (reason.startsWith("budget: spent")) return { kind: "budget", limit: "cost" };
+  if (reason.startsWith("budget: used")) return { kind: "budget", limit: "tokens" };
+  const attempts = /^(\S+) did not produce a valid \S+ in \d+ attempts/.exec(reason);
+  if (attempts?.[1] !== undefined) return { kind: "attempts", agent: attempts[1] };
+  const review = /^(\S+) was still not approved after/.exec(reason);
+  if (review?.[1] !== undefined) return { kind: "review", taskId: review[1] };
+  if (reason.startsWith("tests were still failing after")) return { kind: "tests" };
+  if (reason.startsWith("security review blocked the change")) return { kind: "security" };
+  const provider = /^model provider error for (\S+):/.exec(reason);
+  if (provider?.[1] !== undefined) return { kind: "provider", agent: provider[1] };
+  if (reason.startsWith("internal error") || reason.startsWith("setup failed")) return { kind: "internal" };
+  return { kind: "stopped" };
+}
+
+/** Where a run's log leaves it. */
+export interface Standing {
+  started: Started | undefined;
+  /** How the run ended, or undefined when the log stops without an ending: the run was cut off. */
+  ended: { status: RunStatus; reason?: string; cause?: EndCause } | undefined;
+  spent: Spent;
+  /** The limits the run was last continued under, when it has been continued before. */
+  limits: ResumedLimits | undefined;
+  /** True when the plan has been asked about and not answered. */
+  waiting: boolean;
+  /** Times the app picked the run up by itself. */
+  restarts: number;
+  /**
+   * True when the last time the app picked the run up by itself, calls were started and none came back. A run
+   * like that is likely to be what takes the app down, so it is left for a person.
+   */
+  stalled: boolean;
+}
+
+export function standing(events: readonly RunEvent[]): Standing {
+  const at: Standing = {
+    started: undefined,
+    ended: undefined,
+    spent: { calls: 0, costUsd: 0, tokens: 0 },
+    limits: undefined,
+    waiting: false,
+    restarts: 0,
+    stalled: false,
+  };
+  let sinceRestart: { called: number; answered: number } | undefined;
+  for (const event of events) {
+    switch (event.type) {
+      case "run.started":
+        at.started ??= event;
+        break;
+      case "agent.called":
+        at.spent.calls += 1;
+        if (sinceRestart) sinceRestart.called += 1;
+        break;
+      case "model.responded":
+        at.spent.tokens += event.inputTokens + event.outputTokens;
+        at.spent.costUsd += event.costUsd;
+        if (sinceRestart) sinceRestart.answered += 1;
+        break;
+      case "approval.requested":
+        at.waiting = true;
+        break;
+      case "approval.resolved":
+        at.waiting = false;
+        break;
+      case "run.finished": {
+        const cause = endCause(event);
+        at.ended = { status: event.status, ...(event.reason === undefined ? {} : { reason: event.reason }), ...(cause === undefined ? {} : { cause }) };
+        break;
+      }
+      case "run.resumed":
+        at.ended = undefined;
+        at.limits = event.limits;
+        if (event.by === "restart") {
+          at.restarts += 1;
+          sinceRestart = { called: 0, answered: 0 };
+        } else {
+          sinceRestart = undefined;
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  at.stalled = at.ended === undefined && sinceRestart !== undefined && sinceRestart.called > 0 && sinceRestart.answered === 0;
+  return at;
+}
+
+/** The limits a run starts under, in the shape a continued run carries them. */
+export interface BaseLimits {
+  budget: BudgetLimits;
+  reviewRounds: number;
+  testRounds: number;
+}
+
+export interface ResumeTerms {
+  limits: ResumedLimits;
+  /** An answer the run ended on that is asked for again. */
+  again?: { kind: ArtifactKind; subject?: string };
+  /** Why the run had ended, when it had. */
+  cause?: EndCause;
+}
+
+/**
+ * What a run goes on with. A run that was cut off, stopped, or let down by the model service keeps the limits it
+ * had. A run that ended on a limit is given that one limit again, on top of what it has used: continuing it is a
+ * person's decision to let the team keep trying, and the log records what they were given.
+ */
+export function resumeTerms(events: readonly RunEvent[], base: BaseLimits, tokensLeft?: number): ResumeTerms {
+  const at = standing(events);
+  const first: ResumedLimits = {
+    maxModelCalls: at.started?.limits?.maxModelCalls ?? base.budget.maxModelCalls,
+    maxTokens: at.started?.limits?.maxTokens ?? base.budget.maxTokens,
+    maxCostUsd: base.budget.maxCostUsd,
+    reviewRounds: base.reviewRounds,
+    testRounds: base.testRounds,
+  };
+  const limits: ResumedLimits = { ...(at.limits ?? first) };
+  const cause = at.ended?.cause;
+  let again: ResumeTerms["again"];
+  let tokensGranted = Math.max(0, limits.maxTokens - at.spent.tokens);
+  switch (cause?.kind) {
+    case "budget":
+      if (cause.limit === "calls") limits.maxModelCalls = at.spent.calls + first.maxModelCalls;
+      if (cause.limit === "cost") limits.maxCostUsd = at.spent.costUsd + first.maxCostUsd;
+      if (cause.limit === "tokens") tokensGranted = first.maxTokens;
+      break;
+    case "review":
+      limits.reviewRounds += Math.max(1, base.reviewRounds);
+      break;
+    case "tests":
+      limits.testRounds += Math.max(1, base.testRounds);
+      break;
+    case "security":
+      again = { kind: "security_review" };
+      break;
+    default:
+      break;
+  }
+  limits.maxTokens = at.spent.tokens + Math.min(tokensGranted, tokensLeft ?? Infinity);
+  return { limits, ...(again === undefined ? {} : { again }), ...(cause === undefined ? {} : { cause }) };
+}
+
+/** The plan's answer as the log recorded it. */
+export interface RecordedDecision {
+  approved: boolean;
+  by: string;
+  note?: string;
+}
+
+const keyOf = (kind: string, subject: string | undefined): string => `${kind}\u0000${subject ?? ""}`;
+
+/**
+ * How an event the pipeline writes outside of an agent's turn is told apart from the others, or undefined for
+ * an event that is never one the log could already hold. Only what decides the run is compared, never wording,
+ * so a log written by an older version of the app still matches.
+ */
+function identity(body: EventBody): string | undefined {
+  switch (body.type) {
+    case "stage.started":
+    case "stage.completed":
+    case "stage.skipped":
+      return `${body.type}|${body.stage}`;
+    case "task.assigned":
+    case "task.completed":
+      return `${body.type}|${body.taskId}|${body.agent}`;
+    case "gate.evaluated":
+      return `${body.type}|${body.gate}|${body.subject ?? ""}|${body.passed}`;
+    case "rework.requested":
+      return `${body.type}|${body.taskId}|${body.source}|${body.round}`;
+    case "files.written":
+      return `${body.type}|${body.agent}|${body.paths.join("\n")}`;
+    case "command.ran":
+      return `${body.type}|${body.command}`;
+    case "approval.requested":
+      return `${body.type}|${body.gate}`;
+    case "approval.resolved":
+      return `${body.type}|${body.gate}|${body.approved}`;
+    default:
+      return undefined;
+  }
+}
+
+/** A run's log, read for going over it again. */
+export class Replay {
+  readonly at: Standing;
+  /** The number the log's last event carries. */
+  readonly lastSeq: number;
+  /** The developer each task went to, in the order the tasks were given out. */
+  readonly assigned = new Map<string, string>();
+  /** Agents a person had paused and not let go. */
+  readonly paused = new Set<string>();
+  /** Agents a person had moved to another model, and the model. */
+  readonly boosts = new Map<string, string>();
+  /** Notes a person sent, oldest first. One with no agent was for the whole team. */
+  readonly notes: { agent?: string; text: string }[] = [];
+  /** Every path the run has written, or was about to. */
+  readonly touched = new Set<string>();
+
+  private readonly artifacts = new Map<string, unknown[]>();
+  private readonly decisions: RecordedDecision[] = [];
+  private readonly commands: CommandResult[] = [];
+  private readonly unmatched = new Map<string, number>();
+
+  constructor(events: readonly RunEvent[]) {
+    this.at = standing(events);
+    this.lastSeq = events.reduce((last, event) => Math.max(last, event.seq), 0);
+    for (const event of events) {
+      const id = identity(event);
+      if (id !== undefined) this.unmatched.set(id, (this.unmatched.get(id) ?? 0) + 1);
+      switch (event.type) {
+        case "artifact.accepted": {
+          const key = keyOf(event.kind, event.subject);
+          this.artifacts.set(key, [...(this.artifacts.get(key) ?? []), event.artifact]);
+          if (event.kind === "change_set" || event.kind === "test_suite") this.touch(event.artifact);
+          break;
+        }
+        case "files.written":
+          for (const path of event.paths) this.touched.add(path);
+          break;
+        case "task.assigned":
+          this.assigned.set(event.taskId, event.agent);
+          break;
+        case "approval.resolved":
+          this.decisions.push({ approved: event.approved, by: event.by, ...(event.note === undefined ? {} : { note: event.note }) });
+          break;
+        case "command.ran":
+          this.commands.push({
+            exitCode: event.exitCode,
+            timedOut: event.timedOut,
+            durationMs: event.durationMs,
+            outputTail: event.outputTail,
+            sandbox: event.sandbox ?? "none",
+            ...(event.stoppedFor === undefined ? {} : { stoppedFor: event.stoppedFor }),
+          });
+          break;
+        case "operator.paused":
+          this.paused.add(event.agent);
+          break;
+        case "operator.resumed":
+          this.paused.delete(event.agent);
+          break;
+        case "operator.boosted":
+          this.boosts.set(event.agent, event.model);
+          break;
+        case "operator.unboosted":
+          this.boosts.delete(event.agent);
+          break;
+        case "operator.message":
+          this.notes.push({ agent: event.agent, text: event.text });
+          break;
+        case "run.resumed":
+          if (event.note !== undefined) this.notes.push({ text: event.note });
+          if (event.again !== undefined) this.setAside(event.again.kind, event.again.subject);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  /** The paths an accepted change or test suite names, so that one cut off while landing is still put back. */
+  private touch(artifact: unknown): void {
+    if (typeof artifact !== "object" || artifact === null) return;
+    const { files, edits } = artifact as { files?: unknown; edits?: unknown };
+    for (const list of [files, edits]) {
+      if (!Array.isArray(list)) continue;
+      for (const entry of list) {
+        const path = (entry as { path?: unknown } | null)?.path;
+        if (typeof path === "string") this.touched.add(path);
+      }
+    }
+  }
+
+  /** Drop the newest answer of a kind, so that it is asked for again. */
+  setAside(kind: ArtifactKind, subject?: string): void {
+    this.artifacts.get(keyOf(kind, subject))?.pop();
+  }
+
+  /** The next answer the log holds for this kind of work, or undefined when the log has run out of them. */
+  artifact(kind: ArtifactKind, subject: string | undefined): unknown {
+    return this.artifacts.get(keyOf(kind, subject))?.shift();
+  }
+
+  /** The next answer the log holds to the plan. */
+  decision(): RecordedDecision | undefined {
+    return this.decisions.shift();
+  }
+
+  /** The next test run the log holds. */
+  command(): CommandResult | undefined {
+    return this.commands.shift();
+  }
+
+  /** True when the log already holds this event. It is then counted as matched, and must not be written again. */
+  holds(body: EventBody): boolean {
+    const id = identity(body);
+    if (id === undefined) return false;
+    const left = this.unmatched.get(id) ?? 0;
+    if (left === 0) return false;
+    this.unmatched.set(id, left - 1);
+    return true;
+  }
+}
+
+/**
+ * How many replies a scripted model had given for finished work, by kind and subject. A turn that was cut off
+ * starts over when the run is continued, so the replies it had used are not counted: the script starts that
+ * turn over with it.
+ */
+export function repliesUsed(events: readonly RunEvent[]): Map<string, { kind: ArtifactKind; subject?: string; replies: number }> {
+  const called = new Map<string, number>();
+  const used = new Map<string, { kind: ArtifactKind; subject?: string; replies: number }>();
+  for (const event of events) {
+    if (event.type === "agent.called") {
+      const key = keyOf(event.kind, event.subject);
+      called.set(key, (called.get(key) ?? 0) + 1);
+    } else if (event.type === "artifact.accepted") {
+      const key = keyOf(event.kind, event.subject);
+      used.set(key, { kind: event.kind, ...(event.subject === undefined ? {} : { subject: event.subject }), replies: called.get(key) ?? 0 });
+    }
+  }
+  return used;
+}

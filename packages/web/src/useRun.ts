@@ -112,6 +112,8 @@ function describe(event: RunEvent | undefined): string {
       return `You send ${whom(event.agent)} a note`;
     case "run.finished":
       return "The run ends";
+    case "run.resumed":
+      return event.by === "restart" ? "The app starts again and picks the run up" : "You continue the run";
   }
 }
 
