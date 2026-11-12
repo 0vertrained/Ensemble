@@ -2,7 +2,7 @@
  * The pieces the app's own screens are made of: panels, robots, tags and
  * meters, drawn on the same display as the team's room.
  */
-import { useId, type MouseEvent, type ReactNode } from "react";
+import { useId, type ButtonHTMLAttributes, type MouseEvent, type ReactNode, type Ref } from "react";
 import { useDisplay } from "./display.js";
 import { seatRow, type AgentState } from "../monitor/model.js";
 
@@ -100,6 +100,28 @@ export function Panel({ id, title, level = 2, seat, stance = "wait", by, side, u
       <div className="pnl-head">{head}</div>
       {body}
     </section>
+  );
+}
+
+/**
+ * A key that stays where the keyboard left it while its work is being done. A button that is switched off
+ * loses the focus, and whoever pressed it with the keyboard is set down at the top of the page. This one keeps
+ * the focus, says that it cannot be used just now, and does nothing when it is pressed. `busy` is for work in
+ * hand; a key that cannot be used at all, such as Send with nothing written, is still switched off.
+ */
+export function Key({ busy = false, onClick, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { busy?: boolean; ref?: Ref<HTMLButtonElement> }): ReactNode {
+  return (
+    <button
+      {...rest}
+      aria-disabled={busy || undefined}
+      onClick={(event) => {
+        // Stopping the press here also stops a form from being sent a second time.
+        if (busy) event.preventDefault();
+        else onClick?.(event);
+      }}
+    >
+      {children}
+    </button>
   );
 }
 

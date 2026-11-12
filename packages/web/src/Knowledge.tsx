@@ -34,7 +34,7 @@ import {
   type WikiPage,
 } from "./data.js";
 import { around, layout, neighbours, shortTitle } from "./know/graph.js";
-import { Panel, Tag, plural } from "./lcd/ui.js";
+import { Key, Panel, Tag, plural } from "./lcd/ui.js";
 import { Shell } from "./Shell.js";
 import { useApp } from "./store.js";
 
@@ -528,9 +528,9 @@ function WikiFind({ search }: { search: SearchStatus }): ReactNode {
           )}
         </div>
         <div className="keys end">
-          <button type="submit" className="btn on" disabled={busy}>
+          <Key type="submit" className="btn on" busy={busy}>
             Find
-          </button>
+          </Key>
         </div>
       </form>
       <p className="found-says" role="status">
@@ -864,9 +864,9 @@ export function WikiEdit({ slug, title: given }: { slug?: string; title?: string
             </p>
           )}
           <div className="keys end">
-            <button type="submit" className="btn on" disabled={busy || !ready}>
+            <Key type="submit" className="btn on" busy={busy} disabled={!ready}>
               Save the page
-            </button>
+            </Key>
             <a className="btn" href={slug === undefined ? "#wiki" : `#wiki-${slug}`}>
               Leave it
             </a>

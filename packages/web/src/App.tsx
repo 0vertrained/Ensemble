@@ -13,7 +13,7 @@ import {
   type Session,
   type StartRequest,
 } from "./data.js";
-import { Notice, Panel, Robot, Tag, number, plural } from "./lcd/ui.js";
+import { Key, Notice, Panel, Robot, Tag, number, plural } from "./lcd/ui.js";
 import { Monitor } from "./monitor/Monitor.js";
 import { Chat, SkillsView, WikiEdit, WikiHome, WikiPageView } from "./Knowledge.js";
 import { RunView } from "./RunView.js";
@@ -114,9 +114,9 @@ function Home() {
           <a className="btn on" href="#new">
             Start a run
           </a>
-          <button type="button" className="btn" onClick={() => void demo()} disabled={busy}>
+          <Key type="button" className="btn" onClick={() => void demo()} busy={busy}>
             Watch the demo
-          </button>
+          </Key>
           <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
             Open a run log
           </button>
@@ -205,9 +205,9 @@ function Home() {
             <Robot seat="product-owner" stance="wait" />
             <div>
               <p className="prose">Nothing has run here yet. The demo needs no key: its replies are scripted, and everything else is real: the checks, the files, the test run.</p>
-              <button type="button" className="btn on" onClick={() => void demo()} disabled={busy}>
+              <Key type="button" className="btn on" onClick={() => void demo()} busy={busy}>
                 Watch the demo
-              </button>
+              </Key>
             </div>
           </div>
         ) : (
@@ -391,9 +391,9 @@ function NewRun() {
             </p>
           )}
           <div className="keys end">
-            <button type="submit" className="btn on" disabled={busy}>
+            <Key type="submit" className="btn on" busy={busy}>
               {source === "demo" ? "Watch the demo" : "Start the run"}
-            </button>
+            </Key>
             <a className="btn" href="#runs">
               Cancel
             </a>

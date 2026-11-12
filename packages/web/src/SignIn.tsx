@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError, choosePassword, signIn, type Session } from "./data.js";
-import { Panel } from "./lcd/ui.js";
+import { Key, Panel } from "./lcd/ui.js";
 import { Door } from "./Shell.js";
 
 export const MIN_PASSWORD = 10;
@@ -112,9 +112,9 @@ export function SignIn({ configured, onDone }: { configured: boolean; onDone: (s
               </div>
             )}
             <div className="keys end">
-              <button type="submit" className="btn on" disabled={busy}>
+              <Key type="submit" className="btn on" busy={busy}>
                 {busy ? "Checking" : configured ? "Sign in" : "Set the password"}
-              </button>
+              </Key>
             </div>
           </form>
         </Panel>

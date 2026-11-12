@@ -208,7 +208,7 @@
 .app .btn.on:hover { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--ink); }
 .app .btn:active { transform: translateY(3px); }
 .app .btn.sm { min-height: 45px; padding: 0 12px; font-size: 22px; line-height: 22px; }
-.app .btn:disabled, .app .btn.on:disabled { border-color: var(--ghost); background: transparent; color: var(--mid); box-shadow: none; transform: none; cursor: default; }
+.app .btn:disabled, .app .btn.on:disabled, .app .btn[aria-disabled="true"], .app .btn.on[aria-disabled="true"] { border-color: var(--ghost); background: transparent; color: var(--mid); box-shadow: none; transform: none; cursor: default; }
 .app .keys { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 0; }
 .app .keys.end { margin-top: 18px; }
 
