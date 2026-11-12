@@ -276,6 +276,17 @@ export class RunManager {
     }
   }
 
+  /**
+   * Whether the day has anything left for the wiki's embeddings, which spend from the same day as the runs. What
+   * this throws is shown as the reason pages are being found by their words alone.
+   */
+  async mayEmbed(): Promise<void> {
+    const over = await this.overSpent();
+    if (over !== undefined) throw new RunError(over.status, over.status === 429 ? "Today's spending limit is reached, so no embeddings are made until midnight." : "Today's spending cannot be checked right now, so no embeddings are made.");
+    const available = await this.available();
+    if (available !== undefined && available <= 0) throw new RunError(429, "Today's token limit is used up, so no embeddings are made until midnight.");
+  }
+
   /** What real runs have used today, and what they may. */
   async usage(): Promise<Usage> {
     const now = (this.options.now ?? (() => new Date()))();

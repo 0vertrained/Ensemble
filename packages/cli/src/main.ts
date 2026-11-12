@@ -33,7 +33,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
-import { ChatManager, ModelAccess, Owner, RunManager, SettingsStore, readCommit, startUiServer } from "@ensemble/server";
+import { ChatManager, ModelAccess, Owner, RunManager, SettingsStore, WikiEmbedding, readCommit, startUiServer } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 
 const DEFAULT_MODEL = "gemma4:31b";
@@ -418,9 +418,13 @@ async function ui(argv: string[]): Promise<number> {
     ...(env["OLLAMA_HOST"] !== undefined ? { host: env["OLLAMA_HOST"] } : {}),
     ...(dailyTokens === undefined ? {} : { envDailyTokens: dailyTokens }),
     ...(dailyUsd === undefined ? {} : { envDailyUsd: dailyUsd }),
+    ...(env["ENSEMBLE_EMBED_MODEL"] !== undefined ? { envEmbedModel: env["ENSEMBLE_EMBED_MODEL"].trim() } : {}),
+    ...(env["ENSEMBLE_EMBED_HOST"]?.trim() ? { embedHost: env["ENSEMBLE_EMBED_HOST"].trim() } : {}),
   });
-  // What the app knows beyond its runs: the wiki, the skills, and the conversations that write to both.
-  const wiki = await Wiki.open(path.join(dataDir, "wiki"));
+  // What the app knows beyond its runs: the wiki, the skills, and the conversations that write to both. The wiki
+  // is searched by meaning where the model service makes embeddings, and by words either way.
+  const embedding = new WikiEmbedding({ access, dataDir });
+  const wiki = await Wiki.open(path.join(dataDir, "wiki"), { embedder: embedding });
   const skills = await Skills.open(path.join(dataDir, "skills"));
   const manager = new RunManager({
     dataDir,
@@ -434,8 +438,9 @@ async function ui(argv: string[]): Promise<number> {
     account: access.account,
   });
   const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, provider: () => access.provider(), model: () => defaultModel });
-  // A conversation spends from the same day as the runs.
-  manager.countAlso((since) => chats.tokensSince(since));
+  // A conversation spends from the same day as the runs, and so does embedding the wiki.
+  manager.countAlso(async (since) => (await chats.tokensSince(since)) + (await embedding.tokensSince(since)));
+  embedding.limitBy(() => manager.mayEmbed());
   // Found before the first page is served, so the page can say how runs are isolated.
   const sandbox = await manager.sandbox();
   const signIn = (env["ENSEMBLE_SIGN_IN"] ?? "").trim().toLowerCase();
@@ -469,6 +474,11 @@ async function ui(argv: string[]): Promise<number> {
   // that were being written.
   const picked = await manager.recover();
   if (picked.length > 0) console.log(`Picked up ${picked.length === 1 ? "the run" : `${picked.length} runs`} that ${picked.length === 1 ? "was" : "were"} going when the app last stopped.`);
+  // Whether the model service makes embeddings is found out by asking it for one. The app does not wait for the answer.
+  void wiki.prepareSearch().then(
+    (search) => console.log(search.meaning ? `The wiki is searched by meaning as well as by words, with ${search.model}.` : `The wiki is searched by its words. ${search.reason ?? ""}`.trim()),
+    () => undefined,
+  );
   await new Promise<void>((resolve) => process.once("SIGINT", resolve));
   await server.close();
   return 0;
