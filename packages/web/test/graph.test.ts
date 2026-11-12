@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WikiGraph } from "../src/data.js";
-import { around, layout, neighbours } from "../src/know/graph.js";
+import { around, layout, neighbours, shortTitle } from "../src/know/graph.js";
 
 const node = (id: string, degree: number, missing = false) => ({ id, title: id, missing, degree });
 /** Two clusters joined by one link, and a page on its own. */
@@ -54,5 +54,16 @@ describe("the wiki's graph", () => {
     const local = around(graph, "f");
     expect(local.nodes.map((n) => n.id)).toEqual(["d", "e", "f", "ghost"]);
     expect(local.edges).toEqual([{ from: "d", to: "e" }, { from: "e", to: "f" }, { from: "f", to: "d" }, { from: "f", to: "ghost" }]);
+  });
+
+  it("cuts a long title after a whole word, and adds nothing to it", () => {
+    expect(shortTitle("Testing")).toBe("Testing");
+    expect(shortTitle("How Rami likes changes made")).toBe("How Rami likes changes");
+    // What is drawn is always the start of the title, so it is part of the name the link is known by.
+    for (const title of ["How Rami likes changes made", "Truncate counts the ellipsis as part of the limit", "Supercalifragilisticexpialidocious page"]) {
+      expect(title.startsWith(shortTitle(title))).toBe(true);
+      expect(shortTitle(title).length).toBeLessThanOrEqual(26);
+    }
+    expect(shortTitle("Supercalifragilisticexpialidocious page")).toBe("Supercalifragilisticexpia");
   });
 });

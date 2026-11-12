@@ -136,3 +136,16 @@ export function around(graph: WikiGraph, id: string): WikiGraph {
   keep.add(id);
   return { nodes: graph.nodes.filter((node) => keep.has(node.id)), edges: graph.edges.filter((edge) => keep.has(edge.from) && keep.has(edge.to)) };
 }
+
+/**
+ * A page's title as it fits under its node: whole, or cut after a whole word. Nothing is added to mark the cut,
+ * so that what is drawn is still part of the name the link is known by, which someone who steers by voice says
+ * to press it. The whole title is shown when the node is chosen.
+ */
+export function shortTitle(title: string, most = 26): string {
+  if (title.length <= most) return title;
+  const cut = title.slice(0, most - 1);
+  const space = cut.lastIndexOf(" ");
+  // A title that is one long word, or nearly, is cut where it stands.
+  return space >= most / 2 ? cut.slice(0, space) : cut.trimEnd();
+}

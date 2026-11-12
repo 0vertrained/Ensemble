@@ -30,7 +30,7 @@ import {
   type WikiOverview,
   type WikiPage,
 } from "./data.js";
-import { around, layout, neighbours } from "./know/graph.js";
+import { around, layout, neighbours, shortTitle } from "./know/graph.js";
 import { Panel, Tag, plural } from "./lcd/ui.js";
 import { Shell } from "./Shell.js";
 import { useApp } from "./store.js";
@@ -434,7 +434,7 @@ export function Graph({ graph, chosen, onChoose, small = false }: { graph: WikiG
             <rect x={node.x - size / 2} y={node.y - size / 2} width={size} height={size} />
             {label && (
               <text x={node.x} y={node.y + size / 2 + 18} textAnchor="middle">
-                {node.title.length > 26 ? `${node.title.slice(0, 24)}..` : node.title}
+                {shortTitle(node.title)}
               </text>
             )}
           </a>
