@@ -3,11 +3,13 @@ import {
   ApiError,
   SIGNED_OUT,
   getModels,
+  getProposal,
   getSession,
   getState,
   importLog,
   isStatic,
   startRun,
+  type ProposalView,
   type RunSummary,
   type ServerState,
   type Session,
@@ -32,7 +34,7 @@ function useRoute(): string {
     const name = window.location.hash.replace(/^#/, "");
     if (name === "" || name === "runs") return "runs";
     const views = ["new", "settings", "monitor", "chat", "wiki", "skills", "write"];
-    const families = ["monitor?", "run-", "chat-", "wiki-", "write-", "write?"];
+    const families = ["monitor?", "new?", "run-", "chat-", "wiki-", "write-", "write?"];
     return views.includes(name) || families.some((family) => name.startsWith(family)) ? name : previous;
   };
   const [route, setRoute] = useState(() => read("runs"));
@@ -244,17 +246,47 @@ function NewRun() {
   const [busy, setBusy] = useState(false);
   const formId = useId();
   const firstError = useRef<HTMLElement | null>(null);
+  // The form may be opened on a run the aide put up, to change it before it starts.
+  const [from] = useState(() => {
+    const asked = new URLSearchParams(window.location.hash.split("?")[1] ?? "");
+    const chat = asked.get("chat") ?? "";
+    const proposal = asked.get("proposal") ?? "";
+    return /^[a-z0-9-]+$/.test(chat) && /^p\d+$/.test(proposal) ? { chat, proposal } : undefined;
+  });
+  const [offered, setOffered] = useState<ProposalView | "gone" | undefined>(undefined);
 
   useEffect(() => {
     document.title = "Start a run · Ensemble";
     void getState().then((found) => {
       setState(found);
-      if (!found.canRunModels) setSource("demo");
-      else if (found.samples.length === 0) setSource("folder");
+      // What the aide put up says what to work on. Without that, the form starts where a first run would.
+      if (from === undefined) {
+        if (!found.canRunModels) setSource("demo");
+        else if (found.samples.length === 0) setSource("folder");
+      }
       setValues((v) => ({ ...v, strong: found.defaultModel, fast: found.defaultModel }));
     }, () => {});
     void getModels().then(setModels, () => {});
-  }, []);
+    if (from !== undefined) {
+      void getProposal(from.chat, from.proposal).then(
+        (proposal) => {
+          setOffered(proposal);
+          setSource(proposal.source);
+          setValues((v) => ({
+            ...v,
+            title: proposal.title,
+            body: proposal.request,
+            folder: proposal.folder ?? "",
+            repo: proposal.repo ?? "",
+            setup: proposal.setup ?? "",
+            testCommand: proposal.testCommand ?? "",
+            testDir: proposal.testDir ?? "",
+          }));
+        },
+        () => setOffered("gone"),
+      );
+    }
+  }, [from]);
 
   const set = (name: keyof typeof values) => (event: { target: { value: string } }) => setValues((v) => ({ ...v, [name]: event.target.value }));
   const id = (name: string): string => `${formId}-${name}`;
@@ -287,7 +319,8 @@ function NewRun() {
             models: { strong: values.strong.trim(), fast: values.fast.trim() },
           };
     try {
-      const run = await startRun(request);
+      // A run that began as one the aide put up is told to its conversation, so that it reads as started there.
+      const run = await startRun(from !== undefined && offered !== undefined && offered !== "gone" && offered.state === "open" ? { ...request, from } : request);
       window.location.hash = `#run-${run.id}`;
     } catch (problem) {
       setFailure(problem instanceof ApiError ? problem.message : "The run could not start.");
@@ -342,6 +375,17 @@ function NewRun() {
           to do with it.
         </p>
 
+        {offered !== undefined && (
+          <p className="notice">
+            {offered === "gone"
+              ? "The run the aide put up could not be found, so this form is empty."
+              : offered.state === "open"
+                ? "This is the run the aide put up. Change what you like, then start it."
+                : `This is a run the aide put up earlier. It was ${offered.state === "started" ? "already started" : "replaced by a later one"}; starting it here starts a new run.`}{" "}
+            {from !== undefined && <a href={`#chat-${from.chat}`}>Back to the conversation</a>}
+          </p>
+        )}
+
         <form onSubmit={(event) => void submit(event)} noValidate>
           <fieldset className="fld">
             <legend>What should the team work on?</legend>
@@ -394,7 +438,7 @@ function NewRun() {
             <Key type="submit" className="btn on" busy={busy}>
               {source === "demo" ? "Watch the demo" : "Start the run"}
             </Key>
-            <a className="btn" href="#runs">
+            <a className="btn" href={from === undefined ? "#runs" : `#chat-${from.chat}`}>
               Cancel
             </a>
           </div>
@@ -415,7 +459,7 @@ function Screens() {
   }
   // The phone monitor needs a server to watch, so a recorded page has none.
   else if ((route === "monitor" || route.startsWith("monitor?")) && !isStatic) screen = <Monitor />;
-  else if (route === "new" && !isStatic) screen = <NewRun />;
+  else if ((route === "new" || route.startsWith("new?")) && !isStatic) screen = <NewRun key={route} />;
   else if (route === "settings" && !isStatic) screen = <Settings />;
   // The aide, the wiki and the skills need a server too.
   else if ((route === "chat" || route.startsWith("chat-")) && !isStatic) screen = <Chat id={route === "chat" ? undefined : route.slice(5)} />;

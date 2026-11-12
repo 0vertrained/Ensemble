@@ -432,6 +432,28 @@
 .app .talk-tool + .talk-you, .app .talk-tool + .talk-aide { margin-top: 15px; }
 .app .talk .stream { max-height: none; color: var(--ink); font-size: inherit; line-height: inherit; }
 .app .talk .err { margin: 0 0 15px 75px; }
+/* A run the aide put up: a box of its own in the conversation, lit while it can be started. */
+.app .offer { max-width: 96ch; margin: 3px 0 15px 75px; padding: 9px 15px 12px; border: 3px solid var(--ink); }
+.app .offer.past { border-style: dotted; border-color: var(--mid); }
+.app .offer-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 9px; margin: 0; }
+.app .offer-title { margin: 9px 0 6px; font-size: 30px; line-height: 30px; font-weight: 400; overflow-wrap: anywhere; }
+.app .offer-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 12px; margin: 0 0 9px; font-size: 20px; line-height: 24px; }
+.app .offer-facts dt { color: var(--mid); text-transform: uppercase; }
+.app .offer-facts dd { margin: 0; overflow-wrap: anywhere; }
+.app .offer-request { max-width: 78ch; margin: 0 0 12px; padding-left: 12px; border-left: 3px solid var(--mid); white-space: pre-wrap; overflow-wrap: anywhere; }
+.app .offer .hint { margin: 9px 0 0; }
+.app .offer-after { margin: 0; font-size: 20px; line-height: 24px; color: var(--mid); }
+.app .offer-after a:hover { background: var(--ink); color: var(--bg); text-decoration: none; }
+.app .offer.past :is(.offer-title, .offer-request) { color: var(--mid); }
+.app .offer .err { margin: 9px 0 0; }
+.app .starters { margin: 0 0 12px; }
+@media (max-width: 719px) {
+  /* On a phone a run that was put up takes the whole width: it is the one thing here to be read in full. */
+  .app .offer { margin-left: 0; padding: 9px 12px 12px; }
+  .app .offer-title { font-size: 26px; line-height: 27px; }
+  .app .offer-facts { grid-template-columns: minmax(0, 1fr); }
+  .app .offer-facts dd { margin-bottom: 3px; }
+}
 .app .talk-form { max-width: none; margin-top: 3px; padding-top: 12px; border-top: 3px dotted var(--mid); }
 .app .talk-form textarea { min-height: 78px; }
 .app .fld textarea.tall { min-height: 300px; }

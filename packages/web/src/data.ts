@@ -197,7 +197,8 @@ export async function getModels(): Promise<string[]> {
   return (await call<{ models: string[] }>("/api/models")).models;
 }
 
-export const startRun = (request: StartRequest): Promise<RunSummary> => call<RunSummary>("/api/runs", request);
+/** `from` names the run the aide put up that this one began as, so that its conversation reads it as started. */
+export const startRun = (request: StartRequest & { from?: { chat: string; proposal: string } }): Promise<RunSummary> => call<RunSummary>("/api/runs", request);
 export const decide = (id: string, approved: boolean, note?: string): Promise<unknown> =>
   call(`/api/runs/${id}/approval`, { approved, ...(note ? { note } : {}) });
 export const stopRun = (id: string): Promise<unknown> => call(`/api/runs/${id}/stop`, {});
@@ -290,6 +291,27 @@ export interface ChatSummary {
   busy: boolean;
 }
 
+/** A run the aide has put up for the person to start: what the team would be asked, and what it would work on a copy of. */
+export interface Proposal {
+  /** Its name within the conversation. */
+  id: string;
+  title: string;
+  request: string;
+  source: "sample" | "github" | "folder";
+  sample?: string;
+  repo?: string;
+  folder?: string;
+  setup?: string;
+  testCommand?: string;
+  testDir?: string;
+}
+
+/** A proposal as it stands: open to be started, replaced by a later one, or started. */
+export interface ProposalView extends Proposal {
+  state: "open" | "replaced" | "started";
+  run?: string;
+}
+
 export type ChatEvent = { seq: number; at: string } & (
   | { type: "chat.started" }
   | { type: "chat.said"; text: string }
@@ -298,12 +320,17 @@ export type ChatEvent = { seq: number; at: string } & (
   | { type: "chat.answered"; text: string }
   | { type: "chat.failed"; reason: string }
   | { type: "skill.written"; name: string; description: string }
+  | ({ type: "proposal.made" } & Proposal)
+  | { type: "proposal.started"; proposal: string; run: string; title: string; changed?: true }
 );
 
 export const listChats = async (): Promise<ChatSummary[]> => (await call<{ chats: ChatSummary[] }>("/api/chats")).chats;
 export const newChat = (): Promise<ChatSummary> => call<ChatSummary>("/api/chats", {});
 export const sayToAide = (id: string, text: string): Promise<ChatSummary> => call<ChatSummary>(`/api/chats/${id}/messages`, { text });
 export const stopAide = (id: string): Promise<unknown> => call(`/api/chats/${id}/stop`, {});
+export const getProposal = (chat: string, id: string): Promise<ProposalView> => call<ProposalView>(`/api/chats/${chat}/proposals/${id}`);
+/** Start a run the aide put up, as it stands. */
+export const startProposal = (chat: string, id: string): Promise<RunSummary> => call<RunSummary>(`/api/chats/${chat}/proposals/${id}/start`, {});
 
 export interface ChatStreamHandlers {
   onEvents: (events: ChatEvent[]) => void;
