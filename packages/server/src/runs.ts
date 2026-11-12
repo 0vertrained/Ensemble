@@ -82,6 +82,10 @@ export interface RunSummary {
   canContinue: boolean;
   /** The run can be started over, as a new run with the same request. */
   canRestart: boolean;
+  /** Why a run that stopped short cannot be picked up where it stopped, for telling the person. Absent when it can be. */
+  whyNotContinue?: string;
+  /** Why a run that stopped short cannot be started over as it was. Absent when it can be. */
+  whyNotRestart?: string;
   /** Why a run that stopped short ended, for saying what continuing it will do. Absent when it was cut off. */
   cause?: EndCause;
 }
@@ -173,6 +177,13 @@ interface Known {
  * one the log saw run and the test folder is where its suite was written. What installs such a project is not
  * in the log at all, so it cannot be started again as it was.
  */
+/** Why a run cannot be started over as it was, or undefined when it can. */
+function cannotRestart(from: Known | undefined): string | undefined {
+  if (from === undefined) return "Nothing here says what this run was started with, so it cannot be started over from here.";
+  if (!from.whole) return "To start this run over, use New run: it was started before the app kept what a run is started with.";
+  return undefined;
+}
+
 function known(meta: Meta, events: readonly RunEvent[]): Known | undefined {
   if (meta.request !== undefined) return { request: meta.request, whole: true, tests: true };
   const started = events.find((e) => e.type === "run.started");
@@ -419,6 +430,9 @@ export class RunManager {
     const unfinished = view.status === "running" || view.status === "awaiting_approval";
     const at = standing(events);
     const stopped = !live && view.status !== "succeeded";
+    const from = known(meta, events);
+    const noContinue = stopped ? await this.cannotContinue(id, at, from) : undefined;
+    const noRestart = stopped ? cannotRestart(from) : undefined;
     // A run that was just told to go on has not written that into its log yet. Its log still ends with the stop,
     // and it is going all the same.
     const pickingUp = run?.continuedAt !== undefined && run.events.length === run.continuedAt;
@@ -432,8 +446,10 @@ export class RunManager {
       modelCalls: view.modelCalls,
       tokens: view.tokens,
       live,
-      canContinue: stopped && (await this.cannotContinue(id, at, known(meta, events))) === undefined,
-      canRestart: stopped && known(meta, events)?.whole === true,
+      canContinue: stopped && noContinue === undefined,
+      canRestart: stopped && noRestart === undefined,
+      ...(noContinue === undefined ? {} : { whyNotContinue: noContinue }),
+      ...(noRestart === undefined ? {} : { whyNotRestart: noRestart }),
       ...(stopped && at.ended?.cause !== undefined ? { cause: at.ended.cause } : {}),
     };
   }
@@ -443,8 +459,11 @@ export class RunManager {
     if (at.ended?.status === "succeeded") return "This run finished. There is nothing left of it to continue.";
     if (at.ended?.status === "rejected") return "This run ended when its plan was sent back. Start it again for a new plan.";
     if (at.started === undefined || at.started.developers < 1) return "This run stopped before its team had started, so there is nothing to pick up. Start it again instead.";
-    if (!(await exists(path.join(this.dir(id), "workspace"))) || !(await exists(path.join(this.dir(id), "before.json")))) {
-      return "This run was recorded somewhere else. It can be read here, and not continued.";
+    if (!(await exists(path.join(this.dir(id), "workspace")))) return "This run was recorded somewhere else. It can be read here, and not continued.";
+    // The copy of the project is here and the record of how it stood at the start is not: this app made the run,
+    // before it kept that record.
+    if (!(await exists(path.join(this.dir(id), "before.json")))) {
+      return "This run was kept before the app could pick a run up where it stopped. It can be read here, and not continued.";
     }
     if (from === undefined) return "This run was recorded somewhere else. It can be read here, and not continued.";
     if (!from.tests) {
@@ -749,8 +768,8 @@ export class RunManager {
     this.dir(id);
     const meta = await this.meta(id);
     const from = known(meta, await this.events(id));
-    if (from === undefined) throw new RunError(409, "This run was recorded somewhere else, so there is nothing here to start it from.");
-    if (!from.whole) throw new RunError(409, "This run was started before the app kept what a run is started with. Start it again from New run.");
+    const refusal = cannotRestart(from);
+    if (refusal !== undefined || from === undefined) throw new RunError(409, refusal ?? "This run cannot be started over.");
     return this.start(from.request);
   }
 

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -107,7 +107,11 @@ describe("continuing a run that stopped", () => {
     // The log on disk is the log that was served.
     expect(readJsonl(path.join(manager["options"].dataDir, "runs", run.id, "events.jsonl"))).toEqual(events);
 
-    expect(await summary(run.id)).toMatchObject({ status: "succeeded", live: false, canContinue: false, canRestart: false });
+    const done = await summary(run.id);
+    expect(done).toMatchObject({ status: "succeeded", live: false, canContinue: false, canRestart: false });
+    // A run that finished did not stop short, so there is nothing to explain.
+    expect(done.whyNotContinue).toBeUndefined();
+    expect(done.whyNotRestart).toBeUndefined();
     const refused = await post(`/api/runs/${run.id}/continue`);
     expect(refused.status).toBe(409);
     expect(((await refused.json()) as { error: string }).error).toBe("This run finished. There is nothing left of it to continue.");
@@ -182,7 +186,11 @@ describe("continuing a run that stopped", () => {
 
     // This one had run its tests, so the log shows the command and where the tests live.
     const { run, first } = await older(10);
-    expect(await manager.summary(run.id)).toMatchObject({ canContinue: true, canRestart: false, cause: { kind: "budget", limit: "calls" } });
+    const stoodAt = await manager.summary(run.id);
+    expect(stoodAt).toMatchObject({ canContinue: true, canRestart: false, cause: { kind: "budget", limit: "calls" } });
+    // What cannot be done is said in the summary, in words the page can show beside the key that is there.
+    expect(stoodAt.whyNotContinue).toBeUndefined();
+    expect(stoodAt.whyNotRestart).toBe("To start this run over, use New run: it was started before the app kept what a run is started with.");
     manager["options"].provider = () => new ScriptedProvider(shopScript()).resumeAfter(first);
     expect((await post(`/api/runs/${run.id}/continue`)).status).toBe(200);
     const events = await follow(manager, run.id);
@@ -193,11 +201,17 @@ describe("continuing a run that stopped", () => {
     // This one stopped before its tests ever ran: nothing says how to run them, so it is not guessed.
     manager["options"].provider = () => new ScriptedProvider(shopScript());
     const early = await older(8);
-    expect(await manager.summary(early.run.id)).toMatchObject({ canContinue: false, canRestart: false });
+    const stuck = await manager.summary(early.run.id);
+    expect(stuck).toMatchObject({ canContinue: false, canRestart: false });
     const refused = await post(`/api/runs/${early.run.id}/continue`);
     expect(refused.status).toBe(409);
-    expect(((await refused.json()) as { error: string }).error).toContain("stopped before it had run them");
-    expect((await post(`/api/runs/${early.run.id}/again`)).status).toBe(409);
+    const why = ((await refused.json()) as { error: string }).error;
+    expect(why).toContain("stopped before it had run them");
+    const over = await post(`/api/runs/${early.run.id}/again`);
+    expect(over.status).toBe(409);
+    // The summary gives the same reasons the two refusals do, so the page never has to ask to find out.
+    expect(stuck.whyNotContinue).toBe(why);
+    expect(stuck.whyNotRestart).toBe(((await over.json()) as { error: string }).error);
   });
 
   it("says why a run cannot be continued", async () => {
@@ -208,19 +222,39 @@ describe("continuing a run that stopped", () => {
     await follow(manager, sentBack.id, async (event) => {
       if (event.type === "approval.requested") await post(`/api/runs/${sentBack.id}/approval`, { approved: false, note: "Too wide." });
     });
-    expect(await summary(sentBack.id)).toMatchObject({ status: "rejected", canContinue: false, canRestart: true });
+    const back = await summary(sentBack.id);
+    expect(back).toMatchObject({ status: "rejected", canContinue: false, canRestart: true, whyNotContinue: "This run ended when its plan was sent back. Start it again for a new plan." });
+    expect(back.whyNotRestart).toBeUndefined();
     const refused = await post(`/api/runs/${sentBack.id}/continue`);
     expect(refused.status).toBe(409);
     expect(await error(refused)).toBe("This run ended when its plan was sent back. Start it again for a new plan.");
 
     const log = (await manager.events(sentBack.id)).map((e) => JSON.stringify(e)).join("\n");
     const imported = (await (await post("/api/import", { log, label: "from a runner" })).json()) as RunSummary;
-    expect(imported).toMatchObject({ canContinue: false, canRestart: false });
+    expect(imported).toMatchObject({ canContinue: false, canRestart: false, whyNotRestart: "Nothing here says what this run was started with, so it cannot be started over from here." });
     expect(await error(await post(`/api/runs/${imported.id}/continue`))).toBe("This run ended when its plan was sent back. Start it again for a new plan.");
     const again = await post(`/api/runs/${imported.id}/again`);
     expect(again.status).toBe(409);
-    expect(await error(again)).toBe("This run was recorded somewhere else, so there is nothing here to start it from.");
+    expect(await error(again)).toBe("Nothing here says what this run was started with, so it cannot be started over from here.");
     expect((await post("/api/runs/no-such-run/continue")).status).toBe(404);
+
+    // A run that stopped and can be picked up or started over has nothing to explain.
+    const stopped = (await (await post("/api/runs", { source: "demo" })).json()) as RunSummary;
+    await follow(manager, stopped.id, async (event) => {
+      if (event.type === "approval.requested") await post(`/api/runs/${stopped.id}/stop`);
+    });
+    const both = await summary(stopped.id);
+    expect(both).toMatchObject({ status: "failed", canContinue: true, canRestart: true });
+    expect(both.whyNotContinue).toBeUndefined();
+    expect(both.whyNotRestart).toBeUndefined();
+    // One this app made before it kept how the project stood at the start is not called a run from somewhere else.
+    await rm(path.join(manager["options"].dataDir, "runs", stopped.id, "before.json"));
+    expect(await summary(stopped.id)).toMatchObject({
+      canContinue: false,
+      canRestart: true,
+      whyNotContinue: "This run was kept before the app could pick a run up where it stopped. It can be read here, and not continued.",
+    });
+    expect(await error(await post(`/api/runs/${stopped.id}/continue`))).toBe("This run was kept before the app could pick a run up where it stopped. It can be read here, and not continued.");
     // Like every other change, it needs the page's token.
     expect((await fetch(`${server?.url}/api/runs/${sentBack.id}/again`, { method: "POST", body: "{}" })).status).toBe(403);
   });
