@@ -3,7 +3,7 @@
  * with a deck under it that plays the run back.
  */
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ApiError, continueRun, decide, getChanges, isStatic, startAgain, stopRun, type EndCause, type FileChange, type RunSummary } from "./data.js";
+import { ApiError, continueRun, decide, getChanges, isStatic, newChat, sayToAide, startAgain, stopRun, type EndCause, type FileChange, type RunSummary } from "./data.js";
 import { Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
 import {
   kindWords,
@@ -649,10 +649,58 @@ function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
   );
 }
 
+/**
+ * A run that is over can be filed: the aide is asked, in a conversation of its own, to write what the run showed
+ * into the wiki, so that the next run starts knowing it. The person sees the conversation and every page written.
+ */
+function FileIt({ id, title, canAsk }: { id: string; title: string; canAsk: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const ask = async (): Promise<void> => {
+    setBusy(true);
+    setError("");
+    try {
+      const chat = await newChat();
+      await sayToAide(
+        chat.id,
+        `File what run ${id} ("${title}") showed into the wiki. Read the run first. Keep what the next run on this project should know: ` +
+          `what was asked and what the team decided and why, what was sent back and what fixed it, and anything about the project itself, ` +
+          `such as how its tests are run. Change pages that already cover a thing instead of writing a second one, and link the pages to each other.`,
+      );
+      window.location.hash = `#chat-${chat.id}`;
+    } catch (problem) {
+      setError(problem instanceof ApiError ? problem.message : "That did not go through. Try again.");
+      setBusy(false);
+    }
+  };
+  return (
+    <Panel id="sec-keep" title="Keep what this run showed" by="The team is shown its wiki at the start of every run. What is filed there, the next run knows.">
+      <p className="prose">
+        The aide reads this run and writes what is worth keeping into the wiki: the decisions, what was sent back and why, how the project is tested. You watch it do it, and
+        can change any page it writes.
+      </p>
+      <div className="keys">
+        <button type="button" className="btn" onClick={() => void ask()} disabled={busy || !canAsk}>
+          File it in the wiki
+        </button>
+        <a className="btn" href="#wiki">
+          Open the wiki
+        </a>
+      </div>
+      {!canAsk && <p className="hint">The aide needs a model to do this. Add a model key in Settings.</p>}
+      {error && (
+        <p className="err" role="alert">
+          {error}
+        </p>
+      )}
+    </Panel>
+  );
+}
+
 export function RunView({ id }: { id: string }) {
   const run = useRun(id);
   const { doc } = run;
-  const { runs } = useApp();
+  const { runs, state } = useApp();
   const summary = useMemo(() => runs?.find((found) => found.id === id), [runs, id]);
   const [stopError, setStopError] = useState("");
   const [asking, setAsking] = useState(false);
@@ -796,6 +844,22 @@ export function RunView({ id }: { id: string }) {
               </Labelled>
             ) : null}
             {doc.limits ? "The run stops by itself at either limit." : ""}
+          </p>
+        )}
+        {doc.wiki && (
+          <p className="facts-note">
+            <Labelled name="Wiki">
+              {doc.wiki.pages.length === 0
+                ? `The team was shown the index of its ${plural(doc.wiki.of, "page")}. None of them shared enough with this request to be shown in full.`
+                : `The team was shown ${doc.wiki.pages.length === 1 ? "this page" : `these ${doc.wiki.pages.length} pages`} of its wiki, out of ${doc.wiki.of}: `}
+              {doc.wiki.pages.map((page, i) => (
+                <span key={page.slug}>
+                  {i > 0 && ", "}
+                  {isStatic ? page.title : <a href={`#wiki-${page.slug}`}>{page.title}</a>}
+                </span>
+              ))}
+              {doc.wiki.pages.length > 0 && "."}
+            </Labelled>
           </p>
         )}
       </div>
@@ -1005,7 +1069,8 @@ export function RunView({ id }: { id: string }) {
                 <a key={task.id} className="btn sm" href={`#task-${task.id}`} onClick={jumpTo} aria-label={`${task.id}, ${task.title}: ${TASK_STATE[task.state]}`}>
                   {task.id}
                   {!over && taskState(task) === "running" && <span className="dots" aria-hidden="true" />}
-                  {task.state === "landed" && <span className="lbl" style={{ margin: 0 }}>ok</span>}
+                  {/* Drawn by the stylesheet, so the name a person can say for the key is the task's own. */}
+                  {task.state === "landed" && <span className="lbl" style={{ margin: 0 }} data-mark="ok" aria-hidden="true" />}
                 </a>
               ))}
             </nav>
@@ -1207,6 +1272,8 @@ export function RunView({ id }: { id: string }) {
           )}
         </Panel>
       )}
+
+      {over && atEnd && !isStatic && <FileIt id={id} title={doc.title} canAsk={state?.canRunModels !== false} />}
 
       <p className="legend">A double border marks what the harness checked itself, such as a test run. Everything else on this screen is an agent's writing.</p>
 

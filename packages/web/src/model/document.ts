@@ -101,6 +101,8 @@ export interface RunDocument {
   reason?: string;
   /** Why a run that stopped short ended, where the log says so in a form the page can explain. */
   cause?: EndCause;
+  /** What the team was shown of its wiki: these pages in full, out of `of` pages in all. */
+  wiki?: { pages: { slug: string; title: string }[]; of: number };
   /** Each time the run was picked up after it had stopped. */
   resumes: { seq: number; at: string; by: "you" | "restart"; note?: string }[];
   limits?: { maxModelCalls: number; maxTokens: number };
@@ -321,6 +323,9 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
           output: event.outputTail,
           ...(event.sandbox === undefined ? {} : { isolated: event.sandbox !== "none" }),
         });
+        break;
+      case "wiki.consulted":
+        doc.wiki = { pages: event.pages, of: event.of };
         break;
       case "approval.requested":
         doc.approval = { state: "waiting" };

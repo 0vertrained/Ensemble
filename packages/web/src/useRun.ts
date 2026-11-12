@@ -94,6 +94,8 @@ function describe(event: RunEvent | undefined): string {
       return `${GATES[event.gate] ?? event.gate}${event.subject ? ` of ${event.subject}` : ""} ${event.passed ? "passes" : "does not pass"}`;
     case "command.ran":
       return `The harness runs the tests: they ${event.exitCode === 0 ? "pass" : "fail"}`;
+    case "wiki.consulted":
+      return event.pages.length === 0 ? "The team is shown the wiki's index" : `The team is shown ${event.pages.length} page${event.pages.length === 1 ? "" : "s"} of its wiki`;
     case "approval.requested":
       return "The plan waits for your answer";
     case "approval.resolved":

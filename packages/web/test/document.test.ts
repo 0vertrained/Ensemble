@@ -81,6 +81,12 @@ describe("the case file built from a run's events", () => {
     expect(doc.tokens).toBeGreaterThan(0);
   });
 
+  it("says what the team was shown of its wiki", () => {
+    expect(buildDocument(events).wiki).toBeUndefined();
+    const shown = { type: "wiki.consulted", pages: [{ slug: "text-utilities", title: "Text utilities" }], of: 7, seq: 2, runId: "r", at: "2026-01-01T00:00:00Z" } as RunEvent;
+    expect(buildDocument([events[0] as RunEvent, shown, ...events.slice(1)]).wiki).toEqual({ pages: [{ slug: "text-utilities", title: "Text utilities" }], of: 7 });
+  });
+
   it("says plainly why a run stopped", () => {
     const failed = buildDocument([...events.slice(0, 5), { type: "run.finished", status: "escalated", reason: "tests were still failing after 2 fix round(s)", seq: 6, runId: "r", at: "2026-01-01T00:00:00Z" }]);
     expect(statusLine(failed)).toBe("Stopped. Tests were still failing after 2 fix round(s).");
