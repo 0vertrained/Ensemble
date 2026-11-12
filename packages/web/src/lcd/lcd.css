@@ -289,6 +289,8 @@
 .app .stop { margin: 12px 0 0; border: 3px solid var(--al); }
 .app .stop > h2 { margin: 0; padding: 3px 12px; background: var(--al); color: var(--bg); font-size: 30px; line-height: 30px; font-weight: 400; text-transform: uppercase; }
 .app .stop > p { margin: 0; padding: 9px 12px 12px; overflow-wrap: anywhere; }
+/* Why it stopped, and under it why it cannot be continued: two lines of one answer. */
+.app .stop > p + p { padding-top: 0; }
 .app .stop > .stop-in { margin: 0; padding: 0 12px 12px; max-width: none; }
 .app .stop > .stop-in > .prose { margin: 0 0 9px; }
 .app .stop > .stop-in.fld > label { margin-top: 3px; }

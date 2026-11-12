@@ -62,6 +62,8 @@ describe("continuing a run that stopped", () => {
     });
     const stopped = await summary(run.id);
     expect(stopped).toMatchObject({ status: "failed", reason: "stopped by you", live: false, canContinue: true, canRestart: true, cause: { kind: "stopped" } });
+    // A reason is given only where there is no continuing.
+    expect(stopped.whyNot).toBeUndefined();
     const before = await manager.events(run.id);
 
     const going = await post(`/api/runs/${run.id}/continue`, { note: "Carry on." });
@@ -84,7 +86,10 @@ describe("continuing a run that stopped", () => {
     // The log on disk is the log that was served.
     expect(readJsonl(path.join(manager["options"].dataDir, "runs", run.id, "events.jsonl"))).toEqual(events);
 
-    expect(await summary(run.id)).toMatchObject({ status: "succeeded", live: false, canContinue: false, canRestart: false });
+    const done = await summary(run.id);
+    expect(done).toMatchObject({ status: "succeeded", live: false, canContinue: false, canRestart: false });
+    // A run that finished did not stop short, so the screen has nothing to explain.
+    expect(done.whyNot).toBeUndefined();
     const refused = await post(`/api/runs/${run.id}/continue`);
     expect(refused.status).toBe(409);
     expect(((await refused.json()) as { error: string }).error).toBe("This run finished. There is nothing left of it to continue.");
@@ -170,7 +175,12 @@ describe("continuing a run that stopped", () => {
     // This one stopped before its tests ever ran: nothing says how to run them, so it is not guessed.
     manager["options"].provider = () => new ScriptedProvider(shopScript());
     const early = await older(8);
-    expect(await manager.summary(early.run.id)).toMatchObject({ canContinue: false, canRestart: false });
+    // With neither key to offer, the run's screen is given the reason to show in their place.
+    expect(await manager.summary(early.run.id)).toMatchObject({
+      canContinue: false,
+      canRestart: false,
+      whyNot: "This run was started before the app kept the command that runs a project's tests, and it stopped before it had run them. Start it again from New run.",
+    });
     const refused = await post(`/api/runs/${early.run.id}/continue`);
     expect(refused.status).toBe(409);
     expect(((await refused.json()) as { error: string }).error).toContain("stopped before it had run them");
@@ -185,7 +195,7 @@ describe("continuing a run that stopped", () => {
     await follow(manager, sentBack.id, async (event) => {
       if (event.type === "approval.requested") await post(`/api/runs/${sentBack.id}/approval`, { approved: false, note: "Too wide." });
     });
-    expect(await summary(sentBack.id)).toMatchObject({ status: "rejected", canContinue: false, canRestart: true });
+    expect(await summary(sentBack.id)).toMatchObject({ status: "rejected", canContinue: false, canRestart: true, whyNot: "This run ended when its plan was sent back. Start it again for a new plan." });
     const refused = await post(`/api/runs/${sentBack.id}/continue`);
     expect(refused.status).toBe(409);
     expect(await error(refused)).toBe("This run ended when its plan was sent back. Start it again for a new plan.");

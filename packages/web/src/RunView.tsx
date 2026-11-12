@@ -568,6 +568,8 @@ function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
   const why = cut ? "The app stopped while this run was going." : doc.status === "rejected" ? "Sending the plan back ended this run. Nothing was written." : sentence(doc.reason ?? "No reason was recorded.");
   const canContinue = summary?.canContinue === true;
   const canRestart = summary?.canRestart === true;
+  // Where there is no key to continue, the person is told why. A plan that was sent back has said so already.
+  const whyNot = !canContinue && doc.status !== "rejected" ? summary?.whyNot : undefined;
   const act = async (work: () => Promise<void>): Promise<void> => {
     setBusy(true);
     setError("");
@@ -583,6 +585,7 @@ function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
     <div className="stop" role="group" aria-label="This run stopped">
       <h2>{title}</h2>
       <p role="status">{why}</p>
+      {mode === "idle" && whyNot !== undefined && <p>{whyNot}</p>}
       {mode === "continue" && (
         <form
           className="stop-in fld"

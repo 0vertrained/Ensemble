@@ -80,6 +80,8 @@ export interface RunSummary {
   live: boolean;
   /** The run stopped short and can be picked up where it stopped. */
   canContinue: boolean;
+  /** Why not, in words for the person, when it stopped short and cannot be picked up. */
+  whyNot?: string;
   /** The run can be started over, as a new run with the same request. */
   canRestart: boolean;
   /** Why a run that stopped short ended, for saying what continuing it will do. Absent when it was cut off. */
@@ -422,6 +424,7 @@ export class RunManager {
     // A run that was just told to go on has not written that into its log yet. Its log still ends with the stop,
     // and it is going all the same.
     const pickingUp = run?.continuedAt !== undefined && run.events.length === run.continuedAt;
+    const whyNot = stopped ? await this.cannotContinue(id, at, known(meta, events)) : undefined;
     return {
       id,
       title: meta.title,
@@ -432,7 +435,8 @@ export class RunManager {
       modelCalls: view.modelCalls,
       tokens: view.tokens,
       live,
-      canContinue: stopped && (await this.cannotContinue(id, at, known(meta, events))) === undefined,
+      canContinue: stopped && whyNot === undefined,
+      ...(whyNot === undefined ? {} : { whyNot }),
       canRestart: stopped && known(meta, events)?.whole === true,
       ...(stopped && at.ended?.cause !== undefined ? { cause: at.ended.cause } : {}),
     };

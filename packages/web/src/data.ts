@@ -19,6 +19,8 @@ export interface RunSummary {
   live: boolean;
   /** The run stopped short and can be picked up where it stopped. */
   canContinue: boolean;
+  /** Why not, in words for the person, when it stopped short and cannot be picked up. */
+  whyNot?: string;
   /** The run can be started over, as a new run with the same request. */
   canRestart: boolean;
   /** Why a run that stopped short ended. Absent when it was cut off without an ending. */
