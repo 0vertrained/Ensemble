@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { ApiError, SIGNED_OUT, changePassword, getModels, getSession, getState, removeKey, saveBoostModel, saveKey, saveLimits, signOut, type ServerState, type Session } from "./data.js";
+import { ApiError, SIGNED_OUT, changePassword, getModels, getSession, getState, removeKey, saveBoostModel, saveEmbedModel, saveKey, saveLimits, signOut, type ServerState, type Session } from "./data.js";
+import { searchWords } from "./Knowledge.js";
 import { setDay, useDisplay } from "./lcd/display.js";
 import { Meter, Panel } from "./lcd/ui.js";
 import { Shell } from "./Shell.js";
@@ -35,7 +36,11 @@ export function Settings() {
   const [limitField, setLimitField] = useState<"usd" | "tokens">("tokens");
   const [limitError, setLimitError] = useState("");
   const [limitNote, setLimitNote] = useState("");
-  const [busy, setBusy] = useState<"" | "key" | "remove" | "limit" | "boost" | "password" | "out">("");
+  const [busy, setBusy] = useState<"" | "key" | "remove" | "limit" | "boost" | "embed" | "password" | "out">("");
+  const [embed, setEmbed] = useState("");
+  const [embedError, setEmbedError] = useState("");
+  const [embedNote, setEmbedNote] = useState("");
+  const embedRef = useRef<HTMLInputElement>(null);
   const [boost, setBoost] = useState("");
   const [boostError, setBoostError] = useState("");
   const [boostNote, setBoostNote] = useState("");
@@ -62,6 +67,7 @@ export function Settings() {
         setLimit(found.usage.limit === 0 ? "" : String(found.usage.limit));
         setUsd(found.spend === null || found.spend.limitUsd === 0 ? "" : String(found.spend.limitUsd));
         setBoost(found.boostModel ?? "");
+        setEmbed(found.search?.chosen ?? "");
       },
       (problem: unknown) => setLoadError(problem instanceof ApiError ? problem.message : "The settings could not be loaded."),
     );
@@ -131,6 +137,26 @@ export function Settings() {
       setKeyNote("The key was removed from this machine. Only the demo can run until another is saved.");
     } catch (problem) {
       setKeyError(problem instanceof ApiError ? problem.message : "The key could not be removed.");
+    }
+    setBusy("");
+  };
+
+  const submitEmbed = async (event: FormEvent): Promise<void> => {
+    event.preventDefault();
+    setEmbedNote("");
+    setEmbedError("");
+    setBusy("embed");
+    try {
+      // Saving asks the model service for one embedding with this model, so what comes back says whether it would.
+      const next = await saveEmbedModel(embed.trim());
+      setState(next);
+      setEmbed(next.search?.chosen ?? "");
+      if (next.search === null || next.search.chosen === "") setEmbedNote("Saved: pages are found by their words alone.");
+      else if (next.search.meaning) setEmbedNote(`Saved. The model service made an embedding with ${next.search.chosen}, so pages are found by what they mean as well.`);
+      else setEmbedError(`Saved, but pages are still found by their words alone. ${next.search.reason ?? "The model service did not make an embedding."}`);
+    } catch (problem) {
+      setEmbedError(problem instanceof ApiError ? problem.message : "The model could not be saved.");
+      embedRef.current?.focus();
     }
     setBusy("");
   };
@@ -383,6 +409,57 @@ export function Settings() {
                   : "The tests a run writes then execute as the account this app runs under, and can read what that account can. Use it only on projects and models you trust. Linux needs bubblewrap installed for the sandbox; macOS has what it needs; on Windows, run the app inside WSL."}
             </p>
           </Panel>
+
+          {state.search !== null && (
+            <Panel id="sec-search" title="Wiki search">
+              <p className="prose">{searchWords(state.search)}</p>
+              <form onSubmit={(event) => void submitEmbed(event)} noValidate>
+                <div className="fld">
+                  <label htmlFor={`${id}-embed`}>Embedding model</label>
+                  <p className="hint" id={`${id}-embed-hint`}>
+                    With an embedding model, the team is handed a wiki page that answers its request in other words, not only one that shares the
+                    request's words. Name the model as the model service does; the app starts with {state.search.standard}. Not every key may make
+                    embeddings: saving asks for one and says what came back.{" "}
+                    {state.search.elsewhere
+                      ? "Embeddings come from a server of their own, named where the app was started, so they are not counted toward the daily limits."
+                      : "What embedding uses counts toward the daily limits."}{" "}
+                    Leave this empty to go by words alone.
+                  </p>
+                  <input
+                    ref={embedRef}
+                    id={`${id}-embed`}
+                    type="text"
+                    list={`${id}-embed-models`}
+                    value={embed}
+                    onChange={(event) => setEmbed(event.target.value)}
+                    aria-describedby={`${id}-embed-hint${embedError ? ` ${id}-embed-error` : ""}`}
+                    aria-invalid={Boolean(embedError)}
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                  />
+                  <datalist id={`${id}-embed-models`}>
+                    {[...new Set([state.search.standard, ...models.filter((name) => /embed|bge|minilm|e5/i.test(name))])].map((name) => (
+                      <option key={name} value={name} />
+                    ))}
+                  </datalist>
+                  {embedError && (
+                    <p className="err" id={`${id}-embed-error`} role="alert">
+                      {embedError}
+                    </p>
+                  )}
+                </div>
+                <div className="keys end">
+                  <button type="submit" className="btn on" disabled={busy !== ""}>
+                    Save and try it
+                  </button>
+                </div>
+              </form>
+              <p className="saved" role="status">
+                {embedNote}
+              </p>
+            </Panel>
+          )}
 
           <Panel title="Phone monitor">
             <p className="prose">

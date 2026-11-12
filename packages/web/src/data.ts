@@ -41,6 +41,22 @@ export interface ServerState {
   version: { commit: string | null; since: string };
   /** The model an agent is moved to when it is boosted from the phone monitor. Null until one is chosen. */
   boostModel: string | null;
+  /**
+   * How the wiki's pages are found. `chosen` is the embedding model search by meaning is set to, empty when it
+   * was switched off, and `standard` is the one the app starts with. `elsewhere` says embeddings come from a
+   * server of their own, which the model account is not billed for. Null where there is no wiki.
+   */
+  search: (SearchStatus & { chosen: string; standard: string; elsewhere: boolean }) | null;
+}
+
+/** Whether pages are found by meaning as well as by words, and why not when they are not. */
+export interface SearchStatus {
+  meaning: boolean;
+  model?: string;
+  reason?: string;
+  /** Passages the pages were cut into, and how many of them have been embedded. */
+  passages: number;
+  embedded: number;
 }
 
 export interface Spend {
@@ -166,6 +182,7 @@ export function getState(): Promise<ServerState> {
       spend: null,
       version: { commit: null, since: "" },
       boostModel: null,
+      search: null,
     });
   }
   return call<ServerState>("/api/state");
@@ -194,6 +211,7 @@ export type OperatorAction = "pause" | "resume" | "boost" | "unboost" | "nudge" 
 export const operate = (id: string, agent: string, action: OperatorAction, text?: string): Promise<{ ok: true; report?: string; note?: string; model?: string }> =>
   call(`/api/runs/${id}/agents/${encodeURIComponent(agent)}/${action}`, text === undefined ? {} : { text });
 export const saveBoostModel = (model: string): Promise<ServerState> => call<ServerState>("/api/settings/boost", { model });
+export const saveEmbedModel = (model: string): Promise<ServerState> => call<ServerState>("/api/settings/embedding", { model });
 export const importLog = (log: string, label: string): Promise<RunSummary> => call<RunSummary>("/api/import", { log, label });
 
 export async function getChanges(id: string): Promise<FileChange[]> {
@@ -334,9 +352,20 @@ export interface WikiOverview {
   health: { missing: { from: string; to: string }[]; alone: string[]; unsummarised: string[] };
   log: string[];
   schema: string;
+  search: SearchStatus;
+}
+
+/** A passage of a page that answers a question, and how it was found. */
+export interface WikiHit {
+  slug: string;
+  title: string;
+  summary: string;
+  text: string;
+  by: "words" | "meaning" | "both";
 }
 
 export const getWiki = (): Promise<WikiOverview> => call<WikiOverview>("/api/wiki");
+export const searchWiki = (question: string): Promise<{ hits: WikiHit[]; search: SearchStatus }> => call("/api/wiki/search", { question });
 export const getWikiGraph = (): Promise<WikiGraph> => call<WikiGraph>("/api/wiki/graph");
 export const getWikiPage = (slug: string): Promise<WikiPage> => call<WikiPage>(`/api/wiki/pages/${encodeURIComponent(slug)}`);
 export const writeWikiPage = (page: { title: string; summary: string; body: string }): Promise<WikiPage> => call<WikiPage>("/api/wiki/pages", page);

@@ -7,7 +7,7 @@
  * reader below builds elements itself and never hands a string to the
  * browser as markup, so nothing written in a page or an answer can run.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ApiError,
   getSkill,
@@ -21,12 +21,15 @@ import {
   removeSkill,
   removeWikiPage,
   sayToAide,
+  searchWiki,
   stopAide,
   writeWikiPage,
   type ChatEvent,
   type ChatSummary,
+  type SearchStatus,
   type SkillEntry,
   type WikiGraph,
+  type WikiHit,
   type WikiOverview,
   type WikiPage,
 } from "./data.js";
@@ -446,6 +449,112 @@ export function Graph({ graph, chosen, onChoose, small = false }: { graph: WikiG
 
 // ---- the wiki ----------------------------------------------------------------------------------------------------
 
+/** How the wiki's pages are being found, in a sentence. */
+export function searchWords(search: SearchStatus): string {
+  if (!search.meaning) return `Pages are found by their words. ${search.reason ?? ""}`.trim();
+  const embedded = search.passages === 0 ? "" : `: ${search.embedded} of ${plural(search.passages, "passage")} embedded with ${search.model ?? "the embedding model"}`;
+  return `Pages are found by what they mean as well as by their words${embedded}.`;
+}
+
+const FOUND: Record<WikiHit["by"], string> = { words: "By words", meaning: "By meaning", both: "By both" };
+
+/**
+ * A question put to the wiki, answered with the passages that the team's roles and the aide would be given for
+ * it. It is here so that a person can check what a request will find before a run depends on it.
+ */
+function WikiFind({ search }: { search: SearchStatus }): ReactNode {
+  const id = useId();
+  const [question, setQuestion] = useState("");
+  const [found, setFound] = useState<{ asked: string; hits: WikiHit[] } | null>(null);
+  const [status, setStatus] = useState(search);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  // The screen reads the status again every few seconds; a search brings a newer one with it.
+  useEffect(() => setStatus(search), [search]);
+
+  const find = async (event: FormEvent): Promise<void> => {
+    event.preventDefault();
+    const asked = question.trim();
+    if (asked === "") {
+      setError("Say what to look for.");
+      field.current?.focus();
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const answer = await searchWiki(asked);
+      setFound({ asked, hits: answer.hits });
+      setStatus(answer.search);
+    } catch (problem) {
+      setError(words(problem, "The wiki could not be searched."));
+      field.current?.focus();
+    }
+    setBusy(false);
+  };
+
+  return (
+    <Panel id="sec-find" title="Find" by="The search the team and the aide use, for you to try">
+      <form onSubmit={(event) => void find(event)} role="search" noValidate>
+        <div className="fld" style={{ marginTop: 0 }}>
+          <label htmlFor={`${id}-q`}>What do you want to know?</label>
+          <p className="hint" id={`${id}-hint`}>
+            {searchWords(status)}
+            {!status.meaning && (
+              <>
+                {" "}
+                Search by meaning is set under <a href="#settings">Settings</a>.
+              </>
+            )}
+          </p>
+          <input
+            ref={field}
+            id={`${id}-q`}
+            type="text"
+            inputMode="search"
+            enterKeyHint="search"
+            value={question}
+            onChange={(event) => setQuestion(event.target.value)}
+            maxLength={300}
+            aria-describedby={`${id}-hint${error ? ` ${id}-error` : ""}`}
+            aria-invalid={Boolean(error)}
+            autoComplete="off"
+          />
+          {error && (
+            <p className="err" id={`${id}-error`} role="alert">
+              {error}
+            </p>
+          )}
+        </div>
+        <div className="keys end">
+          <button type="submit" className="btn on" disabled={busy}>
+            Find
+          </button>
+        </div>
+      </form>
+      <p className="found-says" role="status">
+        {found === null ? "" : found.hits.length === 0 ? `Nothing in the wiki answers "${found.asked}".` : `${plural(found.hits.length, "passage")} found for "${found.asked}", best first.`}
+      </p>
+      {found !== null && found.hits.length > 0 && (
+        <ul className="runs found">
+          {found.hits.map((hit, i) => (
+            <li key={`${hit.slug}-${i}`}>
+              <a className="run-row" href={`#wiki-${hit.slug}`}>
+                <span>
+                  <Tag dim={hit.by === "words"}>{FOUND[hit.by]}</Tag>
+                </span>
+                <span className="run-title">{hit.title}</span>
+                <span className="run-meta">{hit.text === "" ? hit.summary : hit.text.replace(/\s+/g, " ")}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
 export function WikiHome(): ReactNode {
   const [wiki, setWiki] = useState<WikiOverview | null>(null);
   const [graph, setGraph] = useState<WikiGraph | null>(null);
@@ -506,6 +615,8 @@ export function WikiHome(): ReactNode {
           </p>
         )}
       </Panel>
+
+      {wiki !== null && wiki.pages.length > 0 && <WikiFind search={wiki.search} />}
 
       {graph !== null && graph.nodes.length > 0 && (
         <Panel id="sec-graph" title="Graph" by={`${plural(graph.nodes.filter((node) => !node.missing).length, "page")} and ${plural(graph.edges.length, "link")}${graph.nodes.some((node) => node.missing) ? `, and ${plural(graph.nodes.filter((node) => node.missing).length, "name")} linked to that nobody has written` : ""}. Press a square to see what it touches; press it again to open it.`} flush>
