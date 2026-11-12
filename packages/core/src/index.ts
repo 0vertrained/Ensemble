@@ -11,6 +11,8 @@ export * from "./projection.js";
 export * from "./provider.js";
 export * from "./resume.js";
 export * from "./wiki.js";
+export * from "./retrieval.js";
+export * from "./providers/ollama-embed.js";
 export * from "./skills.js";
 export * from "./chat.js";
 export * from "./roles.js";
