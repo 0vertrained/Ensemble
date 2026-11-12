@@ -90,6 +90,7 @@
 .lcd .room { background-image: linear-gradient(90deg, var(--bg) 9px, transparent 9px), linear-gradient(var(--bg) 9px, var(--dot) 9px); background-size: 12px 12px; }
 .th-den .room { background-image: none; }
 .lcd .mkb { color: #ffd166; }
+.lcd [data-mark]::before { content: attr(data-mark); }
 .lcd .mkp { color: #39d9ff; }
 
 /* Wires from each agent to the model core, in Overclock. */
@@ -288,6 +289,11 @@
 .app .stop { margin: 12px 0 0; border: 3px solid var(--al); }
 .app .stop > h2 { margin: 0; padding: 3px 12px; background: var(--al); color: var(--bg); font-size: 30px; line-height: 30px; font-weight: 400; text-transform: uppercase; }
 .app .stop > p { margin: 0; padding: 9px 12px 12px; overflow-wrap: anywhere; }
+.app .stop > .stop-in { margin: 0; padding: 0 12px 12px; max-width: none; }
+.app .stop > .stop-in > .prose { margin: 0 0 9px; }
+.app .stop > .stop-in.fld > label { margin-top: 3px; }
+.app .stop > .stop-in.keys { margin-top: 0; }
+.app .stop > .err.stop-in { margin-top: 0; }
 .app .notice { display: flex; align-items: baseline; gap: 12px; max-width: 96ch; margin: 12px 0 0; padding: 9px 12px; border: 3px solid var(--ink); }
 .app .notice::before, .app .err::before, .app .warn::before { content: "!"; flex: none; width: 21px; text-align: center; background: var(--al); color: var(--bg); }
 .app .err, .app .warn { display: flex; align-items: baseline; gap: 12px; max-width: 86ch; margin: 9px 0 0; }
@@ -411,6 +417,51 @@
 @media (max-height: 700px) {
   .app .deck-say { display: none; }
 }
+
+/* The conversation with the aide: who spoke down the left, what was said beside it, and its tools half lit between. */
+.app .talk { min-height: 96px; margin: 15px 0 0; padding: 15px 0 3px; border-top: 3px dotted var(--mid); }
+.app .talk-you, .app .talk-aide { display: grid; grid-template-columns: 60px minmax(0, 1fr); column-gap: 15px; align-items: start; margin: 0 0 15px; }
+.app .talk-who { margin-top: 3px; font-size: 20px; line-height: 21px; text-align: center; text-transform: uppercase; border: 3px solid var(--ink); }
+.app .talk-you .talk-who { background: var(--ink); color: var(--bg); }
+.app .talk-you > p, .app .talk-aide > p { max-width: 78ch; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.app .talk-tool { margin: 0 0 6px 75px; font-size: 20px; line-height: 24px; color: var(--mid); overflow-wrap: anywhere; }
+.app .talk-tool + .talk-you, .app .talk-tool + .talk-aide { margin-top: 15px; }
+.app .talk .stream { max-height: none; color: var(--ink); font-size: inherit; line-height: inherit; }
+.app .talk .err { margin: 0 0 15px 75px; }
+.app .talk-form { max-width: none; margin-top: 3px; padding-top: 12px; border-top: 3px dotted var(--mid); }
+.app .talk-form textarea { min-height: 78px; }
+.app .fld textarea.tall { min-height: 300px; }
+
+/* Markdown, as pages and answers use it. */
+.app .md { max-width: 78ch; overflow-wrap: anywhere; }
+.app .md > * { margin: 0 0 12px; }
+.app .md > :last-child { margin-bottom: 0; }
+.app .md :is(h2, h3, h4, h5, h6) { margin-top: 18px; font-size: 26px; line-height: 27px; font-weight: 400; text-transform: uppercase; }
+.app .md > :is(h2, h3, h4, h5, h6):first-child { margin-top: 0; }
+.app .md h2 { font-size: 30px; line-height: 30px; }
+.app .md :is(ul, ol) { padding-left: 30px; }
+.app .md li { margin: 0 0 3px; }
+.app .md code { padding: 0 3px; font: inherit; background: var(--over); }
+.app .md em { font-style: normal; border-bottom: 3px dotted var(--mid); }
+.app .md strong { font-weight: 400; background: var(--ink); color: var(--bg); padding: 0 3px; }
+.app .md a:hover, .app .talk-tool a:hover, .app .graph-says a:hover { background: var(--ink); color: var(--bg); text-decoration: none; }
+.app .talk-tool a { color: inherit; }
+
+/* The wiki's graph: a lit square a page, a line a link. What is not near the chosen page goes dim. */
+.app .graph-box { overflow-x: auto; }
+.app .graph { display: block; width: 100%; min-width: 660px; height: auto; }
+.app .graph-box.small { max-width: 480px; margin: 0 0 12px; border: 3px dotted var(--mid); }
+.app .graph-box.small .graph { min-width: 0; }
+.app .graph .g-edge { stroke: var(--mid); stroke-width: 1.5; }
+.app .graph .g-edge.on { stroke: var(--ink); stroke-width: 3; }
+.app .graph .g-edge.off, .app .graph .g-node.off { opacity: 0.3; }
+.app .graph .g-node { cursor: pointer; text-decoration: none; outline: none; }
+.app .graph .g-node rect { fill: var(--ink); stroke: var(--bg); stroke-width: 3; paint-order: stroke; shape-rendering: crispEdges; }
+.app .graph .g-node.missing rect { fill: var(--bg); stroke: var(--mid); stroke-dasharray: 3 3; }
+.app .graph .g-node.chosen rect, .app .graph .g-node:focus-visible rect { outline: 3px solid var(--ink); outline-offset: 3px; }
+.app .graph .g-node text { fill: var(--ink); stroke: var(--bg); stroke-width: 6; paint-order: stroke; font: inherit; font-size: 20px; text-transform: uppercase; }
+.app .graph .g-node.missing text { fill: var(--mid); }
+.app .graph-says { margin: 0; padding: 9px 15px 12px; border-top: 3px dotted var(--mid); overflow-wrap: anywhere; }
 
 /* With reduced motion every animation stops, and everything they would have shown stays visible. */
 @media (prefers-reduced-motion: reduce) {

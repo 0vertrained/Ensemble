@@ -84,5 +84,36 @@ describe("the case file built from a run's events", () => {
   it("says plainly why a run stopped", () => {
     const failed = buildDocument([...events.slice(0, 5), { type: "run.finished", status: "escalated", reason: "tests were still failing after 2 fix round(s)", seq: 6, runId: "r", at: "2026-01-01T00:00:00Z" }]);
     expect(statusLine(failed)).toBe("Stopped. Tests were still failing after 2 fix round(s).");
+    const byHand = buildDocument([...events.slice(0, 5), { type: "run.finished", status: "failed", reason: "stopped by you", cause: { kind: "stopped" }, seq: 6, runId: "r", at: "2026-01-01T00:00:00Z" }]);
+    expect(statusLine(byHand)).toBe("Stopped by you.");
+    expect(byHand.cause).toEqual({ kind: "stopped" });
+  });
+
+  it("shows a run that was picked up as going again, with what it lost and what it was given", () => {
+    const limits = { maxModelCalls: 160, maxTokens: 500_000, maxCostUsd: 5, reviewRounds: 2, testRounds: 2 };
+    const stamp = (body: object, seq: number): RunEvent => ({ ...body, seq, runId: "r", at: "2026-01-01T00:00:00Z" }) as RunEvent;
+    const writing = upTo((e) => e.type === "agent.called" && e.kind === "change_set");
+    const n = writing.length;
+    const stopped = [...writing, stamp({ type: "run.finished", status: "failed", reason: "budget: reached the limit of 80 model calls", cause: { kind: "budget", limit: "calls" } }, n + 1)];
+    expect(buildDocument(stopped)).toMatchObject({ status: "failed", cause: { kind: "budget", limit: "calls" }, writing: [] });
+
+    const going = buildDocument([...stopped, stamp({ type: "run.resumed", by: "you", note: "Go on.", limits }, n + 2)]);
+    expect(going.status).toBe("running");
+    expect(going.reason).toBeUndefined();
+    expect(going.cause).toBeUndefined();
+    expect(going.writing).toEqual([]);
+    expect(going.limits).toEqual({ maxModelCalls: 160, maxTokens: 500_000 });
+    expect(going.resumes).toEqual([{ seq: n + 2, at: "2026-01-01T00:00:00Z", by: "you", note: "Go on." }]);
+
+    // Cut off while the plan waited: it waits again, and nobody is shown writing a reply that was lost.
+    const atGate = upTo((e) => e.type === "approval.requested");
+    const back = buildDocument([...atGate, stamp({ type: "run.resumed", by: "restart", limits }, atGate.length + 1)]);
+    expect(back).toMatchObject({ status: "awaiting_approval", approval: { state: "waiting" } });
+    expect(statusLine(back)).toBe("Waiting for you to approve the plan.");
+
+    // A security review that blocked the change is asked for again, so the page stops showing its verdict.
+    const blocked = [...events.slice(0, -1).filter((e) => !(e.type === "artifact.accepted" && e.kind === "release_note")), stamp({ type: "artifact.accepted", role: "security", agent: "security", kind: "security_review", artifact: { verdict: "block", findings: [] } }, 900)];
+    expect(buildDocument(blocked).security?.verdict).toBe("block");
+    expect(buildDocument([...blocked, stamp({ type: "run.resumed", by: "you", limits, again: { kind: "security_review" } }, 901)]).security).toBeUndefined();
   });
 });

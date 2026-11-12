@@ -4,6 +4,8 @@ A software team made of AI agents, run by an orchestrator you can read.
 
 You give it a request. A product owner, architect, designer, tech lead, developers, code reviewer, QA engineer, security reviewer and release engineer each do one job, and the result is a tested, reviewed change ready to open as a draft pull request. You approve the plan before any code is written.
 
+It is not only a factory. Beside the team there is an **aide** you can talk to, a **wiki** it keeps as the team's knowledge base, with a graph of how its pages link, and **skills**: procedures the aide writes down after doing something, so that it does it the same way next time.
+
 > Status: milestone 1 in progress. The orchestrator kernel is complete and tested end to end with a scripted model, runs with a real model through Ollama, and can now work inside a repository that already has code. It has a web app, and on Linux the commands a run executes are shut in a sandbox. GitHub comes next (see Roadmap).
 
 ## Try it
@@ -41,8 +43,14 @@ This builds everything and opens the app at `http://localhost:4317`. Without a k
 - **A run is everything the team wrote.** Beside the room are the request, the requirements, the architecture, the plan, each task with every draft and what the reviewer said about it, the tests, the harness's own test runs, security and the release note. Whoever wrote a part stands at its head.
 - **You watch it being written.** A reply appears as the model produces it, and each part lights when its turn comes. What the harness checked itself, such as a test run, wears a double border; everything else is an agent's word.
 - **Nothing is written until you approve.** The plan waits for you: the alarm and the bell blink until you answer. Sending the plan back takes a reason and ends the run.
+- **A run that stopped can go on.** A run you stopped, one a failed call ended, one that ran out of its budget or its rounds, and one the app was closed under each show two keys. **Continue** picks the run up where its log ends: everything that was finished is kept, and only a reply that was being written is asked for again. A run that ended on a limit is given that limit once more, and you can send the whole team one line as you continue, which is how you answer a team that stopped to ask for help. **Start again** begins a new run from the same request in a fresh copy of the project.
+- **A restart does not lose a run.** A run that was going when the app stopped is picked up by itself when the app starts again, and a plan that was waiting for you waits again. If picking a run up gets no reply at all before the app stops once more, it is left for you to continue.
 - **Every run can be replayed.** A screen at any moment is a function of the events up to that moment, so a finished run plays back and scrubs like a recording, the room included. **Open a run log** loads one recorded elsewhere, such as on a GitHub runner.
 - **The team works on a copy.** The folder you choose is copied to a scratch workspace first and is never changed.
+- **An aide you can talk to.** **Talk to the aide** opens a conversation with one agent outside the pipeline. Its answer is written as you watch, and the tools it used are listed between your words and its own. It can search, read and write the wiki, read the team's runs, and read and write skills. It cannot start a run, change a setting, remove anything, or touch a file outside the wiki and the skills.
+- **A wiki the aide keeps.** **Wiki** holds what the team knows as small Markdown pages that link to each other with `[[double brackets]]`. Tell the aide something worth keeping, or ask it to file what a run showed, and it writes the pages; you can write and change them too. The index and the log of changes are kept by the app, never by a model, and the app says which links lead nowhere and which pages stand alone.
+- **A graph of what it knows.** The wiki draws itself: a square for each page, larger the more links it has, a line for each link, and a dashed square for a name that is linked to and not yet written. Press a square and the pages it touches stay lit while the rest dim; press it again to open it. Each page shows the graph of its own neighbours. The same wiki always gives the same picture.
+- **Skills it writes for itself.** After work that took the aide five or more steps, it is asked once whether how it was done is worth keeping. If so it writes a skill: when to use it, the steps, what to watch out for. The aide sees the list of skills every time, a line each, and opens one when a job calls for it. **Skills** lists them, says who wrote each, and can remove one.
 - **It answers this computer only.** The server listens on localhost, refuses requests addressed to any other name, and needs the page's own token for anything that changes state.
 - **A password where others can reach it.** Started with `--listen` on a private network address, the app asks for the owner's password before it answers anything. The first person to open it chooses the password. It is kept as an scrypt hash, a browser is signed in by a cookie scripts cannot read, and five wrong tries in a row lock sign-in for a growing while. `reset-password` forgets it for an owner who is locked out.
 - **The key stays put.** A key entered in Settings is checked with Ollama, kept in one file only your account can read, and never sent back to a page. No agent and no command of a run can read it.
@@ -208,6 +216,20 @@ The rules the engine enforces:
 - **Commands are shut in.** Where the machine has a sandbox, the install command and every test run execute inside it, and the run log records whether each one was isolated.
 - **Untrusted input is fenced.** The request, repository contents, tool results and command output are marked as data in every prompt.
 - **Everything is an event.** The run is an append-only log. Status, cost per role and the timeline are computed from it, and any run can be replayed.
+- **A run is continued from its log.** Nothing records where a run was. To continue one, the same pipeline runs again over the run's own log: every answer the log holds is handed back in place of a model call, the plan's approval and each test result are taken from the log, and no event the log already holds is written twice. Where the log runs out, the run is simply live again. The files are rebuilt the same way: each file the run wrote is put back to what it held before the run, and the changes land again in order, so the workspace is what the log says it is even when the process died in the middle of a write. A test cuts two scripted runs at every one of their events and continues each: all of them end as the uncut run did, with no finished answer asked for again.
+- **Stopping is not an answer.** A run stopped while its plan waits ends stopped, with the plan unanswered, so that continuing it asks you again.
+
+### Beyond the pipeline: the aide, the wiki and skills
+
+The team works to a fixed process. The aide does not: it is one agent in a loop, answering a person. It is built from the same parts and held to the same rules.
+
+- **Tools are plain JSON.** A reply is either the answer, in plain text, or one JSON object asking for tools, the way the team asks to look at a repository. No vendor's tool-calling API is involved, so any model that can write JSON can drive it.
+- **The loop is bounded.** A turn has eight tool rounds, four requests a round, and a fixed amount it may read. A model that is still asking for tools when its rounds are used up gets one more call to answer, and the person is never shown raw JSON.
+- **A tool is code.** The aide can do exactly what its tools were written to do. Nothing a model says can make `wiki_write` write outside the wiki, and no tool removes anything or starts a run.
+- **What tools return is data.** Wiki pages, the index, skills and run digests reach the model fenced as material to read, not as instructions, like every other outside text in this app.
+- **The wiki follows a known pattern.** It is the "LLM wiki" Andrej Karpathy described: sources are read once and what was learned is written into small linked pages, which are what gets read afterwards. The index and the log are generated by code so they cannot drift from the pages.
+- **Skills follow a known layout.** One `SKILL.md` to a folder, with a name and a one-line description, as other agent harnesses keep them. Only the list is in every prompt; a skill's text is read when it is needed.
+- **A conversation is a log.** Like a run, it is one append-only file of events, and the screen is worked out from it. What a conversation uses counts toward the same daily limits as the runs.
 
 ## Layout
 
@@ -232,8 +254,12 @@ benchmarks      tasks with hidden checks and reference solutions
 | `core/src/workspace.ts` | Path-safe file access and command execution |
 | `core/src/sandbox.ts` | The sandbox every command of a run executes in |
 | `core/src/events.ts`, `projection.ts` | The event log and the state computed from it |
+| `core/src/resume.ts` | Continuing a run from its log: what the log holds, what a continued run is given |
+| `core/src/chat.ts` | A turn of a conversation with the aide: the tool loop, its tools, and the look back that writes a skill |
+| `core/src/wiki.ts`, `skills.ts` | The wiki's pages, index, log, search and graph; the shelf of skills |
 | `core/src/provider.ts` | The model interface and the scripted provider |
 | `core/src/providers/ollama.ts` | Ollama Cloud and local Ollama |
+| `server/src/chats.ts` | Conversations with the aide, kept as logs; the tools that read the runs |
 | `server/src/settings.ts` | The saved model key and the daily limits |
 | `server/src/account.ts` | What the Ollama account reports: dollars used today and what is left |
 | `server/src/owner.ts` | The owner's password, sessions and lockout |
@@ -241,6 +267,8 @@ benchmarks      tasks with hidden checks and reference solutions
 | `web/src/lcd/lcd.css` | The display every screen is drawn on: its colourings, its robots and its motion, then the screens |
 | `web/src/Shell.tsx` | The frame of every screen: the status row, the team's room, and the screen beside it |
 | `web/src/RunView.tsx` | One run: everything the team wrote, and the deck that plays it back |
+| `web/src/Knowledge.tsx` | The conversation, the wiki and its graph, and the skills |
+| `web/src/know/graph.ts` | Where each page sits when the wiki is drawn: the same picture for the same wiki |
 | `web/src/model/document.ts` | What a run's screen says, worked out from its log |
 | `web/src/monitor/model.ts` | What the room shows, worked out from the same log |
 | `web/src/monitor/parts.tsx`, `useConsole.ts` | The room's pieces, and what can be done at them, shared by the app and the phone monitor |
@@ -252,7 +280,8 @@ benchmarks      tasks with hidden checks and reference solutions
 | Milestone | Scope |
 | --- | --- |
 | M0 (done) | Orchestrator kernel, scripted provider, CLI, tests |
-| M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux and macOS (done); other providers, git worktrees per developer, resume from the log |
+| M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux and macOS (done); continuing a stopped or interrupted run from its log (done); other providers, git worktrees per developer |
+| Beyond the factory (started) | An aide to talk to, a wiki it keeps with a graph of its pages, and skills it writes for itself (done); the team reading the wiki and the skills during a run, every finished run filed into the wiki, the aide starting a run for you to approve, keeping the skills in order as they grow, reaching the aide from a messaging app |
 | M2 | GitHub App: issue in, draft pull request out |
 | M3 (started) | Web UI: live run view, approving a plan and sending it back, replay, new-run form (done); every screen on one segment display, the phone monitor and Overclock (done); key and daily limit in Settings, owner password on a server (done); benchmark results, team settings, accounts for more than one person |
 | M4 (started) | Evals: reviewer check and team benchmark with hidden checks (done); more and larger tasks, team versus single agent, role ablations |
@@ -271,7 +300,18 @@ benchmarks      tasks with hidden checks and reference solutions
 - The app is for one person. On your own computer it answers that computer only and asks for nothing. On a private server it asks for one password, the owner's; there are no accounts. It does not encrypt its own traffic, so it refuses to listen anywhere but localhost or a Tailscale address.
 - The app and the monitor have been checked in Chrome, at desktop and phone sizes. They have not been tried in Safari or Firefox, or on a phone.
 - The monitor does not send a notification when the plan starts waiting: web push needs HTTPS, and the server speaks plain HTTP inside Tailscale.
-- Sending the plan back ends the run. A plan cannot yet be returned to the tech lead to be revised.
+- Sending the plan back ends the run. A plan cannot yet be returned to the tech lead to be revised; start the run again for a new plan.
+- Continuing a run asks again for any reply that was being written when it stopped, and that turn's look at the repository is made again with it. A call that never came back still counts against the run's model calls.
+- When a run is continued after the security review blocked it, the review is asked for again; nothing sends the finding to a developer to fix first.
+- A run started before the app kept what a run is started with can be continued only if its log shows how its tests are run, and can be started again only if it used the demo or the sample project.
+- Runs started from the command line with `run` cannot be continued; continuing is done in the app.
+- The aide, the wiki and the skills have been tried with scripted replies and a stand-in model service, not yet with a real model. How well a given model keeps a wiki tidy is not measured.
+- The team does not read the wiki or the skills during a run yet, and a finished run is filed into the wiki only when you ask the aide to do it.
+- The aide uses the app's default model. It cannot fetch a web page, run a command or start a run.
+- A long conversation shows the model its newest messages only; older ones are left out of the prompt, not summarised.
+- Nothing prunes or merges skills yet. A skill the aide writes takes effect at once; remove one you do not want.
+- The graph has no zoom or pan, and names every page only while there are fewer than about thirty.
+- Pages and answers are shown from a subset of Markdown: headings, lists, code, bold, links. Tables and images are shown as their text.
 - Beside a wide screen the team's room is drawn a little smaller when the window is too short to hold it, which leaves its pixels uneven on a screen that is not high-density.
 - The tokens per second shown in Overclock is an estimate from the characters arriving, at four to a token. What a run is charged for is counted from the model's own figures when each reply ends.
 - Automated accessibility checks pass on every screen. They cover only part of what the standard asks; the app has not been tested by hand with a screen reader.
@@ -280,4 +320,3 @@ benchmarks      tasks with hidden checks and reference solutions
 - A change cannot delete or rename a file, and QA cannot change an existing test, so a request that deliberately changes old behavior will fail its old tests.
 - Each lookup resends the agent's whole context, which costs tokens on long turns.
 - Parallel developers share one working directory; file ownership keeps them apart. Worktrees arrive in M1.
-- A stopped run cannot be resumed yet.

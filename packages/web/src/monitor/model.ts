@@ -196,6 +196,8 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
   let status: MonitorStatus = events.length === 0 ? "idle" : "running";
   let reason: string | undefined;
   let gateOpen = false;
+  /** The plan has been asked about and not answered, whether or not the run is going. */
+  let planWaits = false;
   let tokens = 0;
   let calls = 0;
   let written = 0;
@@ -301,11 +303,13 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
         break;
       case "approval.requested":
         gateOpen = true;
+        planWaits = true;
         status = "awaiting_approval";
         say("tech-lead", "[hold] waiting on operator");
         break;
       case "approval.resolved":
         gateOpen = false;
+        planWaits = false;
         status = "running";
         say("tech-lead", event.approved ? "[gate] opened by operator" : "[gate] bounced by operator");
         break;
@@ -336,6 +340,20 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
         status = event.status;
         reason = event.reason;
         gateOpen = false;
+        break;
+      case "run.resumed":
+        // The run goes on from its log. Whoever was writing when it stopped lost that reply and is asked again.
+        status = planWaits ? "awaiting_approval" : "running";
+        gateOpen = planWaits;
+        reason = undefined;
+        limits = { maxModelCalls: event.limits.maxModelCalls, maxTokens: event.limits.maxTokens };
+        for (const [seat, track] of tracks) {
+          if (track.calling) track.log.push(logLine("[cut] reply lost when the run stopped"));
+          track.calling = false;
+          track.inTurn = false;
+          if (track.asked && event.note !== undefined) track.noteWaiting = true;
+          if (seat === "tech-lead") track.log.push(logLine(event.by === "restart" ? "[resume] after a restart" : "[resume] continued by operator"));
+        }
         break;
     }
   }
@@ -468,7 +486,8 @@ export function headline(view: MonitorView): { text: string; alarm: boolean; ste
     case "succeeded":
       return { text: "RUN DONE", alarm: false, steady: false };
     case "failed":
-      return { text: "RUN FAILED", alarm: true, steady: true };
+      // A run a person stopped did not fail: it waits to be continued or left.
+      return { text: /^stopped\b/i.test(view.reason ?? "") ? "RUN STOPPED" : "RUN FAILED", alarm: true, steady: true };
     case "escalated":
       return { text: "ESCALATED", alarm: true, steady: true };
     case "rejected":

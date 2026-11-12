@@ -34,6 +34,8 @@ export interface RunState {
   pause: () => void;
   seek: (position: number) => void;
   follow: () => void;
+  /** Listen to the run again from the server: it has been continued, and has more to say. */
+  reopen: () => void;
 }
 
 const reducedMotion = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -112,6 +114,8 @@ function describe(event: RunEvent | undefined): string {
       return `You send ${whom(event.agent)} a note`;
     case "run.finished":
       return "The run ends";
+    case "run.resumed":
+      return event.by === "restart" ? "The app starts again and picks the run up" : "You continue the run";
   }
 }
 
@@ -141,6 +145,8 @@ export function anchorOf(event: RunEvent | undefined): string | undefined {
 }
 
 export function useRun(id: string): RunState {
+  // Counts the times this page has gone back to the server for the same run.
+  const [life, setLife] = useState(0);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [position, setPosition] = useState(0);
   const [following, setFollowing] = useState(true);
@@ -152,9 +158,15 @@ export function useRun(id: string): RunState {
   const caughtUp = useRef(false);
   const meter = useRef(new Meter()).current;
 
+  const held = useRef<string | undefined>(undefined);
   useEffect(() => {
-    setEvents([]);
-    setLoaded(false);
+    // Another run starts from nothing. The same run, listened to again because it was picked up, keeps what
+    // the page already shows and takes only what is new.
+    if (held.current !== id) {
+      setEvents([]);
+      setLoaded(false);
+    }
+    held.current = id;
     setMissing(false);
     setLive(true);
     setFollowing(true);
@@ -165,7 +177,11 @@ export function useRun(id: string): RunState {
     let ended = false;
     const close = openStream(id, {
       onEvents: (batch) => {
-        setEvents((all) => [...all, ...batch]);
+        setEvents((all) => {
+          const last = all.at(-1)?.seq ?? 0;
+          const more = batch.filter((event) => event.seq > last);
+          return more.length === 0 ? all : [...all, ...more];
+        });
         // A reply that has been answered or rejected is no longer being written.
         const done = batch.flatMap((e) => (e.type === "model.responded" || e.type === "agent.called" ? [e.agent] : []));
         if (done.length > 0) setLiveText((current) => without(current, done));
@@ -199,7 +215,8 @@ export function useRun(id: string): RunState {
       },
     });
     return close;
-  }, [id, meter]);
+  }, [id, meter, life]);
+  const reopen = useCallback(() => setLife((n) => n + 1), []);
 
   const shown = following ? events.length : Math.min(position, events.length);
 
@@ -254,5 +271,6 @@ export function useRun(id: string): RunState {
     pause,
     seek,
     follow,
+    reopen,
   };
 }

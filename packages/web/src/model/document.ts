@@ -5,7 +5,7 @@
  * makes replay work: the page at any moment of a run is this function
  * applied to the events before that moment.
  */
-import type { RunEvent } from "@ensemble/core";
+import type { EndCause, RunEvent } from "@ensemble/core";
 
 export type Ink = "po" | "ar" | "de" | "tl" | "d1" | "d2" | "rv" | "qa" | "se" | "re";
 export type StageKey = "requirements" | "architecture" | "design" | "planning" | "implementation" | "verification" | "security" | "release";
@@ -99,6 +99,10 @@ export interface RunDocument {
   startedAt?: string;
   status: "running" | "awaiting_approval" | "succeeded" | "failed" | "escalated" | "rejected";
   reason?: string;
+  /** Why a run that stopped short ended, where the log says so in a form the page can explain. */
+  cause?: EndCause;
+  /** Each time the run was picked up after it had stopped. */
+  resumes: { seq: number; at: string; by: "you" | "restart"; note?: string }[];
   limits?: { maxModelCalls: number; maxTokens: number };
   models?: { strong: string; fast: string; roles: Record<string, string | undefined> };
   modelCalls: number;
@@ -189,6 +193,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
     lookups: [],
     members: [],
     writing: [],
+    resumes: [],
     seq: 0,
   };
   const seen = new Set<Ink>();
@@ -333,7 +338,19 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
       case "run.finished":
         doc.status = event.status;
         if (event.reason !== undefined) doc.reason = event.reason;
+        if (event.cause !== undefined) doc.cause = event.cause;
         inFlight.clear();
+        break;
+      case "run.resumed":
+        // Going again from where the log ends. Replies that were being written when it stopped are gone, and
+        // the plan still waits if that is where it stopped.
+        doc.status = doc.approval.state === "waiting" ? "awaiting_approval" : "running";
+        delete doc.reason;
+        delete doc.cause;
+        inFlight.clear();
+        doc.limits = { maxModelCalls: event.limits.maxModelCalls, maxTokens: event.limits.maxTokens };
+        if (event.again?.kind === "security_review") delete doc.security;
+        doc.resumes.push({ seq: event.seq, at: event.at, by: event.by, ...(event.note === undefined ? {} : { note: event.note }) });
         break;
       default:
         break;
@@ -355,6 +372,8 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
 export function statusLine(doc: RunDocument): string {
   if (doc.status === "succeeded") return "Finished. Every check passed.";
   if (doc.status === "rejected") return "Stopped. The plan was sent back.";
+  // A reason that already says who stopped the run does not need to be told it stopped.
+  if (doc.status === "failed" && /^stopped\b/i.test(doc.reason ?? "")) return sentence(doc.reason ?? "");
   if (doc.status === "failed" || doc.status === "escalated") return `Stopped. ${sentence(doc.reason ?? "The run did not finish.")}`;
   if (doc.status === "awaiting_approval") return "Waiting for you to approve the plan.";
   const busy = doc.writing[0];

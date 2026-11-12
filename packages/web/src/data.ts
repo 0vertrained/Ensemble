@@ -3,7 +3,9 @@
  * the static build there is no server: the runs are recorded ones that were
  * written into the page, and nothing can be started.
  */
-import type { RunEvent } from "@ensemble/core";
+import type { EndCause, RunEvent } from "@ensemble/core";
+
+export type { EndCause };
 
 export interface RunSummary {
   id: string;
@@ -15,6 +17,12 @@ export interface RunSummary {
   modelCalls: number;
   tokens: number;
   live: boolean;
+  /** The run stopped short and can be picked up where it stopped. */
+  canContinue: boolean;
+  /** The run can be started over, as a new run with the same request. */
+  canRestart: boolean;
+  /** Why a run that stopped short ended. Absent when it was cut off without an ending. */
+  cause?: EndCause;
 }
 
 export interface ServerState {
@@ -176,6 +184,10 @@ export const startRun = (request: StartRequest): Promise<RunSummary> => call<Run
 export const decide = (id: string, approved: boolean, note?: string): Promise<unknown> =>
   call(`/api/runs/${id}/approval`, { approved, ...(note ? { note } : {}) });
 export const stopRun = (id: string): Promise<unknown> => call(`/api/runs/${id}/stop`, {});
+/** Pick a run up where it stopped. A note, when there is one, goes to the whole team. */
+export const continueRun = (id: string, note?: string): Promise<RunSummary> => call<RunSummary>(`/api/runs/${id}/continue`, note ? { note } : {});
+/** Start a run over: a new run with what this one was started with. */
+export const startAgain = (id: string): Promise<RunSummary> => call<RunSummary>(`/api/runs/${id}/again`, {});
 
 export type OperatorAction = "pause" | "resume" | "boost" | "unboost" | "nudge" | "message";
 /** One thing done to one agent of a run that is going, from the phone monitor. The run writes it to its log. */
@@ -248,3 +260,95 @@ export function openStream(id: string, handlers: StreamHandlers): () => void {
     source.close();
   };
 }
+
+// ---- the aide, the wiki and the skills ---------------------------------------------------------------------
+
+export interface ChatSummary {
+  id: string;
+  title: string;
+  startedAt: string;
+  updatedAt: string;
+  messages: number;
+  busy: boolean;
+}
+
+export type ChatEvent = { seq: number; at: string } & (
+  | { type: "chat.started" }
+  | { type: "chat.said"; text: string }
+  | { type: "chat.tool"; tool: string; target: string; ok: boolean; wrote?: { kind: "wiki" | "skill"; name: string } }
+  | { type: "model.responded"; model: string; inputTokens: number; outputTokens: number }
+  | { type: "chat.answered"; text: string }
+  | { type: "chat.failed"; reason: string }
+  | { type: "skill.written"; name: string; description: string }
+);
+
+export const listChats = async (): Promise<ChatSummary[]> => (await call<{ chats: ChatSummary[] }>("/api/chats")).chats;
+export const newChat = (): Promise<ChatSummary> => call<ChatSummary>("/api/chats", {});
+export const sayToAide = (id: string, text: string): Promise<ChatSummary> => call<ChatSummary>(`/api/chats/${id}/messages`, { text });
+export const stopAide = (id: string): Promise<unknown> => call(`/api/chats/${id}/stop`, {});
+
+export interface ChatStreamHandlers {
+  onEvents: (events: ChatEvent[]) => void;
+  /** A piece of the answer being written, or word that what arrived of it is withdrawn. */
+  onText: (piece: { chunk: string; restart?: boolean; thinking?: number }) => void;
+  onCaughtUp: (busy: boolean) => void;
+  /** The aide has stopped working. */
+  onIdle: () => void;
+  onError: () => void;
+}
+
+/** Follow a conversation. Returns a function that stops following. */
+export function openChatStream(id: string, handlers: ChatStreamHandlers): () => void {
+  const source = new EventSource(`/api/chats/${id}/stream`);
+  source.addEventListener("chat-event", (message) => handlers.onEvents([JSON.parse((message as MessageEvent<string>).data) as ChatEvent]));
+  source.addEventListener("text", (message) => handlers.onText(JSON.parse((message as MessageEvent<string>).data) as { chunk: string; restart?: boolean; thinking?: number }));
+  source.addEventListener("caught-up", (message) => handlers.onCaughtUp((JSON.parse((message as MessageEvent<string>).data) as { busy: boolean }).busy));
+  source.addEventListener("idle", () => handlers.onIdle());
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED) handlers.onError();
+  };
+  return () => source.close();
+}
+
+export interface WikiEntry {
+  slug: string;
+  title: string;
+  summary: string;
+  updated: string;
+  by: "you" | "agent";
+  links: string[];
+}
+
+export interface WikiPage extends WikiEntry {
+  body: string;
+  backlinks: string[];
+}
+
+export interface WikiGraph {
+  nodes: { id: string; title: string; missing: boolean; degree: number }[];
+  edges: { from: string; to: string }[];
+}
+
+export interface WikiOverview {
+  pages: WikiEntry[];
+  health: { missing: { from: string; to: string }[]; alone: string[]; unsummarised: string[] };
+  log: string[];
+  schema: string;
+}
+
+export const getWiki = (): Promise<WikiOverview> => call<WikiOverview>("/api/wiki");
+export const getWikiGraph = (): Promise<WikiGraph> => call<WikiGraph>("/api/wiki/graph");
+export const getWikiPage = (slug: string): Promise<WikiPage> => call<WikiPage>(`/api/wiki/pages/${encodeURIComponent(slug)}`);
+export const writeWikiPage = (page: { title: string; summary: string; body: string }): Promise<WikiPage> => call<WikiPage>("/api/wiki/pages", page);
+export const removeWikiPage = (slug: string): Promise<unknown> => call(`/api/wiki/pages/${encodeURIComponent(slug)}/remove`, {});
+
+export interface SkillEntry {
+  name: string;
+  description: string;
+  by: "you" | "agent";
+  updated: string;
+}
+
+export const listSkills = async (): Promise<SkillEntry[]> => (await call<{ skills: SkillEntry[] }>("/api/skills")).skills;
+export const getSkill = (name: string): Promise<SkillEntry & { body: string }> => call<SkillEntry & { body: string }>(`/api/skills/${encodeURIComponent(name)}`);
+export const removeSkill = (name: string): Promise<unknown> => call(`/api/skills/${encodeURIComponent(name)}/remove`, {});

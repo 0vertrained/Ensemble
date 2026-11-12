@@ -74,6 +74,11 @@ export interface AgentRunnerDeps {
   onRestart?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }) => void;
   /** Told how many characters of reasoning arrived for a reply, each time some does. */
   onThinking?: (call: { role: RoleId; agent: string; kind: ArtifactKind; subject?: string }, chars: number) => void;
+  /**
+   * For a run that is being continued: the next answer its log holds for this kind of work, or undefined when
+   * the log has no more. An answer found here is handed back as it is, and no model is called for it.
+   */
+  recorded?: (kind: ArtifactKind, subject: string | undefined) => unknown;
 }
 
 const GROUND_RULES = [
@@ -227,6 +232,8 @@ export class AgentRunner {
   private readonly boosts = new Map<string, string>();
   /** Notes a person has sent an agent, oldest first. */
   private readonly notes = new Map<string, string[]>();
+  /** Whoever is waiting to hear that the run is being stopped. */
+  private readonly onHalt: Array<(why: RunStopped) => void> = [];
   /** What each agent is in the middle of, for a status report. */
   private readonly doing = new Map<string, { kind: ArtifactKind; subject?: string; attempt: number; calls: number; since: number; asking: boolean }>();
 
@@ -243,6 +250,31 @@ export class AgentRunner {
     // Whoever was paused has to find out that the run is over.
     for (const waiting of this.held.values()) waiting.splice(0).forEach((letGo) => letGo());
     this.held.clear();
+    const why = this.halted;
+    this.onHalt.splice(0).forEach((tell) => tell(why));
+  }
+
+  /** Why the run is being stopped, once it is. */
+  get stoppedFor(): RunStopped | undefined {
+    return this.halted;
+  }
+
+  /** Settles when the run is being stopped. For whatever waits on a person, who may never answer. */
+  whenStopped(): Promise<RunStopped> {
+    return new Promise((resolve) => {
+      if (this.halted !== undefined) resolve(this.halted);
+      else this.onHalt.push(resolve);
+    });
+  }
+
+  /**
+   * Put back what a person had done to the agents before the run stopped: who was paused, who was on another
+   * model, and the notes each one carries. `team` is every agent, for a note that was sent to all of them.
+   */
+  restore(state: { paused: Iterable<string>; boosts: Iterable<[string, string]>; notes: Iterable<{ agent?: string; text: string }> }, team: readonly string[]): void {
+    for (const agent of state.paused) this.pause(agent);
+    for (const [agent, model] of state.boosts) this.boost(agent, model);
+    for (const note of state.notes) for (const agent of note.agent === undefined ? team : [note.agent]) this.tell(agent, note.text);
   }
 
   /**
@@ -318,6 +350,14 @@ export class AgentRunner {
     if (call.tools !== undefined && !can(call.role, "repo.read")) {
       throw new Error(`${role.title} lacks the repo.read capability`);
     }
+    if (this.halted !== undefined) throw this.halted;
+    // A run that is being continued already holds this answer: hand it back, and call nothing.
+    const kept = this.deps.recorded?.(call.kind, call.subject);
+    if (kept !== undefined) {
+      const known = ArtifactSchemas[call.kind].safeParse(kept);
+      if (!known.success) throw new Error(`the log holds a ${call.kind} that this version of the app cannot read`);
+      return known.data as ArtifactOf<K>;
+    }
     const { provider, recorder, budget } = this.deps;
     const subject = call.subject === undefined ? {} : { subject: call.subject };
     const who = { role: call.role, agent: call.agent };
@@ -363,7 +403,7 @@ export class AgentRunner {
           // A call cut short because the run was ending failed for that reason, not for one of the provider's.
           if (this.halted !== undefined) throw this.halted;
           const message = error instanceof Error ? error.message : String(error);
-          throw new RunStopped("failed", `model provider error for ${call.agent}: ${message}`);
+          throw new RunStopped("failed", `model provider error for ${call.agent}: ${message}`, { kind: "provider", agent: call.agent });
         }
         const now = this.doing.get(call.agent);
         if (now !== undefined) now.asking = false;
@@ -372,6 +412,8 @@ export class AgentRunner {
         recorder.emit({
           type: "model.responded",
           ...who,
+          kind: call.kind,
+          ...subject,
           model,
           inputTokens: response.inputTokens,
           outputTokens: response.outputTokens,
@@ -441,6 +483,7 @@ export class AgentRunner {
     throw new RunStopped(
       "failed",
       `${call.agent} did not produce a valid ${call.kind} in ${attempts} attempts: ${(rejection?.errors ?? []).join("; ")}`,
+      { kind: "attempts", agent: call.agent },
     );
   }
 

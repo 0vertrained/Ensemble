@@ -949,7 +949,9 @@ describe("what the model account has spent", () => {
         if (event.type === "approval.resolved") spent = 6;
       }),
     ]);
-    expect(atThePlan.events.at(-1)).toMatchObject({ type: "run.finished", status: "rejected", reason: "stopped: today's spending limit was reached" });
+    // Stopping is not an answer to the plan: both runs end stopped, and either can be continued another day.
+    expect(atThePlan.events.at(-1)).toMatchObject({ type: "run.finished", status: "failed", reason: "stopped: today's spending limit was reached" });
+    expect(atThePlan.events.some((e) => e.type === "approval.resolved")).toBe(false);
     expect(atWork.events.at(-1)).toMatchObject({ type: "run.finished", status: "failed", reason: "stopped: today's spending limit was reached" });
     // And nothing new starts.
     expect((await post("/api/runs", request(shop))).status).toBe(429);

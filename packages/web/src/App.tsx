@@ -15,6 +15,7 @@ import {
 } from "./data.js";
 import { Notice, Panel, Robot, Tag, number, plural } from "./lcd/ui.js";
 import { Monitor } from "./monitor/Monitor.js";
+import { Chat, SkillsView, WikiEdit, WikiHome, WikiPageView } from "./Knowledge.js";
 import { RunView } from "./RunView.js";
 import { Settings } from "./Settings.js";
 import { Door, Shell } from "./Shell.js";
@@ -22,7 +23,7 @@ import { SignIn } from "./SignIn.js";
 import { AppProvider, useApp } from "./store.js";
 
 /**
- * The view named by the address: "runs", "new", "settings", "monitor" or "run-<id>". Plain names, because that is all a
+ * The view named by the address, such as "runs", "new", "settings", "chat", "wiki" or "run-<id>". Plain names, because that is all a
  * hosted page is allowed to keep in its address. A link to a part of a run changes the address too; those names are
  * not views, so the view stays as it was.
  */
@@ -30,7 +31,9 @@ function useRoute(): string {
   const read = (previous: string): string => {
     const name = window.location.hash.replace(/^#/, "");
     if (name === "" || name === "runs") return "runs";
-    return name === "new" || name === "settings" || name === "monitor" || name.startsWith("monitor?") || name.startsWith("run-") ? name : previous;
+    const views = ["new", "settings", "monitor", "chat", "wiki", "skills", "write"];
+    const families = ["monitor?", "run-", "chat-", "wiki-", "write-", "write?"];
+    return views.includes(name) || families.some((family) => name.startsWith(family)) ? name : previous;
   };
   const [route, setRoute] = useState(() => read("runs"));
   useEffect(() => {
@@ -117,6 +120,12 @@ function Home() {
           <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
             Open a run log
           </button>
+          <a className="btn" href="#chat">
+            Talk to the aide
+          </a>
+          <a className="btn" href="#wiki">
+            Wiki
+          </a>
           <a className="btn" href="#monitor">
             Phone monitor
           </a>
@@ -408,6 +417,13 @@ function Screens() {
   else if ((route === "monitor" || route.startsWith("monitor?")) && !isStatic) screen = <Monitor />;
   else if (route === "new" && !isStatic) screen = <NewRun />;
   else if (route === "settings" && !isStatic) screen = <Settings />;
+  // The aide, the wiki and the skills need a server too.
+  else if ((route === "chat" || route.startsWith("chat-")) && !isStatic) screen = <Chat id={route === "chat" ? undefined : route.slice(5)} />;
+  else if (route === "wiki" && !isStatic) screen = <WikiHome />;
+  else if (route === "skills" && !isStatic) screen = <SkillsView />;
+  else if ((route === "write" || route.startsWith("write?")) && !isStatic) screen = <WikiEdit title={new URLSearchParams(route.slice(6)).get("title") ?? ""} key={route} />;
+  else if (route.startsWith("write-") && !isStatic) screen = <WikiEdit slug={route.slice(6)} key={route} />;
+  else if (route.startsWith("wiki-") && !isStatic) screen = <WikiPageView slug={route.slice(5)} />;
   else screen = <Home />;
   return <AppProvider ownRun={ownRun}>{screen}</AppProvider>;
 }

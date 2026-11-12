@@ -284,7 +284,8 @@ export function Room({ c, workHref }: { c: Console; workHref?: string | undefine
           <button
             key={seat.id}
             type="button"
-            aria-label={seat.present ? `${seat.name}, ${state.word}${seat.boosted !== undefined ? ", boosted" : ""}. Show details` : `${seat.name}, not part of this run`}
+            // The name a person can say starts with the label they can see on the seat.
+            aria-label={seat.present ? `${seat.tag}: ${seat.name}, ${state.word}${seat.boosted !== undefined ? ", boosted" : ""}. Show details` : `${seat.tag}: ${seat.name}, not part of this run`}
             aria-pressed={seat.present ? on : undefined}
             aria-disabled={seat.present ? undefined : true}
             onClick={() => (seat.present ? c.pick(seat.id) : c.touch())}
@@ -292,10 +293,9 @@ export function Room({ c, workHref }: { c: Console; workHref?: string | undefine
           >
             <span aria-hidden="true" style={{ ...box(2, 0, 66, 72), display: "block", background: "var(--bg)" }} />
             <span className={robot} aria-hidden="true" style={{ ...box(5, 0), backgroundPositionY: -seat.row * 72, opacity: seat.present ? state.op : 0.13, animationDelay: DELAYS[i] }} />
+            {/* The mark is drawn by the stylesheet from its attribute: it pictures a state, and is no part of the seat's name. */}
             {mark !== "" && (
-              <span className={isHot ? "lt mkb" : state.markCls} aria-hidden="true" style={{ ...box(seat.col === 4 ? 46 : 52, 0), boxSizing: "border-box", minWidth: 18, height: 24, padding: "0 1px", display: "block", textAlign: "center", fontSize: 24, lineHeight: "24px", background: seat.state === "gate" ? undefined : "var(--bg)" }}>
-                {mark}
-              </span>
+              <span className={isHot ? "lt mkb" : state.markCls} aria-hidden="true" data-mark={mark} style={{ ...box(seat.col === 4 ? 46 : 52, 0), boxSizing: "border-box", minWidth: 18, height: 24, padding: "0 1px", display: "block", textAlign: "center", fontSize: 24, lineHeight: "24px", background: seat.state === "gate" ? undefined : "var(--bg)" }} />
             )}
             <span className="lt" style={{ ...box(2, 75, 66, 21), display: "block", textAlign: "center", fontSize: 20, lineHeight: "21px", boxSizing: "border-box", background: "var(--bg)", borderBottom: `3px solid ${on ? "var(--ink)" : "transparent"}`, opacity: seat.present ? 1 : 0.3 }}>
               {seat.tag}
