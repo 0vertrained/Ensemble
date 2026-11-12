@@ -55,6 +55,14 @@ interface FrameProps {
   asking: readonly string[];
   /** Whether the four status icons are shown. They say nothing true before the server knows who is there. */
   icons: boolean;
+  /**
+   * What a person can act on about this screen's subject, such as a run that stopped. It comes first: above the
+   * team's display on a narrow screen, where it would otherwise be a screen and a half down, and at the head of
+   * the screen's own column on a wide one.
+   */
+  lead?: ReactNode;
+  /** What the link that skips to it says. It comes before the link that skips to the screen itself. */
+  leadSkip?: string | undefined;
   children: ReactNode;
 }
 
@@ -99,7 +107,7 @@ function useDeviceZoom(height: number): { row: number; device: number } {
   return fit;
 }
 
-function Frame({ skip, home = false, form = false, settled = false, source, ownRun, deviceOnPhone, linked, today, asking, icons, children }: FrameProps): ReactNode {
+function Frame({ skip, home = false, form = false, settled = false, source, ownRun, deviceOnPhone, linked, today, asking, icons, lead, leadSkip, children }: FrameProps): ReactNode {
   const { theme } = useDisplay();
   const idle = useMemo(() => new Meter(), []);
   const events = source?.events ?? NO_EVENTS;
@@ -117,10 +125,16 @@ function Frame({ skip, home = false, form = false, settled = false, source, ownR
   const asksHere = going && view.gate !== undefined;
   const bell = asksHere ? shownId : asking.find((id) => id !== shownId);
   const bellIsHere = ownRun && bell !== undefined && bell === shownId;
+  const leads = lead !== undefined && lead !== null && lead !== false;
 
   return (
     <div className={`app lcd ${theme}${settled ? " settled" : ""}`}>
       <div className="app-in">
+        {leads && leadSkip !== undefined && (
+          <a className="skip" href="#ahead">
+            {leadSkip}
+          </a>
+        )}
         <a className="skip" href="#main">
           {skip}
         </a>
@@ -153,7 +167,12 @@ function Frame({ skip, home = false, form = false, settled = false, source, ownR
           )}
         </header>
 
-        <div className={`cols${source === null ? " solo" : ""}`}>
+        <div className={`cols${source === null ? " solo" : ""}${leads ? " has-ahead" : ""}`}>
+          {leads && (
+            <div className="ahead" id="ahead">
+              {lead}
+            </div>
+          )}
           {source !== null && (
             <aside className={`dev${deviceOnPhone === "none" ? " wide-only" : deviceOnPhone === "brief" ? " brief" : ""}`} aria-label="The team">
               <div className="dev-fit" style={zoom.device < 1 ? { zoom: zoom.device } : undefined}>
@@ -214,6 +233,9 @@ export interface ShellProps {
   device?: DeviceSource;
   /** How much of the team's display a narrow screen keeps. Forms leave it out there. */
   deviceOnPhone?: "whole" | "brief" | "none";
+  /** What comes first on the screen, above the team's display, and what the link that skips to it says. */
+  lead?: ReactNode;
+  leadSkip?: string | undefined;
   children: ReactNode;
 }
 

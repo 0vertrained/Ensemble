@@ -24,6 +24,8 @@ export interface AppData {
   shown: RunSummary | undefined;
   events: RunEvent[];
   meter: Meter;
+  /** Ask for the runs now, after something this page did changed one, and not at the next look. */
+  refresh: () => void;
 }
 
 const Context = createContext<AppData | null>(null);
@@ -83,6 +85,7 @@ export function AppProvider({ ownRun, children }: { ownRun: boolean; children: R
   const [linked, setLinked] = useState(true);
   const [state, setState] = useState<ServerState | null>(null);
   const meter = useRef(new Meter()).current;
+  const looker = useRef<() => void>(() => {});
 
   useEffect(() => {
     let gone = false;
@@ -102,6 +105,7 @@ export function AppProvider({ ownRun, children }: { ownRun: boolean; children: R
         },
       );
     const ask = (): void => void getState().then((found) => !gone && setState(found), () => {});
+    looker.current = look;
     look();
     ask();
     // Runs change while the app is open, and so does what today has used; look again now and then.
@@ -117,6 +121,7 @@ export function AppProvider({ ownRun, children }: { ownRun: boolean; children: R
   const shown = useMemo(() => (runs === null ? undefined : pickRun(runs)), [runs]);
   const events = useFeed(ownRun ? undefined : shown?.id, shown?.live === true, meter);
   const take = useCallback((next: ServerState) => setState(next), []);
-  const data = useMemo<AppData>(() => ({ runs, runsError, linked, state, setState: take, shown, events, meter }), [runs, runsError, linked, state, take, shown, events, meter]);
+  const refresh = useCallback(() => looker.current(), []);
+  const data = useMemo<AppData>(() => ({ runs, runsError, linked, state, setState: take, shown, events, meter, refresh }), [runs, runsError, linked, state, take, shown, events, meter, refresh]);
   return <Context.Provider value={data}>{children}</Context.Provider>;
 }

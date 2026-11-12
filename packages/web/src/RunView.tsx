@@ -4,6 +4,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ApiError, continueRun, decide, getChanges, isStatic, newChat, sayToAide, startAgain, stopRun, type EndCause, type FileChange, type RunSummary } from "./data.js";
+import { stopChoices } from "./model/stopped.js";
 import { Key, Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
 import {
   kindWords,
@@ -550,24 +551,40 @@ interface StoppedProps {
   onContinued: () => void;
 }
 
-/** A run that stopped short: why, and the two things a person can do about it. */
+/**
+ * A run that stopped short: why, the two things a person can do about it, and, when one of them cannot be done,
+ * the reason. It is the first thing on the run's page, above the team's display.
+ */
 function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
   const [mode, setMode] = useState<"idle" | "continue" | "again">("idle");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The run was told to go on and its log has not said so yet. Nothing here should be pressed a second time.
+  const [goingOn, setGoingOn] = useState(false);
+  const headId = useId();
   const noteId = useId();
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const againRef = useRef<HTMLButtonElement>(null);
+  const continueKey = useRef<HTMLButtonElement>(null);
+  const restartKey = useRef<HTMLButtonElement>(null);
+  const goKey = useRef<HTMLButtonElement>(null);
+  const openedBy = useRef<"continue" | "again" | undefined>(undefined);
   useEffect(() => {
-    if (mode === "continue") noteRef.current?.focus();
+    // The note is not needed, so on a touch screen it does not get the focus: that would raise the keyboard over
+    // the key the person came for.
+    if (mode === "continue") (window.matchMedia("(pointer: coarse)").matches ? goKey : noteRef).current?.focus();
     if (mode === "again") againRef.current?.focus();
+    // Put away with Not now, the form gives the keyboard back to the key that opened it.
+    if (mode === "idle" && openedBy.current !== undefined) (openedBy.current === "continue" ? continueKey : restartKey).current?.focus();
+    openedBy.current = mode === "idle" ? undefined : mode;
   }, [mode]);
 
   const title = cut ? "The run was interrupted" : doc.status === "escalated" ? "The team stopped and asked for help" : doc.status === "rejected" ? "The plan was sent back" : "The run stopped";
   const why = cut ? "The app stopped while this run was going." : doc.status === "rejected" ? "Sending the plan back ended this run. Nothing was written." : sentence(doc.reason ?? "No reason was recorded.");
-  const canContinue = summary?.canContinue === true;
-  const canRestart = summary?.canRestart === true;
+  const choices = goingOn ? undefined : stopChoices(summary);
+  const canContinue = choices?.canContinue === true;
+  const canRestart = choices?.canRestart === true;
   const act = async (work: () => Promise<void>): Promise<void> => {
     setBusy(true);
     setError("");
@@ -580,9 +597,9 @@ function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
   };
 
   return (
-    <div className="stop" role="group" aria-label="This run stopped">
-      <h2>{title}</h2>
-      <p role="status">{why}</p>
+    <section className="stop" aria-labelledby={headId}>
+      <h2 id={headId}>{title}</h2>
+      <p role="status">{goingOn ? "Picking the run up where it stopped." : why}</p>
       {mode === "continue" && (
         <form
           className="stop-in fld"
@@ -590,6 +607,7 @@ function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
             event.preventDefault();
             void act(async () => {
               await continueRun(id, note.trim() === "" ? undefined : note.trim());
+              setGoingOn(true);
               setMode("idle");
               setNote("");
               onContinued();
@@ -603,7 +621,7 @@ function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
           </p>
           <textarea id={noteId} ref={noteRef} value={note} maxLength={140} rows={2} style={{ minHeight: 78 }} onChange={(event) => setNote(event.target.value)} aria-describedby={`${noteId}-hint`} />
           <div className="keys end">
-            <Key type="submit" className="btn on" busy={busy}>
+            <Key type="submit" className="btn on" ref={goKey} busy={busy}>
               Continue the run
             </Key>
             <Key type="button" className="btn" onClick={() => setMode("idle")} busy={busy}>
@@ -636,26 +654,38 @@ function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
           </div>
         </div>
       )}
-      {mode === "idle" && (canContinue || canRestart) && (
+      {mode === "idle" && choices !== undefined && (canContinue || canRestart || choices.newRun) && (
         <div className="stop-in keys">
           {canContinue && (
-            <button type="button" className="btn on" onClick={() => setMode("continue")}>
+            <button type="button" className="btn on" ref={continueKey} onClick={() => setMode("continue")}>
               Continue
             </button>
           )}
           {canRestart && (
-            <button type="button" className={canContinue ? "btn" : "btn on"} onClick={() => setMode("again")}>
+            <button type="button" className={canContinue ? "btn" : "btn on"} ref={restartKey} onClick={() => setMode("again")}>
               Start again
             </button>
           )}
+          {choices.newRun && (
+            <a className={canContinue ? "btn" : "btn on"} href="#new">
+              New run
+            </a>
+          )}
         </div>
       )}
+      {/* A key that is not there is explained, so that nobody has to wonder where it went. */}
+      {mode === "idle" &&
+        choices?.says.map((line) => (
+          <p className="hint stop-in" key={line}>
+            {line}
+          </p>
+        ))}
       {error && (
         <p className="err stop-in" role="alert">
           {error}
         </p>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -710,8 +740,9 @@ function FileIt({ id, title, canAsk }: { id: string; title: string; canAsk: bool
 export function RunView({ id }: { id: string }) {
   const run = useRun(id);
   const { doc } = run;
-  const { runs, state } = useApp();
+  const { runs, state, refresh } = useApp();
   const summary = useMemo(() => runs?.find((found) => found.id === id), [runs, id]);
+  const nameRef = useRef<HTMLHeadingElement>(null);
   const [stopError, setStopError] = useState("");
   const [asking, setAsking] = useState(false);
   const scrubId = useId();
@@ -832,9 +863,30 @@ export function RunView({ id }: { id: string }) {
   let failedRuns = 0;
   const share = run.events.length > 1 ? ((run.position - 1) / (run.events.length - 1)) * 100 : 100;
 
+  // A run that stopped short says so before anything else on its page, with what can be done about it. The box
+  // is made anew for each stop, so one that was just continued and stops again starts from its two keys.
+  const stopped = doc.status === "failed" || doc.status === "escalated" || cut || (doc.status === "rejected" && atEnd && summary?.canRestart === true);
+  const stoppedBox = stopped ? (
+    <Stopped
+      key={run.events.at(-1)?.seq ?? 0}
+      id={id}
+      doc={doc}
+      cut={cut}
+      summary={atEnd && !isStatic ? summary : undefined}
+      onContinued={() => {
+        run.reopen();
+        refresh();
+        // The box goes when the run is going again. Focus goes to the run's name, and the screen stays where it is.
+        nameRef.current?.focus({ preventScroll: true });
+      }}
+    />
+  ) : undefined;
+
   return (
-    <Shell skip="Skip to the run" device={device} deviceOnPhone="whole" settled={settled}>
-      <h1 className="run-name">{doc.title || "Opening the run"}</h1>
+    <Shell skip="Skip to the run" device={device} deviceOnPhone="whole" settled={settled} lead={stoppedBox} leadSkip="Skip to what you can do about this run">
+      <h1 className="run-name" ref={nameRef} tabIndex={-1}>
+        {doc.title || "Opening the run"}
+      </h1>
       {/* Where the run stands types itself out each time it changes, as the chosen agent's card does. */}
       <p className="run-say tw" key={run.following ? status : run.positionLabel}>
         {run.following ? status : run.positionLabel}
@@ -877,10 +929,6 @@ export function RunView({ id }: { id: string }) {
       </div>
 
       <Track chips={chips} />
-
-      {(doc.status === "failed" || doc.status === "escalated" || cut || (doc.status === "rejected" && atEnd && summary?.canRestart === true)) && (
-        <Stopped id={id} doc={doc} cut={cut} summary={atEnd && !isStatic ? summary : undefined} onContinued={run.reopen} />
-      )}
 
       <Panel id="sec-request" title="Request" by="From you" fold open={!prd}>
         <p className="prose">{doc.body || "No details were given beyond the title."}</p>
