@@ -9,11 +9,15 @@ import type { RunEvent } from "./events.js";
 import { repliesUsed } from "./resume.js";
 import type { RoleId } from "./roles.js";
 
+/** What a call is for: one of the team's artifacts, a reply in a conversation, or a skill being written down. */
+export type CallKind = ArtifactKind | "chat" | "skill";
+
 export interface ModelRequest {
-  role: RoleId;
+  /** The team role making the call, or the aide a person talks with. */
+  role: RoleId | "aide";
   agent: string;
   model: string;
-  kind: ArtifactKind;
+  kind: CallKind;
   /** What the artifact is about, e.g. a task id. */
   subject?: string;
   system: string;
@@ -73,7 +77,7 @@ export class ScriptedProvider implements ModelProvider {
   ) {}
 
   /** The queue a request reads from: its own when the script has one for the subject, else its kind's. */
-  private keyFor(kind: ArtifactKind, subject: string | undefined): string {
+  private keyFor(kind: CallKind, subject: string | undefined): string {
     const specific = subject === undefined ? undefined : `${kind}:${subject}`;
     return specific !== undefined && this.script[specific] !== undefined ? specific : kind;
   }
