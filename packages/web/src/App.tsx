@@ -18,6 +18,7 @@ import {
 import { Key, Notice, Panel, Robot, Tag, number, plural } from "./lcd/ui.js";
 import { Monitor } from "./monitor/Monitor.js";
 import { Chat, SkillsView, WikiEdit, WikiHome, WikiPageView } from "./Knowledge.js";
+import { stoppedLine } from "./model/stopped.js";
 import { RunView } from "./RunView.js";
 import { Settings } from "./Settings.js";
 import { Door, Shell } from "./Shell.js";
@@ -226,6 +227,8 @@ function Home() {
                     {run.source} / {plural(run.modelCalls, "model call")} / {number(run.tokens)} tokens
                   </span>
                   {run.reason && <span className="run-reason">{run.reason}</span>}
+                  {/* Which of the stopped runs can still go on is worth knowing before opening one. */}
+                  {stoppedLine(run) !== undefined && <span className="run-can">{stoppedLine(run)}</span>}
                 </a>
               </li>
             ))}

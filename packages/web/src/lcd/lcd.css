@@ -350,6 +350,8 @@
 .app .run-when { font-size: 20px; line-height: 21px; color: var(--mid); white-space: nowrap; }
 .app .run-meta { grid-column: 2 / -1; font-size: 20px; line-height: 21px; color: var(--mid); overflow-wrap: anywhere; }
 .app .run-reason { grid-column: 2 / -1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 20px; line-height: 24px; }
+.app .run-can { grid-column: 2 / -1; font-size: 20px; line-height: 24px; text-transform: uppercase; }
+.app .run-can::before { content: "> "; }
 .app .empty { display: flex; align-items: flex-end; gap: 15px; padding: 18px; }
 
 /* One run: its name, where it stands, its parts, and the deck that plays it back. */
@@ -418,7 +420,7 @@
   .app .run-say { font-size: 22px; line-height: 24px; }
   .app .run-row { grid-template-columns: minmax(0, 1fr); padding: 12px; }
   .app .run-row > .tag { justify-self: start; }
-  .app .run-meta, .app .run-reason { grid-column: 1; }
+  .app .run-meta, .app .run-reason, .app .run-can { grid-column: 1; }
   .app .run-when { order: 5; }
   .app .keys > .btn { flex: 1 1 auto; }
   .app .code { font-size: 16px; line-height: 18px; }
