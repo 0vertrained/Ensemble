@@ -121,10 +121,11 @@ export type EventBody =
   /** A note the person sent the agent. It goes into every prompt that agent is given from then on. */
   | { type: "operator.message"; agent: string; text: string }
   /**
-   * The team was shown its wiki: every page as one line, and these pages in full, picked by the harness for
-   * sharing the request's words. `of` is how many pages the wiki held.
+   * The team was shown its wiki: every page as one line, and these pages themselves, picked by the harness for
+   * answering the request. `by` is how each was found, `of` is how many pages the wiki held, and `meaning` is
+   * whether the search could go by meaning as well as by words.
    */
-  | { type: "wiki.consulted"; pages: { slug: string; title: string }[]; of: number }
+  | { type: "wiki.consulted"; pages: { slug: string; title: string; by?: "words" | "meaning" | "both" }[]; of: number; meaning?: boolean }
   | { type: "approval.requested"; gate: "plan" }
   | { type: "approval.resolved"; gate: "plan"; approved: boolean; by: string; note?: string }
   /**
