@@ -21,6 +21,10 @@ export interface RunSummary {
   canContinue: boolean;
   /** The run can be started over, as a new run with the same request. */
   canRestart: boolean;
+  /** Why a run that stopped short cannot be picked up where it stopped, in the server's words. Absent when it can be. */
+  whyNotContinue?: string;
+  /** Why a run that stopped short cannot be started over as it was. Absent when it can be. */
+  whyNotRestart?: string;
   /** Why a run that stopped short ended. Absent when it was cut off without an ending. */
   cause?: EndCause;
 }
