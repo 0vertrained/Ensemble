@@ -1,4 +1,4 @@
-import { mkdtemp, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -328,4 +328,75 @@ describe("searching a wiki", () => {
     // The vectors are kept beside the pages.
     expect(await readdir(wiki.dir)).toContain("vectors.json");
   });
+});
+
+interface Recorded {
+  model: string;
+  source: string;
+  vectors: Record<string, string>;
+}
+interface TestWiki {
+  pages: { title: string; summary: string; body: string }[];
+  requests: { ask: string; want: string[]; kind: string; hard?: boolean }[];
+}
+const fixture = async <T>(name: string): Promise<T> => JSON.parse(await readFile(path.join(import.meta.dirname, "fixtures", name), "utf8")) as T;
+
+/** What a real embedding model made of the test wiki, played back. See scripts/record-embeddings.mjs. */
+class RecordedEmbedder implements Embedder {
+  readonly model: string;
+  constructor(private readonly recorded: Recorded) {
+    this.model = recorded.model;
+  }
+  async embed(texts: string[], as: "question" | "passage"): Promise<number[][]> {
+    return texts.map((text) => {
+      const packed = this.recorded.vectors[`${as}:${fingerprint(text)}`];
+      if (packed === undefined) throw new Error(`No ${this.model} vector was recorded for this ${as}. Record again with scripts/record-embeddings.mjs: ${text.slice(0, 60)}`);
+      return [...new Int8Array(Buffer.from(packed, "base64"))];
+    });
+  }
+}
+
+/** For each request, the pages a run would be handed: those of the best passages, three at the most. */
+async function handedOver(wiki: Wiki, requests: TestWiki["requests"]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  for (const request of requests) out.set(request.ask, (await wiki.related(request.ask, 3)).map((found) => found.slug));
+  return out;
+}
+
+describe("the right pages for a request, with real embedding models", () => {
+  const openWith = async (embedder?: Embedder): Promise<{ wiki: Wiki; data: TestWiki }> => {
+    const data = await fixture<TestWiki>("retrieval-wiki.json");
+    const wiki = await Wiki.open(await mkdtemp(path.join(tmpdir(), "ensemble-recorded-wiki-")), embedder === undefined ? {} : { embedder });
+    for (const written of data.pages) await wiki.write(written, "agent");
+    return { wiki, data };
+  };
+  const answered = (data: TestWiki, found: Map<string, string[]>): number =>
+    data.requests.filter((request) => request.want.length > 0 && request.want.some((slug) => found.get(request.ask)?.includes(slug))).length;
+
+  it("finds five of the eight by words alone, because the others are asked for in other words", async () => {
+    const { wiki, data } = await openWith();
+    const found = await handedOver(wiki, data.requests);
+    expect(data.requests.filter((request) => request.want.length > 0)).toHaveLength(8);
+    expect(answered(data, found)).toBe(5);
+    expect(found.get("What do we have to check before we ship?")).toEqual([]);
+    for (const request of data.requests.filter((r) => r.want.length === 0)) expect(found.get(request.ask), request.ask).toEqual([]);
+  });
+
+  // Three models that put unrelated texts at very different distances: about 0.05, 0.55 and 0.45.
+  for (const model of ["all-minilm", "nomic-embed-text", "embeddinggemma"]) {
+    it(`finds seven of the eight with ${model}, and nothing for a request the wiki has nothing on`, async () => {
+      const { wiki, data } = await openWith(new RecordedEmbedder(await fixture<Recorded>(`embeddings-${model}.json`)));
+      expect(await wiki.reindex()).toMatchObject({ meaning: true, model, passages: 14, embedded: 14 });
+      const found = await handedOver(wiki, data.requests);
+      for (const request of data.requests) {
+        const pagesFound = found.get(request.ask) ?? [];
+        if (request.want.length === 0) expect(pagesFound, request.ask).toEqual([]);
+        else if (request.hard !== true) expect(pagesFound.some((slug) => request.want.includes(slug)), `${request.ask} found ${pagesFound.join(", ") || "nothing"}`).toBe(true);
+      }
+      expect(answered(data, found)).toBe(7);
+      // A page asked for in words the page does not use is found by its meaning.
+      const inOtherWords = await wiki.passages("What do we have to check before we ship?", 3);
+      expect(inOtherWords.map((hit) => `${hit.slug} ${hit.by}`)).toEqual(["release-checklist meaning"]);
+    });
+  }
 });
