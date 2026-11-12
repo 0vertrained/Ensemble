@@ -89,7 +89,10 @@ describe("continuing a run that stopped", () => {
 
     const going = await post(`/api/runs/${run.id}/continue`, { note: "Carry on." });
     expect(going.status).toBe(200);
-    expect((await going.json()) as RunSummary).toMatchObject({ id: run.id, status: "running", live: true, canContinue: false });
+    // It is going from that moment, whether or not its log has had time to say so, and the old reason is gone.
+    const picked = (await going.json()) as RunSummary;
+    expect(picked).toMatchObject({ id: run.id, status: "running", live: true, canContinue: false });
+    expect(picked.reason).toBeUndefined();
     // While it goes there is nothing to continue.
     expect((await post(`/api/runs/${run.id}/continue`)).status).toBe(409);
 

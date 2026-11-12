@@ -214,6 +214,8 @@ interface ActiveRun {
   controls?: RunControls;
   /** The most tokens this run may still use, counted against the day. 0 for the demo. */
   allowance: number;
+  /** For a run that was told to go on: how long its log was then. Until the log grows, it still ends with the stop. */
+  continuedAt?: number;
 }
 
 const tokensOf = (events: readonly RunEvent[], since = 0): number =>
@@ -410,19 +412,23 @@ export class RunManager {
 
   async summary(id: string): Promise<RunSummary> {
     const meta = await this.meta(id);
-    const live = this.active.has(id);
+    const run = this.active.get(id);
+    const live = run !== undefined;
     const events = await this.events(id);
     const view = projectRun(events);
     const unfinished = view.status === "running" || view.status === "awaiting_approval";
     const at = standing(events);
     const stopped = !live && view.status !== "succeeded";
+    // A run that was just told to go on has not written that into its log yet. Its log still ends with the stop,
+    // and it is going all the same.
+    const pickingUp = run?.continuedAt !== undefined && run.events.length === run.continuedAt;
     return {
       id,
       title: meta.title,
       source: meta.source,
       startedAt: meta.startedAt,
-      status: unfinished && !live ? "interrupted" : view.status,
-      ...(view.reason === undefined ? {} : { reason: view.reason }),
+      status: pickingUp ? "running" : unfinished && !live ? "interrupted" : view.status,
+      ...(view.reason === undefined || pickingUp ? {} : { reason: view.reason }),
       modelCalls: view.modelCalls,
       tokens: view.tokens,
       live,
@@ -688,7 +694,7 @@ export class RunManager {
       throw new RunError(503, `Runs are switched off on this machine: the commands of a run must be isolated here, and ${sandbox.status.reason}.`);
     }
     const demo = request.source === "demo";
-    const run: ActiveRun = { events: [...events], listeners: new Set(), abort: new AbortController(), allowance: 0 };
+    const run: ActiveRun = { events: [...events], listeners: new Set(), abort: new AbortController(), allowance: 0, continuedAt: events.length };
     // The day's limits hold for a run that goes on as they do for one that starts.
     if (!demo) await this.admit(run);
     try {
