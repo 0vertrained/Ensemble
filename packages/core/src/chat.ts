@@ -221,12 +221,12 @@ export function wikiTools(wiki: Wiki): ChatTool[] {
   return [
     {
       name: "wiki_search",
-      usage: `{"tool": "wiki_search", "query": "words"} finds the wiki pages that hold all of the words.`,
+      usage: `{"tool": "wiki_search", "query": "what you want to know"} finds the passages of the wiki that answer a question. Ask in plain words; it need not use the page's own.`,
       target: (args) => text(args["query"]),
       run: async (args) => {
-        const hits = await wiki.search(text(args["query"]));
-        if (hits.length === 0) return { ok: true, output: `No page holds "${text(args["query"])}".` };
-        return { ok: true, output: hits.map((hit) => `- [[${hit.slug}]] ${hit.title}${hit.summary === "" ? "" : `: ${hit.summary}`}${hit.line === "" ? "" : `\n  ${hit.line}`}`).join("\n") };
+        const hits = await wiki.passages(text(args["query"]), 6);
+        if (hits.length === 0) return { ok: true, output: `Nothing in the wiki answers "${text(args["query"])}".` };
+        return { ok: true, output: hits.map((hit) => `- [[${hit.slug}]] ${hit.title}${hit.summary === "" ? "" : `: ${hit.summary}`}${hit.text === "" ? "" : `\n  ${hit.text.replace(/\s+/g, " ").slice(0, 300)}`}`).join("\n") };
       },
     },
     {
