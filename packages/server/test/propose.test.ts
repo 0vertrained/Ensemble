@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ScriptedProvider, Skills, Wiki, demoScript, type ModelProvider, type ScriptedReply } from "@ensemble/core";
 import { ChatManager, RunManager, proposalsIn, startUiServer, type ChatEvent, type ChatSummary, type ProposalView, type RunSummary, type UiServer } from "../src/index.js";
+import { follow } from "./follow.js";
 
 let server: UiServer | undefined;
 afterEach(async () => {
@@ -47,17 +48,12 @@ async function boot(chat: ScriptedReply[], options: { dailyTokens?: number } = {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   };
-  /** Let a run go to its end, approving its plan on the way. */
-  const finish = (id: string): Promise<void> =>
-    new Promise((resolve) => {
-      const stop = manager.subscribe(id, (message) => {
-        if (message.type === "event" && message.event.type === "approval.requested") setTimeout(() => manager.approve(id, { approved: true }), 0);
-        if (message.type === "end") {
-          stop();
-          resolve();
-        }
-      });
+  /** Let a run go to its end, approving its plan on the way, however far the run has got by the time this is asked. */
+  const finish = async (id: string): Promise<void> => {
+    await follow(manager, id, (event) => {
+      if (event.type === "approval.requested") manager.approve(id, { approved: true });
     });
+  };
   return { root, dataDir, notes, manager, chats, provider, post, get, error, say, finish, chat: conversation, url };
 }
 

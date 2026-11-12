@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ScriptedProvider, Skills, Wiki, type ModelProvider, type ScriptedReply } from "@ensemble/core";
 import { ChatManager, RunManager, startUiServer, type ChatEvent, type ChatSummary, type RunSummary, type UiServer } from "../src/index.js";
+import { follow } from "./follow.js";
 
 let server: UiServer | undefined;
 afterEach(async () => {
@@ -136,14 +137,8 @@ describe("talking with the aide", () => {
   it("can read the team's runs", async () => {
     const { post, url, manager, provider } = await boot({ chat: [{ use_tools: [{ tool: "runs_list" }] }, { use_tools: [{ tool: "run_read", id: "RUN" }, { tool: "run_read", id: "nope" }] }, "It was sent back."] });
     const run = (await (await post("/api/runs", { source: "demo" })).json()) as RunSummary;
-    await new Promise<void>((resolve) => {
-      const stop = manager.subscribe(run.id, (message) => {
-        if (message.type === "event" && message.event.type === "approval.requested") setTimeout(() => manager.approve(run.id, { approved: false, note: "Too wide." }), 0);
-        if (message.type === "end") {
-          stop();
-          resolve();
-        }
-      });
+    await follow(manager, run.id, (event) => {
+      if (event.type === "approval.requested") manager.approve(run.id, { approved: false, note: "Too wide." });
     });
     (provider as unknown as { script: Record<string, ScriptedReply[]> }).script["chat"]![1] = { use_tools: [{ tool: "run_read", id: run.id }, { tool: "run_read", id: "nope" }] };
     const chat = (await (await post("/api/chats")).json()) as ChatSummary;
@@ -208,31 +203,14 @@ describe("the wiki, from the app", () => {
     const { post, manager, wiki } = await boot(undefined);
     await wiki.write({ title: "Text utilities", summary: "Conventions for slugify and truncate helpers.", body: "One function a module." }, "you");
     const run = (await (await post("/api/runs", { source: "demo" })).json()) as RunSummary;
-    const ended = (): Promise<void> =>
-      new Promise((resolve) => {
-        const stop = manager.subscribe(run.id, (message) => {
-          if (message.type === "event" && message.event.type === "task.assigned") setTimeout(() => void post(`/api/runs/${run.id}/stop`), 0);
-          if (message.type === "event" && message.event.type === "approval.requested") setTimeout(() => manager.approve(run.id, { approved: true }), 0);
-          if (message.type === "end") {
-            stop();
-            resolve();
-          }
-        });
-      });
-    await ended();
-    const first = await manager.events(run.id);
+    const first = await follow(manager, run.id, async (event) => {
+      if (event.type === "task.assigned") await post(`/api/runs/${run.id}/stop`);
+      if (event.type === "approval.requested") manager.approve(run.id, { approved: true });
+    });
     expect(first[1]).toMatchObject({ type: "wiki.consulted", pages: [{ slug: "text-utilities", title: "Text utilities" }], of: 1 });
     expect(first.at(-1)).toMatchObject({ type: "run.finished", reason: "stopped by you" });
     expect((await post(`/api/runs/${run.id}/continue`)).status).toBe(200);
-    await new Promise<void>((resolve) => {
-      const stop = manager.subscribe(run.id, (message) => {
-        if (message.type === "end") {
-          stop();
-          resolve();
-        }
-      });
-    });
-    const all = await manager.events(run.id);
+    const all = await follow(manager, run.id);
     expect(all.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
     expect(all.filter((e) => e.type === "wiki.consulted")).toHaveLength(1);
   });
