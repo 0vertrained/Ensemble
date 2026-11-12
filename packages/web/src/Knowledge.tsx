@@ -22,10 +22,12 @@ import {
   removeWikiPage,
   sayToAide,
   searchWiki,
+  startProposal,
   stopAide,
   writeWikiPage,
   type ChatEvent,
   type ChatSummary,
+  type ProposalView,
   type SearchStatus,
   type SkillEntry,
   type WikiGraph,
@@ -34,7 +36,8 @@ import {
   type WikiPage,
 } from "./data.js";
 import { around, layout, neighbours, shortTitle } from "./know/graph.js";
-import { Panel, Tag, plural } from "./lcd/ui.js";
+import { STARTERS, linkTarget, proposalsOf, whereWords } from "./know/talk.js";
+import { Key, Panel, Tag, plural } from "./lcd/ui.js";
 import { Shell } from "./Shell.js";
 import { useApp } from "./store.js";
 
@@ -45,10 +48,13 @@ const words = (problem: unknown, otherwise: string): string => (problem instance
 
 // ---- Markdown, read as text ----------------------------------------------------------------------------------
 
-/** One line's worth of text: `code`, **bold**, *stress*, [[wiki links]] and [links](https://...). Everything else is itself. */
+/**
+ * One line's worth of text: `code`, **bold**, *stress*, [[wiki links]] and [links](target), where the target is
+ * a web address or a run or wiki page of this app. Everything else is itself.
+ */
 function inline(text: string, key: string): ReactNode[] {
   const out: ReactNode[] = [];
-  const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[\[([^\]|\n]{1,120})(?:\|([^\]\n]{0,120}))?\]\]|\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,500})\)|\*([^*\s][^*\n]*)\*/g;
+  const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[\[([^\]|\n]{1,120})(?:\|([^\]\n]{0,120}))?\]\]|\[([^\]\n]{1,200})\]\(([^\s)]{1,500})\)|\*([^*\s][^*\n]*)\*/g;
   let from = 0;
   for (const match of text.matchAll(pattern)) {
     if (match.index > from) out.push(text.slice(from, match.index));
@@ -59,11 +65,15 @@ function inline(text: string, key: string): ReactNode[] {
       const slug = slugOf(match[3]);
       out.push(slug === "" ? match[0] : <a key={id} href={`#wiki-${slug}`}>{match[4] || match[3]}</a>);
     } else if (match[5] !== undefined && match[6] !== undefined) {
-      out.push(
-        <a key={id} href={match[6]} target="_blank" rel="noreferrer noopener">
-          {match[5]}
-        </a>,
-      );
+      const target = linkTarget(match[6]);
+      // A target that is neither the web nor a place in this app is left as the text it was written as.
+      if (target === undefined) out.push(match[0]);
+      else
+        out.push(
+          <a key={id} href={target.href} {...(target.outside ? { target: "_blank", rel: "noreferrer noopener" } : {})}>
+            {match[5]}
+          </a>,
+        );
     } else if (match[7] !== undefined) out.push(<em key={id}>{match[7]}</em>);
     from = match.index + match[0].length;
   }
@@ -171,8 +181,98 @@ function useChat(id: string | undefined): { events: ChatEvent[]; draft: string; 
 
 const TOOL_WORDS: Record<string, string> = {
   wiki_search: "searched the wiki for", wiki_read: "read the page", wiki_write: "wrote the page", skill_read: "opened the skill",
-  skill_write: "wrote the skill", runs_list: "looked at the runs", run_read: "read the run",
+  skill_write: "wrote the skill", runs_list: "looked at the runs", run_read: "read the run", run_propose: "tried to put up the run",
 };
+
+const OFFER_STATE: Record<ProposalView["state"], string> = { open: "Run put up", replaced: "Replaced", started: "Started" };
+
+/**
+ * A run the aide has put up. The whole request is shown, since it is what the team will be given, and the
+ * person starts it from here or opens it in the start form to change it first. The aide cannot start it.
+ */
+function Offer({ chat, proposal }: { chat: string; proposal: ProposalView }): ReactNode {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const id = useId();
+  const start = async (): Promise<void> => {
+    setBusy(true);
+    setError("");
+    try {
+      const run = await startProposal(chat, proposal.id);
+      window.location.hash = `#run-${run.id}`;
+    } catch (problem) {
+      setError(words(problem, "The run could not be started."));
+      setBusy(false);
+    }
+  };
+  const open = proposal.state === "open";
+  return (
+    <section className={`offer${open ? "" : " past"}`} aria-labelledby={`${id}-title`}>
+      <p className="offer-state">
+        <Tag dim={!open}>{OFFER_STATE[proposal.state]}</Tag>
+        <span className="lbl">by the aide, for you to start</span>
+      </p>
+      <h2 className="offer-title" id={`${id}-title`}>
+        {proposal.title}
+      </h2>
+      <dl className="offer-facts">
+        <dt>Works on</dt>
+        <dd>{whereWords(proposal)}</dd>
+        {proposal.setup !== undefined && (
+          <>
+            <dt>Installs with</dt>
+            <dd>
+              <code>{proposal.setup}</code>
+            </dd>
+          </>
+        )}
+        {proposal.testCommand !== undefined && (
+          <>
+            <dt>Tests with</dt>
+            <dd>
+              <code>{proposal.testCommand}</code>
+            </dd>
+          </>
+        )}
+        {proposal.testDir !== undefined && (
+          <>
+            <dt>Tests live in</dt>
+            <dd>
+              <code>{proposal.testDir}</code>
+            </dd>
+          </>
+        )}
+      </dl>
+      <p className="offer-request">{proposal.request}</p>
+      {open && (
+        <>
+          <div className="keys">
+            <Key type="button" className="btn on" busy={busy} aria-describedby={`${id}-hint${error ? ` ${id}-error` : ""}`} onClick={() => void start()}>
+              Start this run
+            </Key>
+            <a className="btn" href={`#new?chat=${chat}&proposal=${proposal.id}`}>
+              Change it first
+            </a>
+          </div>
+          <p className="hint" id={`${id}-hint`}>
+            The team works on a copy, and the run counts toward today's limits like any other. You approve its plan before it builds.
+          </p>
+        </>
+      )}
+      {proposal.state === "started" && proposal.run !== undefined && (
+        <p className="offer-after">
+          You started it. <a href={`#run-${proposal.run}`}>Open the run</a>
+        </p>
+      )}
+      {proposal.state === "replaced" && <p className="offer-after">The aide put up another run after this one.</p>}
+      {error && (
+        <p className="err" id={`${id}-error`} role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
 
 export function Chat({ id }: { id: string | undefined }): ReactNode {
   const { state } = useApp();
@@ -216,6 +316,16 @@ export function Chat({ id }: { id: string | undefined }): ReactNode {
   };
 
   const shown = chat.events.filter((event) => event.type !== "chat.started" && event.type !== "model.responded");
+  const offers = useMemo(() => proposalsOf(chat.events), [chat.events]);
+  const nothingSaid = (current === undefined && chats !== null) || (current !== undefined && chat.loaded && shown.length === 0 && !chat.busy);
+  /** Put a beginning in the box, for the person to finish. */
+  const begin = (opening: string): void => {
+    setText(opening);
+    window.setTimeout(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(opening.length, opening.length);
+    });
+  };
   const tokens = chat.events.reduce((sum, event) => (event.type === "model.responded" ? sum + event.inputTokens + event.outputTokens : sum), 0);
   // A reply that begins as JSON is the aide asking for a tool, not something to read.
   const working = chat.busy && (chat.draft === "" || /^\s*(\{|```)/.test(chat.draft));
@@ -223,7 +333,7 @@ export function Chat({ id }: { id: string | undefined }): ReactNode {
 
   return (
     <Shell skip="Skip to the conversation" deviceOnPhone="none">
-      <Panel level={1} title="The aide" by="One agent you talk to. It keeps the wiki, reads the runs, and writes down how it did things." side={tokens > 0 ? <Tag dim>{tokens.toLocaleString("en-US")} tokens</Tag> : undefined}>
+      <Panel level={1} title="The aide" by="One agent you talk to. It thinks an idea through with you, puts up runs for you to start, and keeps the wiki." side={tokens > 0 ? <Tag dim>{tokens.toLocaleString("en-US")} tokens</Tag> : undefined}>
         <div className="keys">
           <button
             type="button"
@@ -246,8 +356,7 @@ export function Chat({ id }: { id: string | undefined }): ReactNode {
         )}
 
         <div className="talk" role="log" aria-label="The conversation" aria-live="polite">
-          {current !== undefined && chat.loaded && shown.length === 0 && !chat.busy && <p className="prose sm">Nothing has been said yet. Ask something, or tell it something to keep.</p>}
-          {current === undefined && chats !== null && <p className="prose sm">Nothing has been said yet. Ask something, or tell it something to keep.</p>}
+          {nothingSaid && <p className="prose sm">Nothing has been said yet. Bring an idea to think through, ask about a run, or tell it something to keep.</p>}
           {shown.map((event) => {
             switch (event.type) {
               case "chat.said":
@@ -257,7 +366,20 @@ export function Chat({ id }: { id: string | undefined }): ReactNode {
                     <p>{event.text}</p>
                   </div>
                 );
+              case "proposal.made": {
+                const proposal = offers.get(event.id);
+                return proposal === undefined || current === undefined ? null : <Offer key={event.seq} chat={current} proposal={proposal} />;
+              }
+              case "proposal.started":
+                return (
+                  <p className="talk-tool" key={event.seq}>
+                    <span aria-hidden="true">+ </span>you started the run <a href={`#run-${event.run}`}>{event.title}</a>
+                    {event.changed === true ? ", after changing it" : ""}
+                  </p>
+                );
               case "chat.tool":
+                // A run that was put up is shown as itself. Only one that could not be put up is a line here.
+                if (event.tool === "run_propose" && event.ok) return null;
                 return (
                   <p className="talk-tool" key={event.seq}>
                     <span aria-hidden="true">{event.ok ? "> " : "x "}</span>
@@ -307,6 +429,16 @@ export function Chat({ id }: { id: string | undefined }): ReactNode {
           )}
           <div ref={endRef} />
         </div>
+
+        {nothingSaid && canTalk && (
+          <div className="keys starters" role="group" aria-label="Ways to begin">
+            {STARTERS.map((starter) => (
+              <button type="button" className="btn sm" key={starter.key} onClick={() => begin(starter.text)}>
+                {starter.key}
+              </button>
+            ))}
+          </div>
+        )}
 
         <form
           className="fld talk-form"
@@ -528,9 +660,9 @@ function WikiFind({ search }: { search: SearchStatus }): ReactNode {
           )}
         </div>
         <div className="keys end">
-          <button type="submit" className="btn on" disabled={busy}>
+          <Key type="submit" className="btn on" busy={busy}>
             Find
-          </button>
+          </Key>
         </div>
       </form>
       <p className="found-says" role="status">
@@ -864,9 +996,9 @@ export function WikiEdit({ slug, title: given }: { slug?: string; title?: string
             </p>
           )}
           <div className="keys end">
-            <button type="submit" className="btn on" disabled={busy || !ready}>
+            <Key type="submit" className="btn on" busy={busy} disabled={!ready}>
               Save the page
-            </button>
+            </Key>
             <a className="btn" href={slug === undefined ? "#wiki" : `#wiki-${slug}`}>
               Leave it
             </a>

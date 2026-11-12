@@ -4,7 +4,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ApiError, continueRun, decide, getChanges, isStatic, newChat, sayToAide, startAgain, stopRun, type EndCause, type FileChange, type RunSummary } from "./data.js";
-import { Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
+import { Key, Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
 import {
   kindWords,
   statusLine,
@@ -409,23 +409,23 @@ function Approval({ doc, runId, canAct, asking, setAsking }: ApprovalProps) {
               </p>
             )}
             <div className="keys end">
-              <button type="submit" className="btn on" disabled={busy}>
+              <Key type="submit" className="btn on" busy={busy}>
                 Send the plan back
-              </button>
-              <button type="button" className="btn" onClick={() => setAsking(false)} disabled={busy}>
+              </Key>
+              <Key type="button" className="btn" onClick={() => setAsking(false)} busy={busy}>
                 Keep reading
-              </button>
+              </Key>
             </div>
           </form>
         ) : (
           <>
             <div className="keys">
-              <button type="button" className="btn on" onClick={() => void send(true)} disabled={busy}>
+              <Key type="button" className="btn on" onClick={() => void send(true)} busy={busy}>
                 Approve
-              </button>
-              <button type="button" className="btn" onClick={() => setAsking(true)} disabled={busy}>
+              </Key>
+              <Key type="button" className="btn" onClick={() => setAsking(true)} busy={busy}>
                 Send back
-              </button>
+              </Key>
             </div>
             {error && (
               <p className="err" role="alert">
@@ -603,12 +603,12 @@ function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
           </p>
           <textarea id={noteId} ref={noteRef} value={note} maxLength={140} rows={2} style={{ minHeight: 78 }} onChange={(event) => setNote(event.target.value)} aria-describedby={`${noteId}-hint`} />
           <div className="keys end">
-            <button type="submit" className="btn on" disabled={busy}>
+            <Key type="submit" className="btn on" busy={busy}>
               Continue the run
-            </button>
-            <button type="button" className="btn" onClick={() => setMode("idle")} disabled={busy}>
+            </Key>
+            <Key type="button" className="btn" onClick={() => setMode("idle")} busy={busy}>
               Not now
-            </button>
+            </Key>
           </div>
         </form>
       )}
@@ -616,11 +616,11 @@ function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
         <div className="stop-in">
           <p className="prose">A new run starts from the same request, in a fresh copy of the project. This run stays as it is, for reading.</p>
           <div className="keys end">
-            <button
+            <Key
               type="button"
               className="btn on"
               ref={againRef}
-              disabled={busy}
+              busy={busy}
               onClick={() =>
                 void act(async () => {
                   const started = await startAgain(id);
@@ -629,10 +629,10 @@ function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
               }
             >
               Start the new run
-            </button>
-            <button type="button" className="btn" onClick={() => setMode("idle")} disabled={busy}>
+            </Key>
+            <Key type="button" className="btn" onClick={() => setMode("idle")} busy={busy}>
               Not now
-            </button>
+            </Key>
           </div>
         </div>
       )}
@@ -690,9 +690,9 @@ function FileIt({ id, title, canAsk }: { id: string; title: string; canAsk: bool
         can change any page it writes.
       </p>
       <div className="keys">
-        <button type="button" className="btn" onClick={() => void ask()} disabled={busy || !canAsk}>
+        <Key type="button" className="btn" onClick={() => void ask()} busy={busy} disabled={!canAsk}>
           File it in the wiki
-        </button>
+        </Key>
         <a className="btn" href="#wiki">
           Open the wiki
         </a>

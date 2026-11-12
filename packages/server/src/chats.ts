@@ -4,8 +4,12 @@
  *
  * The aide's tools are made here, because they reach what the server holds:
  * the wiki, the skills and the runs. It can read all three and write to the
- * first two. It cannot start a run, change a setting, remove anything, or
- * touch a file outside the wiki and the skills.
+ * first two. It can put a run up for the person to start, and that is all
+ * it can do about one: starting it is a request only the person's own page
+ * can make. So what a run spends is always spent on a person's say, however
+ * the aide came to propose it and whatever it had read. It cannot approve a
+ * plan, stop a run, change a setting, remove anything, or touch a file
+ * outside the wiki and the skills.
  */
 import { randomBytes } from "node:crypto";
 import { appendFile, mkdir, readFile, readdir, stat } from "node:fs/promises";
@@ -24,7 +28,29 @@ import {
   type Skills,
   type Wiki,
 } from "@ensemble/core";
-import { RunError, type RunManager } from "./runs.js";
+import { RunError, type RunManager, type RunSummary, type StartRequest } from "./runs.js";
+
+/** A run the aide has put up for the person to start: what the team would be asked, and what it would work on a copy of. */
+export interface Proposal {
+  /** Its name within the conversation: p1, p2 and so on. */
+  id: string;
+  title: string;
+  request: string;
+  source: "sample" | "github" | "folder";
+  sample?: string;
+  repo?: string;
+  folder?: string;
+  setup?: string;
+  testCommand?: string;
+  testDir?: string;
+}
+
+/** A proposal as it stands: open to be started, replaced by a later one, or started. */
+export interface ProposalView extends Proposal {
+  state: "open" | "replaced" | "started";
+  /** The run it became. */
+  run?: string;
+}
 
 export type ChatEventBody =
   | { type: "chat.started" }
@@ -36,7 +62,11 @@ export type ChatEventBody =
   | { type: "chat.answered"; text: string }
   | { type: "chat.failed"; reason: string }
   /** The aide looked back at what it had just done and wrote down how. */
-  | { type: "skill.written"; name: string; description: string };
+  | { type: "skill.written"; name: string; description: string }
+  /** The aide put up a run. It replaces the one it put up before, if that was not started. */
+  | ({ type: "proposal.made" } & Proposal)
+  /** The person started it. `changed` when they did so from the start form, where it can be changed first. */
+  | { type: "proposal.started"; proposal: string; run: string; title: string; changed?: true };
 
 export type ChatEvent = ChatEventBody & { seq: number; at: string };
 
@@ -79,6 +109,45 @@ interface Live {
 }
 
 const MESSAGE_CHARS = 8_000;
+/** How long a proposed run's title, request and commands may be. A person reads all of it before starting it. */
+export const PROPOSAL_LIMITS = { title: 120, request: 4_000, command: 200 } as const;
+
+/** Every run put up in a conversation, oldest first, as each stands now. One is open at a time. */
+export function proposalsIn(events: readonly ChatEvent[]): ProposalView[] {
+  const all: ProposalView[] = [];
+  for (const event of events) {
+    if (event.type === "proposal.made") {
+      for (const earlier of all) if (earlier.state === "open") earlier.state = "replaced";
+      const { type: _type, seq: _seq, at: _at, ...proposal } = event;
+      all.push({ ...proposal, state: "open" });
+    } else if (event.type === "proposal.started") {
+      const found = all.find((p) => p.id === event.proposal);
+      if (found !== undefined) Object.assign(found, { state: "started", run: event.run });
+    }
+  }
+  return all;
+}
+
+/** What a proposed run would work on, in words. */
+export function whereOf(proposal: Pick<Proposal, "source" | "sample" | "repo" | "folder">): string {
+  if (proposal.source === "github") return `a copy of github.com/${proposal.repo ?? ""}`;
+  if (proposal.source === "folder") return `a copy of the folder ${proposal.folder ?? ""}`;
+  return "the sample project";
+}
+
+/** What starting a proposed run asks of the run manager: the same request the start form makes. */
+function requestOf(proposal: Proposal): StartRequest {
+  return {
+    source: proposal.source,
+    ...(proposal.source === "sample" ? { sample: proposal.sample ?? "" } : proposal.source === "github" ? { repo: proposal.repo ?? "" } : { folder: proposal.folder ?? "" }),
+    title: proposal.title,
+    body: proposal.request,
+    ...(proposal.setup ? { setup: proposal.setup } : {}),
+    // The bundled sample has its tests run by Node itself, as the start form has it.
+    ...(proposal.testCommand ? { testCommand: proposal.testCommand } : proposal.source === "sample" ? { testCommand: "node --test" } : {}),
+    ...(proposal.testDir ? { testDir: proposal.testDir } : {}),
+  };
+}
 
 const exists = (target: string): Promise<boolean> =>
   stat(target).then(
@@ -127,17 +196,102 @@ export function runDigest(events: readonly RunEvent[]): string {
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
-/** What the aide can see of the runs. It reads them; it cannot start, stop or change one. */
-function runTools(runs: RunManager): ChatTool[] {
+/** What a run can work on a copy of, as far as the aide may name it. */
+interface Projects {
+  samples: string[];
+  /** Folders and repositories that runs started on this machine have worked on. */
+  folders: string[];
+  repos: string[];
+}
+
+const REPO = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
+const oneLine = (value: unknown): string => text(value).replace(/\s+/g, " ").trim();
+
+/** How the choices of project are put to the aide, in the tool's own description and when it names one that will not do. */
+function choicesOf(projects: Projects): string {
+  const choices: string[] = [];
+  if (projects.samples.length === 1) choices.push(`"sample" for the sample project`);
+  else if (projects.samples.length > 1) choices.push(`a sample project (${projects.samples.map((name) => `"${name}"`).join(", ")})`);
+  choices.push(`a public GitHub repository as "owner/name"`);
+  if (projects.folders.length > 0) choices.push(`a folder an earlier run worked on (${projects.folders.slice(0, 8).map((folder) => `"${folder}"`).join(", ")})`);
+  return choices.join(", or ");
+}
+
+/**
+ * Read what the aide asked to put up. It may name the sample, any public repository, or a folder that a run
+ * started here has already worked on. A folder is read from this machine's disk and sent to the model service,
+ * so a new one is for the person to name, in the start form, and not for a model that may have been told to.
+ */
+function draft(args: Record<string, unknown>, projects: Projects): { proposal: Omit<Proposal, "id"> } | { problem: string } {
+  const title = oneLine(args["title"]);
+  const request = text(args["request"]).trim();
+  if (title === "") return { problem: `A run needs a title: what should the team do, in one line?` };
+  if (title.length > PROPOSAL_LIMITS.title) return { problem: `Keep the title under ${PROPOSAL_LIMITS.title} characters. The details go in "request".` };
+  if (request === "") return { problem: `A run needs a request: what should change and why, and what a user sees when it works.` };
+  if (request.length > PROPOSAL_LIMITS.request) return { problem: `Keep the request under ${PROPOSAL_LIMITS.request} characters. The person reads all of it before starting the run.` };
+
+  const project = oneLine(args["project"]);
+  const repo = project.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, "");
+  let where: Pick<Proposal, "source" | "sample" | "repo" | "folder">;
+  if (projects.samples.includes(project)) where = { source: "sample", sample: project };
+  else if ((project === "sample" || project === "") && projects.samples.length === 1) where = { source: "sample", sample: projects.samples[0] as string };
+  else if (path.isAbsolute(project)) {
+    if (!projects.folders.includes(project)) {
+      return { problem: `No run has worked on the folder ${project} yet, so you cannot put one up for it. The person can start a run on a new folder themselves, from Start a run. You can put one up on ${choicesOf(projects)}.` };
+    }
+    where = { source: "folder", folder: project };
+  } else if (REPO.test(repo)) where = { source: "github", repo };
+  else return { problem: `${project === "" ? `Say which project with "project"` : `"${project}" is not a project a run can be put up for`}. It can be ${choicesOf(projects)}.` };
+
+  const commands: Partial<Pick<Proposal, "setup" | "testCommand" | "testDir">> = {};
+  for (const [given, key] of [["setup", "setup"], ["test", "testCommand"], ["test_dir", "testDir"]] as const) {
+    const value = oneLine(args[given]);
+    if (value === "") continue;
+    if (value.length > PROPOSAL_LIMITS.command) return { problem: `Keep "${given}" under ${PROPOSAL_LIMITS.command} characters.` };
+    // The sample is always installed and tested the same way.
+    if (where.source !== "sample") commands[key] = value;
+  }
+  return { proposal: { title, request, ...where, ...commands } };
+}
+
+/** What the aide is told about putting up runs, beside the tool's own description. */
+const RUN_GUIDANCE =
+  "When an idea is ready to build and the person wants it built, put it up as a run with run_propose. You cannot start a run: what you put up becomes a card in the conversation, and the person starts it there, or changes it first. " +
+  "Write the request the way a good issue is written: what should change and why, what a user sees when it works, and what is left out. Say that it is up and what they can do with it. " +
+  "Once a run has been started, read it with run_read when the person asks how it is going, and link to it as [its title](#run-ID) with its id in place of ID.";
+
+/** What the aide can do about runs: see them, and put one up for the person to start. Starting one is not among its tools. */
+function runTools(runs: RunManager, projects: Projects, propose: (made: Omit<Proposal, "id">) => Promise<{ proposal: Proposal; replaced: boolean }>): ChatTool[] {
   return [
     {
       name: "runs_list",
-      usage: `{"tool": "runs_list"} lists the team's runs, newest first, with how each ended.`,
+      usage: `{"tool": "runs_list"} lists the team's runs, newest first, with how each ended and what it worked on.`,
       target: () => "",
       run: async () => {
         const all = await runs.list();
         if (all.length === 0) return { ok: true, output: "There are no runs yet." };
-        return { ok: true, output: all.slice(0, 25).map((r) => `- ${r.id} | ${r.status} | ${r.startedAt.slice(0, 10)} | ${r.title}${r.reason === undefined ? "" : ` | ${r.reason.slice(0, 120)}`}`).join("\n") };
+        return {
+          ok: true,
+          output: all.slice(0, 25).map((r) => `- ${r.id} | ${r.status} | ${r.startedAt.slice(0, 10)} | ${r.title} | on ${r.source}${r.reason === undefined ? "" : ` | ${r.reason.slice(0, 120)}`}`).join("\n"),
+        };
+      },
+    },
+    {
+      name: "run_propose",
+      usage:
+        `{"tool": "run_propose", "title": "What the team should do, in one line", "request": "What should change and why, what a user sees when it works, what is left out", "project": "sample"} ` +
+        `puts a run up for the person to start. "project" is what the team works on a copy of: ${choicesOf(projects)}. ` +
+        `For a repository or a folder you may add "setup", the command that installs it, and "test", the command that runs its tests, when the wiki or an earlier run says what they are. ` +
+        `You cannot start the run yourself. Putting one up again replaces the last one you put up.`,
+      target: (args) => oneLine(args["title"]).slice(0, 160),
+      run: async (args) => {
+        const read = draft(args, projects);
+        if ("problem" in read) return { ok: false, output: read.problem };
+        const { proposal, replaced } = await propose(read.proposal);
+        return {
+          ok: true,
+          output: `Put up for the person to start: "${proposal.title}", on ${whereOf(proposal)}.${replaced ? " It replaces the run you put up before." : ""} Tell them it is there. Only they can start it.`,
+        };
       },
     },
     {
@@ -157,6 +311,8 @@ function runTools(runs: RunManager): ChatTool[] {
 
 export class ChatManager {
   private readonly live = new Map<string, Live>();
+  /** Proposals being started right now, so that two presses of the key start one run. */
+  private readonly starting = new Set<string>();
 
   constructor(private readonly options: ChatManagerOptions) {}
 
@@ -287,16 +443,30 @@ export class ChatManager {
   private async answer(id: string, live: Live, provider: ModelProvider, abort: AbortController): Promise<void> {
     const { wiki, skills, runs } = this.options;
     const model = this.options.model();
-    const history: ChatMessage[] = live.events.flatMap((e): ChatMessage[] =>
-      e.type === "chat.said" ? [{ from: "you", text: e.text }] : e.type === "chat.answered" ? [{ from: "aide", text: e.text }] : [],
-    );
+    // What was said, and with it what happened between the lines: a run put up, and a run started.
+    const history: ChatMessage[] = live.events.flatMap((e): ChatMessage[] => {
+      switch (e.type) {
+        case "chat.said":
+          return [{ from: "you", text: e.text }];
+        case "chat.answered":
+          return [{ from: "aide", text: e.text }];
+        case "proposal.made":
+          return [{ from: "aide", text: `(I put up a run for the person to start: "${e.title}", on ${whereOf(e)}.)` }];
+        case "proposal.started":
+          return [{ from: "you", text: `(I started that run${e.changed === true ? ", after changing it" : ""}. Its id is ${e.run}.)` }];
+        default:
+          return [];
+      }
+    });
+    const projects: Projects = { samples: runs.samples, ...(await runs.workedOn().catch(() => ({ folders: [], repos: [] }))) };
     const used = (inputTokens: number, outputTokens: number): Promise<ChatEvent> => this.record(id, live, { type: "model.responded", model, inputTokens, outputTokens });
     try {
       const result = await chatTurn({
         provider,
         model,
         history,
-        tools: [...wikiTools(wiki), ...skillTools(skills), ...runTools(runs)],
+        tools: [...wikiTools(wiki), ...skillTools(skills), ...runTools(runs, projects, (made) => this.propose(id, live, made))],
+        guidance: [RUN_GUIDANCE],
         context: [
           { title: "How the wiki is kept", body: await wiki.schema(), untrusted: true },
           { title: "The wiki's index", body: await wiki.index(), untrusted: true },
@@ -325,6 +495,55 @@ export class ChatManager {
       const reason = abort.signal.aborted ? "stopped by you" : error instanceof Error ? error.message : String(error);
       await this.record(id, live, { type: "chat.failed", reason }).catch(() => undefined);
     }
+  }
+
+  /** Put a run up in a conversation. It takes the place of the one put up before, unless that was started. */
+  private async propose(id: string, live: Live, made: Omit<Proposal, "id">): Promise<{ proposal: Proposal; replaced: boolean }> {
+    const before = proposalsIn(live.events);
+    const proposal: Proposal = { id: `p${before.length + 1}`, ...made };
+    await this.record(id, live, { type: "proposal.made", ...proposal });
+    return { proposal, replaced: before.some((earlier) => earlier.state === "open") };
+  }
+
+  /** One run that was put up in a conversation, as it stands. */
+  async proposal(id: string, proposalId: string): Promise<ProposalView> {
+    const found = proposalsIn((await this.open(id)).events).find((p) => p.id === proposalId);
+    if (found === undefined) throw new RunError(404, "There is no such proposed run in this conversation.");
+    return found;
+  }
+
+  /**
+   * Start a run that was put up. This is the person's to ask, from their own page: the aide has no tool that
+   * reaches it. The run is started the way the start form starts one, so the day's limits and everything else
+   * that can refuse a run can refuse this one.
+   */
+  async start(id: string, proposalId: string): Promise<RunSummary> {
+    const live = await this.open(id);
+    const found = await this.proposal(id, proposalId);
+    if (found.state === "started") throw new RunError(409, "This run has already been started.");
+    if (found.state === "replaced") throw new RunError(409, "The aide has put up another run since this one. Start that one, or ask for this one again.");
+    const key = `${id}/${proposalId}`;
+    if (this.starting.has(key)) throw new RunError(409, "This run is being started.");
+    this.starting.add(key);
+    try {
+      const { state: _state, run: _run, ...proposal } = found;
+      const run = await this.options.runs.start(requestOf(proposal));
+      await this.record(id, live, { type: "proposal.started", proposal: proposalId, run: run.id, title: run.title });
+      return run;
+    } finally {
+      this.starting.delete(key);
+    }
+  }
+
+  /**
+   * Note that the person started a proposed run themselves, from the start form, where they could change it
+   * first. Nothing is noted for a proposal that is no longer open: the run is theirs either way.
+   */
+  async started(id: string, proposalId: string, run: RunSummary): Promise<void> {
+    const live = await this.open(id).catch(() => undefined);
+    if (live === undefined) return;
+    if (proposalsIn(live.events).find((p) => p.id === proposalId)?.state !== "open") return;
+    await this.record(id, live, { type: "proposal.started", proposal: proposalId, run: run.id, title: run.title, changed: true });
   }
 
   /** Stop the aide in the middle of an answer. */

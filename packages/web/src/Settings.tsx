@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ApiError, SIGNED_OUT, changePassword, getModels, getSession, getState, removeKey, saveBoostModel, saveEmbedModel, saveKey, saveLimits, signOut, type ServerState, type Session } from "./data.js";
 import { searchWords } from "./Knowledge.js";
 import { setDay, useDisplay } from "./lcd/display.js";
-import { Meter, Panel } from "./lcd/ui.js";
+import { Key, Meter, Panel } from "./lcd/ui.js";
 import { Shell } from "./Shell.js";
 import { MIN_PASSWORD } from "./SignIn.js";
 import { useApp } from "./store.js";
@@ -280,13 +280,13 @@ export function Settings() {
                   )}
                 </div>
                 <div className="keys end">
-                  <button type="submit" className="btn on" disabled={busy !== ""}>
+                  <Key type="submit" className="btn on" busy={busy !== ""}>
                     {busy === "key" ? "Checking the key" : "Save the key"}
-                  </button>
+                  </Key>
                   {source === "saved" && (
-                    <button type="button" className="btn" onClick={() => void forget()} disabled={busy !== ""}>
+                    <Key type="button" className="btn" onClick={() => void forget()} busy={busy !== ""}>
                       Remove the saved key
-                    </button>
+                    </Key>
                   )}
                 </div>
               </form>
@@ -387,9 +387,9 @@ export function Settings() {
                 )}
               </div>
               <div className="keys end">
-                <button type="submit" className="btn on" disabled={busy !== ""}>
+                <Key type="submit" className="btn on" busy={busy !== ""}>
                   Save the limits
-                </button>
+                </Key>
               </div>
             </form>
             <p className="saved" role="status">
@@ -450,9 +450,9 @@ export function Settings() {
                   )}
                 </div>
                 <div className="keys end">
-                  <button type="submit" className="btn on" disabled={busy !== ""}>
+                  <Key type="submit" className="btn on" busy={busy !== ""}>
                     Save and try it
-                  </button>
+                  </Key>
                 </div>
               </form>
               <p className="saved" role="status">
@@ -501,9 +501,9 @@ export function Settings() {
                 )}
               </div>
               <div className="keys end">
-                <button type="submit" className="btn on" disabled={busy !== ""}>
+                <Key type="submit" className="btn on" busy={busy !== ""}>
                   Save the model
-                </button>
+                </Key>
               </div>
             </form>
             <p className="saved" role="status">
@@ -563,12 +563,12 @@ export function Settings() {
                   )}
                 </div>
                 <div className="keys end">
-                  <button type="submit" className="btn on" disabled={busy !== ""}>
+                  <Key type="submit" className="btn on" busy={busy !== ""}>
                     {busy === "password" ? "Checking" : "Change the password"}
-                  </button>
-                  <button type="button" className="btn" onClick={() => void leave()} disabled={busy !== ""}>
+                  </Key>
+                  <Key type="button" className="btn" onClick={() => void leave()} busy={busy !== ""}>
                     Sign out of this browser
-                  </button>
+                  </Key>
                 </div>
               </form>
               <p className="saved" role="status">
