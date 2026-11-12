@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { ScriptedProvider, readJsonl as readLog, type ModelProvider, type RunEvent } from "@ensemble/core";
 import { CART, CART_TEST, shopScript } from "../../core/test/shop.js";
 import { RunManager, startUiServer, type RunSummary, type UiServer } from "../src/index.js";
+import { follow } from "./follow.js";
 
 let server: UiServer | undefined;
 afterEach(async () => {
@@ -43,30 +44,6 @@ async function boot(provider?: () => ModelProvider) {
     fetch(`${url}${route}`, { method: "POST", headers: { "content-type": "application/json", "x-ensemble-token": token }, body: JSON.stringify(body) });
   const summary = async (id: string): Promise<RunSummary> => (await (await fetch(`${url}/api/runs/${id}`)).json()) as RunSummary;
   return { manager, dataDir, shop, post, summary };
-}
-
-/** Follow a run until it stops being live. `onEvent` can act on the run while it goes. */
-async function follow(manager: RunManager, id: string, onEvent?: (event: RunEvent) => void | Promise<void>): Promise<RunEvent[]> {
-  const seen = new Set<number>();
-  const acting: Promise<void>[] = [];
-  const hear = (event: RunEvent): void => {
-    if (seen.has(event.seq)) return;
-    seen.add(event.seq);
-    // After the run has taken its next step, as a person's answer would arrive.
-    acting.push(new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => onEvent?.(event)));
-  };
-  await new Promise<void>((resolve) => {
-    const stop = manager.subscribe(id, (message) => {
-      if (message.type === "event") hear(message.event);
-      if (message.type === "end") {
-        stop();
-        resolve();
-      }
-    });
-    void manager.events(id).then((past) => past.forEach(hear));
-  });
-  await Promise.all(acting);
-  return manager.events(id);
 }
 
 /** A model that gives the scripted replies until `stuck` says to stop, and then never answers again. */
