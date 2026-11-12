@@ -177,13 +177,18 @@ export interface HeadlineProps {
   c: Console;
   /** The screen is showing an earlier moment, so an alarm is lit and does not blink. */
   still?: boolean;
-  /** Where to go to answer, on a screen that has no keys under the room for it. */
+  /** Where the line leads: to the plan that waits, or to what can be done about a run that stopped. */
   href?: string | undefined;
+  /** What following it does, for the name of the link. */
+  follows?: string | undefined;
   onFollow?: ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined;
 }
 
+/** How many characters the large line holds at its size. A line that leads somewhere ends in a mark where there is room for one. */
+const LINE_HOLDS = 14;
+
 /** The large line: who needs a person, or that nobody does. */
-export function Headline({ c, still = false, href, onFollow }: HeadlineProps): ReactNode {
+export function Headline({ c, still = false, href, follows = "Go to the plan", onFollow }: HeadlineProps): ReactNode {
   const top = headline(c.view);
   const quiet = top.steady || still;
   const line = (
@@ -193,13 +198,15 @@ export function Headline({ c, still = false, href, onFollow }: HeadlineProps): R
       style={{ position: "relative", width: 360, height: 78, boxSizing: "border-box", border: `3px solid ${top.alarm ? "var(--al)" : "var(--ink)"}`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 60, lineHeight: "60px", whiteSpace: "nowrap" }}
     >
       {!top.alarm && c.oc && c.going ? "OVERCLOCK" : top.text}
+      {/* Drawn by the stylesheet, as on the keys, so the line is read as the words it says. One character's width apart: a space at the start of its own box would not be kept. */}
+      {href !== undefined && top.text.length + 2 <= LINE_HOLDS && <span aria-hidden="true" data-mark=">" style={{ marginLeft: "0.4em" }} />}
     </div>
   );
   if (href === undefined) return line;
   return (
     <a
       href={href}
-      aria-label={`${top.text}. Go to the plan`}
+      aria-label={`${top.text}. ${follows}`}
       onClick={(event) => {
         c.touch();
         onFollow?.(event);
@@ -425,6 +432,31 @@ export function GateKeys({ c }: { c: Console }): ReactNode {
       <button type="button" className="key" onClick={c.sendBack} aria-label={c.armed === "back" ? "Tap again to send the plan back. That ends the run." : "Send back"} style={c.armed === "back" ? filled : hollow}>
         {c.armed === "back" ? "ENDS RUN?" : "SEND BACK"}
       </button>
+    </div>
+  );
+}
+
+/**
+ * The keys for a run that stopped short. Neither acts at once: each opens, on the screen, what that choice will
+ * do and the key that does it, so continuing is decided with its cost in view.
+ */
+export function StopKeys({ c, onContinue, onAgain }: { c: Console; onContinue?: (() => void) | undefined; onAgain?: (() => void) | undefined }): ReactNode {
+  const press = (open: () => void) => (): void => {
+    c.touch();
+    open();
+  };
+  return (
+    <div role="group" aria-label="What to do about this run" style={{ width: 360, display: "flex", gap: 12 }}>
+      {onContinue !== undefined && (
+        <button type="button" className="key" onClick={press(onContinue)} style={filled}>
+          CONTINUE
+        </button>
+      )}
+      {onAgain !== undefined && (
+        <button type="button" className="key" onClick={press(onAgain)} style={onContinue === undefined ? filled : hollow}>
+          START AGAIN
+        </button>
+      )}
     </div>
   );
 }

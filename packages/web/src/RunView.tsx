@@ -2,7 +2,7 @@
  * One run: the team's display beside everything the team wrote, part by part,
  * with a deck under it that plays the run back.
  */
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ApiError, continueRun, decide, getChanges, isStatic, newChat, sayToAide, startAgain, stopRun, type EndCause, type FileChange, type RunSummary } from "./data.js";
 import { Key, Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
 import {
@@ -540,6 +540,9 @@ function continueSays(cause: EndCause | undefined): string {
   }
 }
 
+/** Which of the two things a person can do about a run that stopped is open, if either. */
+type StopChoice = "idle" | "continue" | "again";
+
 interface StoppedProps {
   id: string;
   doc: RunDocument;
@@ -547,12 +550,14 @@ interface StoppedProps {
   cut: boolean;
   /** What the server says can be done to the run. Absent while it has not said, and on a page with no server. */
   summary: RunSummary | undefined;
+  /** Kept by the screen, because the keys under the team's display open a choice here too. */
+  mode: StopChoice;
+  setMode: (mode: StopChoice) => void;
   onContinued: () => void;
 }
 
 /** A run that stopped short: why, and the two things a person can do about it. */
-function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
-  const [mode, setMode] = useState<"idle" | "continue" | "again">("idle");
+function Stopped({ id, doc, cut, summary, mode, setMode, onContinued }: StoppedProps) {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -582,7 +587,7 @@ function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
   };
 
   return (
-    <div className="stop" role="group" aria-label="This run stopped">
+    <div className="stop" id="sec-stop" role="group" aria-label="This run stopped">
       <h2>{title}</h2>
       <p role="status">{why}</p>
       {mode === "idle" && whyNot !== undefined && <p>{whyNot}</p>}
@@ -717,6 +722,7 @@ export function RunView({ id }: { id: string }) {
   const summary = useMemo(() => runs?.find((found) => found.id === id), [runs, id]);
   const [stopError, setStopError] = useState("");
   const [asking, setAsking] = useState(false);
+  const [stopChoice, setStopChoice] = useState<StopChoice>("idle");
   const scrubId = useId();
   const atEnd = run.following || run.position >= run.events.length;
   // Opening a run that is over shows it settled. Things arrive only while you watch.
@@ -726,6 +732,12 @@ export function RunView({ id }: { id: string }) {
   const over = cut || (doc.status !== "running" && doc.status !== "awaiting_approval");
   const status = cut ? "Interrupted. The app stopped while this run was going. It can be picked up where it stopped." : statusLine(doc);
   const canAct = run.live && run.following && !isStatic;
+  // The run stopped short, and this screen says why and what can be done about it.
+  const stopped = doc.status === "failed" || doc.status === "escalated" || cut || (doc.status === "rejected" && atEnd && summary?.canRestart === true);
+  // What the server says can be done. Not while an earlier moment is on the screen, and not on a page with no server.
+  const stopSummary = atEnd && !isStatic ? summary : undefined;
+  const canContinue = stopped && stopSummary?.canContinue === true;
+  const canRestart = stopped && stopSummary?.canRestart === true;
 
   // The run may be picked up from somewhere else: another screen, or the app itself when it starts again. When
   // the server's list says it is going and this page has stopped listening, the page goes back to listen. It
@@ -758,6 +770,16 @@ export function RunView({ id }: { id: string }) {
     return () => cancelAnimationFrame(frame);
   }, [moving, run.anchor]);
 
+  const openStop = useCallback((choice: StopChoice): void => {
+    setStopChoice(choice);
+    // Once the choice is open, so the screen goes to it as it will stand.
+    requestAnimationFrame(() => document.getElementById("sec-stop")?.scrollIntoView({ block: "start" }));
+  }, []);
+  // A choice left open does not wait for the next time the run stops.
+  useEffect(() => {
+    if (!stopped) setStopChoice("idle");
+  }, [stopped]);
+
   const device = useMemo<DeviceSource>(
     () => ({
       run: { id },
@@ -770,8 +792,17 @@ export function RunView({ id }: { id: string }) {
         setAsking(true);
         requestAnimationFrame(() => document.getElementById("sec-plan")?.scrollIntoView({ block: "start" }));
       },
+      // On a narrow screen the team's display fills the first screenful, and what can be done about a run that
+      // stopped is further down. The display says so and leads there, with the choice that was pressed open.
+      stopped: !stopped
+        ? undefined
+        : {
+            href: "#sec-stop",
+            onContinue: canContinue ? () => openStop("continue") : undefined,
+            onAgain: canRestart ? () => openStop("again") : undefined,
+          },
     }),
-    [id, run.visible, canAct, cut, run.meter],
+    [id, run.visible, canAct, cut, run.meter, stopped, canContinue, canRestart, openStop],
   );
 
   if (run.missing) {
@@ -881,9 +912,7 @@ export function RunView({ id }: { id: string }) {
 
       <Track chips={chips} />
 
-      {(doc.status === "failed" || doc.status === "escalated" || cut || (doc.status === "rejected" && atEnd && summary?.canRestart === true)) && (
-        <Stopped id={id} doc={doc} cut={cut} summary={atEnd && !isStatic ? summary : undefined} onContinued={run.reopen} />
-      )}
+      {stopped && <Stopped id={id} doc={doc} cut={cut} summary={stopSummary} mode={stopChoice} setMode={setStopChoice} onContinued={run.reopen} />}
 
       <Panel id="sec-request" title="Request" by="From you" fold open={!prd}>
         <p className="prose">{doc.body || "No details were given beyond the title."}</p>

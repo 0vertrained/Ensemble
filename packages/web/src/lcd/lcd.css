@@ -187,8 +187,8 @@
 .app .dev-fit > .gap5 { margin-top: 5px; }
 .app .dev-fit > .gap7 { margin-top: 7px; }
 .app .dev-fit > .gap12 { margin-top: 12px; }
-/* Beside a wide screen the room is clicked, not stepped through, and the plan is answered where it is read. */
-.app .dev-nav, .app .dev-gate { display: none; }
+/* Beside a wide screen the room is clicked, not stepped through, and the plan is answered where it is read. A run that stopped is continued there too. */
+.app .dev-nav, .app .dev-gate, .app .dev-stop { display: none; }
 .app .main { min-width: 0; padding-bottom: max(30px, env(safe-area-inset-bottom, 0px)); }
 .app .main:has(.deck) { padding-bottom: 0; }
 .app .main.form { max-width: 780px; }
@@ -392,7 +392,7 @@
   .app .cols { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .app .dev { position: static; display: flex; justify-content: center; }
   .app .dev.wide-only { display: none; }
-  .app .dev-nav, .app .dev-gate { display: block; }
+  .app .dev-nav, .app .dev-gate, .app .dev-stop { display: block; }
   /* The first screen keeps the room and leaves the chosen agent's card to the run's own screen. */
   .app .dev.brief .dev-card, .app .dev.brief .dev-nav { display: none; }
   .app .main.form { max-width: none; }

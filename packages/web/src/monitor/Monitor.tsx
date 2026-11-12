@@ -72,7 +72,8 @@ export function Monitor(): ReactNode {
             <StatusIcons c={c} linked={linked} percent={view.budgetPercent} percentOf="Budget" />
           </div>
           <div style={box(15, 74)}>
-            <Headline c={c} />
+            {/* A run that stopped is continued or started again on its own screen, and the line that says it stopped is the way there. */}
+            <Headline c={c} href={run !== undefined && (run.canContinue || run.canRestart) ? `#run-${run.id}` : undefined} follows="Open the run" />
           </div>
           <div style={box(15, 157)}>
             <SummaryLine c={c} />

@@ -12,7 +12,7 @@ import { useDisplay } from "./lcd/display.js";
 import { jumpTo } from "./lcd/ui.js";
 import { Meter } from "./monitor/meter.js";
 import { buildMonitor } from "./monitor/model.js";
-import { AgentCard, BootScreen, ClockFace, CoolScreen, GateKeys, Headline, NavKeys, OperatorKeys, Room, StatusIcons, SummaryLine, Wiretap } from "./monitor/parts.js";
+import { AgentCard, BootScreen, ClockFace, CoolScreen, GateKeys, Headline, NavKeys, OperatorKeys, Room, StatusIcons, StopKeys, SummaryLine, Wiretap } from "./monitor/parts.js";
 import { useConsole } from "./monitor/useConsole.js";
 import { useApp } from "./store.js";
 import "./lcd/lcd.css";
@@ -32,6 +32,11 @@ export interface DeviceSource {
   workHref?: string | undefined;
   /** What sending the plan back does on a screen that can ask why. */
   onSendBack?: (() => void) | undefined;
+  /**
+   * The run stopped short: where the screen says why and what can be done, and, on the run's own screen, what
+   * each of the two keys opens there. A key the server does not offer is left out.
+   */
+  stopped?: { href: string; onContinue?: (() => void) | undefined; onAgain?: (() => void) | undefined } | undefined;
 }
 
 interface FrameProps {
@@ -117,6 +122,9 @@ function Frame({ skip, home = false, form = false, settled = false, source, ownR
   const asksHere = going && view.gate !== undefined;
   const bell = asksHere ? shownId : asking.find((id) => id !== shownId);
   const bellIsHere = ownRun && bell !== undefined && bell === shownId;
+  // A run that stopped short and is not going again. The large line leads to what can be done about it.
+  const stop = going ? undefined : source?.stopped;
+  const stopKeys = ownRun && stop !== undefined && (stop.onContinue !== undefined || stop.onAgain !== undefined);
 
   return (
     <div className={`app lcd ${theme}${settled ? " settled" : ""}`}>
@@ -158,10 +166,22 @@ function Frame({ skip, home = false, form = false, settled = false, source, ownR
             <aside className={`dev${deviceOnPhone === "none" ? " wide-only" : deviceOnPhone === "brief" ? " brief" : ""}`} aria-label="The team">
               <div className="dev-fit" style={zoom.device < 1 ? { zoom: zoom.device } : undefined}>
                 {/* Beside a wide screen the plan is answered where it can be read, and the alarm is the way there. */}
-                <Headline c={c} still={source.past === true} href={asksHere ? (ownRun ? "#sec-plan" : source.workHref) : undefined} onFollow={ownRun ? jumpTo : undefined} />
+                <Headline
+                  c={c}
+                  still={source.past === true}
+                  href={asksHere ? (ownRun ? "#sec-plan" : source.workHref) : stop?.href}
+                  follows={asksHere ? "Go to the plan" : ownRun ? "See why, and what you can do" : "Open the run"}
+                  onFollow={ownRun ? jumpTo : undefined}
+                />
                 <div className="gap5">
                   <SummaryLine c={c} />
                 </div>
+                {/* Under the line that says the run stopped, where a narrow screen shows them without scrolling. Beside a wide screen the same two keys are in view already. */}
+                {stopKeys && (
+                  <div className="gap12 dev-stop">
+                    <StopKeys c={c} onContinue={stop.onContinue} onAgain={stop.onAgain} />
+                  </div>
+                )}
                 <div className="gap7">
                   <Room c={c} workHref={source.workHref} />
                 </div>
@@ -228,6 +248,8 @@ export function Shell({ device, deviceOnPhone = "none", children, ...rest }: She
       interrupted: app.shown?.status === "interrupted",
       meter: app.meter,
       workHref: app.shown === undefined ? undefined : `#run-${app.shown.id}`,
+      // Its own screen is where a run that stopped is continued or started again.
+      stopped: app.shown !== undefined && (app.shown.canContinue || app.shown.canRestart) ? { href: `#run-${app.shown.id}` } : undefined,
     }),
     [app.shown, app.events, app.meter],
   );
