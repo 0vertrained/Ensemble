@@ -44,6 +44,7 @@ import {
   type Sandbox,
   type Standing,
   type TeamConfigInput,
+  type Wiki,
 } from "@ensemble/core";
 
 export interface StartRequest {
@@ -125,6 +126,8 @@ export interface RunManagerOptions {
   dailyUsd?: () => number;
   /** The model a boosted agent is moved to, when one has been chosen. */
   boostModel?: () => string | undefined;
+  /** The team's wiki. Every run is shown the pages that bear on its request; no run writes to it. */
+  wiki?: Wiki;
   account?: { read(options?: { fresh?: boolean }): Promise<AccountReading | null> };
   /** How often the account is read while runs are going. */
   watchMs?: number;
@@ -646,7 +649,7 @@ export class RunManager {
       }
       const before = await snapshotWorkspace(workspace);
       await writeFile(path.join(this.dir(meta.id), "before.json"), JSON.stringify([...before]), "utf8");
-      await runTeam({ request: { title, body }, workspace, provider, config, ...wired.wiring });
+      await runTeam({ request: { title, body }, workspace, provider, config, ...wired.wiring, ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }) });
     });
     return this.summary(meta.id);
   }
@@ -694,6 +697,7 @@ export class RunManager {
           provider,
           config,
           ...wired.wiring,
+          ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }),
           resume: { events, before, by: options.by ?? "you", ...(note.trim() === "" ? {} : { note }), ...(tokensLeft === undefined ? {} : { tokensLeft }) },
         }),
       );

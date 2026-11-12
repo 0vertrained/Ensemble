@@ -13,8 +13,8 @@ afterEach(async () => {
 
 async function boot(script: Record<string, ScriptedReply[]> | undefined, options: { dailyTokens?: number; pace?: { chunkChars: number; delayMs: number } } = {}) {
   const dataDir = path.join(await mkdtemp(path.join(tmpdir(), "ensemble-chat-")), "data");
-  const manager = new RunManager({ dataDir, demoPace: { chunkChars: 400, delayMs: 0 }, dailyTokens: () => options.dailyTokens ?? 0 });
   const wiki = await Wiki.open(path.join(dataDir, "wiki"));
+  const manager = new RunManager({ dataDir, wiki, demoPace: { chunkChars: 400, delayMs: 0 }, dailyTokens: () => options.dailyTokens ?? 0 });
   const skills = await Skills.open(path.join(dataDir, "skills"));
   const provider = script === undefined ? undefined : new ScriptedProvider(script, options.pace);
   const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, model: () => "test-model", ...(provider === undefined ? {} : { provider: (): ModelProvider => provider }) });
@@ -204,6 +204,40 @@ describe("talking with the aide", () => {
 });
 
 describe("the wiki, from the app", () => {
+  it("is shown to the team at the start of a run, and a run that is continued looks again", async () => {
+    const { post, manager, wiki } = await boot(undefined);
+    await wiki.write({ title: "Text utilities", summary: "Conventions for slugify and truncate helpers.", body: "One function a module." }, "you");
+    const run = (await (await post("/api/runs", { source: "demo" })).json()) as RunSummary;
+    const ended = (): Promise<void> =>
+      new Promise((resolve) => {
+        const stop = manager.subscribe(run.id, (message) => {
+          if (message.type === "event" && message.event.type === "task.assigned") setTimeout(() => void post(`/api/runs/${run.id}/stop`), 0);
+          if (message.type === "event" && message.event.type === "approval.requested") setTimeout(() => manager.approve(run.id, { approved: true }), 0);
+          if (message.type === "end") {
+            stop();
+            resolve();
+          }
+        });
+      });
+    await ended();
+    const first = await manager.events(run.id);
+    expect(first[1]).toMatchObject({ type: "wiki.consulted", pages: [{ slug: "text-utilities", title: "Text utilities" }], of: 1 });
+    expect(first.at(-1)).toMatchObject({ type: "run.finished", reason: "stopped by you" });
+    expect((await post(`/api/runs/${run.id}/continue`)).status).toBe(200);
+    await new Promise<void>((resolve) => {
+      const stop = manager.subscribe(run.id, (message) => {
+        if (message.type === "end") {
+          stop();
+          resolve();
+        }
+      });
+    });
+    const all = await manager.events(run.id);
+    expect(all.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
+    expect(all.filter((e) => e.type === "wiki.consulted")).toHaveLength(1);
+  });
+
+
   it("lets the person write, read and remove pages, and says what is wrong with the wiki", async () => {
     const { post, get } = await boot(undefined);
     const written = await post("/api/wiki/pages", { title: "House rules", summary: "How we work.", body: "Small pages. See [[testing]]." });

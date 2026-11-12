@@ -419,8 +419,12 @@ async function ui(argv: string[]): Promise<number> {
     ...(dailyTokens === undefined ? {} : { envDailyTokens: dailyTokens }),
     ...(dailyUsd === undefined ? {} : { envDailyUsd: dailyUsd }),
   });
+  // What the app knows beyond its runs: the wiki, the skills, and the conversations that write to both.
+  const wiki = await Wiki.open(path.join(dataDir, "wiki"));
+  const skills = await Skills.open(path.join(dataDir, "skills"));
   const manager = new RunManager({
     dataDir,
+    wiki,
     samples: { tasklist: path.join(root, "examples", "tasklist") },
     provider: () => access.provider(),
     defaultModel,
@@ -429,9 +433,6 @@ async function ui(argv: string[]): Promise<number> {
     boostModel: () => access.boostModel,
     account: access.account,
   });
-  // What the app knows beyond its runs: the wiki, the skills, and the conversations that write to both.
-  const wiki = await Wiki.open(path.join(dataDir, "wiki"));
-  const skills = await Skills.open(path.join(dataDir, "skills"));
   const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, provider: () => access.provider(), model: () => defaultModel });
   // A conversation spends from the same day as the runs.
   manager.countAlso((since) => chats.tokensSince(since));
