@@ -358,6 +358,10 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
         await chats.stop(id);
         return send(res, 200, { ok: true });
       }
+      // A run the aide put up: read it, to fill the start form with it, or start it as it stands. Starting is a
+      // POST, so it takes the page's own token: nothing but the person's page can ask for it.
+      if (id !== undefined && parts[2] === "proposals" && parts[3] !== undefined && parts[4] === undefined && method === "GET") return send(res, 200, await chats.proposal(id, parts[3]));
+      if (id !== undefined && parts[2] === "proposals" && parts[3] !== undefined && parts[4] === "start" && method === "POST") return send(res, 201, await chats.start(id, parts[3]));
     }
     if (parts[0] === "wiki" && options.wiki !== undefined) {
       const wiki = options.wiki;
@@ -419,7 +423,14 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       const id = parts[1];
       if (id === undefined) {
         if (method === "GET") return send(res, 200, { runs: await manager.list() });
-        if (method === "POST") return send(res, 201, await manager.start(await readJson<StartRequest>(req)));
+        if (method === "POST") {
+          // A run started from the start form may have begun as one the aide put up. The conversation is told, so
+          // that the proposal there reads as started.
+          const { from, ...request } = await readJson<StartRequest & { from?: { chat?: unknown; proposal?: unknown } }>(req);
+          const run = await manager.start(request);
+          if (typeof from?.chat === "string" && typeof from.proposal === "string") await options.chats?.started(from.chat, from.proposal, run).catch(() => undefined);
+          return send(res, 201, run);
+        }
       } else if (parts[2] === undefined && method === "GET") {
         return send(res, 200, await manager.summary(id));
       } else if (parts[2] === "stream" && method === "GET") {

@@ -473,6 +473,25 @@ export class RunManager {
     return () => run.listeners.delete(listener);
   }
 
+  /**
+   * The folders and repositories that runs started on this machine worked on a copy of, newest first. Taken from
+   * what each run was started with, as the app itself wrote it down, and not from a label or a log, which can
+   * come from elsewhere.
+   */
+  async workedOn(): Promise<{ folders: string[]; repos: string[] }> {
+    const root = path.join(this.options.dataDir, "runs");
+    const folders = new Set<string>();
+    const repos = new Set<string>();
+    if (!(await exists(root))) return { folders: [], repos: [] };
+    const ids = (await readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
+    for (const id of ids.sort().reverse()) {
+      const request = (await this.meta(id).catch(() => undefined))?.request;
+      if (request?.source === "folder" && typeof request.folder === "string" && request.folder.trim() !== "") folders.add(request.folder.trim());
+      if (request?.source === "github" && typeof request.repo === "string" && request.repo.trim() !== "") repos.add(request.repo.trim());
+    }
+    return { folders: [...folders], repos: [...repos] };
+  }
+
   private async create(title: string, source: string, spends: boolean, request?: StartRequest): Promise<Meta> {
     const startedAt = (this.options.now ?? (() => new Date()))().toISOString();
     const id = `${startedAt.slice(0, 19).replace(/[-:T]/g, "")}-${randomBytes(3).toString("hex")}`;
