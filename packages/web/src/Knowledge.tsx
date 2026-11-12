@@ -1,0 +1,850 @@
+/**
+ * The screens beyond the runs: the conversation with the aide, the wiki it
+ * keeps with a graph of how its pages link, and the skills it has written
+ * down. All three are drawn on the same display as everything else.
+ *
+ * Whatever a model or a person wrote is shown as text. The small Markdown
+ * reader below builds elements itself and never hands a string to the
+ * browser as markup, so nothing written in a page or an answer can run.
+ */
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  ApiError,
+  getSkill,
+  getWiki,
+  getWikiGraph,
+  getWikiPage,
+  listChats,
+  listSkills,
+  newChat,
+  openChatStream,
+  removeSkill,
+  removeWikiPage,
+  sayToAide,
+  stopAide,
+  writeWikiPage,
+  type ChatEvent,
+  type ChatSummary,
+  type SkillEntry,
+  type WikiGraph,
+  type WikiOverview,
+  type WikiPage,
+} from "./data.js";
+import { around, layout, neighbours } from "./know/graph.js";
+import { Panel, Tag, plural } from "./lcd/ui.js";
+import { Shell } from "./Shell.js";
+import { useApp } from "./store.js";
+
+const slugOf = (title: string): string =>
+  title.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/g, "");
+const day = (iso: string): string => (iso === "" ? "" : new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }));
+const words = (problem: unknown, otherwise: string): string => (problem instanceof ApiError ? problem.message : otherwise);
+
+// ---- Markdown, read as text ----------------------------------------------------------------------------------
+
+/** One line's worth of text: `code`, **bold**, *stress*, [[wiki links]] and [links](https://...). Everything else is itself. */
+function inline(text: string, key: string): ReactNode[] {
+  const out: ReactNode[] = [];
+  const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[\[([^\]|\n]{1,120})(?:\|([^\]\n]{0,120}))?\]\]|\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]{1,500})\)|\*([^*\s][^*\n]*)\*/g;
+  let from = 0;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index > from) out.push(text.slice(from, match.index));
+    const id = `${key}-${match.index}`;
+    if (match[1] !== undefined) out.push(<code key={id}>{match[1]}</code>);
+    else if (match[2] !== undefined) out.push(<strong key={id}>{match[2]}</strong>);
+    else if (match[3] !== undefined) {
+      const slug = slugOf(match[3]);
+      out.push(slug === "" ? match[0] : <a key={id} href={`#wiki-${slug}`}>{match[4] || match[3]}</a>);
+    } else if (match[5] !== undefined && match[6] !== undefined) {
+      out.push(
+        <a key={id} href={match[6]} target="_blank" rel="noreferrer noopener">
+          {match[5]}
+        </a>,
+      );
+    } else if (match[7] !== undefined) out.push(<em key={id}>{match[7]}</em>);
+    from = match.index + match[0].length;
+  }
+  if (from < text.length) out.push(text.slice(from));
+  return out;
+}
+
+/**
+ * Markdown as far as pages and answers use it: headings, lists, code and paragraphs. `level` is the heading the
+ * text's own top heading becomes, so that whatever a writer started with, the page's outline has no gaps.
+ */
+export function Markdown({ text, level = 3 }: { text: string; level?: 2 | 3 }): ReactNode {
+  const blocks: ReactNode[] = [];
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const top = Math.min(4, ...lines.flatMap((line) => (/^#{1,4}\s/.test(line) ? [line.indexOf(" ")] : [])));
+  let at = 0;
+  const key = (): string => `b${blocks.length}`;
+  while (at < lines.length) {
+    const line = lines[at] ?? "";
+    if (line.trim() === "") {
+      at += 1;
+    } else if (line.trimStart().startsWith("```")) {
+      const code: string[] = [];
+      at += 1;
+      while (at < lines.length && !(lines[at] ?? "").trimStart().startsWith("```")) code.push(lines[at++] ?? "");
+      at += 1;
+      blocks.push(
+        <pre key={key()} className="code plain" tabIndex={0}>
+          {code.join("\n")}
+        </pre>,
+      );
+    } else if (/^#{1,4}\s/.test(line)) {
+      const depth = Math.min(6, level + line.indexOf(" ") - top);
+      const Heading = `h${depth}` as "h2" | "h3" | "h4" | "h5" | "h6";
+      blocks.push(<Heading key={key()}>{inline(line.replace(/^#+\s+/, ""), key())}</Heading>);
+      at += 1;
+    } else if (/^\s*([-*]|\d+[.)])\s+/.test(line)) {
+      const ordered = /^\s*\d+[.)]\s+/.test(line);
+      const items: ReactNode[] = [];
+      while (at < lines.length && /^\s*([-*]|\d+[.)])\s+/.test(lines[at] ?? "")) {
+        items.push(<li key={items.length}>{inline((lines[at] ?? "").replace(/^\s*([-*]|\d+[.)])\s+/, ""), `${key()}-${items.length}`)}</li>);
+        at += 1;
+      }
+      blocks.push(ordered ? <ol key={key()}>{items}</ol> : <ul key={key()}>{items}</ul>);
+    } else {
+      const para: string[] = [];
+      while (at < lines.length && (lines[at] ?? "").trim() !== "" && !/^(#{1,4}\s|\s*([-*]|\d+[.)])\s+|\s*```)/.test(lines[at] ?? "")) para.push(lines[at++] ?? "");
+      blocks.push(<p key={key()}>{inline(para.join(" "), key())}</p>);
+    }
+  }
+  return <div className="md">{blocks}</div>;
+}
+
+// ---- the conversation ------------------------------------------------------------------------------------------
+
+/** One conversation, followed as it happens. */
+function useChat(id: string | undefined): { events: ChatEvent[]; draft: string; busy: boolean; loaded: boolean } {
+  const [events, setEvents] = useState<ChatEvent[]>([]);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [again, setAgain] = useState(0);
+  const held = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (held.current !== id) {
+      setEvents([]);
+      setLoaded(false);
+    }
+    held.current = id;
+    setDraft("");
+    if (id === undefined) return;
+    let timer = 0;
+    const close = openChatStream(id, {
+      onEvents: (batch) => {
+        setEvents((all) => {
+          const last = all.at(-1)?.seq ?? 0;
+          const more = batch.filter((event) => event.seq > last);
+          return more.length === 0 ? all : [...all, ...more];
+        });
+        if (batch.some((event) => event.type === "chat.said")) setBusy(true);
+        // What was being written has arrived whole, or will not arrive.
+        if (batch.some((event) => event.type === "chat.answered" || event.type === "chat.failed")) setDraft("");
+      },
+      onText: (piece) => setDraft((current) => (piece.restart === true ? "" : current + piece.chunk)),
+      onCaughtUp: (isBusy) => {
+        setBusy(isBusy);
+        setLoaded(true);
+      },
+      onIdle: () => {
+        setBusy(false);
+        setDraft("");
+      },
+      // The server may be restarting. The conversation is on its disk; come back for it.
+      onError: () => {
+        timer = window.setTimeout(() => setAgain((n) => n + 1), 3000);
+      },
+    });
+    return () => {
+      window.clearTimeout(timer);
+      close();
+    };
+  }, [id, again]);
+  return { events, draft, busy, loaded };
+}
+
+const TOOL_WORDS: Record<string, string> = {
+  wiki_search: "searched the wiki for", wiki_read: "read the page", wiki_write: "wrote the page", skill_read: "opened the skill",
+  skill_write: "wrote the skill", runs_list: "looked at the runs", run_read: "read the run",
+};
+
+export function Chat({ id }: { id: string | undefined }): ReactNode {
+  const { state } = useApp();
+  const [chats, setChats] = useState<ChatSummary[] | null>(null);
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const inputId = useId();
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  // With no conversation named, the newest one is the one in front.
+  const current = id ?? chats?.[0]?.id;
+  const chat = useChat(current);
+
+  const look = useCallback(() => void listChats().then(setChats, (problem: unknown) => setError(words(problem, "The conversations could not be loaded."))), []);
+  useEffect(look, [look, current, chat.busy]);
+  useEffect(() => {
+    document.title = "The aide · Ensemble";
+  }, []);
+  // Keep the newest line in view while the aide writes, without easing.
+  const lines = chat.events.length + (chat.draft === "" ? 0 : 1);
+  useEffect(() => {
+    if (chat.loaded) endRef.current?.scrollIntoView({ block: "nearest" });
+  }, [lines, chat.draft.length > 0, chat.loaded]);
+
+  const send = async (): Promise<void> => {
+    const message = text.trim();
+    if (message === "" || sending) return;
+    setSending(true);
+    setError("");
+    try {
+      const target = current ?? (await newChat()).id;
+      await sayToAide(target, message);
+      setText("");
+      if (current === undefined) window.location.hash = `#chat-${target}`;
+    } catch (problem) {
+      setError(words(problem, "That did not go through. Try again."));
+    }
+    setSending(false);
+    inputRef.current?.focus();
+  };
+
+  const shown = chat.events.filter((event) => event.type !== "chat.started" && event.type !== "model.responded");
+  const tokens = chat.events.reduce((sum, event) => (event.type === "model.responded" ? sum + event.inputTokens + event.outputTokens : sum), 0);
+  // A reply that begins as JSON is the aide asking for a tool, not something to read.
+  const working = chat.busy && (chat.draft === "" || /^\s*(\{|```)/.test(chat.draft));
+  const canTalk = state?.canRunModels !== false;
+
+  return (
+    <Shell skip="Skip to the conversation" deviceOnPhone="none">
+      <Panel level={1} title="The aide" by="One agent you talk to. It keeps the wiki, reads the runs, and writes down how it did things." side={tokens > 0 ? <Tag dim>{tokens.toLocaleString("en-US")} tokens</Tag> : undefined}>
+        <div className="keys">
+          <button
+            type="button"
+            className="btn"
+            onClick={() => void newChat().then((made) => (window.location.hash = `#chat-${made.id}`), (problem: unknown) => setError(words(problem, "A new conversation could not be started.")))}
+          >
+            New conversation
+          </button>
+          <a className="btn" href="#wiki">
+            Wiki
+          </a>
+          <a className="btn" href="#skills">
+            Skills
+          </a>
+        </div>
+        {!canTalk && (
+          <p className="notice">
+            The aide needs a model to answer. <a href="#settings">Add a model key in Settings.</a>
+          </p>
+        )}
+
+        <div className="talk" role="log" aria-label="The conversation" aria-live="polite">
+          {current !== undefined && chat.loaded && shown.length === 0 && !chat.busy && <p className="prose sm">Nothing has been said yet. Ask something, or tell it something to keep.</p>}
+          {current === undefined && chats !== null && <p className="prose sm">Nothing has been said yet. Ask something, or tell it something to keep.</p>}
+          {shown.map((event) => {
+            switch (event.type) {
+              case "chat.said":
+                return (
+                  <div className="talk-you" key={event.seq}>
+                    <span className="talk-who">You</span>
+                    <p>{event.text}</p>
+                  </div>
+                );
+              case "chat.tool":
+                return (
+                  <p className="talk-tool" key={event.seq}>
+                    <span aria-hidden="true">{event.ok ? "> " : "x "}</span>
+                    {TOOL_WORDS[event.tool] ?? `used ${event.tool}`}{" "}
+                    {event.wrote?.kind === "wiki" ? <a href={`#wiki-${event.wrote.name}`}>{event.target}</a> : event.wrote?.kind === "skill" ? <a href="#skills">{event.target}</a> : event.target}
+                    {event.ok ? "" : " (that did not work)"}
+                  </p>
+                );
+              case "chat.answered":
+                return (
+                  <div className="talk-aide" key={event.seq}>
+                    <span className="talk-who">Aide</span>
+                    <Markdown text={event.text} level={2} />
+                  </div>
+                );
+              case "skill.written":
+                return (
+                  <p className="talk-tool" key={event.seq}>
+                    <span aria-hidden="true">+ </span>wrote down how it did that, as the skill <a href="#skills">{event.name}</a>: {event.description}
+                  </p>
+                );
+              case "chat.failed":
+                return (
+                  <p className="err" key={event.seq}>
+                    {event.reason === "stopped by you" ? "Stopped by you." : `The aide could not answer: ${event.reason}`}
+                  </p>
+                );
+              default:
+                return null;
+            }
+          })}
+          {chat.busy && (
+            <div className="talk-aide" aria-hidden={working}>
+              <span className="talk-who">Aide</span>
+              {working ? (
+                <p>
+                  working
+                  <span className="dots" />
+                </p>
+              ) : (
+                <pre className="stream">
+                  {chat.draft}
+                  <span className="cur" />
+                </pre>
+              )}
+            </div>
+          )}
+          <div ref={endRef} />
+        </div>
+
+        <form
+          className="fld talk-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send();
+          }}
+        >
+          <label htmlFor={inputId}>Say something to the aide</label>
+          <textarea
+            id={inputId}
+            ref={inputRef}
+            value={text}
+            rows={2}
+            maxLength={8000}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              // Enter sends; Shift and Enter makes a new line.
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                void send();
+              }
+            }}
+            aria-describedby={`${inputId}-hint${error ? ` ${inputId}-error` : ""}`}
+          />
+          <p className="hint" id={`${inputId}-hint`}>
+            Enter sends. Shift and Enter starts a new line.
+          </p>
+          {error && (
+            <p className="err" id={`${inputId}-error`} role="alert">
+              {error}
+            </p>
+          )}
+          <div className="keys end">
+            <button type="submit" className="btn on" disabled={sending || chat.busy || text.trim() === ""}>
+              Send
+            </button>
+            {chat.busy && current !== undefined && (
+              <button type="button" className="btn" onClick={() => void stopAide(current).catch((problem: unknown) => setError(words(problem, "The aide could not be stopped.")))}>
+                Stop
+              </button>
+            )}
+          </div>
+        </form>
+      </Panel>
+
+      {chats !== null && chats.length > 1 && (
+        <Panel title="Earlier conversations" by={plural(chats.length, "conversation")} fold open={false} flush>
+          <ul className="runs">
+            {chats.map((earlier) => (
+              <li key={earlier.id}>
+                <a className="run-row" href={`#chat-${earlier.id}`} aria-current={earlier.id === current ? "page" : undefined}>
+                  <span>
+                    <Tag dim={earlier.id !== current}>{earlier.id === current ? "Open" : plural(earlier.messages, "line")}</Tag>
+                  </span>
+                  <span className="run-title">{earlier.title}</span>
+                  <span className="run-when">{day(earlier.updatedAt)}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+    </Shell>
+  );
+}
+
+// ---- the wiki's graph -------------------------------------------------------------------------------------------
+
+const GRAPH_W = 960;
+const GRAPH_H = 540;
+
+/**
+ * The wiki as a picture: a square for each page, larger the more links it has, and a line for each link. The
+ * page that is chosen is lit, the pages one step from it stay lit, and the rest dim. Every square is a link to
+ * its page, so the picture can be walked with the keyboard, and the list of pages beside it says the same thing
+ * in words.
+ */
+export function Graph({ graph, chosen, onChoose, small = false }: { graph: WikiGraph; chosen?: string | undefined; onChoose?: (id: string) => void; small?: boolean }): ReactNode {
+  const width = small ? 480 : GRAPH_W;
+  const height = small ? 270 : GRAPH_H;
+  const placed = useMemo(() => layout(graph, width, height), [graph, width, height]);
+  const [over, setOver] = useState<string | undefined>(undefined);
+  const lit = over ?? chosen;
+  const near = useMemo(() => (lit === undefined ? undefined : neighbours(graph, lit)), [graph, lit]);
+  const at = useMemo(() => new Map(placed.map((node) => [node.id, node])), [placed]);
+  const pages = graph.nodes.filter((node) => !node.missing).length;
+  // Names are drawn for every page while there is room, and for the busiest ones when there is not.
+  const named = (degree: number): boolean => placed.length <= 28 || degree >= 3;
+
+  return (
+    <svg
+      className="graph"
+      viewBox={`0 0 ${width} ${height}`}
+      role="group"
+      aria-label={`The wiki as a graph: ${plural(pages, "page")} and ${plural(graph.edges.length, "link")}. Each square opens its page.`}
+      onMouseLeave={() => setOver(undefined)}
+    >
+      {graph.edges.map((edge, i) => {
+        const from = at.get(edge.from);
+        const to = at.get(edge.to);
+        if (from === undefined || to === undefined) return null;
+        const on = lit !== undefined && (edge.from === lit || edge.to === lit);
+        return <line key={i} className={on ? "g-edge on" : lit === undefined ? "g-edge" : "g-edge off"} x1={from.x} y1={from.y} x2={to.x} y2={to.y} />;
+      })}
+      {placed.map((node) => {
+        const size = 9 + 3 * Math.min(node.degree, 6);
+        const isLit = lit === undefined || node.id === lit || near?.has(node.id) === true;
+        const label = node.id === lit || (isLit && (lit !== undefined || named(node.degree)));
+        return (
+          <a
+            key={node.id}
+            href={`#wiki-${node.id}`}
+            className={`g-node${node.missing ? " missing" : ""}${node.id === chosen ? " chosen" : ""}${isLit ? "" : " off"}`}
+            aria-label={`${node.title}${node.missing ? ", not written yet" : ""}, ${plural(node.degree, "link")}`}
+            onMouseEnter={() => setOver(node.id)}
+            onFocus={() => setOver(node.id)}
+            onBlur={() => setOver(undefined)}
+            onClick={(event) => {
+              if (onChoose === undefined || event.metaKey || event.ctrlKey) return;
+              // The first press chooses a page and shows what it touches; pressing the chosen page opens it.
+              if (node.id !== chosen) {
+                event.preventDefault();
+                onChoose(node.id);
+              }
+            }}
+          >
+            <rect x={node.x - size / 2} y={node.y - size / 2} width={size} height={size} />
+            {label && (
+              <text x={node.x} y={node.y + size / 2 + 18} textAnchor="middle">
+                {node.title.length > 26 ? `${node.title.slice(0, 24)}..` : node.title}
+              </text>
+            )}
+          </a>
+        );
+      })}
+    </svg>
+  );
+}
+
+// ---- the wiki ----------------------------------------------------------------------------------------------------
+
+export function WikiHome(): ReactNode {
+  const [wiki, setWiki] = useState<WikiOverview | null>(null);
+  const [graph, setGraph] = useState<WikiGraph | null>(null);
+  const [chosen, setChosen] = useState<string | undefined>(undefined);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    document.title = "Wiki · Ensemble";
+    let gone = false;
+    const look = (): void => {
+      void Promise.all([getWiki(), getWikiGraph()]).then(
+        ([found, drawn]) => {
+          if (gone) return;
+          setWiki((heldNow) => (heldNow !== null && JSON.stringify(heldNow) === JSON.stringify(found) ? heldNow : found));
+          setGraph((heldNow) => (heldNow !== null && JSON.stringify(heldNow) === JSON.stringify(drawn) ? heldNow : drawn));
+          setError("");
+        },
+        (problem: unknown) => !gone && setError(words(problem, "The wiki could not be loaded.")),
+      );
+    };
+    look();
+    // The aide may be writing pages while this is open.
+    const often = window.setInterval(look, 5000);
+    return () => {
+      gone = true;
+      window.clearInterval(often);
+    };
+  }, []);
+  const picked = wiki?.pages.find((page) => page.slug === chosen);
+  const missing = graph?.nodes.find((node) => node.id === chosen && node.missing);
+
+  return (
+    <Shell skip="Skip to the wiki" deviceOnPhone="none">
+      <Panel
+        level={1}
+        title="Wiki"
+        by="What the team knows, in small pages that link to each other. The aide writes it, and so can you."
+        side={wiki === null ? undefined : <Tag dim>{plural(wiki.pages.length, "page")}</Tag>}
+      >
+        <div className="keys">
+          <a className="btn on" href="#write">
+            Write a page
+          </a>
+          <a className="btn" href="#chat">
+            Ask the aide
+          </a>
+          <a className="btn" href="#skills">
+            Skills
+          </a>
+        </div>
+        {error && (
+          <p className="err" role="alert">
+            {error}
+          </p>
+        )}
+        {wiki !== null && wiki.pages.length === 0 && (
+          <p className="prose" style={{ marginTop: 15 }}>
+            The wiki is empty. Tell the aide something worth keeping, ask it to file what a run showed, or write the first page yourself.
+          </p>
+        )}
+      </Panel>
+
+      {graph !== null && graph.nodes.length > 0 && (
+        <Panel id="sec-graph" title="Graph" by={`${plural(graph.nodes.filter((node) => !node.missing).length, "page")} and ${plural(graph.edges.length, "link")}${graph.nodes.some((node) => node.missing) ? `, and ${plural(graph.nodes.filter((node) => node.missing).length, "name")} linked to that nobody has written` : ""}. Press a square to see what it touches; press it again to open it.`} flush>
+          <div className="graph-box">
+            <Graph graph={graph} chosen={chosen} onChoose={setChosen} />
+          </div>
+          {chosen !== undefined && (picked !== undefined || missing !== undefined) && (
+            <p className="graph-says" role="status">
+              <a href={`#wiki-${chosen}`}>{picked?.title ?? chosen}</a>
+              {picked !== undefined ? (picked.summary === "" ? "" : `: ${picked.summary}`) : " is linked to, and nobody has written it yet."}
+            </p>
+          )}
+        </Panel>
+      )}
+
+      {wiki !== null && wiki.pages.length > 0 && (
+        <Panel title="Pages" by={`${wiki.pages.filter((page) => page.by === "agent").length} written by an agent, ${wiki.pages.filter((page) => page.by === "you").length} by you`} flush>
+          <ul className="runs">
+            {wiki.pages.map((page) => (
+              <li key={page.slug}>
+                <a className="run-row" href={`#wiki-${page.slug}`}>
+                  <span>
+                    <Tag dim={page.by === "you"}>{page.by === "you" ? "By you" : "By an agent"}</Tag>
+                  </span>
+                  <span className="run-title">{page.title}</span>
+                  <span className="run-when">{day(page.updated)}</span>
+                  <span className="run-meta">{page.summary === "" ? "No summary line." : page.summary}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      {wiki !== null && wiki.health.missing.length + wiki.health.alone.length + wiki.health.unsummarised.length > 0 && (
+        <Panel title="What needs looking at" by="Checked by the app, not by a model" fold open={false}>
+          <ul className="lines">
+            {wiki.health.missing.map((gap) => (
+              <li key={`${gap.from}>${gap.to}`}>
+                <a href={`#wiki-${gap.from}`}>{gap.from}</a> links to <a href={`#write?title=${encodeURIComponent(gap.to)}`}>{gap.to}</a>, which nobody has written.
+              </li>
+            ))}
+            {wiki.health.alone.map((slug) => (
+              <li key={`alone-${slug}`}>
+                <a href={`#wiki-${slug}`}>{slug}</a> links to nothing, and nothing links to it.
+              </li>
+            ))}
+            {wiki.health.unsummarised.map((slug) => (
+              <li key={`sum-${slug}`}>
+                <a href={`#wiki-${slug}`}>{slug}</a> has no summary line, so the index says nothing about it.
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      {wiki !== null && wiki.log.length > 0 && (
+        <Panel title="Log" by="Every change, newest last" fold open={false}>
+          <ul className="lines">
+            {wiki.log.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+    </Shell>
+  );
+}
+
+export function WikiPageView({ slug }: { slug: string }): ReactNode {
+  const [page, setPage] = useState<WikiPage | null | undefined>(undefined);
+  const [graph, setGraph] = useState<WikiGraph | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setPage(undefined);
+    setAsking(false);
+    setError("");
+    let gone = false;
+    void getWikiPage(slug).then((found) => !gone && setPage(found), () => !gone && setPage(null));
+    void getWikiGraph().then((drawn) => !gone && setGraph(drawn), () => {});
+    return () => {
+      gone = true;
+    };
+  }, [slug]);
+  useEffect(() => {
+    document.title = `${page?.title ?? slug} · Wiki · Ensemble`;
+  }, [page, slug]);
+  const local = useMemo(() => (graph === null ? null : around(graph, slug)), [graph, slug]);
+
+  if (page === null) {
+    return (
+      <Shell skip="Skip to the message" deviceOnPhone="none">
+        <Panel level={1} title="Not written yet" by={slug}>
+          <p className="prose">No page has this name. Pages that link to it are waiting for it.</p>
+          <div className="keys">
+            <a className="btn on" href={`#write?title=${encodeURIComponent(slug)}`}>
+              Write it
+            </a>
+            <a className="btn" href="#wiki">
+              Back to the wiki
+            </a>
+          </div>
+        </Panel>
+      </Shell>
+    );
+  }
+  return (
+    <Shell skip="Skip to the page" deviceOnPhone="none">
+      <Panel
+        level={1}
+        title={page?.title ?? slug}
+        by={page === undefined ? "Loading the page." : `${page.by === "you" ? "Written by you" : "Written by an agent"}, last changed ${day(page.updated)}`}
+        side={<Tag dim>Wiki</Tag>}
+      >
+        {page !== undefined && (
+          <>
+            {page.summary !== "" && <p className="lead">{page.summary}</p>}
+            <Markdown text={page.body} level={2} />
+            <div className="keys" style={{ marginTop: 18 }}>
+              <a className="btn" href="#wiki">
+                All pages
+              </a>
+              <a className="btn" href={`#write-${page.slug}`}>
+                Change this page
+              </a>
+              {!asking && (
+                <button type="button" className="btn" onClick={() => setAsking(true)}>
+                  Remove
+                </button>
+              )}
+            </div>
+            {asking && (
+              <div className="keys end" role="group" aria-label="Remove this page?">
+                <button
+                  type="button"
+                  className="btn on"
+                  onClick={() => void removeWikiPage(page.slug).then(() => (window.location.hash = "#wiki"), (problem: unknown) => setError(words(problem, "The page could not be removed.")))}
+                >
+                  Remove the page for good
+                </button>
+                <button type="button" className="btn" onClick={() => setAsking(false)}>
+                  Keep it
+                </button>
+              </div>
+            )}
+            {error && (
+              <p className="err" role="alert">
+                {error}
+              </p>
+            )}
+          </>
+        )}
+      </Panel>
+      {page !== undefined && (page.backlinks.length > 0 || page.links.length > 0) && (
+        <Panel title="Around this page" by={`${plural(page.links.length, "link")} out, ${plural(page.backlinks.length, "link")} in`}>
+          {local !== null && local.nodes.length > 1 && (
+            <div className="graph-box small">
+              <Graph graph={local} chosen={slug} small />
+            </div>
+          )}
+          {page.backlinks.length > 0 && (
+            <p className="prose">
+              <span className="lbl">Linked from</span>
+              {page.backlinks.map((from, i) => (
+                <span key={from}>
+                  {i > 0 && ", "}
+                  <a href={`#wiki-${from}`}>{from}</a>
+                </span>
+              ))}
+            </p>
+          )}
+        </Panel>
+      )}
+    </Shell>
+  );
+}
+
+/** Write a page, or change one. `slug` names the page being changed; `title` is a name a new page starts with. */
+export function WikiEdit({ slug, title: given }: { slug?: string; title?: string }): ReactNode {
+  const [title, setTitle] = useState(given ?? "");
+  const [summary, setSummary] = useState("");
+  const [body, setBody] = useState("");
+  const [ready, setReady] = useState(slug === undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const ids = useId();
+  useEffect(() => {
+    document.title = `${slug === undefined ? "Write a page" : "Change a page"} · Wiki · Ensemble`;
+    if (slug === undefined) return;
+    void getWikiPage(slug).then(
+      (page) => {
+        setTitle(page.title);
+        setSummary(page.summary);
+        setBody(page.body);
+        setReady(true);
+      },
+      (problem: unknown) => setError(words(problem, "The page could not be loaded.")),
+    );
+  }, [slug]);
+  const save = async (): Promise<void> => {
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await writeWikiPage({ title, summary, body });
+      window.location.hash = `#wiki-${saved.slug}`;
+    } catch (problem) {
+      setError(words(problem, "The page could not be saved."));
+      setBusy(false);
+    }
+  };
+  return (
+    <Shell skip="Skip to the form" form deviceOnPhone="none">
+      <Panel level={1} title={slug === undefined ? "Write a page" : "Change a page"} by="One page holds one thing. Link the pages it mentions with [[double brackets]].">
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <div className="fld">
+            <label htmlFor={`${ids}-title`}>Title</label>
+            <p className="hint" id={`${ids}-title-hint`}>
+              {slug === undefined ? "The page is named after it. A page with the same title is replaced." : "The page keeps its name. Changing the title makes a new page beside it."}
+            </p>
+            <input id={`${ids}-title`} type="text" value={title} maxLength={80} required disabled={!ready} onChange={(event) => setTitle(event.target.value)} aria-describedby={`${ids}-title-hint`} />
+          </div>
+          <div className="fld">
+            <label htmlFor={`${ids}-summary`}>Summary</label>
+            <p className="hint" id={`${ids}-summary-hint`}>
+              One line saying what the page holds. The index is made of these lines, and it is how the aide finds a page.
+            </p>
+            <input id={`${ids}-summary`} type="text" value={summary} maxLength={200} disabled={!ready} onChange={(event) => setSummary(event.target.value)} aria-describedby={`${ids}-summary-hint`} />
+          </div>
+          <div className="fld">
+            <label htmlFor={`${ids}-body`}>Text</label>
+            <p className="hint" id={`${ids}-body-hint`}>
+              Markdown. Headings start with #, list lines with a hyphen.
+            </p>
+            <textarea id={`${ids}-body`} className="tall" value={body} rows={12} required disabled={!ready} onChange={(event) => setBody(event.target.value)} aria-describedby={`${ids}-body-hint`} />
+          </div>
+          {error && (
+            <p className="err" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="keys end">
+            <button type="submit" className="btn on" disabled={busy || !ready}>
+              Save the page
+            </button>
+            <a className="btn" href={slug === undefined ? "#wiki" : `#wiki-${slug}`}>
+              Leave it
+            </a>
+          </div>
+        </form>
+      </Panel>
+    </Shell>
+  );
+}
+
+// ---- skills ------------------------------------------------------------------------------------------------------
+
+function SkillBody({ name }: { name: string }): ReactNode {
+  const [body, setBody] = useState<string | null>(null);
+  useEffect(() => {
+    void getSkill(name).then((skill) => setBody(skill.body), () => setBody("This skill could not be loaded."));
+  }, [name]);
+  return body === null ? <p className="prose sm">Loading.</p> : <Markdown text={body} />;
+}
+
+export function SkillsView(): ReactNode {
+  const [skills, setSkills] = useState<SkillEntry[] | null>(null);
+  const [asking, setAsking] = useState<string | undefined>(undefined);
+  const [error, setError] = useState("");
+  const look = useCallback(() => void listSkills().then(setSkills, (problem: unknown) => setError(words(problem, "The skills could not be loaded."))), []);
+  useEffect(() => {
+    document.title = "Skills · Ensemble";
+    look();
+  }, [look]);
+  return (
+    <Shell skip="Skip to the skills" deviceOnPhone="none">
+      <Panel
+        level={1}
+        title="Skills"
+        by="How the aide does a kind of work, written down by the aide after doing it. It sees this list every time, and opens a skill when a job calls for it."
+        side={skills === null ? undefined : <Tag dim>{plural(skills.length, "skill")}</Tag>}
+      >
+        <div className="keys">
+          <a className="btn" href="#chat">
+            Ask the aide
+          </a>
+          <a className="btn" href="#wiki">
+            Wiki
+          </a>
+        </div>
+        {error && (
+          <p className="err" role="alert">
+            {error}
+          </p>
+        )}
+        {skills !== null && skills.length === 0 && (
+          <p className="prose" style={{ marginTop: 15 }}>
+            No skills yet. The aide writes one after work that took it five or more steps, when the same steps would serve again. You can also ask it to remember how something is done.
+          </p>
+        )}
+      </Panel>
+      {(skills ?? []).map((skill) => (
+        <Panel key={skill.name} title={skill.name} by={skill.description} side={<Tag dim={skill.by === "you"}>{skill.by === "you" ? "By you" : "By the aide"}</Tag>} fold open={false}>
+          <SkillBody name={skill.name} />
+          <div className="keys" style={{ marginTop: 15 }}>
+            {asking === skill.name ? (
+              <>
+                <button
+                  type="button"
+                  className="btn on"
+                  onClick={() =>
+                    void removeSkill(skill.name).then(
+                      () => {
+                        setAsking(undefined);
+                        look();
+                      },
+                      (problem: unknown) => setError(words(problem, "The skill could not be removed.")),
+                    )
+                  }
+                >
+                  Remove the skill for good
+                </button>
+                <button type="button" className="btn" onClick={() => setAsking(undefined)}>
+                  Keep it
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn" onClick={() => setAsking(skill.name)}>
+                Remove
+              </button>
+            )}
+          </div>
+        </Panel>
+      ))}
+    </Shell>
+  );
+}
