@@ -239,6 +239,8 @@ export class RunManager {
   private admitting: Promise<void> = Promise.resolve();
   private watching: ReturnType<typeof setInterval> | undefined;
   private found: Promise<Sandbox> | undefined;
+  /** Tokens something other than a run has used since a moment, such as the conversations with the aide. */
+  private also: ((since: number) => Promise<number>) | undefined;
 
   constructor(private readonly options: RunManagerOptions) {}
 
@@ -249,6 +251,26 @@ export class RunManager {
         ? Promise.resolve(this.options.sandbox)
         : detectSandbox({ mode: parseSandboxMode(process.env["ENSEMBLE_SANDBOX"]), hide: [this.options.dataDir] });
     return this.found;
+  }
+
+  /** Count something else's tokens toward the day, as well as the runs'. */
+  countAlso(tokensSince: (since: number) => Promise<number>): void {
+    this.also = tokensSince;
+  }
+
+  /**
+   * Whether the day has anything left for a conversation. Refuses in the same words a run would be refused in,
+   * so that a person meets one limit and not two.
+   */
+  async mayTalk(): Promise<void> {
+    const over = await this.overSpent();
+    if (over !== undefined) {
+      throw new RunError(over.status, over.status === 429 ? "Today's spending limit is reached, so the aide cannot answer until midnight. The limit can be raised in Settings." : "Today's spending cannot be checked right now, so the aide cannot answer. Try again in a minute.");
+    }
+    const available = await this.available();
+    if (available !== undefined && available <= 0) {
+      throw new RunError(429, "Today's token limit is used up, so the aide cannot answer until midnight. The limit can be raised in Settings.");
+    }
   }
 
   /** What real runs have used today, and what they may. */
@@ -269,6 +291,7 @@ export class RunManager {
       const spends = meta.spends ?? (meta.source !== "demo" && (await exists(path.join(this.dir(id), "workspace"))));
       if (spends) tokens += tokensOf(await this.events(id), midnight.getTime());
     }
+    tokens += (await this.also?.(midnight.getTime())) ?? 0;
     return { tokens, limit: Math.max(0, this.options.dailyTokens?.() ?? 0), resetsAt: next.toISOString() };
   }
 

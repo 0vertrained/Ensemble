@@ -10,6 +10,8 @@ import {
   OllamaProvider,
   ROLES,
   ScriptedProvider,
+  Skills,
+  Wiki,
   Workspace,
   defaultSandbox,
   demoConfig,
@@ -31,7 +33,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
-import { ModelAccess, Owner, RunManager, SettingsStore, readCommit, startUiServer } from "@ensemble/server";
+import { ChatManager, ModelAccess, Owner, RunManager, SettingsStore, readCommit, startUiServer } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 
 const DEFAULT_MODEL = "gemma4:31b";
@@ -427,6 +429,12 @@ async function ui(argv: string[]): Promise<number> {
     boostModel: () => access.boostModel,
     account: access.account,
   });
+  // What the app knows beyond its runs: the wiki, the skills, and the conversations that write to both.
+  const wiki = await Wiki.open(path.join(dataDir, "wiki"));
+  const skills = await Skills.open(path.join(dataDir, "skills"));
+  const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, provider: () => access.provider(), model: () => defaultModel });
+  // A conversation spends from the same day as the runs.
+  manager.countAlso((since) => chats.tokensSince(since));
   // Found before the first page is served, so the page can say how runs are isolated.
   const sandbox = await manager.sandbox();
   const signIn = (env["ENSEMBLE_SIGN_IN"] ?? "").trim().toLowerCase();
@@ -434,6 +442,9 @@ async function ui(argv: string[]): Promise<number> {
   const commit = await readCommit(root);
   const server = await startUiServer({
     manager,
+    chats,
+    wiki,
+    skills,
     webRoot: path.join(root, "packages", "web", "dist"),
     port: positiveInt(values.port, "--port") ?? 4317,
     access,

@@ -12,7 +12,8 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
-import { describeSandbox } from "@ensemble/core";
+import { SkillError, WikiError, describeSandbox, type Skills, type Wiki } from "@ensemble/core";
+import type { ChatManager } from "./chats.js";
 import type { Owner } from "./owner.js";
 import { RunError, type RunManager, type StartRequest } from "./runs.js";
 import type { ModelAccess } from "./settings.js";
@@ -30,6 +31,10 @@ export interface UiServerOptions {
   listen?: string;
   /** The model key and the daily limit. Without it only the demo can run and nothing can be set. */
   access?: ModelAccess;
+  /** The conversations with the aide, the wiki it keeps and the skills it has written down. */
+  chats?: ChatManager;
+  wiki?: Wiki;
+  skills?: Skills;
   /** The owner's password. Needed wherever the app listens beyond this computer. */
   owner?: Owner;
   /**
@@ -199,6 +204,39 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
     });
   }
 
+  /** A conversation as it happens: what was said so far, then every event and every piece of the answer being written. */
+  async function chatStream(req: IncomingMessage, res: ServerResponse, chats: ChatManager, id: string): Promise<void> {
+    const waiting: (() => void)[] = [];
+    let ready = false;
+    let replayed = 0;
+    let write = (_event: string, _data: unknown): void => {};
+    // Subscribe before reading the past, and drop what the past already covers, so nothing is lost or doubled.
+    const unsubscribe = await chats.subscribe(id, (signal) => {
+      const deliver = (): void => {
+        if (signal.type === "event") {
+          if (signal.event.seq > replayed) write("chat-event", signal.event);
+        } else write(signal.type, signal);
+      };
+      if (ready) deliver();
+      else waiting.push(deliver);
+    });
+    const past = await chats.events(id);
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+    write = (event, data) => void res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    for (const event of past) {
+      write("chat-event", event);
+      replayed = Math.max(replayed, event.seq);
+    }
+    write("caught-up", { busy: (await chats.summary(id)).busy });
+    ready = true;
+    waiting.forEach((deliver) => deliver());
+    const beat = setInterval(() => void res.write(": still here\n\n"), 20_000);
+    req.on("close", () => {
+      clearInterval(beat);
+      unsubscribe();
+    });
+  }
+
   async function spend(): Promise<unknown> {
     const access = options.access;
     const reading = (await access?.account.read().catch(() => null)) ?? null;
@@ -285,6 +323,60 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       else if (parts[1] === "boost") await access.setBoostModel((await readJson<{ model?: unknown }>(req)).model);
       else throw new RunError(404, "There is nothing at that address.");
       return send(res, 200, await state());
+    }
+    if (parts[0] === "chats" && options.chats !== undefined) {
+      const chats = options.chats;
+      const id = parts[1];
+      if (id === undefined && method === "GET") return send(res, 200, { chats: await chats.list() });
+      if (id === undefined && method === "POST") return send(res, 201, await chats.create());
+      if (id !== undefined && parts[2] === "stream" && method === "GET") return chatStream(req, res, chats, id);
+      if (id !== undefined && parts[2] === "messages" && method === "POST") return send(res, 202, await chats.say(id, (await readJson<{ text?: unknown }>(req)).text));
+      if (id !== undefined && parts[2] === "stop" && method === "POST") {
+        await chats.stop(id);
+        return send(res, 200, { ok: true });
+      }
+    }
+    if (parts[0] === "wiki" && options.wiki !== undefined) {
+      const wiki = options.wiki;
+      try {
+        if (parts[1] === undefined && method === "GET") return send(res, 200, { pages: await wiki.list(), health: await wiki.health(), log: await wiki.log(30), schema: await wiki.schema() });
+        if (parts[1] === "graph" && method === "GET") return send(res, 200, await wiki.graph());
+        if (parts[1] === "pages" && parts[2] === undefined && method === "POST") {
+          // A page written by the person. Text is kept as text: nothing in it is ever run or rendered as markup.
+          const body = await readJson<{ title?: unknown; summary?: unknown; body?: unknown }>(req);
+          return send(res, 200, await wiki.write({ title: String(body.title ?? ""), summary: String(body.summary ?? ""), body: String(body.body ?? "") }, "you"));
+        }
+        if (parts[1] === "pages" && parts[2] !== undefined && parts[3] === undefined && method === "GET") {
+          const page = await wiki.read(decodeURIComponent(parts[2]));
+          if (page === undefined) throw new RunError(404, "There is no page by that name.");
+          return send(res, 200, page);
+        }
+        if (parts[1] === "pages" && parts[2] !== undefined && parts[3] === "remove" && method === "POST") {
+          if (!(await wiki.remove(decodeURIComponent(parts[2])))) throw new RunError(404, "There is no page by that name.");
+          return send(res, 200, { ok: true });
+        }
+      } catch (error) {
+        if (error instanceof WikiError) throw new RunError(400, error.message);
+        throw error;
+      }
+    }
+    if (parts[0] === "skills" && options.skills !== undefined) {
+      const skills = options.skills;
+      try {
+        if (parts[1] === undefined && method === "GET") return send(res, 200, { skills: await skills.list() });
+        if (parts[1] !== undefined && parts[2] === undefined && method === "GET") {
+          const skill = await skills.read(decodeURIComponent(parts[1]));
+          if (skill === undefined) throw new RunError(404, "There is no skill by that name.");
+          return send(res, 200, skill);
+        }
+        if (parts[1] !== undefined && parts[2] === "remove" && method === "POST") {
+          if (!(await skills.remove(decodeURIComponent(parts[1])))) throw new RunError(404, "There is no skill by that name.");
+          return send(res, 200, { ok: true });
+        }
+      } catch (error) {
+        if (error instanceof SkillError) throw new RunError(400, error.message);
+        throw error;
+      }
     }
     if (parts[0] === "import" && method === "POST") {
       const body = await readJson<{ log?: string; label?: string }>(req);
