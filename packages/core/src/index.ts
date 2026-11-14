@@ -22,6 +22,7 @@ export * from "./tools.js";
 export * from "./demo/scenario.js";
 export * from "./providers/ollama.js";
 export * from "./providers/openai.js";
+export * from "./providers/anthropic.js";
 export * from "./calls.js";
 export * from "./evals/reviewer-cases.js";
 export * from "./evals/reviewer-check.js";
