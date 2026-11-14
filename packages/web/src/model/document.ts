@@ -108,6 +108,8 @@ export interface RunDocument {
   wiki?: { pages: { slug: string; title: string; by?: "words" | "meaning" | "both" }[]; of: number; meaning?: boolean };
   /** Each time the run was picked up after it had stopped. */
   resumes: { seq: number; at: string; by: "you" | "restart"; note?: string }[];
+  /** Each time a model did not answer and the call went to the next in line: whose call, which models, and what the first one's service said. */
+  switches: { seq: number; agent: string; ink: Ink; from: string; to: string; why: string }[];
   limits?: { maxModelCalls: number; maxTokens: number };
   models?: { strong: string; fast: string; roles: Record<string, string | undefined> };
   modelCalls: number;
@@ -199,6 +201,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
     members: [],
     writing: [],
     resumes: [],
+    switches: [],
     seq: 0,
   };
   const seen = new Set<Ink>();
@@ -238,6 +241,9 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         doc.modelCalls += 1;
         doc.tokens += event.inputTokens + event.outputTokens;
         inFlight.delete(event.agent);
+        break;
+      case "model.switched":
+        doc.switches.push({ seq: event.seq, agent: event.agent, ink: inkOf(event.role, event.agent), from: event.from, to: event.to, why: event.why });
         break;
       case "artifact.rejected":
         doc.sentBack.push({

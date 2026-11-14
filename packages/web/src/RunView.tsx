@@ -1290,11 +1290,11 @@ export function RunView({ id }: { id: string }) {
         ) : undefined}
       </Panel>
 
-      {(doc.sentBack.length > 0 || doc.lookups.length > 0 || doc.resumes.length > 0) && (
+      {(doc.sentBack.length > 0 || doc.lookups.length > 0 || doc.resumes.length > 0 || doc.switches.length > 0) && (
         <Panel
           id="sec-harness"
           title="What the harness did"
-          by={`${plural(doc.sentBack.length, "reply", "replies")} sent back, ${plural(doc.lookups.length, "lookup")}${doc.resumes.length > 0 ? `, picked up ${doc.resumes.length === 1 ? "once" : `${doc.resumes.length} times`}` : ""}`}
+          by={`${plural(doc.sentBack.length, "reply", "replies")} sent back, ${plural(doc.lookups.length, "lookup")}${doc.switches.length > 0 ? `, ${plural(doc.switches.length, "call")} moved to a backup model` : ""}${doc.resumes.length > 0 ? `, picked up ${doc.resumes.length === 1 ? "once" : `${doc.resumes.length} times`}` : ""}`}
           fold
           open={false}
         >
@@ -1305,6 +1305,16 @@ export function RunView({ id }: { id: string }) {
                   <span className="lbl">{clock(resume.at)}</span>
                   {resume.by === "restart" ? "The app started again and picked the run up where its log ended." : "You continued the run from where it had stopped."}
                   {resume.note !== undefined && <> You told the team: <q>{resume.note}</q></>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {doc.switches.length > 0 && (
+            <ul className="lines">
+              {doc.switches.map((change) => (
+                <li key={change.seq}>
+                  <span className="lbl">{WHO[change.ink]}</span>
+                  <span className="path">{change.from}</span> did not answer, so the call went to <span className="path">{change.to}</span>. Its service said: {change.why}
                 </li>
               ))}
             </ul>

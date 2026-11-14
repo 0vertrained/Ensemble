@@ -90,6 +90,16 @@ describe("the case file built from a run's events", () => {
     expect(buildDocument([events[0] as RunEvent, found, ...events.slice(1)]).wiki).toEqual({ pages: [{ slug: "text-utilities", title: "Text utilities", by: "meaning" }], of: 7, meaning: true });
   });
 
+  it("keeps each time a model gave way to a backup, with whose call it was and what the service said", () => {
+    expect(buildDocument(events).switches).toEqual([]);
+    const at = { runId: "r", at: "2026-01-01T00:00:00Z" };
+    const gave = { type: "model.switched", role: "developer", agent: "developer-2", kind: "change_set", subject: "T-2", from: "anthropic/claude-large", to: "glm-5.3", why: "Anthropic request failed after 3 attempts (HTTP 529: Overloaded)", seq: 3, ...at } as RunEvent;
+    const doc = buildDocument([events[0] as RunEvent, gave, ...events.slice(1)]);
+    expect(doc.switches).toEqual([{ seq: 3, agent: "developer-2", ink: "d2", from: "anthropic/claude-large", to: "glm-5.3", why: "Anthropic request failed after 3 attempts (HTTP 529: Overloaded)" }]);
+    // The reply that follows is counted once, as any reply is: a switch is not a call of its own.
+    expect(doc.modelCalls).toBe(buildDocument(events).modelCalls);
+  });
+
   it("keeps what a role looked up in the wiki beside what it read in the repository", () => {
     const at = { runId: "r", at: "2026-01-01T00:00:00Z" };
     const looked = [
