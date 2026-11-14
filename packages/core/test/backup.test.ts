@@ -10,6 +10,7 @@ import {
   type ModelRequest,
   type ModelResponse,
   type ModelSwitch,
+  chatTurn,
 } from "../src/index.js";
 
 const request: ModelRequest = { role: "developer", agent: "developer-1", model: "first", kind: "change_set", system: "s", prompt: "p" };
@@ -168,5 +169,20 @@ describe("a run whose model gives way", () => {
     // 1,000 tokens each way at the backup's price, not the price of the model that never answered.
     expect(events.find((event) => event.type === "model.responded")).toMatchObject({ model: "backup-one", costUsd: 0.003 });
     expect(events.findIndex((event) => event.type === "model.switched")).toBeLessThan(events.findIndex((event) => event.type === "model.responded"));
+  });
+});
+
+describe("a conversation whose model gives way", () => {
+  it("is told which model wrote the aide's reply", async () => {
+    const inner: ModelProvider = {
+      name: "s",
+      complete: (given) => (given.model === "first" ? Promise.reject(new Error("first is down")) : Promise.resolve({ text: "Here I am.", inputTokens: 10, outputTokens: 4 })),
+    };
+    const wrote: string[] = [];
+
+    const result = await chatTurn({ provider: new BackedProvider(inner, { backups: () => ["second"] }), model: "first", history: [{ from: "you", text: "Are you there?" }], tools: [], onCall: (usage) => wrote.push(usage.model) });
+
+    expect(result.text).toBe("Here I am.");
+    expect(wrote).toEqual(["second"]);
   });
 });
