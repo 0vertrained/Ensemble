@@ -73,10 +73,23 @@ export type EventBody =
       /** What the reply was for. Absent from logs written before this was recorded. */
       kind?: ArtifactKind;
       subject?: string;
+      /** The model that answered. A backup, where the one the agent asked did not. */
       model: string;
       inputTokens: number;
       outputTokens: number;
       costUsd: number;
+    }
+  | {
+      /** The model an agent asked did not answer, and its call went to the next model in line. */
+      type: "model.switched";
+      role: RoleId;
+      agent: string;
+      kind?: ArtifactKind;
+      subject?: string;
+      from: string;
+      to: string;
+      /** What the first model's service said was wrong. */
+      why: string;
     }
   | {
       type: "artifact.rejected";

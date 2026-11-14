@@ -24,6 +24,7 @@ export * from "./providers/ollama.js";
 export * from "./providers/openai.js";
 export * from "./providers/anthropic.js";
 export * from "./providers/services.js";
+export * from "./providers/backup.js";
 export * from "./calls.js";
 export * from "./evals/reviewer-cases.js";
 export * from "./evals/reviewer-check.js";
