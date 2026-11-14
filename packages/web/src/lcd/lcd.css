@@ -192,7 +192,13 @@
 .app .main { min-width: 0; padding-bottom: max(30px, env(safe-area-inset-bottom, 0px)); }
 .app .main:has(.deck) { padding-bottom: 0; }
 .app .main.form { max-width: 780px; }
-.app .dev, .app .main { animation: lcd-on 0.27s step-end both; }
+.app .dev, .app .main, .app .ahead { animation: lcd-on 0.27s step-end both; }
+/* What a person can act on comes first: at the head of the screen's own column, with the team's display beside both. */
+.app .cols > .ahead { grid-column: 2; grid-row: 1; min-width: 0; }
+.app .cols.has-ahead > .dev { grid-column: 1; grid-row: 1 / span 2; }
+.app .cols.has-ahead > .main { grid-column: 2; grid-row: 2; }
+.app .cols.solo > .ahead, .app .cols.solo.has-ahead > .main { grid-column: 1; }
+.app .ahead > .stop { margin: 0; }
 @keyframes lcd-on { 0% { opacity: 0.25; } 34% { opacity: 0.6; } 67% { opacity: 0.85; } 100% { opacity: 1; } }
 
 /* Keys. */
@@ -294,6 +300,8 @@
 .app .stop > .stop-in.fld > label { margin-top: 3px; }
 .app .stop > .stop-in.keys { margin-top: 0; }
 .app .stop > .err.stop-in { margin-top: 0; }
+.app .stop > .hint.stop-in { padding-top: 0; max-width: 780px; }
+.app .stop > .stop-in.fld, .app .stop > .stop-in > .prose { max-width: 780px; }
 .app .notice { display: flex; align-items: baseline; gap: 12px; max-width: 96ch; margin: 12px 0 0; padding: 9px 12px; border: 3px solid var(--ink); }
 .app .notice::before, .app .err::before, .app .warn::before { content: "!"; flex: none; width: 21px; text-align: center; background: var(--al); color: var(--bg); }
 .app .err, .app .warn { display: flex; align-items: baseline; gap: 12px; max-width: 86ch; margin: 9px 0 0; }
@@ -342,6 +350,8 @@
 .app .run-when { font-size: 20px; line-height: 21px; color: var(--mid); white-space: nowrap; }
 .app .run-meta { grid-column: 2 / -1; font-size: 20px; line-height: 21px; color: var(--mid); overflow-wrap: anywhere; }
 .app .run-reason { grid-column: 2 / -1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 20px; line-height: 24px; }
+.app .run-can { grid-column: 2 / -1; font-size: 20px; line-height: 24px; text-transform: uppercase; }
+.app .run-can::before { content: "> "; }
 .app .empty { display: flex; align-items: flex-end; gap: 15px; padding: 18px; }
 
 /* One run: its name, where it stands, its parts, and the deck that plays it back. */
@@ -388,6 +398,8 @@
 
 @media (max-width: 1179px) {
   .app .cols { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  /* One column: what can be acted on, then the team's display, then the screen. */
+  .app .cols > .ahead, .app .cols.has-ahead > .dev, .app .cols.has-ahead > .main { grid-column: 1; grid-row: auto; }
   .app .dev { position: static; display: flex; justify-content: center; }
   .app .dev.wide-only { display: none; }
   .app .dev-nav, .app .dev-gate { display: block; }
@@ -408,7 +420,7 @@
   .app .run-say { font-size: 22px; line-height: 24px; }
   .app .run-row { grid-template-columns: minmax(0, 1fr); padding: 12px; }
   .app .run-row > .tag { justify-self: start; }
-  .app .run-meta, .app .run-reason { grid-column: 1; }
+  .app .run-meta, .app .run-reason, .app .run-can { grid-column: 1; }
   .app .run-when { order: 5; }
   .app .keys > .btn { flex: 1 1 auto; }
   .app .code { font-size: 16px; line-height: 18px; }

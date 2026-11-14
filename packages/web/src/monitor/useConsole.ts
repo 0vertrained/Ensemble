@@ -6,7 +6,7 @@
  * same keys. This is the part they share that is not drawing.
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { ApiError, decide, operate, type OperatorAction } from "../data.js";
+import { ApiError, continueRun, decide, operate, startAgain, type OperatorAction } from "../data.js";
 import { setDay, setOverclock, useDisplay } from "../lcd/display.js";
 import type { Meter } from "./meter.js";
 import { firstSeat, type MonitorView, type Seat } from "./model.js";
@@ -25,6 +25,11 @@ export interface ConsoleInput {
   meter: Meter;
   /** Where sending the plan back leads on a screen that can ask why. Without it, a second tap sends it back with a stock reason. */
   onSendBack?: (() => void) | undefined;
+  /**
+   * What can be done about the run when it stopped short, on a screen that is the only place to do it. A screen
+   * beside the run's own page leaves this out: the page says it, with the reason and room for a note.
+   */
+  stopped?: { canContinue: boolean; canRestart: boolean; onDone?: (() => void) | undefined } | undefined;
 }
 
 export interface Console {
@@ -54,6 +59,8 @@ export interface Console {
   atGate: boolean;
   /** The chosen agent can be paused, boosted or written to. */
   canCommand: boolean;
+  /** The run stopped short, and this is what this screen can do about it. Undefined when that is nothing. */
+  stop: { canContinue: boolean; canRestart: boolean } | undefined;
   input: RefObject<HTMLInputElement | null>;
   /** Whatever else was pressed, the chip's count starts again and a half-given command is dropped. */
   touch: (keep?: string) => void;
@@ -61,6 +68,10 @@ export interface Console {
   step: (by: number) => void;
   approve: () => void;
   sendBack: () => void;
+  /** Pick the run up where it stopped. The second tap does it. */
+  goOn: () => void;
+  /** Start the run over as a new run. The second tap does it. */
+  again: () => void;
   force: () => void;
   togglePause: () => void;
   toggleBoost: () => void;
@@ -70,7 +81,7 @@ export interface Console {
   tapClock: () => void;
 }
 
-export function useConsole({ run, view, going, meter, onSendBack }: ConsoleInput): Console {
+export function useConsole({ run, view, going, meter, onSendBack, stopped }: ConsoleInput): Console {
   const { day, oc } = useDisplay();
   const input = useRef<HTMLInputElement>(null);
   const [picked, setPicked] = useState<string>();
@@ -81,6 +92,8 @@ export function useConsole({ run, view, going, meter, onSendBack }: ConsoleInput
   const [cooling, setCooling] = useState(false);
   const [armed, setArmed] = useState<string>();
   const [notice, setNotice] = useState<string>();
+  /** A run is being picked up or started over, and the server has not answered yet. */
+  const sending = useRef(false);
 
   useEffect(() => {
     if (armed === undefined) return;
@@ -115,6 +128,7 @@ export function useConsole({ run, view, going, meter, onSendBack }: ConsoleInput
   const needs = view.gate !== undefined;
   const atGate = needs && sel.id === view.gate;
   const canCommand = going && sel.present && sel.state !== "done";
+  const stop = stopped !== undefined && !going && (stopped.canContinue || stopped.canRestart) ? { canContinue: stopped.canContinue, canRestart: stopped.canRestart } : undefined;
 
   // The line under the headline holds about forty characters, so a longer answer is cut to its first sentence.
   const say = useCallback((text: string) => setNotice((/^.*?\.(?=\s|$)/.exec(text)?.[0] ?? text).toUpperCase().slice(0, 44)), []);
@@ -163,6 +177,37 @@ export function useConsole({ run, view, going, meter, onSendBack }: ConsoleInput
     if (oc || onSendBack === undefined) return bounce();
     touch();
     onSendBack();
+  };
+  /** Ask the server for something that takes a moment and must not be asked for twice. */
+  const once = (work: () => Promise<unknown>): void => {
+    if (sending.current) return;
+    sending.current = true;
+    void work()
+      .then(
+        () => stopped?.onDone?.(),
+        (error: unknown) => say(error instanceof ApiError ? error.message : "That did not reach the server"),
+      )
+      .finally(() => {
+        sending.current = false;
+      });
+  };
+  // Going on spends more of the day's allowance and starting over makes a new run, so each is tapped twice. The
+  // line under the headline says what the second tap will do.
+  const goOn = (): void => {
+    touch("go");
+    const id = run?.id;
+    if (id === undefined || stop?.canContinue !== true) return;
+    if (!confirmed("go")) return setNotice("KEEPS WHAT IS DONE. TAP AGAIN TO GO ON.");
+    setNotice("PICKING THE RUN UP");
+    once(() => continueRun(id));
+  };
+  const again = (): void => {
+    touch("again");
+    const id = run?.id;
+    if (id === undefined || stop?.canRestart !== true) return;
+    if (!confirmed("again")) return setNotice("A NEW RUN, SAME REQUEST. TAP AGAIN.");
+    setNotice("STARTING A NEW RUN");
+    once(() => startAgain(id));
   };
   const force = (): void => {
     touch("force");
@@ -221,7 +266,7 @@ export function useConsole({ run, view, going, meter, onSendBack }: ConsoleInput
   };
 
   return {
-    run, view, going, meter, day, oc, booting, cooling, chip, present, sel, selId, tick, armed, notice, needs, atGate, canCommand, input,
-    touch, pick, step, approve, sendBack, force, togglePause, toggleBoost, nudge, sendMessage, tapChip, tapClock,
+    run, view, going, meter, day, oc, booting, cooling, chip, present, sel, selId, tick, armed, notice, needs, atGate, canCommand, stop, input,
+    touch, pick, step, approve, sendBack, goOn, again, force, togglePause, toggleBoost, nudge, sendMessage, tapChip, tapClock,
   };
 }

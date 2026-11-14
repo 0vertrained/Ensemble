@@ -2,7 +2,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ScriptedProvider, Skills, Wiki, type ModelProvider, type ScriptedReply } from "@ensemble/core";
+import { ScriptedProvider, Skills, Wiki, type ModelProvider, type RunEvent, type ScriptedReply } from "@ensemble/core";
 import { ChatManager, RunManager, startUiServer, type ChatEvent, type ChatSummary, type RunSummary, type UiServer } from "../src/index.js";
 
 let server: UiServer | undefined;
@@ -26,6 +26,30 @@ async function boot(script: Record<string, ScriptedReply[]> | undefined, options
     fetch(`${url}${route}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
   const get = async <T>(route: string): Promise<T> => (await (await fetch(`${url}${route}`)).json()) as T;
   return { dataDir, manager, wiki, skills, chats, provider, post, get, url };
+}
+
+/**
+ * Watch a run to its end, acting on each of its events once. Those already in its log are heard too: a run can
+ * get as far as its plan before anything here listens, and a listener hears nothing about the past.
+ */
+function watched(manager: RunManager, id: string, onEvent: (event: RunEvent) => void): Promise<void> {
+  const seen = new Set<number>();
+  const hear = (event: RunEvent): void => {
+    if (seen.has(event.seq)) return;
+    seen.add(event.seq);
+    // After the run has taken its next step, as a person's answer would arrive.
+    setTimeout(() => onEvent(event), 0);
+  };
+  return new Promise<void>((resolve) => {
+    const stop = manager.subscribe(id, (message) => {
+      if (message.type === "event") hear(message.event);
+      if (message.type === "end") {
+        stop();
+        resolve();
+      }
+    });
+    void manager.events(id).then((past) => past.forEach(hear));
+  });
 }
 
 interface Heard {
@@ -136,14 +160,8 @@ describe("talking with the aide", () => {
   it("can read the team's runs", async () => {
     const { post, url, manager, provider } = await boot({ chat: [{ use_tools: [{ tool: "runs_list" }] }, { use_tools: [{ tool: "run_read", id: "RUN" }, { tool: "run_read", id: "nope" }] }, "It was sent back."] });
     const run = (await (await post("/api/runs", { source: "demo" })).json()) as RunSummary;
-    await new Promise<void>((resolve) => {
-      const stop = manager.subscribe(run.id, (message) => {
-        if (message.type === "event" && message.event.type === "approval.requested") setTimeout(() => manager.approve(run.id, { approved: false, note: "Too wide." }), 0);
-        if (message.type === "end") {
-          stop();
-          resolve();
-        }
-      });
+    await watched(manager, run.id, (event) => {
+      if (event.type === "approval.requested") manager.approve(run.id, { approved: false, note: "Too wide." });
     });
     (provider as unknown as { script: Record<string, ScriptedReply[]> }).script["chat"]![1] = { use_tools: [{ tool: "run_read", id: run.id }, { tool: "run_read", id: "nope" }] };
     const chat = (await (await post("/api/chats")).json()) as ChatSummary;
@@ -208,18 +226,10 @@ describe("the wiki, from the app", () => {
     const { post, manager, wiki } = await boot(undefined);
     await wiki.write({ title: "Text utilities", summary: "Conventions for slugify and truncate helpers.", body: "One function a module." }, "you");
     const run = (await (await post("/api/runs", { source: "demo" })).json()) as RunSummary;
-    const ended = (): Promise<void> =>
-      new Promise((resolve) => {
-        const stop = manager.subscribe(run.id, (message) => {
-          if (message.type === "event" && message.event.type === "task.assigned") setTimeout(() => void post(`/api/runs/${run.id}/stop`), 0);
-          if (message.type === "event" && message.event.type === "approval.requested") setTimeout(() => manager.approve(run.id, { approved: true }), 0);
-          if (message.type === "end") {
-            stop();
-            resolve();
-          }
-        });
-      });
-    await ended();
+    await watched(manager, run.id, (event) => {
+      if (event.type === "task.assigned") void post(`/api/runs/${run.id}/stop`);
+      if (event.type === "approval.requested") manager.approve(run.id, { approved: true });
+    });
     const first = await manager.events(run.id);
     expect(first[1]).toMatchObject({ type: "wiki.consulted", pages: [{ slug: "text-utilities", title: "Text utilities" }], of: 1 });
     expect(first.at(-1)).toMatchObject({ type: "run.finished", reason: "stopped by you" });

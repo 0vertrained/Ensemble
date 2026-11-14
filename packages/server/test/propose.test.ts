@@ -47,17 +47,25 @@ async function boot(chat: ScriptedReply[], options: { dailyTokens?: number } = {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   };
-  /** Let a run go to its end, approving its plan on the way. */
-  const finish = (id: string): Promise<void> =>
-    new Promise((resolve) => {
-      const stop = manager.subscribe(id, (message) => {
-        if (message.type === "event" && message.event.type === "approval.requested") setTimeout(() => manager.approve(id, { approved: true }), 0);
-        if (message.type === "end") {
-          stop();
-          resolve();
+  /**
+   * Let a run go to its end, approving its plan on the way. It looks at where the run stands and does not wait to
+   * be told: a run can reach its plan before anything here has started to listen, and a listener hears nothing
+   * about the past.
+   */
+  const finish = async (id: string): Promise<void> => {
+    for (;;) {
+      const at = await manager.summary(id);
+      if (!at.live) return;
+      if (at.status === "awaiting_approval") {
+        try {
+          manager.approve(id, { approved: true });
+        } catch {
+          // The log says the plan is waiting a moment before the run can take an answer. The next look finds it.
         }
-      });
-    });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
   return { root, dataDir, notes, manager, chats, provider, post, get, error, say, finish, chat: conversation, url };
 }
 

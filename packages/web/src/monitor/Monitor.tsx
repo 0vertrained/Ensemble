@@ -11,7 +11,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useApp } from "../store.js";
 import { buildMonitor, type MonitorView } from "./model.js";
-import { AgentCard, BootScreen, ClockFace, CoolScreen, GateKeys, Headline, NavKeys, OperatorKeys, Room, StatusIcons, SummaryLine, Wiretap, box } from "./parts.js";
+import { stopChoices } from "../model/stopped.js";
+import { AgentCard, BootScreen, ClockFace, CoolScreen, GateKeys, Headline, NavKeys, OperatorKeys, Room, StatusIcons, StopKeys, SummaryLine, Wiretap, box } from "./parts.js";
 import { useConsole } from "./useConsole.js";
 import "../lcd/lcd.css";
 import "./monitor.css";
@@ -45,7 +46,7 @@ function useFit(page: { current: HTMLDivElement | null }): { scale: number; top:
 
 export function Monitor(): ReactNode {
   const page = useRef<HTMLDivElement>(null);
-  const { shown: run, events, meter, linked } = useApp();
+  const { shown: run, events, meter, linked, refresh } = useApp();
   const fit = useFit(page);
   const [shift, setShift] = useState(0);
 
@@ -57,7 +58,9 @@ export function Monitor(): ReactNode {
 
   const view: MonitorView = useMemo(() => buildMonitor(events, { interrupted: run?.status === "interrupted" }), [events, run?.status]);
   const going = run !== undefined && run.live && (view.status === "running" || view.status === "awaiting_approval");
-  const c = useConsole({ run, view, going, meter });
+  // This screen has no page beside it, so a run that stopped short is picked up or started over from its keys.
+  const choices = useMemo(() => stopChoices(run), [run]);
+  const c = useConsole({ run, view, going, meter, stopped: choices === undefined ? undefined : { canContinue: choices.canContinue, canRestart: choices.canRestart, onDone: refresh } });
   const theme = c.oc ? "th-den" : c.day ? "th-day" : "th-night";
   const [dx, dy] = SHIFTS[shift] ?? [0, 0];
 
@@ -82,7 +85,7 @@ export function Monitor(): ReactNode {
             <Room c={c} workHref={run === undefined ? "#runs" : `#run-${run.id}`} />
           </div>
           <div style={box(15, 486)}>{c.oc ? <Wiretap c={c} /> : <AgentCard c={c} />}</div>
-          <div style={box(15, 750)}>{c.oc ? <OperatorKeys c={c} /> : c.atGate && going ? <GateKeys c={c} /> : <NavKeys c={c} />}</div>
+          <div style={box(15, 750)}>{c.oc ? <OperatorKeys c={c} /> : c.atGate && going ? <GateKeys c={c} /> : c.stop !== undefined ? <StopKeys c={c} /> : <NavKeys c={c} />}</div>
 
           <div className="grid" aria-hidden="true" />
           {c.oc && c.booting && <BootScreen style={box(0, 0, W, H)} />}

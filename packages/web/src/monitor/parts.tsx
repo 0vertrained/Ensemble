@@ -429,6 +429,35 @@ export function GateKeys({ c }: { c: Console }): ReactNode {
   );
 }
 
+/**
+ * The keys for a run that stopped short: pick it up where it stopped, or start it over. Each wants a second tap,
+ * and says on the key what that tap will do.
+ */
+export function StopKeys({ c }: { c: Console }): ReactNode {
+  const stop = c.stop;
+  if (stop === undefined) return null;
+  return (
+    <div role="group" aria-label="What to do about the run that stopped" style={{ width: 360, display: "flex", gap: 12 }}>
+      {stop.canContinue && (
+        <button type="button" className="key" onClick={c.goOn} aria-label={c.armed === "go" ? "Go on? Tap again to continue the run. Everything that was finished is kept." : "Continue"} style={filled}>
+          {c.armed === "go" ? "GO ON?" : "CONTINUE"}
+        </button>
+      )}
+      {stop.canRestart && (
+        <button
+          type="button"
+          className="key"
+          onClick={c.again}
+          aria-label={c.armed === "again" ? "New run? Tap again to start a new run from the same request." : "Start again"}
+          style={c.armed === "again" || !stop.canContinue ? filled : hollow}
+        >
+          {c.armed === "again" ? "NEW RUN?" : "START AGAIN"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** The two keys that move from one agent to the next. */
 export function NavKeys({ c }: { c: Console }): ReactNode {
   return (
