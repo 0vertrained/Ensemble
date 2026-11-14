@@ -3,6 +3,7 @@ import { ApiError, SIGNED_OUT, changePassword, getModels, getSession, getState, 
 import { searchWords } from "./Knowledge.js";
 import { setDay, useDisplay } from "./lcd/display.js";
 import { Key, Meter, Panel } from "./lcd/ui.js";
+import { ModelChoosing, ModelServices } from "./ModelSettings.js";
 import { Shell } from "./Shell.js";
 import { MIN_PASSWORD } from "./SignIn.js";
 import { useApp } from "./store.js";
@@ -242,7 +243,7 @@ export function Settings() {
 
       {state && (
         <>
-          <Panel title="Model key">
+          <Panel title="Ollama key">
             <p className="prose">
               {source === "saved" && <>A key is saved on this machine{state.key.hint ? `, ending in ${state.key.hint}` : ""}.</>}
               {source === "environment" && (
@@ -251,7 +252,12 @@ export function Settings() {
                   changed there.
                 </>
               )}
-              {source === "none" && (state.canRunModels ? "No key is needed: the models are served by this machine." : "No key is saved, so only the demo can run.")}
+              {source === "none" &&
+                (state.models.services.some((service) => service.kind === "ollama" && service.ready)
+                  ? "No key is needed: Ollama's models are served by this machine."
+                  : state.canRunModels
+                    ? "Ollama has no key. Models on the services below can be used without it."
+                    : "No key is saved, so only the demo can run.")}
             </p>
             {state.key.canChange && (
               <form onSubmit={(event) => void submitKey(event)} noValidate>
@@ -295,6 +301,9 @@ export function Settings() {
               {keyNote}
             </p>
           </Panel>
+
+          <ModelServices state={state} onState={setState} onModels={() => void getModels().then(setModels, () => {})} />
+          <ModelChoosing state={state} onState={setState} models={models} />
 
           <Panel title="Daily limits">
             {spend?.legacy && (
@@ -342,6 +351,7 @@ export function Settings() {
                     Checked against what Ollama itself says the account has used today, from this app or anywhere else. Once it is reached no run
                     starts, and runs that are going are stopped. Ollama's figures arrive a little late, so the token limit below is what holds in the
                     meantime. Leave this empty for no limit.
+                    {state.models.services.length > 1 && " What the other model services charge is not read here: only the token limit covers them."}
                   </p>
                   <input
                     ref={usdRef}

@@ -267,7 +267,9 @@ function NewRun() {
         if (!found.canRunModels) setSource("demo");
         else if (found.samples.length === 0) setSource("folder");
       }
-      setValues((v) => ({ ...v, strong: found.defaultModel, fast: found.defaultModel }));
+      // The models chosen in Settings, where there are any, and the app's own model where there are none.
+      const chosen = found.models.chosen;
+      setValues((v) => ({ ...v, strong: chosen.strong || chosen.fast || found.defaultModel, fast: chosen.fast || chosen.strong || found.defaultModel }));
     }, () => {});
     void getModels().then(setModels, () => {});
     if (from !== undefined) {
