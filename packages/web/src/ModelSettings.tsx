@@ -126,7 +126,8 @@ export function ModelServices({ state, onState, onModels }: Shared): ReactNode {
             <li key={service.id}>
               <span className="lbl">{service.name}</span>
               <span>
-                At <span className="path">{service.address}</span>. Its models are written <span className="path">{service.id}/NAME</span>. {keyWords(service)}
+                {/* The address comes last and ends the line, so a long one does not leave a full stop alone on the next. */}
+                Its models are written <span className="path">{service.id}/NAME</span>. {keyWords(service)} It is at <span className="path">{service.address}</span>
               </span>
               {service.removable && (
                 <Key type="button" className="btn sm" onClick={() => void remove(service)} busy={busy !== ""} aria-label={`Remove ${service.name}`}>
@@ -338,7 +339,7 @@ export function ModelChoosing({ state, onState, models }: ChoosingProps): ReactN
           </p>
         )}
         {field("fast", "Model for the lighter roles", "Used by the product owner and for the release note.", form.fast, (next) => setForm({ ...form, fast: next }), { placeholder: strong })}
-        {field("aide", "Model for the aide", "The agent you talk with in Chat.", form.aide, (next) => setForm({ ...form, aide: next }), { placeholder: fast })}
+        {field("aide", "Model for the aide", "The agent you talk with, under Talk to the aide.", form.aide, (next) => setForm({ ...form, aide: next }), { placeholder: fast })}
 
         <details className="more" open={rolesOpen} onToggle={(event) => setRolesOpen(event.currentTarget.open)}>
           <summary>
