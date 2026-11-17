@@ -66,7 +66,7 @@ The display is dark by default, and the whole screen moves by a few pixels every
 
 Three taps on the chip icon open the controls for pausing, boosting, nudging and writing to one agent; the main guide says what each does. To use **BOOST**, first name the model a boosted agent moves to, under **Settings** → **Phone monitor**. A boosted agent spends from the same daily limits as everything else.
 
-The phone does not buzz when the plan starts waiting: the screen itself raises the alarm. A notification needs HTTPS, which this setup does not have yet.
+The monitor itself does not buzz when the plan starts waiting: the screen raises the alarm. To have the phone told wherever it is, turn on messages, as described under **Runs that start by themselves, and a message when one needs you** below.
 
 ## What is protected, and what is not
 
@@ -114,12 +114,47 @@ Both are off until you turn them on, and both are in **Settings**.
 What to know before you connect one:
 
 - **Nothing that can write to your GitHub yet.** A key that can write, given to a tool server, is the one way this setup could change a repository of yours. Until the team has been tried on a fork, give a GitHub server a token that can only read, or leave its writing tools **Off**.
-- **A tool that changes something waits for you.** A tool set to **Ask me** stops its agent until you answer on the run's page, where what would be sent is shown. The bell at the top of every screen blinks and the monitor shows who is waiting. The phone does not buzz.
+- **A tool that changes something waits for you.** A tool set to **Ask me** stops its agent until you answer on the run's page, where what would be sent is shown. The bell at the top of every screen blinks and the monitor shows who is waiting. With messages turned on, as described below, your phone is told too.
 - **The program is shut in.** It runs in the same sandbox as a run's tests, with the network, a folder of its own and the keys you gave it. It cannot read the model key, the app's settings, other runs or the GitHub token. It can send out whatever an agent hands it, so give a server only to the roles that need it.
 - **The server's word is not checked.** A tool starts as **Allow** only where its server says it only reads. Read the list before you save it. If the server describes a tool differently later, that tool stops being used until you press **Look again**.
 - **`npx` works because Node is installed.** A server whose command needs something else, such as `uvx` or `docker`, needs that on the server first. `setup.sh` does not install it, and it was not part of the rehearsal below.
 
 To try both with a real model without touching this server: on GitHub, open the repository's **Actions** tab, choose **Proof: tools from outside**, and press **Run workflow**. It uses the `OLLAMA_API_KEY` secret the other live runs use. The job's summary says what the team looked up, which tool it used, and how the run ended.
+
+## Runs that start by themselves, and a message when one needs you
+
+Both are off until you set them up. Do the message first: a run that starts by itself has nobody watching when its plan is ready.
+
+**A message to your phone.** Messages travel through [ntfy](https://ntfy.sh), a free service, and from there through Apple's or Google's own notifications.
+
+1. On your phone, install the **ntfy** app from the App Store or Google Play.
+2. Open the app at its Tailscale address, `http://ensemble:4317`, on the phone or on a computer. Use that address and not `localhost`: a message links back to the address the page was opened at.
+3. In **Settings**, under **Messages to your phone**, press **Turn messages on**. The app makes up a topic name, sends one message to try it, and shows the name.
+4. In the ntfy app, add a subscription and enter that name. The message from step 3 is there, and **Send a test** sends another.
+
+What to know:
+
+- **What a message holds.** Which run it is about, why it needs you, and a link to it. Never code, a plan or what an agent wrote. Untick **Name the run** to leave the run's title out too.
+- **The topic's name is the lock.** Anyone who has it can read these messages and send you one. Do not post it anywhere. **New topic name** makes another and cuts the old one off; follow the new one on the phone afterwards.
+- **The link opens only on your network.** It is the app's Tailscale address, so tapping a message works while Tailscale is on.
+- **A server of your own.** Under **Where they go** you can name a ntfy server you run, with its access token. The token is kept on this server and never shown again. It has to be reachable from the internet: the firewall here does not let this server open connections to other devices on your Tailscale network. For an iPhone, ntfy's own guide says such a server has to set `upstream-base-url` to `https://ntfy.sh`, or the phone is not notified.
+
+**A standing order.** **Standing orders**, on the first screen, holds requests that start without your press.
+
+1. Press **Add an order** and give it a name.
+2. Choose **At set times**, tick the days, and give the time on a 24-hour clock. The time zone is filled in from your browser.
+3. Choose what the team works on, and say what it should do, as on **Start a run**. Choose **The demo** for a first try: it costs nothing.
+4. Press **Save the order**. Its card says when it starts next. **Start it now** starts it at once.
+
+To have issues start the work instead, choose **When an issue is labelled**, name a public repository as `owner/name`, and keep or change the label. On GitHub, open an issue on that repository and give it that label: within ten minutes the team starts on a copy of the repository with the issue as its request.
+
+What to know:
+
+- **A run it starts is an ordinary run.** The day's limits apply, the team works on a copy, and the plan waits for you. Nothing is built until you approve it, however the run was started.
+- **It writes nothing to GitHub.** No comment, no label, no pull request. A repository of yours is only ever read, the way anyone can read a public one. A private repository cannot be watched.
+- **Name whose issues count.** Left empty, only the repository owner's issues are taken. An issue's words become the team's request, so add an account only if you would let that person type into **Start a run**.
+- **One at a time.** An order starts nothing while a run it started is still going or waiting for you, so unanswered plans do not pile up. Its card says when that is why it is waiting.
+- **The server restarts for updates.** A time that falls in a restart is acted on when the app is back. One that is found more than an hour late is skipped, and the card says so.
 
 ## If the key cannot make embeddings
 
