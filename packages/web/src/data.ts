@@ -27,6 +27,8 @@ export interface RunSummary {
   whyNotRestart?: string;
   /** Why a run that stopped short ended. Absent when it was cut off without an ending. */
   cause?: EndCause;
+  /** How many tools the run's agents are waiting to use until you say they may. Absent from runs recorded before there were any. */
+  asks?: number;
 }
 
 export interface ServerState {
@@ -53,6 +55,51 @@ export interface ServerState {
    * server of their own, which the model account is not billed for. Null where there is no wiki.
    */
   search: (SearchStatus & { chosen: string; standard: string; elsewhere: boolean }) | null;
+  /** What is let in from outside a project: the web, and tool servers. Null where the app has neither. */
+  outside: OutsideView | null;
+}
+
+/** Who can be given something from outside: the aide, and the roles that plan and build. */
+export type OutsideUser = "aide" | "product_owner" | "architect" | "tech_lead" | "developer" | "qa";
+
+/** What a tool of a connected server may do: nothing, run after you say yes each time, or run without asking. */
+export type ToolPermission = "off" | "ask" | "free";
+
+export interface ToolView {
+  name: string;
+  /** What its server says it does, and its arguments. The server's own words. */
+  description: string;
+  args: string;
+  /** What its server says about its effect, where it says anything. */
+  readOnly?: boolean;
+  permission: ToolPermission;
+  /** What the last look found: a tool that was not there before, or one its server now describes differently. */
+  note?: "new" | "changed";
+  /** A call found its server describing it differently than you saw. It is not used until you look again. */
+  stale?: true;
+}
+
+/** A tool server, as a page may know it. Never its key, and of what its program is given only the names. */
+export interface ToolServerView {
+  id: string;
+  name: string;
+  kind: "command" | "address";
+  /** The command that starts it, or its address. */
+  where: string;
+  hasKey: boolean;
+  env: string[];
+  users: OutsideUser[];
+  tools: ToolView[];
+  lookedAt: string;
+  says?: { name: string; version: string };
+}
+
+export interface OutsideView {
+  web: { on: boolean; ready: boolean; users: OutsideUser[] };
+  servers: ToolServerView[];
+  users: OutsideUser[];
+  isolation: { isolated: boolean; detail: string };
+  mostServers: number;
 }
 
 /** A model service, as a page may know it. Its key never reaches a page: only where it comes from and how it ends. */
@@ -213,6 +260,7 @@ export function getState(): Promise<ServerState> {
       boostModel: null,
       models: { services: [], chosen: {}, mostBackups: 0 },
       search: null,
+      outside: null,
     });
   }
   return call<ServerState>("/api/state");
@@ -249,6 +297,17 @@ export const removeService = (id: string): Promise<ServerState> => call<ServerSt
 /** Choose which model does what. What is sent is the whole choice: a name left out is no choice. */
 export const saveModels = (choices: ModelChoices): Promise<ServerState> => call<ServerState>("/api/settings/models", choices);
 export const saveEmbedModel = (model: string): Promise<ServerState> => call<ServerState>("/api/settings/embedding", { model });
+/** Turn the web on or off, and say who may use it. Turning it on makes the server try one search first. */
+export const saveWeb = (web: { on: boolean; users: OutsideUser[] }): Promise<ServerState> => call<ServerState>("/api/settings/web", web);
+/** Add a tool server, or change one. The server connects to it and reads what it offers before keeping it. */
+export const saveToolServer = (server: { id: string; name: string; kind: "command" | "address"; command?: string; address?: string; key?: string; env?: Record<string, string> }): Promise<ServerState> =>
+  call<ServerState>("/api/settings/tools", server);
+export const lookAtToolServer = (id: string): Promise<ServerState> => call<ServerState>(`/api/settings/tools/${encodeURIComponent(id)}/look`, {});
+export const saveToolAccess = (id: string, access: { users: OutsideUser[]; tools: Record<string, ToolPermission> }): Promise<ServerState> =>
+  call<ServerState>(`/api/settings/tools/${encodeURIComponent(id)}/access`, access);
+export const removeToolServer = (id: string): Promise<ServerState> => call<ServerState>(`/api/settings/tools/${encodeURIComponent(id)}/remove`, {});
+/** Your yes or no to a tool an agent of a run is waiting to use. */
+export const answerTool = (run: string, ask: string, allowed: boolean): Promise<unknown> => call(`/api/runs/${run}/asks/${encodeURIComponent(ask)}`, { allowed });
 export const importLog = (log: string, label: string): Promise<RunSummary> => call<RunSummary>("/api/import", { log, label });
 
 export async function getChanges(id: string): Promise<FileChange[]> {
@@ -352,6 +411,9 @@ export type ChatEvent = { seq: number; at: string } & (
   | { type: "chat.started" }
   | { type: "chat.said"; text: string }
   | { type: "chat.tool"; tool: string; target: string; ok: boolean; wrote?: { kind: "wiki" | "skill"; name: string } }
+  /** The aide wants to use a tool that changes something outside the app, and waits for your yes or no. */
+  | { type: "tool.asked"; ask: string; server: string; tool: string; arguments: string }
+  | { type: "tool.answered"; ask: string; allowed: boolean; by: "you" | "nobody" }
   | { type: "model.responded"; model: string; inputTokens: number; outputTokens: number }
   | { type: "chat.answered"; text: string }
   | { type: "chat.failed"; reason: string }
@@ -367,6 +429,8 @@ export const stopAide = (id: string): Promise<unknown> => call(`/api/chats/${id}
 export const getProposal = (chat: string, id: string): Promise<ProposalView> => call<ProposalView>(`/api/chats/${chat}/proposals/${id}`);
 /** Start a run the aide put up, as it stands. */
 export const startProposal = (chat: string, id: string): Promise<RunSummary> => call<RunSummary>(`/api/chats/${chat}/proposals/${id}/start`, {});
+/** Your yes or no to a tool the aide is waiting to use. */
+export const answerAideTool = (chat: string, ask: string, allowed: boolean): Promise<unknown> => call(`/api/chats/${chat}/asks/${encodeURIComponent(ask)}`, { allowed });
 
 export interface ChatStreamHandlers {
   onEvents: (events: ChatEvent[]) => void;

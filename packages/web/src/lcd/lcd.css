@@ -312,6 +312,27 @@
 .app .err, .app .warn { display: flex; align-items: baseline; gap: 12px; max-width: 86ch; margin: 9px 0 0; }
 .app .saved { margin: 9px 0 0; }
 .app .saved:empty { display: none; }
+/* What is let in from outside: who may use it, and what each tool of a connected server may do. */
+.app .who { display: grid; grid-template-columns: repeat(auto-fill, minmax(255px, 1fr)); gap: 0 9px; }
+.app .more.server { margin-top: 9px; border: 3px solid var(--ghost); }
+.app .more.server[open] { border-color: var(--ink); }
+.app .more.server > summary { display: flex; flex-wrap: wrap; gap: 3px 12px; padding: 6px 12px; overflow-wrap: anywhere; }
+.app .more.server > summary > .lbl { flex: 1 1 240px; margin: 0; text-transform: none; }
+.app .more.server > .more-in { padding: 6px 12px 12px; }
+.app .tools { max-width: 86ch; margin: 12px 0 0; padding: 0; list-style: none; }
+.app .tools > li { padding: 9px 0 12px; border-top: 3px dotted var(--mid); }
+.app .tool-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 9px; margin: 0; overflow-wrap: anywhere; }
+.app .tool-name > .lbl { margin: 0; text-transform: none; }
+.app .tool-says { max-width: 76ch; margin: 3px 0 9px; font-size: 20px; line-height: 24px; color: var(--mid); overflow-wrap: anywhere; }
+.app .pick-set { min-width: 0; margin: 0; padding: 0; border: 0; }
+.app .pick { display: inline-flex; border: 3px solid var(--ink); }
+.app .pick > label { position: relative; display: flex; align-items: center; min-height: 45px; padding: 0 12px; font-size: 22px; line-height: 22px; text-transform: uppercase; cursor: pointer; }
+.app .pick > label + label { border-left: 3px solid var(--ink); }
+.app .pick > label:hover { background: var(--over); }
+.app .pick input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.app .pick > label:has(input:checked) { background: var(--ink); color: var(--bg); }
+.app .pick > label:has(input:focus-visible) { z-index: 1; outline: 3px solid var(--ink); outline-offset: 3px; }
+.app .fld textarea.low { min-height: 78px; }
 /* What a search of the wiki found: one line that says so, then the passages. */
 .app .found-says { margin: 15px 0 0; }
 .app .found-says:empty { display: none; }
