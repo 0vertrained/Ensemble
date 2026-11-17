@@ -36,6 +36,7 @@ import {
 } from "@ensemble/core";
 import { ChatManager, ModelAccess, Notifier, OutsideAccess, Owner, RunManager, SettingsStore, StandingOrders, WikiEmbedding, readCommit, startUiServer, type SavedService } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
+import { runTerminal } from "./term.js";
 
 const DEFAULT_MODEL = "gemma4:31b";
 
@@ -93,6 +94,17 @@ const USAGE = `ensemble <command>
         Ollama's own count, until limits are set in Settings. When the app listens beyond this computer
         (--listen), it asks for the owner's password: the first person to
         open it chooses one. ENSEMBLE_SIGN_IN=on asks for it here too.
+
+  term [--server <address>] [command]
+        Use the app from a terminal: talk to the aide, start a run it put up,
+        read a plan and approve it, answer a tool that waits, watch a run.
+        It talks to an app that is already running (see ui), at
+        http://localhost:4317 unless --server or ENSEMBLE_SERVER says where,
+        and signs in with the owner's password where the app asks for one.
+        With a command it does that one thing and leaves: runs, watch, plan,
+        approve, start, orders, status, ask "<text>" and the rest of what
+        /help lists. The app also hands this out as one file that needs only
+        Node: curl -o ensemble.mjs <the app's address>/ensemble.mjs
 
   reset-password [--data <path>]
         Forget the owner's password and sign every browser out, for an owner
@@ -471,6 +483,8 @@ async function ui(argv: string[]): Promise<number> {
     wiki,
     skills,
     webRoot: path.join(root, "packages", "web", "dist"),
+    // The terminal app as one file, for a computer that has Node and nothing else of this.
+    terminalFile: path.join(root, "packages", "cli", "dist", "term.js"),
     port: positiveInt(values.port, "--port") ?? 4317,
     access,
     outside,
@@ -569,6 +583,10 @@ try {
     }
     case "ui":
       process.exitCode = await ui(rest);
+      break;
+    case "term":
+      // Leaves by its own code: a line editor that is still listening would keep the process here.
+      process.exit(await runTerminal(rest));
       break;
     case "demo":
       process.exitCode = await demo(rest[0]);
