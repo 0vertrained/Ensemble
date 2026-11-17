@@ -1,0 +1,72 @@
+name: "Proof: tools from outside"
+
+# Started by hand from the Actions tab. Starts the app as the deploy guide does, and does through its own API
+# what a person does in Settings: turns the web on, connects a small tool server, and gives both to the team.
+# Then it runs the team with a real Ollama model on a copy of the sample project, on a request that cannot be
+# met from memory: part of the answer is on the web and part is on the tool server.
+#
+# The job passes when the run's log shows the model searching the web and using the connected tool. What it
+# used, and how the run ended, is written to the job's summary. The run's log is kept with the job.
+# Nothing in this repository is changed. Needs a repository secret named OLLAMA_API_KEY.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Ollama model used for every role
+        required: true
+        default: "gemma4:31b"
+      max_calls:
+        description: Most model calls the run may make
+        required: true
+        default: "90"
+      web:
+        description: Use the web (Ollama's web search has to be part of the key's plan)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  # This job executes tests written by a model, so it gets read-only access and does not keep the checkout
+  # token on disk.
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run build:web
+      - name: Set up the sandbox for the commands a run executes and for the tool server's program
+        # Without it the proof still runs, with neither isolated; the summary says which it was.
+        continue-on-error: true
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y bubblewrap
+          # A runner is thrown away after the job. This lets its unprivileged account build the sandbox.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          node packages/cli/dist/main.js sandbox
+      - name: Run the proof
+        env:
+          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          ENSEMBLE_MODEL: ${{ inputs.model }}
+          MAX_CALLS: ${{ inputs.max_calls }}
+          SKIP_WEB: ${{ inputs.web && '' || '--skip-web' }}
+        run: node scripts/prove-tools.mjs --data "$RUNNER_TEMP/proof-data" --max-calls "$MAX_CALLS" $SKIP_WEB
+      - name: Keep the run's log
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: tools-proof
+          # The runs and nothing else of the data folder: each one's log, and its copy of the sample project.
+          path: ${{ runner.temp }}/proof-data/runs
+          include-hidden-files: true
+          if-no-files-found: ignore
