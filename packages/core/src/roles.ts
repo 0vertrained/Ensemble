@@ -19,7 +19,12 @@ export type RoleId =
   | "security"
   | "release";
 
-export type Capability = "repo.read" | "wiki.read" | "workspace.write" | "tests.write" | "github.write";
+/**
+ * `outside.use` is the say-so to use what the owner has connected from outside the project: the web, and tools on
+ * the servers they added. Holding it hands a role nothing by itself. The owner chooses, for each of those, which
+ * roles get it.
+ */
+export type Capability = "repo.read" | "wiki.read" | "outside.use" | "workspace.write" | "tests.write" | "github.write";
 
 /** Routine roles run on the cheap model, judgment-heavy roles on the strong one. */
 export type ModelTier = "fast" | "strong";
@@ -42,7 +47,7 @@ export const ROLES: Record<RoleId, Role> = {
       "behavior a test can prove true or false by using the result. State what is out of scope. Do not " +
       "design the solution.",
     produces: ["prd"],
-    capabilities: ["repo.read", "wiki.read"],
+    capabilities: ["repo.read", "wiki.read", "outside.use"],
     tier: "fast",
   },
   architect: {
@@ -54,7 +59,7 @@ export const ROLES: Record<RoleId, Role> = {
       "implementation. Record each real decision with its rationale. Prefer the smallest design that meets " +
       "the acceptance criteria.",
     produces: ["architecture"],
-    capabilities: ["repo.read", "wiki.read"],
+    capabilities: ["repo.read", "wiki.read", "outside.use"],
     tier: "strong",
   },
   designer: {
@@ -77,7 +82,7 @@ export const ROLES: Record<RoleId, Role> = {
       "When the test run fails you decide who fixes each failure. You are the one role that sees both the " +
       "tests and the code, so judge between them on the evidence: a failing test can be wrong.",
     produces: ["task_plan", "defect_report"],
-    capabilities: ["repo.read", "wiki.read"],
+    capabilities: ["repo.read", "wiki.read", "outside.use"],
     tier: "strong",
   },
   developer: {
@@ -88,7 +93,7 @@ export const ROLES: Record<RoleId, Role> = {
       "nothing else. Follow the architecture's contracts exactly. When you receive review findings or a " +
       "defect, fix the cause, not the symptom.",
     produces: ["change_set"],
-    capabilities: ["repo.read", "wiki.read", "workspace.write"],
+    capabilities: ["repo.read", "wiki.read", "outside.use", "workspace.write"],
     tier: "strong",
   },
   reviewer: {
@@ -110,7 +115,7 @@ export const ROLES: Record<RoleId, Role> = {
       "the implementation, on purpose: your tests check what was required, not what was built. Call the " +
       "code only in ways the contracts describe.",
     produces: ["test_suite"],
-    capabilities: ["repo.read", "wiki.read", "tests.write"],
+    capabilities: ["repo.read", "wiki.read", "outside.use", "tests.write"],
     tier: "strong",
   },
   security: {

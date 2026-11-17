@@ -9,6 +9,7 @@
 import { z } from "zod";
 import { isSafeRelativePath } from "./artifacts.js";
 import type { Capability } from "./roles.js";
+import { webAddress, type Web } from "./web.js";
 import type { Wiki } from "./wiki.js";
 import { isIgnoredPath, isSensitivePath, type Workspace } from "./workspace.js";
 
@@ -40,6 +41,9 @@ export const ToolRequest = z.discriminatedUnion("tool", [
   /** The team's wiki: find the passages that answer a question, or open a page by name. */
   z.object({ tool: z.literal("wiki_search"), query: z.string().min(2).max(300) }),
   z.object({ tool: z.literal("wiki_read"), page: z.string().min(1).max(120) }),
+  /** The web, where the owner has let the team use it: a search, and one page read as text. */
+  z.object({ tool: z.literal("web_search"), query: z.string().min(2).max(300) }),
+  z.object({ tool: z.literal("web_read"), url: z.string().min(4).max(2000) }),
 ]);
 export type ToolRequest = z.infer<typeof ToolRequest>;
 
@@ -54,11 +58,16 @@ export interface ToolResult {
 export interface ToolBox {
   /** How to ask for each tool, written for the model. */
   describe(): string;
-  run(request: ToolRequest): Promise<ToolResult>;
+  /** Run one request. The signal ends when the run does, for a tool that can be a long time answering. */
+  run(request: ToolRequest, signal?: AbortSignal): Promise<ToolResult>;
   /** Whether this box is the one a request is for. Left out, it takes every request. */
   handles?(tool: ToolRequest["tool"]): boolean;
-  /** How the prompt introduces these tools. Left out, they are introduced as a look at the repository. */
-  about?: { heading: string; invite: string; example: string } | undefined;
+  /**
+   * How the prompt introduces these tools. Left out, they are introduced as a look at the repository. `where`
+   * and `sample` are what several boxes handed over together are introduced with: where this one looks, as it
+   * follows "You can look", and one request to it.
+   */
+  about?: { heading: string; invite: string; example: string; where?: string; sample?: string } | undefined;
   /** What a role must be allowed to do to be handed these tools. Left out, it must be allowed to read the repository. */
   needs?: readonly Capability[];
 }
@@ -72,9 +81,12 @@ export function toolTarget(request: ToolRequest): string {
       return request.path;
     case "search":
     case "wiki_search":
+    case "web_search":
       return request.query;
     case "wiki_read":
       return request.page;
+    case "web_read":
+      return request.url;
   }
 }
 
@@ -271,6 +283,8 @@ export class WikiLookup implements ToolBox {
     heading: "Looking in the team's wiki",
     invite: "You can look in the team's wiki before you answer.",
     example: `{"use_tools": [{"tool": "wiki_search", "query": "how the tests are run"}, {"tool": "wiki_read", "page": "page-name"}]}`,
+    where: "in the team's wiki",
+    sample: `{"tool": "wiki_search", "query": "how the tests are run"}`,
   };
 
   constructor(private readonly wiki: Pick<Wiki, "passages" | "read">) {}
@@ -306,6 +320,117 @@ export class WikiLookup implements ToolBox {
   }
 }
 
+/** How long a page read from the web may be when it is handed to a role, and how much of each search result is shown. */
+const WEB_PAGE_CHARS = 12_000;
+const WEB_HIT_CHARS = 500;
+/** How many of a page's links are remembered as addresses that may be read next. */
+const WEB_LINKS_KEPT = 400;
+
+/** An address as it is compared: without the part after a hash, and without a slash at its end. */
+function sameAddress(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}${parsed.search}`;
+  } catch {
+    return url;
+  }
+}
+
+/** The web addresses written in a piece of text, such as the request a run was started with. */
+export function addressesIn(text: string): string[] {
+  return (text.match(/https?:\/\/[^\s<>"'`)\]}]+/g) ?? []).flatMap((found) => webAddress(found.replace(/[.,;:!?]+$/, "")) ?? []);
+}
+
+/**
+ * The addresses a page may be read from. A model is not let to make an address up: one that a page talked it
+ * into could carry what the model has read, a piece of the project's code say, out to whoever wrote that page.
+ * So a page can be read only where its address was given: by a search, by a link on a page already read, or by
+ * the person, in what they asked for. One of these is shared by everyone who looks things up for the same work.
+ */
+export class KnownAddresses {
+  private readonly known = new Set<string>();
+
+  constructor(given: Iterable<string> = []) {
+    for (const url of given) this.add(url);
+  }
+
+  add(url: string): void {
+    const address = webAddress(url);
+    if (address !== undefined) this.known.add(sameAddress(address));
+  }
+
+  has(url: string): boolean {
+    return this.known.has(sameAddress(url));
+  }
+}
+
+/**
+ * What an agent can do on the web: search it, and read a page. Both only read. What comes back is whatever a
+ * stranger put on a page, so the runner fences it as untrusted text like everything else an agent looks at.
+ */
+export class WebLookup implements ToolBox {
+  readonly needs = ["outside.use"] as const;
+  readonly about = {
+    heading: "Looking on the web",
+    invite: "You can look things up on the web before you answer.",
+    example: `{"use_tools": [{"tool": "web_search", "query": "node test runner mock timers"}]}`,
+    where: "on the web",
+    sample: `{"tool": "web_search", "query": "node test runner mock timers"}`,
+  };
+
+  constructor(
+    private readonly web: Web,
+    /** Where pages may be read from. Left out, this box keeps its own, starting empty. */
+    private readonly known: KnownAddresses = new KnownAddresses(),
+  ) {}
+
+  handles(tool: ToolRequest["tool"]): boolean {
+    return tool === "web_search" || tool === "web_read";
+  }
+
+  describe(): string {
+    return [
+      `- {"tool": "web_search", "query": "what you want to know"} searches the web and returns a few results, each with its address and the part of the page that was found. Use it for what the project and the wiki cannot tell you: how a library is used, what an error means, what has changed in a new version.`,
+      `- {"tool": "web_read", "url": "https://..."} returns one page as text. Read a page before you rely on it: a search result shows only a piece. The address has to be one a search or a page you read gave you, or one the request names. An address you write yourself is not read.`,
+    ].join("\n");
+  }
+
+  async run(request: ToolRequest, signal?: AbortSignal): Promise<ToolResult> {
+    try {
+      if (request.tool === "web_search") {
+        const hits = await this.web.search(request.query, signal);
+        if (hits.length === 0) return { ok: true, output: `The search for "${request.query}" found nothing.` };
+        for (const hit of hits) this.known.add(hit.url);
+        return { ok: true, output: hits.map((hit) => `### ${hit.title}\n${hit.url}\n${hit.content.slice(0, WEB_HIT_CHARS)}`).join("\n\n") };
+      }
+      if (request.tool === "web_read") {
+        const url = webAddress(request.url);
+        if (url === undefined) return fail(`"${request.url.slice(0, 200)}" is not a web address. Give one in full, starting with https://.`);
+        if (!this.known.has(url)) {
+          return fail(`${url.slice(0, 300)} was not read: it is not an address a search or a page gave you, and the request does not name it. Search for what you want, then read one of the results.`);
+        }
+        const page = await this.web.read(url, signal);
+        // Where this page points may be read next. A link is taken as written from its own page.
+        for (const link of page.links.slice(0, WEB_LINKS_KEPT)) {
+          try {
+            this.known.add(new URL(link, url).toString());
+          } catch {
+            // Not an address: passed over.
+          }
+        }
+        if (page.content.trim() === "") return fail(`The page at ${url} came back empty. It may need a browser to show anything.`);
+        const body = page.content.length > WEB_PAGE_CHARS ? `${page.content.slice(0, WEB_PAGE_CHARS)}\n[cut: the page goes on]` : page.content;
+        return { ok: true, output: `# ${page.title}\n${url}\n\n${body}` };
+      }
+      return fail(`${request.tool} is not a way of looking on the web`);
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : String(error));
+    }
+  }
+}
+
+const listed = (items: readonly string[]): string => (items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+
 /** Several boxes of tools as one: each request goes to the box it is for. */
 export class Toolkit implements ToolBox {
   readonly about: NonNullable<ToolBox["about"]> | undefined;
@@ -313,14 +438,16 @@ export class Toolkit implements ToolBox {
 
   constructor(private readonly boxes: readonly ToolBox[]) {
     this.needs = [...new Set(boxes.flatMap((box) => box.needs ?? (["repo.read"] as const)))];
-    // One box is introduced as itself. Two are a look at the repository and at the wiki together.
+    // One box is introduced as itself. Several are introduced together, by where each one looks.
+    const wheres = boxes.map((box) => box.about?.where ?? "at the repository");
+    const samples = boxes.map((box) => box.about?.sample ?? `{"tool": "read_file", "path": "src/app.js"}`);
     this.about =
       boxes.length === 1
         ? boxes[0]?.about
         : {
-            heading: "Looking at the repository and the team's wiki",
-            invite: "You can look at the repository and in the team's wiki before you answer.",
-            example: `{"use_tools": [{"tool": "read_file", "path": "src/app.js"}, {"tool": "wiki_search", "query": "how the tests are run"}]}`,
+            heading: `Looking ${listed(wheres)}`,
+            invite: `You can look ${listed(wheres)} before you answer.`,
+            example: `{"use_tools": [${samples.slice(0, 2).join(", ")}]}`,
           };
   }
 
@@ -328,8 +455,12 @@ export class Toolkit implements ToolBox {
     return this.boxes.map((box) => box.describe()).join("\n");
   }
 
-  run(request: ToolRequest): Promise<ToolResult> {
-    const box = this.boxes.find((candidate) => candidate.handles?.(request.tool) ?? true);
-    return box === undefined ? Promise.resolve(fail(`${request.tool} is not something this agent can use here`)) : box.run(request);
+  private boxFor(request: ToolRequest): ToolBox | undefined {
+    return this.boxes.find((candidate) => candidate.handles?.(request.tool) ?? true);
+  }
+
+  run(request: ToolRequest, signal?: AbortSignal): Promise<ToolResult> {
+    const box = this.boxFor(request);
+    return box === undefined ? Promise.resolve(fail(`${request.tool} is not something this agent can use here`)) : box.run(request, signal);
   }
 }

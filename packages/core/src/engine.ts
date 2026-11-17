@@ -166,6 +166,11 @@ export interface RunOptions {
    * that what was learned in earlier work is used in this. The team reads it; nothing in a run writes to it.
    */
   wiki?: Pick<Wiki, "list" | "read" | "index" | "passages" | "searchStatus">;
+  /**
+   * What reaches outside the project, for one role: the web, and the tools on servers the owner connected. Asked
+   * once for each role that may be handed such things. Nothing for a role the owner has given none.
+   */
+  outside?: (role: RoleId) => ToolBox | undefined;
   now?: () => Date;
   runId?: string;
   /**
@@ -287,6 +292,8 @@ class TeamRun {
   private wikiIndex: ContextSection[] = [];
   /** Set when the wiki has pages: a role can then search it and open a page for itself. */
   private wikiTools: ToolBox | undefined;
+  /** What each role is handed from outside the project, asked for once a run. */
+  private readonly outside = new Map<RoleId, ToolBox | undefined>();
 
   constructor(private readonly options: RunOptions) {
     const given = resolveConfig(options.config);
@@ -572,11 +579,13 @@ class TeamRun {
   }
 
   /**
-   * The tools a role that plans or builds gets: a look in the wiki, when the team has one, and at the repository,
-   * when the role is given that and there is one. The product owner and the tech lead look in the wiki alone.
+   * The tools a role that plans or builds gets: a look at the repository, when the role is given that and there
+   * is one; in the wiki, when the team has one; and whatever the owner lets that role use from outside the
+   * project. The product owner and the tech lead are not given the repository.
    */
-  private kit(repo?: ToolBox): { tools?: ToolBox } {
-    const boxes = [repo, this.wikiTools].filter((box): box is ToolBox => box !== undefined);
+  private kit(role: RoleId, repo?: ToolBox): { tools?: ToolBox } {
+    if (!this.outside.has(role)) this.outside.set(role, this.options.outside?.(role));
+    const boxes = [repo, this.wikiTools, this.outside.get(role)].filter((box): box is ToolBox => box !== undefined);
     return boxes.length === 0 ? {} : { tools: boxes.length === 1 ? (boxes[0] as ToolBox) : new Toolkit(boxes) };
   }
 
@@ -671,7 +680,7 @@ class TeamRun {
         "screen, such as a web page or an app view. A command line tool, a library or an API has no user interface." +
         this.wikiNote(),
       context: [this.requestSection(), await this.repoSection(), ...this.wikiPages, ...this.wikiIndex],
-      ...this.kit(),
+      ...this.kit("product_owner"),
     });
   }
 
@@ -691,7 +700,7 @@ class TeamRun {
             `what is there and follow its structure; do not invent functions the code does not have.`) +
         this.wikiNote(),
       context: [{ title: "Requirements (PRD)", body: json(this.must(this.prd)) }, await this.repoSection(), ...this.wikiPages, ...this.wikiIndex],
-      ...this.kit(this.tools),
+      ...this.kit("architect", this.tools),
       // A contract for a file the architect never opened is a guess, and QA writes its tests from contracts.
       ground: (a) => {
         const named = new Set([...a.components.flatMap((c) => c.files), ...a.interfaces.map((i) => i.file)]);
@@ -727,7 +736,7 @@ class TeamRun {
         `and do not list any file under ${this.config.testDir}: QA writes every test after implementation.` +
         this.wikiNote(),
       context: [...this.specSections(), ...this.wikiPages, ...this.wikiIndex],
-      ...this.kit(),
+      ...this.kit("tech_lead"),
       validate: (plan) => [
         ...planProblems(plan, prd),
         ...this.pathProblems(plan.tasks.flatMap((t) => t.files), "source"),
@@ -897,7 +906,7 @@ class TeamRun {
           const resolved = resolveChange(c, base);
           return resolved.ok ? [] : resolved.problems;
         },
-        ...this.kit(this.tools),
+        ...this.kit("developer", this.tools),
       });
       const resolved = resolveChange(submitted, base);
       if (!resolved.ok) throw new Error(`a change passed validation but could not be applied: ${resolved.problems.join("; ")}`);
@@ -1092,7 +1101,7 @@ class TeamRun {
             `files; you may not replace a test file that is already there.`) +
         this.wikiNote(),
       context,
-      ...this.kit(this.qaTools),
+      ...this.kit("qa", this.qaTools),
       // QA never sees the implementation, so an existing test is its only example of how the code is called.
       ground: (_, read) => ([...read].some((p) => p.startsWith(this.config.testDir)) ? [] : examples),
       validate: (s) => {

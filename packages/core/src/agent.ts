@@ -526,7 +526,7 @@ export class AgentRunner {
         this.deps.recorder.emit({ type: "tool.used", ...who, tool: request.tool, target: toolTarget(request), ok: false, chars: 0 });
         continue;
       }
-      const result = await tools.run(request);
+      const result = await tools.run(request, this.ending.signal);
       const output =
         result.output.length > charsLeft
           ? `${result.output.slice(0, charsLeft)}\n[cut: this turn has read as much as it may]`
@@ -575,5 +575,9 @@ function describeRequest(request: ToolRequest): string {
       return `wiki_search "${request.query}"`;
     case "wiki_read":
       return `wiki_read ${request.page}`;
+    case "web_search":
+      return `web_search "${request.query}"`;
+    case "web_read":
+      return `web_read ${request.url}`;
   }
 }

@@ -86,12 +86,12 @@ describe("a role looking in the wiki for itself", () => {
     for (const request of provider.requests) offered.set(request.role, new Set([...(offered.get(request.role) ?? []), heading(request.prompt)]));
     expect(Object.fromEntries([...offered].map(([role, headings]) => [role, [...headings].sort()]))).toEqual({
       product_owner: ["## Looking in the team's wiki"],
-      architect: ["## Looking at the repository and the team's wiki"],
+      architect: ["## Looking at the repository and in the team's wiki"],
       tech_lead: ["## Looking in the team's wiki"],
-      developer: ["## Looking at the repository and the team's wiki"],
+      developer: ["## Looking at the repository and in the team's wiki"],
       // Those who judge the work look at the repository alone, or at nothing.
       reviewer: ["## Looking at the repository"],
-      qa: ["## Looking at the repository and the team's wiki"],
+      qa: ["## Looking at the repository and in the team's wiki"],
       security: [""],
       release: [""],
     });
