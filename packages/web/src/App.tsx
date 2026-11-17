@@ -230,7 +230,8 @@ function Home() {
                   <span className="run-title">{run.title}</span>
                   <span className="run-when">{when(run.startedAt)}</span>
                   <span className="run-meta">
-                    {run.source} / {plural(run.modelCalls, "model call")} / {number(run.tokens)} tokens
+                    {run.source} / {run.by === undefined ? "" : `started by the order "${run.by}" / `}
+                    {plural(run.modelCalls, "model call")} / {number(run.tokens)} tokens
                   </span>
                   {run.reason && <span className="run-reason">{run.reason}</span>}
                   {/* Which of the stopped runs can still go on is worth knowing before opening one. */}

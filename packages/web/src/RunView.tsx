@@ -978,6 +978,13 @@ export function RunView({ id }: { id: string }) {
             {doc.limits ? "The run stops by itself at either limit." : ""}
           </p>
         )}
+        {doc.by !== undefined && (
+          <p className="facts-note">
+            <Labelled name="Started by">
+              {isStatic ? `the standing order "${doc.by}"` : <>the <a href="#orders">standing order</a> "{doc.by}"</>}, and not by a press. Its plan waits for you like any other.
+            </Labelled>
+          </p>
+        )}
         {doc.wiki && (
           <p className="facts-note">
             <Labelled name="Wiki">

@@ -109,6 +109,8 @@ export interface RunDocument {
   title: string;
   body: string;
   startedAt?: string;
+  /** The standing order that started the run. Absent when a person did. */
+  by?: string;
   status: "running" | "awaiting_approval" | "succeeded" | "failed" | "escalated" | "rejected";
   reason?: string;
   /** Why a run that stopped short ended, where the log says so in a form the page can explain. */
@@ -233,6 +235,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         doc.title = event.request.title;
         doc.body = event.request.body;
         doc.startedAt = event.at;
+        if (typeof event.by === "string" && event.by !== "") doc.by = event.by;
         if (event.limits) doc.limits = event.limits;
         if (event.models) doc.models = event.models;
         break;

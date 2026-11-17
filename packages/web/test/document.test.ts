@@ -20,6 +20,14 @@ const events = await demoEvents();
 const upTo = (predicate: (e: RunEvent) => boolean) => events.slice(0, events.findIndex(predicate) + 1);
 
 describe("the case file built from a run's events", () => {
+  it("says which standing order started the run, and nothing where a person did", () => {
+    expect(buildDocument(events)).not.toHaveProperty("by");
+    const byItself = events.map((event) => (event.type === "run.started" ? { ...event, by: "Morning check" } : event));
+    expect(buildDocument(byItself).by).toBe("Morning check");
+    // A log from somewhere else can hold anything here. Only a name is taken.
+    for (const odd of ["", 7, null]) expect(buildDocument(events.map((event) => (event.type === "run.started" ? ({ ...event, by: odd } as unknown as RunEvent) : event)))).not.toHaveProperty("by");
+  });
+
   it("shows the finished run", () => {
     const doc = buildDocument(events);
     expect(doc).toMatchObject({ title: demoRequest.title, status: "succeeded", approval: { state: "signed", by: "you" } });

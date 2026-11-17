@@ -29,6 +29,8 @@ export interface RunSummary {
   cause?: EndCause;
   /** How many tools the run's agents are waiting to use until you say they may. Absent from runs recorded before there were any. */
   asks?: number;
+  /** The standing order that started the run. Absent when a person did. */
+  by?: string;
 }
 
 export interface ServerState {
