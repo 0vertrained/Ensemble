@@ -41,14 +41,33 @@ export const QUESTION_CHARS = 4_000;
 const fence = (body: string): string => `<untrusted>\n${body.replaceAll("</untrusted>", "<\\/untrusted>")}\n</untrusted>`;
 const fail = (output: string): ToolResult => ({ ok: false, output });
 
-/** The catalogue an agent is shown: every server it was given and every tool on it, in the servers' own words. */
-export function describeServers(servers: readonly ConnectedServer[]): string {
-  return servers
-    .map((server) => {
-      const tools = server.tools.map((tool) => `- ${tool.name} ${tool.args}${tool.asks ? " (the owner is asked first)" : ""}${tool.description === "" ? "" : `: ${tool.description}`}`);
-      return `Server "${server.id}"${server.name === server.id ? "" : ` (${server.name})`}:\n${tools.join("\n")}`;
-    })
-    .join("\n\n");
+/** How much of one tool's description an agent is shown, and how long the whole catalogue may be in a prompt. */
+const DESCRIPTION_CHARS = 280;
+export const CATALOGUE_CHARS = 24_000;
+
+/**
+ * The catalogue an agent is shown: every server it was given and every tool on it, in the servers' own words.
+ * It goes into every prompt of whoever holds it, so it is kept to a length: a description is cut short, and
+ * once the catalogue is long the tools that are left are listed by their names and arguments alone.
+ */
+export function describeServers(servers: readonly ConnectedServer[], most = CATALOGUE_CHARS): string {
+  let used = 0;
+  let brief = 0;
+  const parts = servers.map((server) => {
+    const head = `Server "${server.id}"${server.name === server.id ? "" : ` (${server.name})`}:`;
+    used += head.length;
+    const tools = server.tools.map((tool) => {
+      const says = tool.description.length > DESCRIPTION_CHARS ? `${tool.description.slice(0, DESCRIPTION_CHARS)}…` : tool.description;
+      const short = `- ${tool.name} ${tool.args}${tool.asks ? " (the owner is asked first)" : ""}`;
+      const full = says === "" ? short : `${short}: ${says}`;
+      const line = used + full.length <= most ? full : short;
+      if (line !== full) brief += 1;
+      used += line.length;
+      return line;
+    });
+    return `${head}\n${tools.join("\n")}`;
+  });
+  return `${parts.join("\n\n")}${brief === 0 ? "" : `\n\n(${brief} of these tools are listed without what they do, to keep this short.)`}`;
 }
 
 export class ConnectedTools implements ToolBox {

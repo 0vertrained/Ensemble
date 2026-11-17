@@ -424,7 +424,9 @@ export class OutsideAccess {
     };
     this.drop(id);
     await this.store.update((saved) => {
-      saved.toolServers = [...savedServers(saved.toolServers).filter((kept) => kept.id !== id), server];
+      // A server that is changed keeps its place in the list. A new one goes at the end.
+      const kept = savedServers(saved.toolServers);
+      saved.toolServers = kept.some((one) => one.id === id) ? kept.map((one) => (one.id === id ? server : one)) : [...kept, server];
     });
   }
 

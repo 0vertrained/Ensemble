@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ConnectedTools, Toolkit, WebLookup, demoScript, projectRun, type ConnectedServer, type PermitRequest, type RunEvent } from "../src/index.js";
+import { ConnectedTools, Toolkit, WebLookup, demoScript, describeServers, projectRun, type ConnectedServer, type PermitRequest, type RunEvent } from "../src/index.js";
 import { runDemo } from "./helpers.js";
 import { smallWeb } from "./small-web.js";
 
@@ -36,6 +36,21 @@ describe("the tools on servers the owner connected", () => {
     expect(shown.match(/<\/untrusted>/g)).toHaveLength(1);
     expect(shown.trimEnd().endsWith("</untrusted>")).toBe(true);
     expect(box.about.example).toBe('{"use_tools": [{"tool": "mcp", "server": "tracker", "name": "search_issues", "arguments": {}}]}');
+  });
+
+  it("keeps what it shows of the tools to a length, since it goes into every prompt", () => {
+    const wordy = "It does a great many things. ".repeat(40);
+    const many: ConnectedServer[] = [{ id: "big", name: "big", tools: Array.from({ length: 60 }, (_, n) => ({ name: `tool_${n}`, description: wordy, args: '{"q": string}', asks: n % 2 === 0 })) }];
+
+    const shown = describeServers(many, 4_000);
+    // A description is cut short. Once the list is long, the tools that are left keep their names and arguments, and the list says so.
+    expect(shown).toContain(`- tool_0 {"q": string} (the owner is asked first): ${wordy.slice(0, 280)}…`);
+    expect(shown).toContain('\n- tool_59 {"q": string}\n');
+    expect(shown).toMatch(/\(\d+ of these tools are listed without what they do, to keep this short\.\)$/);
+    expect(shown.length).toBeLessThan(4_000 + 60 * 60);
+    for (let n = 0; n < 60; n++) expect(shown).toContain(`- tool_${n} `);
+    // A short list is shown whole, and says nothing of the kind.
+    expect(describeServers(SERVERS)).not.toContain("listed without what they do");
   });
 
   it("runs a tool by its server and its name, and says which there are when asked for one that is not", async () => {

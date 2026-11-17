@@ -473,8 +473,10 @@ describe("a tool server at an address", () => {
     for (let n = 0; n < 12; n++) expect((await app.post("/api/settings/tools", { id: `s${n}`.replace("s", "server-"), kind: "address", address: far.url, key: "k" })).status).toBe(200);
     const full = await app.post("/api/settings/tools", { id: "one-more", kind: "address", address: far.url, key: "k" });
     expect([full.status, await app.error(full)]).toEqual([409, "There are 12 tool servers already. Remove one first."]);
-    // One that is there can still be changed.
+    // One that is there can still be changed, and keeps its place in the list.
     expect((await app.post("/api/settings/tools", { id: "server-3", name: "Third", kind: "address", address: far.url, key: "k" })).status).toBe(200);
+    expect((await app.view()).servers.map((server) => server.id)).toEqual(Array.from({ length: 12 }, (_, n) => `server-${n}`));
+    expect((await app.tools("server-3")).name).toBe("Third");
   });
 });
 
