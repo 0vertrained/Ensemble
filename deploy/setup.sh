@@ -227,6 +227,17 @@ systemctl start ensemble.service
 RESET
 chmod 0700 /usr/local/sbin/ensemble-reset-password
 
+# The terminal app, for someone at this server's console. It talks to the app the way a browser does, at the
+# address the app listens on, and asks for the owner's password. It reads that one address from the app's
+# settings and nothing else of them.
+cat > /usr/local/bin/ensemble <<'TERMINAL'
+#!/usr/bin/env bash
+set -euo pipefail
+listen="$(sed -n 's/^ENSEMBLE_LISTEN=//p' /etc/ensemble/env 2>/dev/null | head -n 1)"
+exec /usr/bin/node /opt/ensemble/packages/cli/dist/term.js --server "http://${listen:-127.0.0.1}:4317" "$@"
+TERMINAL
+chmod 0755 /usr/local/bin/ensemble
+
 cat > /etc/systemd/system/ensemble-update.service <<'UNIT'
 [Unit]
 Description=Update Ensemble from the main branch
