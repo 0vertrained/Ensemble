@@ -57,6 +57,28 @@ export interface ServerState {
   search: (SearchStatus & { chosen: string; standard: string; elsewhere: boolean }) | null;
   /** What is let in from outside a project: the web, and tool servers. Null where the app has neither. */
   outside: OutsideView | null;
+  /** Whether you are sent a message when something needs you, and where it goes. Null where the app sends none. */
+  notify: NotifyView | null;
+}
+
+/** What you can be sent a message about. */
+export type NotifyKind = "plan" | "tool" | "ended" | "orders";
+
+/** The messages as a page may know them. The topic is here because you enter it on your phone; an access token never is. */
+export interface NotifyView {
+  on: boolean;
+  ntfy: { server: string; topic: string; hasToken: boolean } | null;
+  /** Only the host of the second address. The rest of it can be a secret. */
+  webhook: string | null;
+  about: Record<NotifyKind, boolean>;
+  /** Whether a message names the run it is about. */
+  names: boolean;
+  /** The address a message links back to. */
+  link: string;
+  /** How the last message fared, since the app started. */
+  last: { at: string; ok: boolean; error?: string } | null;
+  /** The public ntfy server, used unless you run one of your own. */
+  standard: string;
 }
 
 /** Who can be given something from outside: the aide, and the roles that plan and build. */
@@ -261,6 +283,7 @@ export function getState(): Promise<ServerState> {
       models: { services: [], chosen: {}, mostBackups: 0 },
       search: null,
       outside: null,
+      notify: null,
     });
   }
   return call<ServerState>("/api/state");
@@ -307,6 +330,21 @@ export const saveToolAccess = (id: string, access: { users: OutsideUser[]; tools
   call<ServerState>(`/api/settings/tools/${encodeURIComponent(id)}/access`, access);
 export const removeToolServer = (id: string): Promise<ServerState> => call<ServerState>(`/api/settings/tools/${encodeURIComponent(id)}/remove`, {});
 /** Your yes or no to a tool an agent of a run is waiting to use. */
+/** Turn the messages on or off, and say where they go and what they are about. Anything left out stays as it was. */
+export const saveNotify = (notify: {
+  on: boolean;
+  about?: Partial<Record<NotifyKind, boolean>>;
+  names?: boolean;
+  server?: string;
+  topic?: string;
+  token?: string;
+  removeToken?: boolean;
+  webhook?: string;
+  removeWebhook?: boolean;
+}): Promise<ServerState> => call<ServerState>("/api/settings/notify", notify);
+export const testNotify = (): Promise<ServerState> => call<ServerState>("/api/settings/notify/test", {});
+export const renameNotifyTopic = (): Promise<ServerState> => call<ServerState>("/api/settings/notify/topic", {});
+
 export const answerTool = (run: string, ask: string, allowed: boolean): Promise<unknown> => call(`/api/runs/${run}/asks/${encodeURIComponent(ask)}`, { allowed });
 export const importLog = (log: string, label: string): Promise<RunSummary> => call<RunSummary>("/api/import", { log, label });
 

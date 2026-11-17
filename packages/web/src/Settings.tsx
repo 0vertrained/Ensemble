@@ -4,6 +4,7 @@ import { searchWords } from "./Knowledge.js";
 import { setDay, useDisplay } from "./lcd/display.js";
 import { Key, Meter, Panel } from "./lcd/ui.js";
 import { ModelChoosing, ModelServices } from "./ModelSettings.js";
+import { Notifications } from "./NotifySettings.js";
 import { ToolServers, WebAccess } from "./OutsideSettings.js";
 import { Shell } from "./Shell.js";
 import { MIN_PASSWORD } from "./SignIn.js";
@@ -307,6 +308,7 @@ export function Settings() {
           <ModelChoosing state={state} onState={setState} models={models} />
           <WebAccess state={state} onState={setState} />
           <ToolServers state={state} onState={setState} />
+          <Notifications state={state} onState={setState} />
 
           <Panel title="Daily limits">
             {spend?.legacy && (
