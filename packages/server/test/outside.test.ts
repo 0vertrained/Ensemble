@@ -152,6 +152,7 @@ describe("the web", () => {
     expect(webFor(app, "architect")).toBeUndefined();
     // The roles that judge the work cannot be given it, whatever the page sends.
     expect(await app.error(await app.post("/api/settings/web", { on: true, users: ["reviewer"] }))).toBe("The web can be given to the aide and to the roles that plan and build. The roles that judge the work do not get it.");
+    expect((await app.post("/api/settings/web", { on: true, users: "developer" })).status).toBe(400);
     expect(webFor(app, "reviewer")).toBeUndefined();
 
     const box = webFor(app, "developer", { title: "Timers", body: "Follow https://docs.example/timers/guide." });
@@ -371,13 +372,14 @@ describe("a tool server started by a command", () => {
     expect(kept.tools.map((tool) => tool.permission)).toEqual(["free", "free", "off", "free", "ask"]);
     expect(JSON.parse((await app.outside.call("qa", "notes", "whoami", {})).text).token).toBe("tok-secret-9876");
 
-    // Another command is another server under the same name: nothing it offers was seen, and its keys are not passed on to it.
+    // Another command is another server under the same name: nothing it offers was seen, its keys are not passed
+    // on to it, and nobody has been given it.
     expect((await app.post("/api/settings/tools", ADD(app, { command: `${app.command} ` + "--other" }))).status).toBe(200);
     const fresh = await app.tools("notes");
     expect(fresh.env).toEqual([]);
     expect(fresh.tools.map((tool) => tool.permission)).toEqual(["free", "free", "free", "ask", "ask"]);
-    // Who may use the name is the owner's choice about the name, and stays.
-    expect(fresh.users).toEqual(["qa"]);
+    expect(fresh.users).toEqual([]);
+    expect(await app.outside.call("qa", "notes", "whoami", {})).toEqual({ ok: false, text: "whoami was not run: the owner has not let it be used." });
   });
 
   it("refuses a program where commands must be isolated and cannot be", async () => {

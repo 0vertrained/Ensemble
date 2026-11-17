@@ -289,7 +289,9 @@ export class OutsideAccess {
     const body = typeof given === "object" && given !== null ? (given as Record<string, unknown>) : {};
     if (typeof body["on"] !== "boolean") throw new RunError(400, "Say whether the web is on or off.");
     const users = body["users"] === undefined ? this.store.web.users : usersIn(body["users"]);
-    if (Array.isArray(body["users"]) && body["users"].some((user) => !isUser(user))) throw new RunError(400, "The web can be given to the aide and to the roles that plan and build. The roles that judge the work do not get it.");
+    if (body["users"] !== undefined && (!Array.isArray(body["users"]) || body["users"].some((user) => !isUser(user)))) {
+      throw new RunError(400, "The web can be given to the aide and to the roles that plan and build. The roles that judge the work do not get it.");
+    }
     if (body["on"] && !this.store.web.on) {
       const web = this.options.web ?? (this.options.webKey() === undefined ? undefined : new OllamaWeb({ apiKey: this.options.webKey() as string, ...(this.options.fetch === undefined ? {} : { fetch: this.options.fetch }) }));
       if (web === undefined) throw new RunError(400, "The web is searched through Ollama, with the key its models use. Add an Ollama key first.");
@@ -416,8 +418,9 @@ export class OutsideAccess {
     const server: SavedToolServer = {
       ...draft,
       name,
-      users: existing?.users ?? [],
-      // A server that now goes somewhere else is a new server: nothing it offers was seen before.
+      // A server that now goes somewhere else is a new server under an old name: nothing it offers was seen
+      // before, and nobody was given it. The owner says who may use it, as for any new server.
+      users: same ? (existing?.users ?? []) : [],
       tools: afterLook(same ? existing?.tools : undefined, found.tools),
       lookedAt: this.now(),
       says: found.says,

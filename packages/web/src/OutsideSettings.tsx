@@ -489,7 +489,7 @@ export function ToolServers({ state, onState }: Shared): ReactNode {
           <label htmlFor={`${id}-short`}>Short name for it</label>
           <p className="hint" id={`${id}-short-hint`}>
             What agents ask for it by. Lower-case letters, digits and dashes, such as <span className="path">github</span>.
-            {again !== undefined && " There is a server by this name already: this changes it. What you set for its tools is kept if it still goes to the same place."}
+            {again !== undefined && " There is a server by this name already: this changes it. Who may use it and what you set for its tools are kept if it still goes to the same place. If it goes somewhere else, it is a new server and nobody has it until you say so."}
           </p>
           <input
             ref={shortRef}
