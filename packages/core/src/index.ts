@@ -20,6 +20,7 @@ export * from "./sandbox.js";
 export * from "./workspace.js";
 export * from "./tools.js";
 export * from "./web.js";
+export * from "./mcp.js";
 export * from "./demo/scenario.js";
 export * from "./providers/ollama.js";
 export * from "./providers/openai.js";
