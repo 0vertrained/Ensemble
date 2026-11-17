@@ -2,7 +2,10 @@ import type { RunEvent, RunView } from "@ensemble/core";
 
 const subject = (s: string | undefined): string => (s === undefined ? "" : ` ${s}`);
 
-const TOOL_VERBS: Record<string, string> = { list_files: "listed", read_file: "read", search: "searched for" };
+const TOOL_VERBS: Record<string, string> = {
+  list_files: "listed", read_file: "read", search: "searched for", wiki_search: "searched the wiki for", wiki_read: "read the wiki page",
+  web_search: "searched the web for", web_read: "read the web page", mcp: "used the tool",
+};
 
 /** One human-readable line per event, or null for events too chatty to print. */
 export function describe(event: RunEvent): string | null {
@@ -21,6 +24,10 @@ export function describe(event: RunEvent): string | null {
       const target = event.tool === "list_files" && event.target === "." ? "the repository" : event.target;
       return `  ${event.agent} ${TOOL_VERBS[event.tool] ?? "asked for"} ${target}${event.ok ? "" : " (nothing shown)"}`;
     }
+    case "tool.asked":
+      return `  WAITING for your answer: ${event.agent} wants to use ${event.server}.${event.tool}`;
+    case "tool.answered":
+      return `  ${event.allowed ? "ALLOWED" : "NOT ALLOWED"} by ${event.by}`;
     case "task.assigned":
       return `  ${event.taskId} assigned to ${event.agent}`;
     case "gate.evaluated":
