@@ -11,7 +11,7 @@
  * instead of spinning.
  */
 import { randomUUID } from "node:crypto";
-import { AgentRunner, cleanNote, type ContextSection } from "./agent.js";
+import { AgentRunner, cleanNote, type ContextSection, type PermitHandler } from "./agent.js";
 import type {
   Architecture,
   ArtifactKind,
@@ -171,6 +171,11 @@ export interface RunOptions {
    * once for each role that may be handed such things. Nothing for a role the owner has given none.
    */
   outside?: (role: RoleId) => ToolBox | undefined;
+  /**
+   * Puts a tool that changes something outside the project to the owner, and settles with their yes or no.
+   * Without it nobody can be asked, and no such tool is run.
+   */
+  permit?: PermitHandler;
   now?: () => Date;
   runId?: string;
   /**
@@ -343,6 +348,7 @@ class TeamRun {
       pricing: this.config.pricing,
       schemaRetries: this.config.limits.schemaRetries,
       lookups: this.config.limits.lookups,
+      ...(options.permit === undefined ? {} : { permit: options.permit }),
       ...(replay === undefined ? {} : { recorded: (kind: ArtifactKind, subject: string | undefined) => replay.artifact(kind, subject) }),
     });
   }

@@ -86,6 +86,10 @@ function describe(event: RunEvent | undefined): string {
       return `The harness sends back ${kindWords(event.kind, event.subject)}`;
     case "tool.used":
       return `${who(event.role, event.agent)} looks at ${event.target}`;
+    case "tool.asked":
+      return `${who(event.role, event.agent)} asks to use ${event.tool}, and waits for your answer`;
+    case "tool.answered":
+      return event.allowed ? "You let the tool be used" : event.by === "you" ? "You say no to the tool" : "Nobody is there to ask, so the tool is not used";
     case "task.assigned":
       return `${event.taskId} goes to ${who("developer", event.agent)}`;
     case "task.completed":

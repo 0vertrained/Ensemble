@@ -44,6 +44,8 @@ export const ToolRequest = z.discriminatedUnion("tool", [
   /** The web, where the owner has let the team use it: a search, and one page read as text. */
   z.object({ tool: z.literal("web_search"), query: z.string().min(2).max(300) }),
   z.object({ tool: z.literal("web_read"), url: z.string().min(4).max(2000) }),
+  /** A tool on a server the owner has connected: which server, which of its tools, and what to give it. */
+  z.object({ tool: z.literal("mcp"), server: z.string().min(1).max(40), name: z.string().min(1).max(120), arguments: z.record(z.string(), z.unknown()).optional() }),
 ]);
 export type ToolRequest = z.infer<typeof ToolRequest>;
 
@@ -55,11 +57,27 @@ export interface ToolResult {
   output: string;
 }
 
+/**
+ * What the owner is asked before a request is run: which tool, on which server, and exactly what would be sent
+ * to it. With `refused`, the request cannot be put to them at all, and that is what its author is told.
+ */
+export interface ToolQuestion {
+  server: string;
+  tool: string;
+  arguments: string;
+  refused?: string;
+}
+
 export interface ToolBox {
   /** How to ask for each tool, written for the model. */
   describe(): string;
   /** Run one request. The signal ends when the run does, for a tool that can be a long time answering. */
   run(request: ToolRequest, signal?: AbortSignal): Promise<ToolResult>;
+  /**
+   * What the owner has to be asked before this request is run, for a tool that changes something outside the
+   * project. Undefined for a request that may simply be run. Whoever runs requests asks, and runs it on a yes.
+   */
+  asks?(request: ToolRequest): ToolQuestion | undefined;
   /** Whether this box is the one a request is for. Left out, it takes every request. */
   handles?(tool: ToolRequest["tool"]): boolean;
   /**
@@ -87,6 +105,8 @@ export function toolTarget(request: ToolRequest): string {
       return request.page;
     case "web_read":
       return request.url;
+    case "mcp":
+      return `${request.server}.${request.name}`;
   }
 }
 
@@ -457,6 +477,10 @@ export class Toolkit implements ToolBox {
 
   private boxFor(request: ToolRequest): ToolBox | undefined {
     return this.boxes.find((candidate) => candidate.handles?.(request.tool) ?? true);
+  }
+
+  asks(request: ToolRequest): ToolQuestion | undefined {
+    return this.boxFor(request)?.asks?.(request);
   }
 
   run(request: ToolRequest, signal?: AbortSignal): Promise<ToolResult> {

@@ -25,6 +25,19 @@ export interface RunView {
   filesWritten: string[];
   /** Times the run was picked up again after it had stopped. */
   resumed: number;
+  /** Tools an agent has asked for that wait on the owner's yes or no, oldest first. */
+  asks: ToolAsk[];
+}
+
+/** A use of a tool that waits for the owner: who wants it, which tool, and exactly what would be sent. */
+export interface ToolAsk {
+  id: string;
+  role: RoleId;
+  agent: string;
+  server: string;
+  tool: string;
+  arguments: string;
+  at: string;
 }
 
 export function projectRun(events: readonly RunEvent[]): RunView {
@@ -44,6 +57,7 @@ export function projectRun(events: readonly RunEvent[]): RunView {
     testRuns: [],
     filesWritten: [],
     resumed: 0,
+    asks: [],
   };
   const files = new Set<string>();
   let waiting = false;
@@ -78,6 +92,12 @@ export function projectRun(events: readonly RunEvent[]): RunView {
       case "tool.used":
         view.lookups += 1;
         break;
+      case "tool.asked":
+        view.asks.push({ id: event.ask, role: event.role, agent: event.agent, server: event.server, tool: event.tool, arguments: event.arguments, at: event.at });
+        break;
+      case "tool.answered":
+        view.asks = view.asks.filter((ask) => ask.id !== event.ask);
+        break;
       case "task.assigned":
         view.tasks[event.taskId] = { agent: event.agent, status: "in_progress", reworkRounds: 0 };
         break;
@@ -108,8 +128,11 @@ export function projectRun(events: readonly RunEvent[]): RunView {
       case "run.finished":
         view.status = event.status;
         if (event.reason !== undefined) view.reason = event.reason;
+        // Whoever was waiting for an answer has gone. If the work is taken up again, it asks again.
+        view.asks = [];
         break;
       case "run.resumed":
+        view.asks = [];
         // Going again, and still waiting on the plan if that is where it had stopped.
         view.status = waiting ? "awaiting_approval" : "running";
         delete view.reason;

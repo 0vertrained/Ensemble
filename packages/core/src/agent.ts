@@ -9,6 +9,7 @@
  * is asked again. Lookups are bounded too, so a turn costs at most
  * (attempts + lookups + grounding rounds) model calls.
  */
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { ArtifactSchemas, type ArtifactKind, type ArtifactOf } from "./artifacts.js";
 import { priceOf, type BudgetTracker, type ModelPrice } from "./budget.js";
@@ -79,7 +80,30 @@ export interface AgentRunnerDeps {
    * the log has no more. An answer found here is handed back as it is, and no model is called for it.
    */
   recorded?: (kind: ArtifactKind, subject: string | undefined) => unknown;
+  /**
+   * Puts a use of a tool to the owner and waits for their answer, for a tool that changes something outside the
+   * project. Left out, there is nobody to ask, and such a tool is not run.
+   */
+  permit?: PermitHandler;
 }
+
+/** A use of a tool put to the owner: who wants it, and exactly what would be sent to which tool. */
+export interface PermitRequest {
+  /** What the question goes by in the run's log. */
+  ask: string;
+  role: RoleId;
+  agent: string;
+  server: string;
+  tool: string;
+  arguments: string;
+}
+
+export interface PermitDecision {
+  allowed: boolean;
+  by: string;
+}
+
+export type PermitHandler = (request: PermitRequest) => Promise<PermitDecision>;
 
 const GROUND_RULES = [
   "Reply with one JSON object that matches the schema you are given, and nothing else.",
@@ -526,6 +550,12 @@ export class AgentRunner {
         this.deps.recorder.emit({ type: "tool.used", ...who, tool: request.tool, target: toolTarget(request), ok: false, chars: 0 });
         continue;
       }
+      const refusal = await this.refusal(tools, who, request);
+      if (refusal !== undefined) {
+        observations.push({ request: label, output: refusal });
+        this.deps.recorder.emit({ type: "tool.used", ...who, tool: request.tool, target: toolTarget(request), ok: false, chars: 0 });
+        continue;
+      }
       const result = await tools.run(request, this.ending.signal);
       const output =
         result.output.length > charsLeft
@@ -547,6 +577,28 @@ export class AgentRunner {
       });
     }
     return charsLeft;
+  }
+
+  /**
+   * Ask the owner about a request that needs their yes, and wait for the answer. Gives back what the agent is told
+   * when the request is not to be run, and undefined when it may be. Both the question and the answer are in the
+   * run's log, so the log shows every time a tool that changes something was asked for and what became of it.
+   */
+  private async refusal(tools: ToolBox, who: { role: RoleId; agent: string }, request: ToolRequest): Promise<string | undefined> {
+    const question = tools.asks?.(request);
+    if (question === undefined) return undefined;
+    if (question.refused !== undefined) return question.refused;
+    const ask = randomBytes(4).toString("hex");
+    this.deps.recorder.emit({ type: "tool.asked", ask, ...who, server: question.server, tool: question.tool, arguments: question.arguments });
+    if (this.deps.permit === undefined) {
+      this.deps.recorder.emit({ type: "tool.answered", ask, allowed: false, by: "nobody" });
+      return `${question.tool} was not run: the owner is asked before it runs, and nobody is here to ask. Go on without it, and say in your answer what you could not do.`;
+    }
+    // A person may take as long as they like. The run being stopped is the one thing that ends the wait for them.
+    const decision = await Promise.race([this.deps.permit({ ask, ...who, ...question }), this.whenStopped().then((): undefined => undefined)]);
+    if (decision === undefined) return `${question.tool} was not run: the run was stopped before the owner answered.`;
+    this.deps.recorder.emit({ type: "tool.answered", ask, allowed: decision.allowed, by: decision.by });
+    return decision.allowed ? undefined : `${question.tool} was not run: the owner said no. Do not ask for it again in this turn. Go on without it, and say in your answer what you could not do.`;
   }
 }
 
@@ -579,5 +631,7 @@ function describeRequest(request: ToolRequest): string {
       return `web_search "${request.query}"`;
     case "web_read":
       return `web_read ${request.url}`;
+    case "mcp":
+      return `${request.server}.${request.name} ${JSON.stringify(request.arguments ?? {}).slice(0, 200)}`;
   }
 }

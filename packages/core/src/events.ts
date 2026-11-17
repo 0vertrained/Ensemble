@@ -101,8 +101,18 @@ export type EventBody =
       /** The start of the reply that was turned down, kept for debugging. */
       reply: string;
     }
-  /** An agent looked at the repository. `target` is the path, directory or search text. */
+  /**
+   * An agent used a tool: it looked at the repository, in the wiki or on the web, or ran a tool on a server the
+   * owner connected. `target` is what the request pointed at: a path, a search, an address, or a server and its tool.
+   */
   | { type: "tool.used"; role: RoleId; agent: string; tool: string; target: string; ok: boolean; chars: number }
+  /**
+   * An agent asked for a tool that changes something outside the project, and its work waits until the owner
+   * says whether it may. `arguments` is exactly what would be sent to the tool.
+   */
+  | { type: "tool.asked"; ask: string; role: RoleId; agent: string; server: string; tool: string; arguments: string }
+  /** The owner's answer. `by` is who gave it; a call nobody could be asked about is answered by the harness. */
+  | { type: "tool.answered"; ask: string; allowed: boolean; by: string }
   | { type: "artifact.accepted"; role: RoleId; agent: string; kind: ArtifactKind; subject?: string; artifact: unknown }
   | { type: "task.assigned"; taskId: string; agent: string }
   | { type: "task.completed"; taskId: string; agent: string }
