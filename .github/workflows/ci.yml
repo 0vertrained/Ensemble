@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # Work that is finished is pushed to a branch under ship/. It is checked there, before it is on main.
+    branches: [main, "ship/**"]
   pull_request:
 
 permissions:
@@ -37,3 +38,26 @@ jobs:
       - name: Sample project tests
         working-directory: examples/tasklist
         run: node --test
+
+  promote:
+    # Puts checked work on main without a pull request. Main is what the server takes every hour, so nothing
+    # reaches it that has not passed the job above. Main only ever moves forward: if it has gone somewhere
+    # else since the branch was cut, this fails and the branch stays where it is.
+    #
+    # GitHub does not let a check change a workflow file on a branch, so a commit that touches this folder
+    # cannot be put on main this way and has to be pushed there by a person.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/ship/')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Move main forward to the commit that was checked
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/heads/main" -f sha="${GITHUB_SHA}" -F force=false
+      - name: Remove the branch, now that main holds its work
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${GITHUB_REF_NAME}"
+
