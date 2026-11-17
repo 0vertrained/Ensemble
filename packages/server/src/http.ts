@@ -25,6 +25,8 @@ export interface UiServerOptions {
   manager: RunManager;
   /** Folder holding the built web app. Without it only the API is served. */
   webRoot?: string;
+  /** The terminal app as one built file. Handed out at /ensemble.mjs, to run on a computer that has only Node. */
+  terminalFile?: string;
   port?: number;
   /**
    * The address to listen on. Defaults to localhost. The only other kind accepted is a Tailscale address, which
@@ -176,6 +178,23 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       ...(isPage ? { "content-security-policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'" } : {}),
     });
     res.end(body);
+  }
+
+  /**
+   * The terminal app, as one file to fetch and run. It is the app's own code and holds nothing secret, so it is
+   * handed out like the page itself, before anyone has signed in. The commit this server runs is written into
+   * it, so that a copy can tell when it has fallen behind the app it talks to.
+   */
+  async function serveTerminal(res: ServerResponse): Promise<void> {
+    const code = options.terminalFile === undefined ? null : await readFile(options.terminalFile, "utf8").catch(() => null);
+    if (code === null) return send(res, 404, { error: "This server does not hand out the terminal app." });
+    res.writeHead(200, {
+      "content-type": "text/javascript; charset=utf-8",
+      "content-disposition": 'attachment; filename="ensemble.mjs"',
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
+    res.end(code.replaceAll("__ENSEMBLE_COMMIT__", options.commit ?? "__ENSEMBLE_COMMIT__").replace(/\n\/\/# sourceMappingURL=\S+\s*$/, "\n"));
   }
 
   async function stream(req: IncomingMessage, res: ServerResponse, id: string): Promise<void> {
@@ -534,6 +553,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
         if (!allowedHosts.has((req.headers.host ?? "").toLowerCase())) throw new RunError(403, "This server answers only on localhost.");
         const url = new URL(req.url ?? "/", `http://${req.headers.host}`);
         if (url.pathname.startsWith("/api/")) await api(req, res, url);
+        else if (req.method === "GET" && url.pathname === "/ensemble.mjs") await serveTerminal(res);
         else if (req.method === "GET") await serveFile(res, url.pathname);
         else throw new RunError(405, "That is not allowed here.");
       } catch (error) {
