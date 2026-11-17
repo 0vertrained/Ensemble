@@ -34,7 +34,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
-import { ChatManager, ModelAccess, Notifier, OutsideAccess, Owner, RunManager, SettingsStore, WikiEmbedding, readCommit, startUiServer, type SavedService } from "@ensemble/server";
+import { ChatManager, ModelAccess, Notifier, OutsideAccess, Owner, RunManager, SettingsStore, StandingOrders, WikiEmbedding, readCommit, startUiServer, type SavedService } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 
 const DEFAULT_MODEL = "gemma4:31b";
@@ -455,6 +455,8 @@ async function ui(argv: string[]): Promise<number> {
   // What tells the owner that a run needs them: it hears every run, and says nothing until they turn it on.
   const notify = new Notifier({ store });
   manager.watchAll((heard) => notify.heard(heard));
+  // The requests that start by themselves. Each starts a run the way a press on Start does, under the same limits.
+  const orders = await StandingOrders.open({ dataDir, manager, tell: (message) => notify.tell(message) });
   // A conversation spends from the same day as the runs, and so does embedding the wiki.
   manager.countAlso(async (since) => (await chats.tokensSince(since)) + (await embedding.tokensSince(since)));
   embedding.limitBy(() => manager.mayEmbed());
@@ -472,6 +474,7 @@ async function ui(argv: string[]): Promise<number> {
     port: positiveInt(values.port, "--port") ?? 4317,
     access,
     outside,
+    orders,
     notify,
     owner: await Owner.open(dataDir),
     ...(signIn === "on" ? { requireSignIn: true } : {}),
@@ -494,6 +497,8 @@ async function ui(argv: string[]): Promise<number> {
   // that were being written.
   const picked = await manager.recover();
   if (picked.length > 0) console.log(`Picked up ${picked.length === 1 ? "the run" : `${picked.length} runs`} that ${picked.length === 1 ? "was" : "were"} going when the app last stopped.`);
+  // Only now does anything start by itself: an order waits for the run it started, and that run is going again.
+  orders.start();
   // Whether the model service makes embeddings is found out by asking it for one. The app does not wait for the answer.
   void wiki.prepareSearch().then(
     (search) => console.log(search.meaning ? `The wiki is searched by meaning as well as by words, with ${search.model}.` : `The wiki is searched by its words. ${search.reason ?? ""}`.trim()),
@@ -504,6 +509,7 @@ async function ui(argv: string[]): Promise<number> {
     process.once("SIGINT", resolve);
     process.once("SIGTERM", resolve);
   });
+  orders.close();
   // The programs of tool servers are this app's to end: none is left running behind it.
   await outside.close();
   await server.close();

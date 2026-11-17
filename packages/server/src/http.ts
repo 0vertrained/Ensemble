@@ -15,6 +15,7 @@ import path from "node:path";
 import { SkillError, WikiError, describeSandbox, type Skills, type Wiki } from "@ensemble/core";
 import type { ChatManager } from "./chats.js";
 import type { Notifier } from "./notify.js";
+import type { StandingOrders } from "./orders.js";
 import type { OutsideAccess } from "./outside.js";
 import type { Owner } from "./owner.js";
 import { RunError, type RunManager, type StartRequest } from "./runs.js";
@@ -39,6 +40,8 @@ export interface UiServerOptions {
   skills?: Skills;
   /** What the owner lets in from outside: the web, and tool servers. Left out, the app has neither. */
   outside?: OutsideAccess;
+  /** The requests that start by themselves. Left out, the app has none. */
+  orders?: StandingOrders;
   /** What tells the owner that something needs them. Left out, nothing does. */
   notify?: Notifier;
   /** The owner's password. Needed wherever the app listens beyond this computer. */
@@ -355,6 +358,23 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       else if (parts[2] === "topic" && parts[3] === undefined) await notify.rename();
       else throw new RunError(404, "There is nothing at that address.");
       return send(res, 200, await state());
+    }
+    if (parts[0] === "orders" && options.orders !== undefined) {
+      const orders = options.orders;
+      const id = parts[1];
+      if (id === undefined && method === "GET") return send(res, 200, await orders.view());
+      if (id === undefined && method === "POST") {
+        await orders.set(await readJson<unknown>(req));
+        return send(res, 200, await orders.view());
+      }
+      if (id !== undefined && parts[3] === undefined && method === "POST") {
+        // Every one of these is a POST, so only the owner's own page can ask for it.
+        if (parts[2] === "turn") await orders.turn(id, (await readJson<{ on?: unknown }>(req)).on);
+        else if (parts[2] === "remove") await orders.remove(id);
+        else if (parts[2] === "now") return send(res, 200, { went: await orders.now(id), ...(await orders.view()) });
+        else throw new RunError(404, "There is nothing at that address.");
+        return send(res, 200, await orders.view());
+      }
     }
     if (parts[0] === "settings" && method === "POST") {
       const access = options.access;
