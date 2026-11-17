@@ -112,6 +112,8 @@ export interface RunManagerOptions {
   /** The provider for real runs. Called once per run, so a missing key is reported when a run is started. */
   provider?: () => ModelProvider;
   defaultModel?: string;
+  /** Which model does what, where the owner chose in the app. A run that is started with its own models keeps those. */
+  chosen?: () => { strong?: string; fast?: string; roles?: Partial<Record<RoleId, string>> };
   /** How fast demo replies are written. */
   demoPace?: { chunkChars: number; delayMs: number };
   /** Where a repository is fetched from. Replaced in tests. */
@@ -565,9 +567,12 @@ export class RunManager {
   private configFor(request: StartRequest, maxTokens: number): TeamConfigInput {
     if (request.source === "demo") return demoConfig;
     const model = this.options.defaultModel ?? "strong";
+    // What the run was started with comes first, then what the owner chose in Settings, then the app's own model.
+    const chosen = this.options.chosen?.() ?? {};
+    const asked = request.models?.strong || request.models?.fast ? request.models : chosen;
     return {
-      models: { strong: request.models?.strong || request.models?.fast || model, fast: request.models?.fast || request.models?.strong || model },
-      roleModels: request.models?.roles ?? {},
+      models: { strong: asked?.strong || asked?.fast || model, fast: asked?.fast || asked?.strong || model },
+      roleModels: { ...chosen.roles, ...request.models?.roles },
       ...(request.testCommand ? { testCommand: request.testCommand } : {}),
       ...(request.testDir ? { testDir: request.testDir.endsWith("/") ? request.testDir : `${request.testDir}/` } : {}),
       testTimeoutMs: 900_000,

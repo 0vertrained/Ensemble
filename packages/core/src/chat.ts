@@ -174,7 +174,8 @@ export async function chatTurn(options: ChatTurnOptions): Promise<ChatTurnResult
     result.calls += 1;
     result.inputTokens += response.inputTokens;
     result.outputTokens += response.outputTokens;
-    options.onCall?.({ model: options.model, inputTokens: response.inputTokens, outputTokens: response.outputTokens });
+    // A backup may have taken the call, and the conversation's log names the model that wrote the reply.
+    options.onCall?.({ model: response.model ?? options.model, inputTokens: response.inputTokens, outputTokens: response.outputTokens });
 
     const requests = requestsIn(response.text);
     if (requests === undefined || requests.length === 0) {

@@ -45,12 +45,37 @@ export interface ServerState {
   version: { commit: string | null; since: string };
   /** The model an agent is moved to when it is boosted from the phone monitor. Null until one is chosen. */
   boostModel: string | null;
+  /** Every model service, which model does what where the owner has chosen, and how many backups may be named. */
+  models: { services: ServiceView[]; chosen: ModelChoices; mostBackups: number };
   /**
    * How the wiki's pages are found. `chosen` is the embedding model search by meaning is set to, empty when it
    * was switched off, and `standard` is the one the app starts with. `elsewhere` says embeddings come from a
    * server of their own, which the model account is not billed for. Null where there is no wiki.
    */
   search: (SearchStatus & { chosen: string; standard: string; elsewhere: boolean }) | null;
+}
+
+/** A model service, as a page may know it. Its key never reaches a page: only where it comes from and how it ends. */
+export interface ServiceView {
+  /** What it goes by in front of a model's name: anthropic/claude-sonnet-5-5. */
+  id: string;
+  kind: "ollama" | "openai" | "anthropic";
+  name: string;
+  address: string;
+  key: "environment" | "saved" | "none";
+  hint: string;
+  /** Whether a model on it can be asked. */
+  ready: boolean;
+  removable: boolean;
+}
+
+/** Which model does what. Anything left out falls to the model the app was started with. */
+export interface ModelChoices {
+  strong?: string;
+  fast?: string;
+  aide?: string;
+  roles?: Partial<Record<string, string>>;
+  backups?: string[];
 }
 
 /** Whether pages are found by meaning as well as by words, and why not when they are not. */
@@ -186,6 +211,7 @@ export function getState(): Promise<ServerState> {
       spend: null,
       version: { commit: null, since: "" },
       boostModel: null,
+      models: { services: [], chosen: {}, mostBackups: 0 },
       search: null,
     });
   }
@@ -216,6 +242,12 @@ export type OperatorAction = "pause" | "resume" | "boost" | "unboost" | "nudge" 
 export const operate = (id: string, agent: string, action: OperatorAction, text?: string): Promise<{ ok: true; report?: string; note?: string; model?: string }> =>
   call(`/api/runs/${id}/agents/${encodeURIComponent(agent)}/${action}`, text === undefined ? {} : { text });
 export const saveBoostModel = (model: string): Promise<ServerState> => call<ServerState>("/api/settings/boost", { model });
+/** Add a model service, or change one. It is asked whether it takes the key before anything is kept. */
+export const saveService = (service: { kind: "openai" | "anthropic"; id: string; name: string; address?: string; key?: string }): Promise<ServerState> =>
+  call<ServerState>("/api/settings/services", service);
+export const removeService = (id: string): Promise<ServerState> => call<ServerState>(`/api/settings/services/${encodeURIComponent(id)}/remove`, {});
+/** Choose which model does what. What is sent is the whole choice: a name left out is no choice. */
+export const saveModels = (choices: ModelChoices): Promise<ServerState> => call<ServerState>("/api/settings/models", choices);
 export const saveEmbedModel = (model: string): Promise<ServerState> => call<ServerState>("/api/settings/embedding", { model });
 export const importLog = (log: string, label: string): Promise<RunSummary> => call<RunSummary>("/api/import", { log, label });
 

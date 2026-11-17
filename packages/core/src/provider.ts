@@ -39,16 +39,30 @@ export interface ModelRequest {
    */
   onThinking?: (chars: number) => void;
   /**
+   * Called when the model that was asked did not answer and the request is going to another. What had arrived
+   * from the first is withdrawn through onRestart before this is called.
+   */
+  onSwitch?: (change: ModelSwitch) => void;
+  /**
    * Aborted when the run has ended or been stopped. A provider that can cut a
    * call short does so at once and does not ask again.
    */
   signal?: AbortSignal;
 }
 
+/** One model giving way to the next in line, and what the first one's service said was wrong. */
+export interface ModelSwitch {
+  from: string;
+  to: string;
+  why: string;
+}
+
 export interface ModelResponse {
   text: string;
   inputTokens: number;
   outputTokens: number;
+  /** The model that answered, where it is not the one that was asked: a backup took the call. */
+  model?: string;
 }
 
 export interface ModelProvider {

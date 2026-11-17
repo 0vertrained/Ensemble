@@ -78,6 +78,8 @@ function describe(event: RunEvent | undefined): string {
       return `${who(event.role, event.agent)} starts ${kindWords(event.kind, event.subject)}`;
     case "model.responded":
       return `${who(event.role, event.agent)} hands in a reply`;
+    case "model.switched":
+      return `${who(event.role, event.agent)}'s model does not answer, and a backup takes the call`;
     case "artifact.accepted":
       return `${who(event.role, event.agent)} finishes ${kindWords(event.kind, event.subject)}`;
     case "artifact.rejected":

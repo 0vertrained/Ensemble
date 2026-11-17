@@ -137,7 +137,8 @@ describe("searching the wiki from the app", () => {
     const { find } = await boot();
     const found = await find("slug");
     expect(found.hits.map((hit) => hit.by)).toEqual(["words"]);
-    expect(found.search.reason).toBe("No model key is set, so the model service cannot be asked for embeddings.");
+    // Embeddings are asked of Ollama, whatever other services have a key, so the reason names it.
+    expect(found.search.reason).toBe("Ollama has no key, so it cannot be asked for embeddings.");
   });
 });
 

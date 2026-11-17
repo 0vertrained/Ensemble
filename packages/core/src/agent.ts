@@ -403,6 +403,8 @@ export class AgentRunner {
             ...(onText === undefined ? {} : { onText: (chunk: string) => onText(about, chunk) }),
             ...(onRestart === undefined ? {} : { onRestart: () => onRestart(about) }),
             ...(onThinking === undefined ? {} : { onThinking: (chars: number) => onThinking(about, chars) }),
+            // Kept in the log as it happens: which model gave way, to which, and what its service said.
+            onSwitch: (change) => recorder.emit({ type: "model.switched", ...who, kind: call.kind, ...subject, from: change.from, to: change.to, why: change.why.slice(0, 300) }),
           });
         } catch (error) {
           // A call cut short because the run was ending failed for that reason, not for one of the provider's.
@@ -412,14 +414,16 @@ export class AgentRunner {
         }
         const now = this.doing.get(call.agent);
         if (now !== undefined) now.asking = false;
-        const costUsd = priceOf(this.deps.pricing[model], response.inputTokens, response.outputTokens);
+        // A backup may have taken the call. The reply is priced and logged as the model that wrote it.
+        const answered = response.model ?? model;
+        const costUsd = priceOf(this.deps.pricing[answered], response.inputTokens, response.outputTokens);
         budget.charge(costUsd, response.inputTokens + response.outputTokens);
         recorder.emit({
           type: "model.responded",
           ...who,
           kind: call.kind,
           ...subject,
-          model,
+          model: answered,
           inputTokens: response.inputTokens,
           outputTokens: response.outputTokens,
           costUsd,

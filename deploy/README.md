@@ -47,7 +47,7 @@ Setup takes about five minutes. You know it worked when a device named `ensemble
 
 1. Open `http://ensemble:4317` on your phone or laptop. If the name does not open, the Tailscale app lists the server with an address in numbers: use `http://` followed by that address and `:4317`.
 2. **Choose a password.** The app asks the first person who opens it to choose one, so do this straight away. Each browser then signs in once and stays signed in for thirty days.
-3. Open **Settings** and paste the Ollama key under **Model key**. It is checked with Ollama and saved on the server.
+3. Open **Settings** and paste the Ollama key under **Ollama key**. It is checked with Ollama and saved on the server.
 4. Still in Settings, read **Isolation**. It should say that commands run isolated. If it says no run can start, see "If it does not come up" below.
 5. **Daily limits** start at $5 and 3,000,000 tokens. Once the key is saved, the page also shows what Ollama says the account has used today and what is left on the plan. Change the limits there if you want.
 6. **Stop the server's Tailscale key from expiring.** In the Tailscale admin console, open **Machines**, find `ensemble`, open its **⋯** menu and choose **Disable key expiry**. Tailscale otherwise makes every device sign in again after 180 days, and a server that accepts nothing from the internet would drop off your network that day.
@@ -86,6 +86,16 @@ Open the droplet's **Recovery Console**, sign in as `root`, and run `ensemble-re
 ## If the server drops off your network
 
 If the app stops opening months after it worked, and the Tailscale admin console shows `ensemble` as expired, step 6 was skipped. On the **Machines** page, open the server's **⋯** menu and choose **Temporarily extend key**, then choose **Disable key expiry** in the same menu within the half hour. Nothing on the server is lost.
+
+## Another model service, and a backup
+
+Ollama is enough to start. To give the team a stronger model, or a model to fall back on when one does not answer:
+
+1. In **Settings**, under **Other model services**, choose the service (Anthropic, OpenAI, OpenRouter, or another one by its address) and paste its key there. The service is asked whether it takes the key, and the key is saved on the server beside Ollama's. Make a key for this server alone, so it can be revoked by itself. Do not paste it in a chat.
+2. Under **Models**, choose which model does what. A model on the new service is written with the service in front, such as `anthropic/claude-sonnet-5-5`; the field offers the names each service lists. A field left empty keeps the model the server was set up with.
+3. Under **Backup models**, name the model a call should go to when its own does not answer. A backup on a different service still works when a whole service is down.
+
+The dollar limit under **Daily limits** reads Ollama's account only. Set the token limit with the other service in mind, and set a spending limit in that service's own console.
 
 ## If the key cannot make embeddings
 

@@ -459,7 +459,7 @@ export class ChatManager {
       }
     });
     const projects: Projects = { samples: runs.samples, ...(await runs.workedOn().catch(() => ({ folders: [], repos: [] }))) };
-    const used = (inputTokens: number, outputTokens: number): Promise<ChatEvent> => this.record(id, live, { type: "model.responded", model, inputTokens, outputTokens });
+    const used = (inputTokens: number, outputTokens: number, answered: string = model): Promise<ChatEvent> => this.record(id, live, { type: "model.responded", model: answered, inputTokens, outputTokens });
     try {
       const result = await chatTurn({
         provider,
@@ -477,7 +477,7 @@ export class ChatManager {
         onRestart: () => this.tell(live, { type: "text", chunk: "", restart: true }),
         onThinking: (chars) => this.tell(live, { type: "text", chunk: "", thinking: chars }),
         onTool: (use) => void this.record(id, live, { type: "chat.tool", tool: use.tool, target: use.target, ok: use.ok, ...(use.wrote === undefined ? {} : { wrote: use.wrote }) }),
-        onCall: (usage) => void used(usage.inputTokens, usage.outputTokens),
+        onCall: (usage) => void used(usage.inputTokens, usage.outputTokens, usage.model),
       });
       await this.record(id, live, { type: "chat.answered", text: result.text === "" ? "(The model sent an empty reply.)" : result.text });
 

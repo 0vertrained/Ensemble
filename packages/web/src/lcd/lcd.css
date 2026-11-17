@@ -255,6 +255,11 @@
 .app .lines > li { margin: 0 0 9px; overflow-wrap: anywhere; }
 .app .lines > li.hang { display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 12px; align-items: baseline; }
 .app .lines:last-child, .app .lines > li:last-child { margin-bottom: 0; }
+/* A model service: what it is called, what is known of it, and the key that removes it at the end of its row. */
+.app .lines.services > li { display: grid; grid-template-columns: minmax(0, 1fr) max-content; column-gap: 12px; row-gap: 3px; align-items: start; padding: 9px 12px; border: 3px solid var(--ghost); }
+.app .lines.services > li > .lbl { grid-column: 1 / -1; }
+.app .sub { margin: 12px 0 9px; font: inherit; font-size: 22px; text-transform: uppercase; }
+.app .sub:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 .app .sub { margin: 18px 0 6px; font-size: 24px; line-height: 27px; font-weight: 400; text-transform: uppercase; }
 .app .path { overflow-wrap: anywhere; }
 .app .arrive { animation: lcd-scan 0.36s steps(8, end) both; }

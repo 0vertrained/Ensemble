@@ -5,6 +5,7 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import {
+  ANTHROPIC_URL,
   JsonlEventStore,
   OLLAMA_CLOUD_URL,
   OllamaProvider,
@@ -33,7 +34,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
-import { ChatManager, ModelAccess, Owner, RunManager, SettingsStore, WikiEmbedding, readCommit, startUiServer } from "@ensemble/server";
+import { ChatManager, ModelAccess, Owner, RunManager, SettingsStore, WikiEmbedding, readCommit, startUiServer, type SavedService } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 
 const DEFAULT_MODEL = "gemma4:31b";
@@ -412,8 +413,15 @@ async function ui(argv: string[]): Promise<number> {
   if (dailyTokens !== undefined && (!Number.isInteger(dailyTokens) || dailyTokens < 0)) throw new Error("ENSEMBLE_DAILY_TOKENS must be a whole number of tokens; 0 means no limit");
   const dailyUsd = env["ENSEMBLE_DAILY_USD"]?.trim() ? Number(env["ENSEMBLE_DAILY_USD"]) : undefined;
   if (dailyUsd !== undefined && (!Number.isFinite(dailyUsd) || dailyUsd < 0)) throw new Error("ENSEMBLE_DAILY_USD must be an amount in dollars; 0 means no limit");
+  // A key in the environment sets a service up without the app: the same names other tools read.
+  const envServices: SavedService[] = [
+    ...(env["ANTHROPIC_API_KEY"]?.trim() ? [{ id: "anthropic", kind: "anthropic" as const, name: "Anthropic", baseUrl: env["ANTHROPIC_BASE_URL"]?.trim() || ANTHROPIC_URL, apiKey: env["ANTHROPIC_API_KEY"].trim() }] : []),
+    ...(env["OPENAI_API_KEY"]?.trim() ? [{ id: "openai", kind: "openai" as const, name: "OpenAI", baseUrl: env["OPENAI_BASE_URL"]?.trim() || "https://api.openai.com/v1", apiKey: env["OPENAI_API_KEY"].trim() }] : []),
+    ...(env["OPENROUTER_API_KEY"]?.trim() ? [{ id: "openrouter", kind: "openai" as const, name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", apiKey: env["OPENROUTER_API_KEY"].trim() }] : []),
+  ];
   const access = new ModelAccess({
     store: await SettingsStore.open(dataDir),
+    envServices,
     ...(env["OLLAMA_API_KEY"] ? { envKey: env["OLLAMA_API_KEY"] } : {}),
     ...(env["OLLAMA_HOST"] !== undefined ? { host: env["OLLAMA_HOST"] } : {}),
     ...(dailyTokens === undefined ? {} : { envDailyTokens: dailyTokens }),
@@ -432,12 +440,13 @@ async function ui(argv: string[]): Promise<number> {
     samples: { tasklist: path.join(root, "examples", "tasklist") },
     provider: () => access.provider(),
     defaultModel,
+    chosen: () => access.models,
     dailyTokens: () => access.dailyTokens,
     dailyUsd: () => access.dailyUsd,
     boostModel: () => access.boostModel,
     account: access.account,
   });
-  const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, provider: () => access.provider(), model: () => defaultModel });
+  const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, provider: () => access.provider(), model: () => access.models.aide ?? access.models.fast ?? access.models.strong ?? defaultModel });
   // A conversation spends from the same day as the runs, and so does embedding the wiki.
   manager.countAlso(async (since) => (await chats.tokensSince(since)) + (await embedding.tokensSince(since)));
   embedding.limitBy(() => manager.mayEmbed());
@@ -463,7 +472,8 @@ async function ui(argv: string[]): Promise<number> {
   });
   console.log(`Ensemble is open at ${server.url}`);
   if (allowHosts.length > 0) console.log(`It also answers to ${allowHosts.join(", ")}, for a private network that forwards to it.`);
-  console.log(access.canRun ? `Models come from ${env["OLLAMA_HOST"] ?? OLLAMA_CLOUD_URL}.` : "No model key is set yet, so only the demo can run. Add one in the app, under Settings.");
+  const ready = access.services.filter((service) => service.ready);
+  console.log(ready.length > 0 ? `Models come from ${ready.map((service) => `${service.name} (${service.address})`).join(" and ")}.` : "No model key is set yet, so only the demo can run. Add one in the app, under Settings.");
   console.log(describeSandbox(sandbox.status));
   if (access.dailyTokens > 0) console.log(`All runs together may use ${access.dailyTokens.toLocaleString("en-US")} tokens a day.`);
   if (access.dailyUsd > 0) console.log(`Runs stop once the model account has used $${access.dailyUsd.toFixed(2)} in a day.`);

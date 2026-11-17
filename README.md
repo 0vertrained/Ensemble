@@ -36,7 +36,7 @@ npm install
 npm run ui
 ```
 
-This builds everything and opens the app at `http://localhost:4317`. Without a key, **Watch the demo** runs the scripted team so you can see the whole thing work. Add an Ollama key under **Settings** (or start the app with `OLLAMA_API_KEY` set) and **Start a run** points the team at the sample project, a copy of a folder on your computer, or a copy of a public GitHub repository.
+This builds everything and opens the app at `http://localhost:4317`. Without a key, **Watch the demo** runs the scripted team so you can see the whole thing work. Add an Ollama key under **Settings** (or start the app with `OLLAMA_API_KEY` set), or add another model service there, and **Start a run** points the team at the sample project, a copy of a folder on your computer, or a copy of a public GitHub repository.
 
 - **One display, on every screen.** The app is drawn as a one-colour segment display, light on dark by default. Tap the clock, or choose in **Settings**, for dark on light. The clock, the link to the server, the alert bell and a gauge of what today has used run along the top of every screen; on a run's own screen the gauge is that run's budget.
 - **The team is in the room.** Each agent is a robot at a seat, and how it moves is what it is doing: typing while it works, looking about while it waits, waving when it needs you, powered down when it is done. The room stands down the left of every screen, and at the top on a phone. The large line above it says whether anyone needs you.
@@ -59,6 +59,7 @@ This builds everything and opens the app at `http://localhost:4317`. Without a k
 - **It answers this computer only.** The server listens on localhost, refuses requests addressed to any other name, and needs the page's own token for anything that changes state.
 - **A password where others can reach it.** Started with `--listen` on a private network address, the app asks for the owner's password before it answers anything. The first person to open it chooses the password. It is kept as an scrypt hash, a browser is signed in by a cookie scripts cannot read, and five wrong tries in a row lock sign-in for a growing while. `reset-password` forgets it for an owner who is locked out.
 - **The key stays put.** A key entered in Settings is checked with Ollama, kept in one file only your account can read, and never sent back to a page. No agent and no command of a run can read it.
+- **More than one model service, and a backup.** **Settings** adds services beside Ollama: Anthropic, OpenAI and OpenRouter by name, and anything else that speaks the OpenAI API by its address, such as LM Studio or vLLM on your own machine. A model on one is written with the service in front, `anthropic/claude-sonnet-5-5`, and a name with nothing in front is Ollama's, as it always was. You choose the model for the roles that design, write and check code, for the lighter roles, for the aide and for any single role. You can also name up to three backups. When a model does not answer, after the attempts its service is given, the same call goes to the first backup and the run goes on. The run's page says whose call moved, from which model to which, and what the first one's service said.
 - **A day has a ceiling, in dollars and in tokens.** Ollama bills per token and reports what an account has used. Settings shows that figure and what is left on the plan, and holds a daily dollar limit checked against it: once reached, no run starts and the runs that are going are stopped. It counts spending from anywhere, such as a GitHub workflow using the same account. Ollama's figures arrive late, so a daily token limit, counted here as each reply arrives, holds in the meantime: a run is given only what is left of it.
 
 The display has three rules. There is one ink: things differ by being lit, half lit or unlit, by size, and by being inverted. Inverted and still is a key to press or an end to look at; inverted and blinking is someone who needs you. Nothing eases: frames flip, text types, segments light. With reduced motion switched on in the system, nothing moves and everything stays visible.
@@ -145,6 +146,7 @@ It prints the plan and waits for you to approve it (`--yes` skips the question).
 | `ENSEMBLE_MODEL_STRONG` | Model for the architect, designer, tech lead, developers, reviewer, QA and security | `ENSEMBLE_MODEL` |
 | `ENSEMBLE_MODEL_FAST` | Model for the product owner and release notes | `ENSEMBLE_MODEL` |
 | `ENSEMBLE_ROLE_MODELS` | A model for single roles, as `reviewer=name,qa=name` | none |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` | In the app only: sets that service up without adding it in Settings. `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` move the first two | none |
 | `ENSEMBLE_EMBED_MODEL` | Embedding model for the wiki's search by meaning, until one is named in Settings | `embeddinggemma` |
 | `ENSEMBLE_EMBED_HOST` | An Ollama server that makes the embeddings, where the one above does not. It is never sent the key | `OLLAMA_HOST` |
 
@@ -221,6 +223,9 @@ The rules the engine enforces:
 - **Every loop is bounded.** Rework and fix rounds have limits. Running out escalates to a human instead of looping.
 - **Budgets.** A run has a ceiling on model calls, tokens and cost, checked before every call.
 - **A slow model is not a dead one.** Every reply is read as it arrives, and there is no limit on how long one may take while it keeps coming, so a model that reasons for many minutes is left to finish. A reply that goes quiet for ten minutes, or breaks off, is asked for again, twice at most. When a run is stopped or fails, the calls it was still in are cut short instead of being waited and paid for.
+- **A model's name says where it lives.** A model is one string everywhere: in a run's settings, in its log, in the price table. The service is the part before the first slash, when a service goes by that name, so nothing that already held a model's name had to change shape to hold a second service. Each service has an adapter that turns the one request the engine makes into that service's wire format and reads its stream back; watching a reply and asking again are shared by all of them.
+- **A backup is a wrapper, and it is logged.** Falling back is done by one provider wrapped around the others, so the engine, the aide and anything added later get it without knowing about it. It reports each switch through the request it was given, and the run writes that into its log as an event: a run that finished on a backup says so, and its replies are priced as the model that wrote them.
+- **A model that failed is rested.** By the time a call fails for good its service has been asked three times, and a model that goes quiet is given ten minutes each time. Paying that on every call would turn one outage into an afternoon. So a model that failed is left alone for five minutes and the calls that follow go straight to the backup. When every model in the line is resting they are all asked anyway: a model that may be down is a better bet than none.
 - **Commands are shut in.** Where the machine has a sandbox, the install command and every test run execute inside it, and the run log records whether each one was isolated.
 - **Untrusted input is fenced.** The request, repository contents, tool results and command output are marked as data in every prompt.
 - **Everything is an event.** The run is an append-only log. Status, cost per role and the timeline are computed from it, and any run can be replayed.
@@ -275,9 +280,11 @@ benchmarks      tasks with hidden checks and reference solutions
 | `core/src/retrieval.ts` | Finding the passages that answer a question: by words, by meaning, and the two merged |
 | `core/src/providers/ollama-embed.ts` | Embeddings from Ollama, for search by meaning |
 | `core/src/provider.ts` | The model interface and the scripted provider |
-| `core/src/providers/ollama.ts` | Ollama Cloud and local Ollama |
+| `core/src/providers/wire.ts` | What every model service adapter shares: one attempt watched, asking again, reading a stream |
+| `core/src/providers/ollama.ts`, `openai.ts`, `anthropic.ts` | Ollama Cloud and local Ollama; any service that speaks the OpenAI chat API; Anthropic's Messages API |
+| `core/src/providers/services.ts`, `backup.ts` | Sending a call to the service its model names; turning to a backup when a model does not answer |
 | `server/src/chats.ts` | Conversations with the aide, kept as logs; the tools that read the runs and put one up; starting a run that was put up |
-| `server/src/settings.ts` | The saved model key, the daily limits and the embedding model |
+| `server/src/settings.ts` | The model services and their keys, which model does what, the daily limits and the embedding model |
 | `server/src/embedding.ts` | The wiki's embeddings as the server gives them: the key as it stands, counted toward the day |
 | `server/src/account.ts` | What the Ollama account reports: dollars used today and what is left |
 | `server/src/owner.ts` | The owner's password, sessions and lockout |
@@ -300,7 +307,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | Milestone | Scope |
 | --- | --- |
 | M0 (done) | Orchestrator kernel, scripted provider, CLI, tests |
-| M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux and macOS (done); continuing a stopped or interrupted run from its log (done); other providers, git worktrees per developer |
+| M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux and macOS (done); continuing a stopped or interrupted run from its log (done); other model services, a model per role chosen in Settings and a backup model (done); git worktrees per developer |
 | Beyond the factory (started) | An aide to talk to, a wiki it keeps with a graph of its pages, and skills it writes for itself (done); the team handed the wiki pages that answer its request, found by words and by meaning, and looking in the wiki for itself mid-run (done); one key that files a finished run back into it (done); the aide thinking an idea through and putting up a run for you to start (done); the team reading skills, every finished run filed without being asked, keeping the skills in order as they grow, reaching the aide from a messaging app |
 | M2 | GitHub App: issue in, draft pull request out |
 | M3 (started) | Web UI: live run view, approving a plan and sending it back, replay, new-run form (done); every screen on one segment display, the phone monitor and Overclock (done); key and daily limit in Settings, owner password on a server (done); benchmark results, team settings, accounts for more than one person |
@@ -315,6 +322,11 @@ benchmarks      tasks with hidden checks and reference solutions
 - On macOS a test that opens a port of its own, or writes straight to `/tmp`, is refused, so a project that passes on Linux can fail there. The macOS sandbox uses `sandbox-exec`, which Apple marks as deprecated though its own tools still rely on it; it was tested on macOS 26 on Apple silicon only.
 - Installing a project runs that project's install scripts with the network on. They are shut in like everything else, but they can send out whatever is in the copy of the project.
 - The dollar limit works from Ollama's own figures, which arrive late and are read at most every fifteen seconds, so the account can pass it by what was spent in that gap. The token limit bounds the gap, and can itself be passed by the one reply being written when it is reached.
+- The adapters for Anthropic and for services that speak the OpenAI API follow each API's published wire format and have been tried against stand-in services that speak it, over real connections. They have not been tried against the services themselves: no key for one was at hand.
+- The dollar limit reads Ollama's account only. What another service charges is not read, so only the token limit covers it. The price of a model on another service is not known to the app either, so a run's cost shows as zero for it.
+- A backup is tried when a model's service fails or refuses, not when a model answers badly. A reply that does not fit its schema is sent back to the same model, as before.
+- Which models are resting is kept by each run for itself and is not saved. A run that is continued asks its first model again.
+- The `run` command on the command line still talks to Ollama only. Other services and backups are in the app.
 - The app learns how many tokens a reply took only when the reply is complete. One that is cut short or asked for again was still charged for by the model service, so today's token count can run under what the account was billed. The dollar limit reads the account itself and is not affected.
 - Work in an existing repository has been tested with a scripted model and on small projects. How well a given model uses the tools on a large codebase is not measured yet.
 - The app is for one person. On your own computer it answers that computer only and asks for nothing. On a private server it asks for one password, the owner's; there are no accounts. It does not encrypt its own traffic, so it refuses to listen anywhere but localhost or a Tailscale address.

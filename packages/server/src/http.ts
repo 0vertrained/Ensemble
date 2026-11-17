@@ -16,7 +16,7 @@ import { SkillError, WikiError, describeSandbox, type Skills, type Wiki } from "
 import type { ChatManager } from "./chats.js";
 import type { Owner } from "./owner.js";
 import { RunError, type RunManager, type StartRequest } from "./runs.js";
-import { DEFAULT_EMBED_MODEL, type ModelAccess } from "./settings.js";
+import { DEFAULT_EMBED_MODEL, MOST_BACKUPS, type ModelAccess } from "./settings.js";
 
 export interface UiServerOptions {
   manager: RunManager;
@@ -262,6 +262,8 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       version: { commit: options.commit ?? null, since },
       // The model a boost moves an agent to, or null while none has been chosen.
       boostModel: options.access?.boostModel ?? null,
+      // Every model service and which model does what. A key is never part of it: only where it comes from and how it ends.
+      models: { services: options.access?.services ?? [], chosen: options.access?.models ?? {}, mostBackups: MOST_BACKUPS },
       // How the wiki's pages are found, the embedding model search by meaning is set to, and whether embeddings come
       // from a server of their own rather than the one the team's key is for. Null without a wiki.
       search:
@@ -344,6 +346,9 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
         if (body.dailyTokens !== undefined) await access.setDailyTokens(body.dailyTokens);
       }
       else if (parts[1] === "boost") await access.setBoostModel((await readJson<{ model?: unknown }>(req)).model);
+      else if (parts[1] === "services" && parts[2] === undefined) await access.setService(await readJson<unknown>(req));
+      else if (parts[1] === "services" && parts[2] !== undefined && parts[3] === "remove") await access.removeService(parts[2]);
+      else if (parts[1] === "models") await access.setModels(await readJson<unknown>(req));
       else throw new RunError(404, "There is nothing at that address.");
       return send(res, 200, await state());
     }
