@@ -44,8 +44,8 @@ jobs:
     # reaches it that has not passed the job above. Main only ever moves forward: if it has gone somewhere
     # else since the branch was cut, this fails and the branch stays where it is.
     #
-    # GitHub does not let a check change a workflow file on a branch, so a commit that touches this folder
-    # cannot be put on main this way and has to be pushed there by a person.
+    # A commit that changes a file in this folder is put on main the same way as any other. Moving main to a
+    # commit that is already in the repository is not a push of that file, so nothing more is asked of the check.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/ship/')
     needs: test
     runs-on: ubuntu-latest
