@@ -333,6 +333,10 @@
 .app .pick > label:has(input:checked) { background: var(--ink); color: var(--bg); }
 .app .pick > label:has(input:focus-visible) { z-index: 1; outline: 3px solid var(--ink); outline-offset: 3px; }
 .app .fld textarea.low { min-height: 78px; }
+/* The days of a week, each one a key that stays down. Seven share the width of a phone, and none is too small to press. */
+.app .pick.days { display: flex; max-width: 342px; }
+.app .pick.days > label { flex: 1 1 0; min-width: 0; justify-content: center; padding: 0; }
+.app .pick.days > label:hover:has(input:checked) { background: var(--ink); }
 /* A tool that waits for a yes: what would be sent is shown whole, as it would be sent. */
 .app .sign + .sign { margin-top: 9px; }
 .app .ask-what { margin: 0 0 9px; overflow-wrap: anywhere; }
@@ -343,6 +347,9 @@
 .app .found-says:empty { display: none; }
 .app .runs.found { margin: 9px 0 0; border-top: 3px dotted var(--mid); }
 .app .saved::before { content: "OK"; margin-right: 12px; padding: 0 6px; border: 3px solid var(--ink); font-size: 20px; }
+/* An answer that is not something done: said in the same place, without the mark of a thing that went through. */
+.app .said { max-width: 78ch; margin: 9px 0 0; overflow-wrap: anywhere; }
+.app .said:empty { display: none; }
 
 /* Forms. */
 .app .fld { min-width: 0; max-width: 690px; margin: 18px 0 0; padding: 0; border: 0; }

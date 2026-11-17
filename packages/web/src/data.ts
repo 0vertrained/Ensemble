@@ -81,6 +81,58 @@ export interface NotifyView {
   standard: string;
 }
 
+export type OrderTrigger =
+  | { kind: "times"; days: number[]; at: string; zone: string }
+  | { kind: "issues"; repo: string; label: string; authors: string[]; mostPerDay: number };
+
+/** One thing a standing order did, or did not do. */
+export interface OrderNote {
+  at: string;
+  what: "started" | "skipped" | "failed";
+  run?: string;
+  issue?: number;
+  why?: string;
+  /** Set when you pressed the order's key, rather than the order acting by itself. */
+  by?: "you";
+  /** How many times in a row the same thing happened, when more than once. */
+  times?: number;
+}
+
+/** A request that starts by itself: at set times, or when an issue is labelled. */
+export interface OrderView {
+  id: string;
+  name: string;
+  on: boolean;
+  trigger: OrderTrigger;
+  /** When it starts, in words. */
+  when: string;
+  /** What it works on, in words. */
+  project: string;
+  request: StartRequest;
+  dueAt?: string;
+  lookedAt?: string;
+  trouble?: string;
+  /** Why nothing more starts for now, when something holds it back. */
+  waiting?: string;
+  lastRun?: { id: string; title: string; status: RunSummary["status"]; live: boolean; asks: number; startedAt: string };
+  notes: OrderNote[];
+  taken: number;
+}
+
+export interface OrdersView {
+  orders: OrderView[];
+  most: number;
+  mostWatching: number;
+  /** How often a repository's issues are looked at, in minutes. */
+  looksEvery: number;
+}
+
+/** What became of a press on an order's key: the run it started, or the words for why there is none. */
+export interface Went {
+  run?: RunSummary;
+  said: string;
+}
+
 /** Who can be given something from outside: the aide, and the roles that plan and build. */
 export type OutsideUser = "aide" | "product_owner" | "architect" | "tech_lead" | "developer" | "qa";
 
@@ -344,6 +396,13 @@ export const saveNotify = (notify: {
 }): Promise<ServerState> => call<ServerState>("/api/settings/notify", notify);
 export const testNotify = (): Promise<ServerState> => call<ServerState>("/api/settings/notify/test", {});
 export const renameNotifyTopic = (): Promise<ServerState> => call<ServerState>("/api/settings/notify/topic", {});
+
+export const getOrders = (): Promise<OrdersView> => call<OrdersView>("/api/orders");
+/** Add an order, or change the one whose id is given. */
+export const saveOrder = (order: { id?: string; name: string; trigger: Partial<OrderTrigger> & { kind: OrderTrigger["kind"] }; request: Partial<StartRequest> }): Promise<OrdersView> => call<OrdersView>("/api/orders", order);
+export const turnOrder = (id: string, on: boolean): Promise<OrdersView> => call<OrdersView>(`/api/orders/${encodeURIComponent(id)}/turn`, { on });
+export const removeOrder = (id: string): Promise<OrdersView> => call<OrdersView>(`/api/orders/${encodeURIComponent(id)}/remove`, {});
+export const orderNow = (id: string): Promise<OrdersView & { went: Went }> => call<OrdersView & { went: Went }>(`/api/orders/${encodeURIComponent(id)}/now`, {});
 
 export const answerTool = (run: string, ask: string, allowed: boolean): Promise<unknown> => call(`/api/runs/${run}/asks/${encodeURIComponent(ask)}`, { allowed });
 export const importLog = (log: string, label: string): Promise<RunSummary> => call<RunSummary>("/api/import", { log, label });

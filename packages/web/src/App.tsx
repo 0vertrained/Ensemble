@@ -19,6 +19,7 @@ import { Key, Notice, Panel, Robot, Tag, number, plural } from "./lcd/ui.js";
 import { Monitor } from "./monitor/Monitor.js";
 import { Chat, SkillsView, WikiEdit, WikiHome, WikiPageView } from "./Knowledge.js";
 import { stoppedLine } from "./model/stopped.js";
+import { OrderEdit, OrdersHome } from "./Orders.js";
 import { RunView } from "./RunView.js";
 import { Settings } from "./Settings.js";
 import { Door, Shell } from "./Shell.js";
@@ -26,7 +27,7 @@ import { SignIn } from "./SignIn.js";
 import { AppProvider, useApp } from "./store.js";
 
 /**
- * The view named by the address, such as "runs", "new", "settings", "chat", "wiki" or "run-<id>". Plain names, because that is all a
+ * The view named by the address, such as "runs", "new", "settings", "chat", "wiki", "orders" or "run-<id>". Plain names, because that is all a
  * hosted page is allowed to keep in its address. A link to a part of a run changes the address too; those names are
  * not views, so the view stays as it was.
  */
@@ -34,8 +35,8 @@ function useRoute(): string {
   const read = (previous: string): string => {
     const name = window.location.hash.replace(/^#/, "");
     if (name === "" || name === "runs") return "runs";
-    const views = ["new", "settings", "monitor", "chat", "wiki", "skills", "write"];
-    const families = ["monitor?", "new?", "run-", "chat-", "wiki-", "write-", "write?"];
+    const views = ["new", "settings", "monitor", "chat", "wiki", "skills", "write", "orders"];
+    const families = ["monitor?", "new?", "run-", "chat-", "wiki-", "write-", "write?", "order-"];
     return views.includes(name) || families.some((family) => name.startsWith(family)) ? name : previous;
   };
   const [route, setRoute] = useState(() => read("runs"));
@@ -127,6 +128,9 @@ function Home() {
           </button>
           <a className="btn" href="#chat">
             Talk to the aide
+          </a>
+          <a className="btn" href="#orders">
+            Standing orders
           </a>
           <a className="btn" href="#wiki">
             Wiki
@@ -468,6 +472,10 @@ function Screens() {
   else if ((route === "monitor" || route.startsWith("monitor?")) && !isStatic) screen = <Monitor />;
   else if ((route === "new" || route.startsWith("new?")) && !isStatic) screen = <NewRun key={route} />;
   else if (route === "settings" && !isStatic) screen = <Settings />;
+  // What starts by itself needs a server to start it.
+  else if (route === "orders" && !isStatic) screen = <OrdersHome />;
+  else if (route === "order-new" && !isStatic) screen = <OrderEdit key={route} />;
+  else if (route.startsWith("order-") && !isStatic) screen = <OrderEdit id={route.slice(6)} key={route} />;
   // The aide, the wiki and the skills need a server too.
   else if ((route === "chat" || route.startsWith("chat-")) && !isStatic) screen = <Chat id={route === "chat" ? undefined : route.slice(5)} />;
   else if (route === "wiki" && !isStatic) screen = <WikiHome />;
