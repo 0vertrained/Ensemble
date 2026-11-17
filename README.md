@@ -70,6 +70,7 @@ This builds everything and opens the app at `http://localhost:4317`. Without a k
 - **Work that starts by itself.** **Standing orders** holds requests you write once. An order starts at the times you set, on the days you choose, by the clock of your own time zone: the team takes it up every weekday at seven, say. Each one starts a run the way your own press does, so the day's limits let it in or keep it out, the team works on a copy, and its plan waits for you before any code is written. An order starts nothing while a run it started is still going or waiting for you, and a time that passed while the app was switched off is skipped and said so, not made up later. Each order shows when it starts next and what it did lately, and has keys to start it now, turn it off, change it and remove it.
 - **An issue can start it.** An order can watch a public GitHub repository instead: when an open issue carries the label you chose, and was opened by an account you named, the issue becomes the request and the team works on a copy of that repository. Issues are taken oldest first, one at a time, each one once, and only so many in a day. The app reads the issues the way anyone can, without signing in, and writes nothing back: no comment, no label, no pull request.
 - **A message when a run needs you.** **Settings** can send a short message to your phone when a plan is waiting, when an agent asks to use a tool, when a run ends, and when a standing order did not start. It goes through [ntfy](https://ntfy.sh): you install its app and follow a topic whose name the app makes up, so nobody else can guess it. A message says which run it is about and why, and links back to the run. It never holds code, a plan, or anything an agent wrote, and you can have it leave out the run's name too. Turning it on sends one message first, so a server that will not take it is found out there.
+- **The same app in a terminal.** The app hands out a terminal version of itself as one file that needs only Node. It opens on a line to type at: what you type is said to the aide, whose answer is written as it comes, and a line that starts with a slash is a command. From there you can start a run the aide put up, read a plan and approve it, answer a tool that waits, watch the team work, and be told when a run needs you. **Settings** shows the two lines that fetch it and run it.
 - **A day has a ceiling, in dollars and in tokens.** Ollama bills per token and reports what an account has used. Settings shows that figure and what is left on the plan, and holds a daily dollar limit checked against it: once reached, no run starts and the runs that are going are stopped. It counts spending from anywhere, such as a GitHub workflow using the same account. Ollama's figures arrive late, so a daily token limit, counted here as each reply arrives, holds in the meantime: a run is given only what is left of it.
 
 The display has three rules. There is one ink: things differ by being lit, half lit or unlit, by size, and by being inverted. Inverted and still is a key to press or an end to look at; inverted and blinking is someone who needs you. Nothing eases: frames flip, text types, segments light. With reduced motion switched on in the system, nothing moves and everything stays visible.
@@ -101,6 +102,34 @@ The log above the keys is the chosen agent's own lines as they arrive, with how 
 - **Every command is on the record.** Each is written to the run's log with its time and the agent it was aimed at, and shows in the replay.
 - **A boost spends the run's own budget.** A boosted agent's calls count against the same ceilings as everyone's, and the run stops at them as it always does.
 - **The three taps hide the mode; they do not protect it.** The commands are requests to the server like any other: they need the page's token, and the owner's password where the app asks for one.
+
+### In a terminal
+
+The app hands out a terminal version of itself. On any computer with Node 22 that can reach the app:
+
+```sh
+curl -o ensemble.mjs http://localhost:4317/ensemble.mjs
+node ensemble.mjs
+```
+
+From this repository, `node packages/cli/dist/main.js term` is the same thing. `--server` or `ENSEMBLE_SERVER` says where the app is when it is not on this computer, and the address is remembered once it has answered.
+
+| Type | What it does |
+| --- | --- |
+| anything | Says it to the aide. Ctrl+C stops an answer that is being written. |
+| `/start` | Starts the run the aide last put up. `/start demo` starts the demo. |
+| `/runs`, `/run`, `/watch` | Lists the runs, says how one stands, or follows one as it happens until it ends or needs you. |
+| `/plan`, `/approve`, `/sendback <why>` | Reads the plan that waits, approves it, or sends it back with the reason. |
+| `/asks`, `/allow`, `/deny` | Shows the tools that wait for an answer with what each would be sent, and answers the one that has waited longest. |
+| `/stop`, `/continue [note]`, `/again` | Stops a run, picks one up where it stopped, or starts one over. |
+| `/orders`, `/order now\|on\|off <n>` | Lists the standing orders and acts on one. |
+| `/wiki <question>`, `/status`, `/help` | Searches the wiki, says how the server stands, lists every command. |
+
+- **It is the app's client.** It talks to the app that is running, the way a page does, and can do nothing a page cannot. It holds no model key. Where the app asks for the owner's password, so does it, without showing what is typed. It keeps the session, never the password, in `~/.config/ensemble/terminal.json`, which only your account can read.
+- **Things still wait for your yes.** `/approve` says which plan and how many tasks, and asks. `/allow` shows exactly what the tool would be sent, and asks. `/stop` asks. A run the aide put up starts only when you type `/start`.
+- **It tells you when you are needed.** At the line it looks every few seconds, and writes above what you are typing when a run needs you, finishes or stops.
+- **What a model wrote is printed, never obeyed.** Escape sequences and control characters are taken out of everything a model, a tool or an issue wrote before it reaches your screen, so nothing can recolour it, move the cursor, rename the window or write over a line you have read.
+- **One thing and leave, for scripts.** A command after the file's name is done and it exits: `node ensemble.mjs runs --json`, `node ensemble.mjs watch`, which exits with 1 when the run did not succeed, or `node ensemble.mjs ask "what did the last run change?"`. `--yes` answers the questions that only confirm; without it, and with nobody at the keyboard, a command that needs a yes fails and says so. `ENSEMBLE_PASSWORD` gives the password to a script.
 
 ### Isolation
 
@@ -269,6 +298,9 @@ The team works to a fixed process. The aide does not: it is one agent in a loop,
 - **Embeddings are an addition, never a requirement.** Not every model service makes them, and a key may be allowed chat and not embeddings. Search by words always works; when the service refuses or fails, search says why, goes on by words, and tries again after ten minutes. Vectors are kept beside the pages by a fingerprint of their text, so a passage is embedded once and again only when it changes. What embedding uses counts toward the daily limits, and stops with them.
 - **A role's look in the wiki is a tool like any other.** `wiki_search` and `wiki_read` are requests in the same JSON a role uses to read a repository, bounded by the same four looks a turn, and allowed only to the roles that hold `wiki.read`. What they return is fenced as material to read.
 - **Skills follow a known layout.** One `SKILL.md` to a folder, with a name and a one-line description, as other agent harnesses keep them. Only the list is in every prompt; a skill's text is read when it is needed.
+- **The terminal app is one file that imports nothing but Node.** That is what lets the app hand it out by itself, and a test holds it to it. It shares the server's types and none of its code. The server writes its own commit into the copy it hands out, so a copy can tell when it has fallen behind the app it talks to.
+- **The terminal keeps no connection between requests.** The app restarts to take an update. A request sent down a connection the old app left behind would be lost, with no way to tell whether it had been done, so every request opens its own. A change that is refused because the page's token is from before the restart reads the new token and is sent once more.
+- **A reply is shown once it is known to be an answer.** The aide asks for a tool with a reply that is JSON, which the app withdraws. A page can take text back off the screen and a terminal cannot, so a reply that begins the way such a request does is held until it turns out to be an answer.
 - **A conversation is a log.** Like a run, it is one append-only file of events, and the screen is worked out from it. What a conversation uses counts toward the same daily limits as the runs.
 
 ## Layout
@@ -277,7 +309,7 @@ The team works to a fixed process. The aide does not: it is one agent in a loop,
 packages/core   the orchestrator: artifacts, roles, engine, event log, workspace
 packages/server the local server behind the app: runs, live stream, approvals
 packages/web    the app: the team's room and everything a run wrote, live or replayed
-packages/cli    the ui, run, bench, check-reviewer, models, sandbox, demo and replay commands
+packages/cli    the ui, term, run, bench, check-reviewer, models, sandbox, demo and replay commands
 examples        a small existing project for the team to work on
 benchmarks      tasks with hidden checks and reference solutions
 ```
@@ -323,6 +355,8 @@ benchmarks      tasks with hidden checks and reference solutions
 | `web/src/OutsideSettings.tsx` | The Settings panels for the web and for tool servers |
 | `web/src/Orders.tsx` | The standing orders: the list with what each did lately, and the form that adds or changes one |
 | `web/src/NotifySettings.tsx` | The Settings panel for messages to the owner's phone |
+| `web/src/TerminalSettings.tsx` | The Settings panel with the two lines that fetch the terminal app and run it |
+| `cli/src/term.ts` | The terminal app: one file that stands alone, a client of the running app |
 | `scripts/prove-tools.mjs` | The tools proof: one real run through the app that has to search the web and use a connected tool |
 | `web/src/know/graph.ts` | Where each page sits when the wiki is drawn: the same picture for the same wiki |
 | `web/src/know/talk.ts` | The runs put up in a conversation, as each stands, and where a link in an answer may lead |
@@ -339,7 +373,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | --- | --- |
 | M0 (done) | Orchestrator kernel, scripted provider, CLI, tests |
 | M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux and macOS (done); continuing a stopped or interrupted run from its log (done); other model services, a model per role chosen in Settings and a backup model (done); git worktrees per developer |
-| Beyond the factory (started) | An aide to talk to, a wiki it keeps with a graph of its pages, and skills it writes for itself (done); the team handed the wiki pages that answer its request, found by words and by meaning, and looking in the wiki for itself mid-run (done); one key that files a finished run back into it (done); the aide thinking an idea through and putting up a run for you to start (done); the web and connected tool servers (MCP) for the aide and the roles that plan and build, each tool off, asking first or allowed, and the aide reading a project's files (done); runs that start by themselves, at set times or from a labelled issue, and a message to your phone when one needs you (done); the team reading skills, every finished run filed without being asked, keeping the skills in order as they grow, reaching the aide from a messaging app |
+| Beyond the factory (started) | An aide to talk to, a wiki it keeps with a graph of its pages, and skills it writes for itself (done); the team handed the wiki pages that answer its request, found by words and by meaning, and looking in the wiki for itself mid-run (done); one key that files a finished run back into it (done); the aide thinking an idea through and putting up a run for you to start (done); the web and connected tool servers (MCP) for the aide and the roles that plan and build, each tool off, asking first or allowed, and the aide reading a project's files (done); runs that start by themselves, at set times or from a labelled issue, and a message to your phone when one needs you (done); the app in a terminal, as one file it hands out (done); the team reading skills, every finished run filed without being asked, keeping the skills in order as they grow, reaching the aide from a messaging app |
 | M2 | GitHub App: issue in, draft pull request out |
 | M3 (started) | Web UI: live run view, approving a plan and sending it back, replay, new-run form (done); every screen on one segment display, the phone monitor and Overclock (done); key and daily limit in Settings, owner password on a server (done); benchmark results, team settings, accounts for more than one person |
 | M4 (started) | Evals: reviewer check and team benchmark with hidden checks (done); more and larger tasks, team versus single agent, role ablations |
@@ -367,6 +401,9 @@ benchmarks      tasks with hidden checks and reference solutions
 - An order watches a public repository only, since it reads issues without signing in. GitHub answers 60 such requests an hour from one address, so at most six orders watch issues and each looks every ten minutes. When GitHub asks for a wait, every order waits.
 - Nothing closes or relabels an issue an order took. It stays open and labelled until you deal with it, and the order remembers the last 500 it took.
 - A run that an order starts spends up to its plan without you: the requirements, the architecture, the design and the plan are written before it waits. The day's limits are what bound that.
+- The terminal app has been tried on Linux, through a pseudo-terminal and from pipes, against the real server with scripted replies: signing in, talking to the aide, starting what it put up, approving a plan, answering a tool, and watching a run to its end. It has not been tried in Terminal or iTerm on a Mac, on Windows, over SSH, or with a real model. It needs Node 22.
+- The terminal app is a line to type at, not a full screen. It does not start a run on a folder or a repository with commands of its own: the aide puts such a run up, or the app's start form does. Standing orders can be listed, turned on and off and started from it, and are added and changed in the app.
+- In the terminal, an answer from the aide that begins with `{` or with a code fence appears all at once when it is complete, and not as it is written.
 - An order's time is acted on within half a minute of it. One that the app finds more than an hour gone, as after a night switched off, is skipped.
 - Sending the plan back ends the run. A plan cannot yet be returned to the tech lead to be revised; start the run again for a new plan.
 - Continuing a run asks again for any reply that was being written when it stopped, and that turn's look at the repository is made again with it. A call that never came back still counts against the run's model calls.

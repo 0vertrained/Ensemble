@@ -156,6 +156,31 @@ What to know:
 - **One at a time.** An order starts nothing while a run it started is still going or waiting for you, so unanswered plans do not pile up. Its card says when that is why it is waiting.
 - **The server restarts for updates.** A time that falls in a restart is acted on when the app is back. One that is found more than an hour late is skipped, and the card says so.
 
+## From a terminal
+
+The app can be typed at as well as pressed. The terminal app is a client of this server: it talks to it the way a browser does, asks for the same password, and holds no key of its own.
+
+**On your own computer.** It needs Node 22 or newer; `node --version` says which you have.
+
+1. Open the app at `http://ensemble:4317` and go to **Settings** → **From a terminal**. It shows two lines with the app's address already in them.
+2. Paste the first into a terminal. It fetches one file, `ensemble.mjs`.
+3. Paste the second. It asks for the owner's password, which is not shown as you type, and opens on a line to type at.
+
+After the first time, `node ensemble.mjs` is enough: it remembers the address and the session. The session, never the password, is kept in `~/.config/ensemble/terminal.json`, which only your account can read. When it says it is older than the app, fetch it again with the first line.
+
+**On the server itself.** Tailscale's SSH was switched on when the server was set up, so from a computer on your Tailscale network `ssh root@ensemble` opens its console. If your Tailscale access rules do not allow that, the droplet's **Recovery Console** does the same. Then:
+
+- On a server set up from now on: `ensemble`.
+- On a server set up before this was added: `node /opt/ensemble/packages/cli/dist/term.js --server http://$(tailscale ip -4):4317` the first time, and without `--server` after that.
+
+What you type is said to the aide. `/help` lists the commands: `/runs`, `/watch`, `/plan`, `/approve`, `/start` and the rest. `/quit`, or Ctrl+C on an empty line, leaves. Leaving stops nothing: the runs go on in the app.
+
+What to know:
+
+- **It can do what the app's screens can, and no more.** Every change goes through the server's own checks. Approving a plan, allowing a tool and stopping a run each ask first.
+- **It is one line at a time.** There is no start form in it. Ask the aide to put up a run and type `/start`, or use the app.
+- **`ensemble` on the server is new.** It is written by `setup.sh` and was not part of the rehearsal below.
+
 ## If the key cannot make embeddings
 
 The wiki is always searched by its words. Search by meaning, which also finds a page that says the right thing in other words, needs the model service to make embeddings, and a key that is allowed chat is not always allowed those. **Settings** → **Wiki search** says which you have, and gives the service's own answer when it refused.
