@@ -51,7 +51,9 @@ const when = (iso: string): string =>
   new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** How a run stands, as the label at the start of its row. Only one that is waiting on a person blinks. */
-function RunTag({ status }: { status: RunSummary["status"] }): ReactNode {
+function RunTag({ status, asks = 0 }: { status: RunSummary["status"]; asks?: number | undefined }): ReactNode {
+  // An agent waiting for a yes or a no about a tool needs a person as much as a plan does.
+  if (status === "running" && asks > 0) return <Tag alarm>Needs you</Tag>;
   switch (status) {
     case "awaiting_approval":
       return <Tag alarm>Needs you</Tag>;
@@ -219,7 +221,7 @@ function Home() {
               <li key={run.id}>
                 <a className="run-row" href={`#run-${run.id}`}>
                   <span>
-                    <RunTag status={run.status} />
+                    <RunTag status={run.status} asks={run.live ? run.asks : 0} />
                   </span>
                   <span className="run-title">{run.title}</span>
                   <span className="run-when">{when(run.startedAt)}</span>

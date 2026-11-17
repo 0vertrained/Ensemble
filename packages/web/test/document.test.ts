@@ -148,3 +148,44 @@ describe("the case file built from a run's events", () => {
     expect(buildDocument([...blocked, stamp({ type: "run.resumed", by: "you", limits, again: { kind: "security_review" } }, 901)]).security).toBeUndefined();
   });
 });
+
+describe("a tool that waits for the person, in the case file", () => {
+  /** One more event on the end of a log, stamped like the rest of it. */
+  const and = (log: RunEvent[], ...more: object[]): RunEvent[] => [
+    ...log,
+    ...more.map((body, i) => ({ ...body, seq: log.length + i + 1, runId: log[0]?.runId ?? "r", at: "2026-11-17T10:00:00.000Z" }) as RunEvent),
+  ];
+  const working = upTo((e) => e.type === "agent.called" && e.kind === "change_set");
+  const asked = { type: "tool.asked", ask: "a1", role: "developer", agent: "developer-1", server: "tracker", tool: "create_issue", arguments: '{\n "title": "Login fails"\n}' };
+
+  it("is listed with exactly what would be sent, and is what the page says the run is waiting for", () => {
+    const doc = buildDocument(and(working, asked));
+    expect(doc.asks).toEqual([{ id: "a1", seq: working.length + 1, agent: "developer-1", ink: "d1", server: "tracker", tool: "create_issue", arguments: '{\n "title": "Login fails"\n}', at: "2026-11-17T10:00:00.000Z" }]);
+    expect(doc.status).toBe("running");
+    expect(statusLine(doc)).toBe("Waiting for you: Dev A wants to use the tool create_issue.");
+    const two = buildDocument(and(working, asked, { ...asked, ask: "a2", role: "qa", agent: "qa", tool: "close_issue" }));
+    expect(statusLine(two)).toBe("Waiting for you: Dev A wants to use the tool create_issue, and 1 more tool waits.");
+  });
+
+  it("stops waiting once it is answered, and keeps the answer", () => {
+    const yes = buildDocument(and(working, asked, { type: "tool.answered", ask: "a1", allowed: true, by: "you" }));
+    expect(yes.asks).toEqual([]);
+    expect(yes.answers).toMatchObject([{ agent: "developer-1", ink: "d1", server: "tracker", tool: "create_issue", allowed: true, by: "you" }]);
+    expect(statusLine(yes)).not.toContain("Waiting for you");
+    const no = buildDocument(and(working, asked, { type: "tool.answered", ask: "a1", allowed: false, by: "nobody" }));
+    expect(no.answers).toMatchObject([{ allowed: false, by: "nobody" }]);
+    // An answer to a question the log does not hold changes nothing.
+    expect(buildDocument(and(working, { type: "tool.answered", ask: "zz", allowed: true, by: "you" })).answers).toEqual([]);
+  });
+
+  it("is not left waiting by a run that ended or was picked up again: whoever asked has gone", () => {
+    expect(buildDocument(and(working, asked, { type: "run.finished", status: "failed", reason: "stopped by you", cause: { kind: "stopped" } })).asks).toEqual([]);
+    const limits = { maxModelCalls: 80, maxTokens: 2_000_000, maxCostUsd: 5, reviewRounds: 2, testRounds: 2 };
+    expect(buildDocument(and(working, asked, { type: "run.resumed", by: "restart", limits })).asks).toEqual([]);
+  });
+
+  it("counts what was looked up on the web and what a connected tool was used for among what the harness did", () => {
+    const doc = buildDocument(and(working, { type: "tool.used", role: "developer", agent: "developer-1", tool: "web_search", target: "mock timers", ok: true, chars: 120 }, { type: "tool.used", role: "developer", agent: "developer-1", tool: "mcp", target: "tracker.search_issues", ok: true, chars: 40 }));
+    expect(doc.lookups.slice(-2).map((lookup) => `${lookup.ink} ${lookup.tool} ${lookup.target}`)).toEqual(["d1 web_search mock timers", "d1 mcp tracker.search_issues"]);
+  });
+});

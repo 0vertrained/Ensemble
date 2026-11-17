@@ -3,7 +3,7 @@
  * with a deck under it that plays the run back.
  */
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ApiError, continueRun, decide, getChanges, isStatic, newChat, sayToAide, startAgain, stopRun, type EndCause, type FileChange, type RunSummary } from "./data.js";
+import { ApiError, answerTool, continueRun, decide, getChanges, isStatic, newChat, sayToAide, startAgain, stopRun, type EndCause, type FileChange, type RunSummary } from "./data.js";
 import { stopChoices } from "./model/stopped.js";
 import { Key, Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
 import {
@@ -16,6 +16,7 @@ import {
   type StageState,
   type TaskView,
   type TestRun,
+  type ToolAsk,
 } from "./model/document.js";
 import { Shell, type DeviceSource } from "./Shell.js";
 import { useApp } from "./store.js";
@@ -41,6 +42,9 @@ const LOOKED: Record<string, string> = {
   list_files: "listed",
   wiki_search: "searched the wiki for",
   wiki_read: "read the wiki page",
+  web_search: "searched the web for",
+  web_read: "read the web page",
+  mcp: "used the tool",
 };
 const FOUND_BY = { words: "its words", meaning: "its meaning", both: "its words and its meaning" } as const;
 
@@ -555,6 +559,62 @@ interface StoppedProps {
  * A run that stopped short: why, the two things a person can do about it, and, when one of them cannot be done,
  * the reason. It is the first thing on the run's page, above the team's display.
  */
+/**
+ * The tools the run's agents are waiting to use. Each is shown with exactly what would be sent to it, and takes
+ * one of two answers. Nothing here is decided for the person: no answer is the default, and neither key is the
+ * louder one for any reason but that allowing is what the agent asked for.
+ */
+function ToolAsks({ runId, asks, onAnswered }: { runId: string; asks: readonly ToolAsk[]; onAnswered: () => void }): ReactNode {
+  const id = useId();
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState<{ ask: string; text: string } | undefined>();
+  const answer = async (ask: ToolAsk, allowed: boolean): Promise<void> => {
+    setBusy(ask.id);
+    setError(undefined);
+    try {
+      await answerTool(runId, ask.id, allowed);
+      // The box goes once the run has written the answer down. Focus goes where the caller says, not to the top of the page.
+      onAnswered();
+    } catch (problem) {
+      setError({ ask: ask.id, text: problem instanceof ApiError ? problem.message : "That did not go through. Try again." });
+    }
+    setBusy("");
+  };
+  return (
+    <>
+      {asks.map((ask) => (
+        <section className="sign arrive" key={ask.id} aria-labelledby={`${id}-${ask.id}`}>
+          <h2 className="sign-call alarm" id={`${id}-${ask.id}`}>
+            {WHO[ask.ink]} wants to use a tool
+          </h2>
+          <div className="sign-in">
+            <p className="ask-what">
+              The tool <span className="path">{ask.tool}</span>, on the server <span className="path">{ask.server}</span>. You asked to be asked about it first. This is what would be sent to it:
+            </p>
+            <pre className="code ask-sent" tabIndex={0} aria-label={`What would be sent to ${ask.tool}`}>
+              {ask.arguments}
+            </pre>
+            <p className="prose">Nothing is sent until you allow it. If you say no, the agent is told so and goes on without the tool.</p>
+            {error?.ask === ask.id && (
+              <p className="err" role="alert">
+                {error.text}
+              </p>
+            )}
+            <div className="keys">
+              <Key type="button" className="btn on" onClick={() => void answer(ask, true)} busy={busy !== ""}>
+                {busy === ask.id ? "Sending" : "Allow this once"}
+              </Key>
+              <Key type="button" className="btn" onClick={() => void answer(ask, false)} busy={busy !== ""}>
+                Do not allow
+              </Key>
+            </div>
+          </div>
+        </section>
+      ))}
+    </>
+  );
+}
+
 function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
   const [mode, setMode] = useState<"idle" | "continue" | "again">("idle");
   const [note, setNote] = useState("");
@@ -882,8 +942,18 @@ export function RunView({ id }: { id: string }) {
     />
   ) : undefined;
 
+  // A tool that waits for a yes or a no is the one thing on the page that needs the person, so it comes first.
+  const asksBox = canAct && doc.asks.length > 0 ? <ToolAsks runId={id} asks={doc.asks} onAnswered={() => nameRef.current?.focus({ preventScroll: true })} /> : undefined;
+
   return (
-    <Shell skip="Skip to the run" device={device} deviceOnPhone="whole" settled={settled} lead={stoppedBox} leadSkip="Skip to what you can do about this run">
+    <Shell
+      skip="Skip to the run"
+      device={device}
+      deviceOnPhone="whole"
+      settled={settled}
+      lead={asksBox ?? stoppedBox}
+      leadSkip={asksBox !== undefined ? "Skip to the tool that waits for your answer" : "Skip to what you can do about this run"}
+    >
       <h1 className="run-name" ref={nameRef} tabIndex={-1}>
         {doc.title || "Opening the run"}
       </h1>
@@ -1290,11 +1360,11 @@ export function RunView({ id }: { id: string }) {
         ) : undefined}
       </Panel>
 
-      {(doc.sentBack.length > 0 || doc.lookups.length > 0 || doc.resumes.length > 0 || doc.switches.length > 0) && (
+      {(doc.sentBack.length > 0 || doc.lookups.length > 0 || doc.resumes.length > 0 || doc.switches.length > 0 || doc.answers.length > 0) && (
         <Panel
           id="sec-harness"
           title="What the harness did"
-          by={`${plural(doc.sentBack.length, "reply", "replies")} sent back, ${plural(doc.lookups.length, "lookup")}${doc.switches.length > 0 ? `, ${plural(doc.switches.length, "call")} moved to a backup model` : ""}${doc.resumes.length > 0 ? `, picked up ${doc.resumes.length === 1 ? "once" : `${doc.resumes.length} times`}` : ""}`}
+          by={`${plural(doc.sentBack.length, "reply", "replies")} sent back, ${plural(doc.lookups.filter((lookup) => lookup.tool !== "mcp").length, "lookup")}${doc.lookups.some((lookup) => lookup.tool === "mcp") ? `, ${plural(doc.lookups.filter((lookup) => lookup.tool === "mcp").length, "use")} of a connected tool` : ""}${doc.switches.length > 0 ? `, ${plural(doc.switches.length, "call")} moved to a backup model` : ""}${doc.resumes.length > 0 ? `, picked up ${doc.resumes.length === 1 ? "once" : `${doc.resumes.length} times`}` : ""}`}
           fold
           open={false}
         >
@@ -1325,6 +1395,17 @@ export function RunView({ id }: { id: string }) {
                 <li key={item.seq}>
                   <span className="lbl">{WHO[item.ink]}</span>
                   The harness sent back {kindWords(item.kind, item.subject)}: {item.errors.join(" ")}
+                </li>
+              ))}
+            </ul>
+          )}
+          {doc.answers.length > 0 && (
+            <ul className="lines">
+              {doc.answers.map((answer) => (
+                <li key={answer.seq}>
+                  <span className="lbl">{WHO[answer.ink]}</span>
+                  asked to use <span className="path">{answer.tool}</span> on <span className="path">{answer.server}</span>.{" "}
+                  {answer.allowed ? "You allowed it." : answer.by === "you" ? "You said no, and it was not used." : "Nobody was there to ask, so it was not used."}
                 </li>
               ))}
             </ul>

@@ -324,3 +324,51 @@ describe("the monitor's room and its small arithmetic", () => {
     expect(meter.rate("qa", 10_000)).toBe(0);
   });
 });
+
+describe("an agent that waits to use a tool, on the monitor", () => {
+  const working = upTo((e) => e.type === "agent.called" && e.kind === "change_set");
+  // The developers work side by side, so which of them is first to be asked for a change is not the same every time.
+  const last = working.at(-1);
+  const dev = last?.type === "agent.called" ? last.agent : "developer-1";
+  const asked = { type: "tool.asked", ask: "a1", role: "developer", agent: dev, server: "tracker", tool: "create_issue", arguments: "{}" };
+
+  it("needs the person: its seat says what it wants, the alarm is raised, and the screen opens on it", () => {
+    const view = buildMonitor(and(working, asked));
+    expect(view.asks).toEqual([{ seat: dev, ask: "a1", tool: "create_issue", server: "tracker" }]);
+    expect(view.gate).toBeUndefined();
+    expect(seat(view, dev)).toMatchObject({ state: "gate", task: "Wants to use the tool create_issue. Waiting for your yes or no.", next: "Goes on when you answer" });
+    expect(headline(view)).toEqual({ text: "1 NEEDS YOU", alarm: true, steady: false });
+    expect(firstSeat(view)).toBe(dev);
+    expect(view.stages[2]).toBe("alarm");
+    expect(seat(view, dev).log.at(-1)).toEqual({ t: "[hold] wants tracker.create_issue", tone: "a" });
+    // Two of them, and the line counts both.
+    const two = buildMonitor(and(working, asked, { ...asked, ask: "a2", role: "qa", agent: "qa", tool: "close_issue" }));
+    expect(headline(two).text).toBe("2 NEED YOU");
+    expect(two.asks.map((ask) => ask.seat)).toEqual([dev, "qa"]);
+  });
+
+  it("goes back to work once the person has answered, and the log says what they said", () => {
+    const yes = buildMonitor(and(working, asked, { type: "tool.answered", ask: "a1", allowed: true, by: "you" }));
+    expect(yes.asks).toEqual([]);
+    expect(seat(yes, dev).state).toBe("work");
+    expect(seat(yes, dev).log.at(-1)).toEqual({ t: "[gate] create_issue allowed", tone: "c" });
+    expect(headline(yes).text).toBe("ALL CLEAR");
+    const no = buildMonitor(and(working, asked, { type: "tool.answered", ask: "a1", allowed: false, by: "you" }));
+    expect(seat(no, dev).log.at(-1)?.t).toBe("[gate] create_issue refused");
+  });
+
+  it("waits on nobody once the run has ended, was cut off, or was picked up again", () => {
+    const ended = buildMonitor(and(working, asked, { type: "run.finished", status: "failed", reason: "stopped by you", cause: { kind: "stopped" } }));
+    expect(ended.asks).toEqual([]);
+    expect(seat(ended, dev).state).not.toBe("gate");
+    expect(buildMonitor(and(working, asked), { interrupted: true }).asks).toEqual([]);
+    expect(headline(buildMonitor(and(working, asked), { interrupted: true })).text).toBe("INTERRUPTED");
+    const limits = { maxModelCalls: 80, maxTokens: 2_000_000, maxCostUsd: 5, reviewRounds: 2, testRounds: 2 };
+    expect(buildMonitor(and(working, asked, { type: "run.resumed", by: "restart", limits })).asks).toEqual([]);
+  });
+
+  it("writes what was looked up outside the project in the agent's log, in the display's short words", () => {
+    const view = buildMonitor(and(working, { type: "tool.used", role: "developer", agent: dev, tool: "web_search", target: "mock timers", ok: true, chars: 9 }, { type: "tool.used", role: "developer", agent: dev, tool: "mcp", target: "tracker.search", ok: false, chars: 0 }));
+    expect(seat(view, dev).log.slice(-2).map((line) => line.t)).toEqual(["> web? mock timers", "[fail] tool tracker.search"]);
+  });
+});

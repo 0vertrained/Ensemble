@@ -12,7 +12,7 @@ import { useDisplay } from "./lcd/display.js";
 import { jumpTo } from "./lcd/ui.js";
 import { Meter } from "./monitor/meter.js";
 import { buildMonitor } from "./monitor/model.js";
-import { AgentCard, BootScreen, ClockFace, CoolScreen, GateKeys, Headline, NavKeys, OperatorKeys, Room, StatusIcons, SummaryLine, Wiretap } from "./monitor/parts.js";
+import { AgentCard, AskKeys, BootScreen, ClockFace, CoolScreen, GateKeys, Headline, NavKeys, OperatorKeys, Room, StatusIcons, SummaryLine, Wiretap } from "./monitor/parts.js";
 import { useConsole } from "./monitor/useConsole.js";
 import { useApp } from "./store.js";
 import "./lcd/lcd.css";
@@ -122,9 +122,13 @@ function Frame({ skip, home = false, form = false, settled = false, source, ownR
   // The bell is for any run that waits on a person. For the run on this screen the events say so at once; the
   // server's list of the others is a few seconds behind.
   const shownId = source?.run?.id;
-  const asksHere = going && view.gate !== undefined;
+  const planWaits = going && view.gate !== undefined;
+  const toolWaits = going && view.asks.length > 0;
+  const asksHere = planWaits || toolWaits;
   const bell = asksHere ? shownId : asking.find((id) => id !== shownId);
   const bellIsHere = ownRun && bell !== undefined && bell === shownId;
+  // On the run's own page the plan is answered where it is written, and a tool at the top, where it is shown whole.
+  const answerAt = planWaits ? "#sec-plan" : "#ahead";
   const leads = lead !== undefined && lead !== null && lead !== false;
 
   return (
@@ -159,7 +163,7 @@ function Frame({ skip, home = false, form = false, settled = false, source, ownR
               percent={ownRun ? view.budgetPercent : today}
               percentOf={ownRun ? "This run's budget" : today === null ? "No daily limit is set" : "Today's limit"}
               needs={bell !== undefined}
-              bellHref={bell === undefined ? undefined : bellIsHere ? "#sec-plan" : `#run-${bell}`}
+              bellHref={bell === undefined ? undefined : bellIsHere ? answerAt : `#run-${bell}`}
               onBell={bellIsHere ? jumpTo : undefined}
               gaugeHref={ownRun ? undefined : "#settings"}
               test={test}
@@ -177,7 +181,7 @@ function Frame({ skip, home = false, form = false, settled = false, source, ownR
             <aside className={`dev${deviceOnPhone === "none" ? " wide-only" : deviceOnPhone === "brief" ? " brief" : ""}`} aria-label="The team">
               <div className="dev-fit" style={zoom.device < 1 ? { zoom: zoom.device } : undefined}>
                 {/* Beside a wide screen the plan is answered where it can be read, and the alarm is the way there. */}
-                <Headline c={c} still={source.past === true} href={asksHere ? (ownRun ? "#sec-plan" : source.workHref) : undefined} onFollow={ownRun ? jumpTo : undefined} />
+                <Headline c={c} still={source.past === true} href={asksHere ? (ownRun ? answerAt : source.workHref) : undefined} to={planWaits ? "the plan" : "the tool that waits"} onFollow={ownRun ? jumpTo : undefined} />
                 <div className="gap5">
                   <SummaryLine c={c} />
                 </div>
@@ -185,7 +189,11 @@ function Frame({ skip, home = false, form = false, settled = false, source, ownR
                   <Room c={c} workHref={source.workHref} />
                 </div>
                 <div className="gap12 dev-card">{c.oc ? <Wiretap c={c} /> : <AgentCard c={c} />}</div>
-                {c.oc ? (
+                {c.ask !== undefined && going ? (
+                  <div className="gap12 dev-gate">
+                    <AskKeys c={c} href={ownRun ? "#ahead" : (source.workHref ?? "#runs")} onFollow={ownRun ? jumpTo : undefined} />
+                  </div>
+                ) : c.oc ? (
                   <div className="gap12">
                     <OperatorKeys c={c} />
                   </div>
@@ -253,7 +261,7 @@ export function Shell({ device, deviceOnPhone = "none", children, ...rest }: She
     }),
     [app.shown, app.events, app.meter],
   );
-  const asking = useMemo(() => (app.runs ?? []).filter((run) => run.live && run.status === "awaiting_approval").map((run) => run.id), [app.runs]);
+  const asking = useMemo(() => (app.runs ?? []).filter((run) => run.live && (run.status === "awaiting_approval" || (run.asks ?? 0) > 0)).map((run) => run.id), [app.runs]);
   return (
     <Frame {...rest} source={device ?? picked} ownRun={device !== undefined} deviceOnPhone={deviceOnPhone} linked={app.linked} today={todayPercent(app.state)} asking={asking} icons>
       {children}

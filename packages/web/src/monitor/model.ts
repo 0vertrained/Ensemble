@@ -62,8 +62,10 @@ export interface MonitorView {
   count: Record<AgentState, number>;
   /** How much of what the run may spend is spent, 0 to 100. */
   budgetPercent: number;
-  /** The seat whose work is waiting on a person, if any is. */
+  /** The seat whose plan is waiting on a person, if it is. */
   gate: string | undefined;
+  /** The tools agents are waiting to use until a person says they may: whose seat, and which tool. */
+  asks: { seat: string; ask: string; tool: string; server: string }[];
   /** Tokens written per second of model time over the run so far, for judging the rate right now. 0 until a reply is in. */
   usualRate: number;
 }
@@ -117,7 +119,7 @@ const KIND: Record<string, { short: string; doing: string }> = {
   release_note: { short: "release", doing: "Writing the release note." },
 };
 
-const TOOL: Record<string, string> = { read_file: "read", search: "grep", list_dir: "ls", list_files: "ls", wiki_search: "wiki?", wiki_read: "wiki" };
+const TOOL: Record<string, string> = { read_file: "read", search: "grep", list_dir: "ls", list_files: "ls", wiki_search: "wiki?", wiki_read: "wiki", web_search: "web?", web_read: "web", mcp: "tool" };
 
 /** The seat an agent sits in. Developers beyond the second share the two developer seats in turn. */
 export function seatOf(agent: string): string {
@@ -168,6 +170,8 @@ interface Track {
   boosted: string | undefined;
   /** A note has been sent and no prompt has carried it yet. */
   noteWaiting: boolean;
+  /** The tool this agent is waiting to use until a person says it may. */
+  wants: { ask: string; tool: string; server: string } | undefined;
   assigned: Set<string>;
   landed: Set<string>;
   log: LogLine[];
@@ -175,7 +179,7 @@ interface Track {
 
 const fresh = (): Track => ({
   asked: false, inTurn: false, calling: false, kind: undefined, subject: undefined, attempt: 0, accepted: 0, context: 0,
-  paused: false, boosted: undefined, noteWaiting: false, assigned: new Set(), landed: new Set(), log: [],
+  paused: false, boosted: undefined, noteWaiting: false, wants: undefined, assigned: new Set(), landed: new Set(), log: [],
 });
 
 export function buildMonitor(events: readonly RunEvent[], options: { interrupted?: boolean } = {}): MonitorView {
@@ -253,6 +257,18 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
       }
       case "tool.used":
         say(event.agent, `${event.ok ? ">" : "[fail]"} ${TOOL[event.tool] ?? event.tool} ${event.target}`);
+        break;
+      case "tool.asked":
+        at(event.agent).wants = { ask: event.ask, tool: event.tool, server: event.server };
+        say(event.agent, `[hold] wants ${event.server}.${event.tool}`);
+        break;
+      case "tool.answered":
+        for (const [seat, track] of tracks) {
+          if (track.wants?.ask !== event.ask) continue;
+          // Kept short: the log panel holds thirty-three characters a line.
+          say(seat, event.allowed ? `[gate] ${track.wants.tool} allowed` : event.by === "you" ? `[gate] ${track.wants.tool} refused` : `[gate] ${track.wants.tool}: nobody to ask`);
+          track.wants = undefined;
+        }
         break;
       case "artifact.rejected":
         say(event.agent, `[fail] ${event.errors[0] ?? "sent back by the harness"}`);
@@ -340,6 +356,8 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
         status = event.status;
         reason = event.reason;
         gateOpen = false;
+        // Whoever was waiting for an answer has gone.
+        for (const track of tracks.values()) track.wants = undefined;
         break;
       case "run.resumed":
         // The run goes on from its log. Whoever was writing when it stopped lost that reply and is asked again.
@@ -351,6 +369,7 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
           if (track.calling) track.log.push(logLine("[cut] reply lost when the run stopped"));
           track.calling = false;
           track.inTurn = false;
+          track.wants = undefined;
           if (track.asked && event.note !== undefined) track.noteWaiting = true;
           if (seat === "tech-lead") track.log.push(logLine(event.by === "restart" ? "[resume] after a restart" : "[resume] continued by operator"));
         }
@@ -361,6 +380,7 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
     // The server stopped under the run. Nobody is waiting for anything any more.
     status = "interrupted";
     gateOpen = false;
+    for (const track of tracks.values()) track.wants = undefined;
   }
 
   const over = status !== "running" && status !== "awaiting_approval";
@@ -377,8 +397,10 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
     const present = status !== "idle" && !(plan.id === "designer" && designSkipped);
     const finished = over || stages.get(plan.until) === "done" || stages.get(plan.until) === "skipped";
     const atGate = gateOpen && plan.id === "tech-lead";
+    // An agent that waits for a yes or a no about a tool needs a person as much as the plan does.
+    const wants = over ? undefined : track.wants;
     const working = track.inTurn && !over;
-    const state: AgentState = !present ? "done" : atGate ? "gate" : finished && !working ? "done" : track.paused ? "paused" : working ? "work" : "wait";
+    const state: AgentState = !present ? "done" : atGate || wants !== undefined ? "gate" : finished && !working ? "done" : track.paused ? "paused" : working ? "work" : "wait";
     if (present) count[state] += 1;
     // A developer or reviewer back at work while the tests are being run is the build being reworked.
     if (present && state === "work" && lights[plan.stage] === "ghost") lights[plan.stage] = "lit";
@@ -397,7 +419,11 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
       now = Math.min(tot, reviewed.size);
     }
 
-    if (state === "gate") {
+    if (state === "gate" && wants !== undefined && !atGate) {
+      task = `Wants to use the tool ${wants.tool}. Waiting for your yes or no.`;
+      next = "Goes on when you answer";
+      if (lights[plan.stage] !== undefined) lights[plan.stage] = "alarm";
+    } else if (state === "gate") {
       task = "The plan is ready. Waiting for you to approve it.";
       next = "Developers start on it";
     } else if (state === "paused") {
@@ -454,6 +480,10 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
     count,
     budgetPercent: Math.max(0, Math.min(100, Math.round(spent * 100))),
     gate: gateOpen ? "tech-lead" : undefined,
+    asks: over ? [] : SEATS.flatMap((plan) => {
+      const wants = tracks.get(plan.id)?.wants;
+      return wants === undefined ? [] : [{ seat: plan.id, ...wants }];
+    }),
     usualRate: modelSeconds > 0 ? written / modelSeconds : 0,
   };
 }
@@ -474,12 +504,13 @@ const NEXT: Record<string, string> = {
 /** The seat the screen opens on: whoever needs a person, else whoever is working, else the first one there is. */
 export function firstSeat(view: MonitorView): string {
   const by = (state: AgentState): string | undefined => view.seats.find((seat) => seat.present && seat.state === state)?.id;
-  return view.gate ?? by("work") ?? by("paused") ?? by("wait") ?? view.seats.find((seat) => seat.present)?.id ?? "product-owner";
+  return view.gate ?? view.asks[0]?.seat ?? by("work") ?? by("paused") ?? by("wait") ?? view.seats.find((seat) => seat.present)?.id ?? "product-owner";
 }
 
 /** The large line at the top of the screen, and whether it is raising an alarm. */
 export function headline(view: MonitorView): { text: string; alarm: boolean; steady: boolean } {
-  if (view.gate !== undefined) return { text: "1 NEEDS YOU", alarm: true, steady: false };
+  const needing = (view.gate !== undefined ? 1 : 0) + view.asks.filter((ask) => ask.seat !== view.gate).length;
+  if (needing > 0) return { text: needing === 1 ? "1 NEEDS YOU" : `${needing} NEED YOU`, alarm: true, steady: false };
   switch (view.status) {
     case "idle":
       return { text: "STANDING BY", alarm: false, steady: false };

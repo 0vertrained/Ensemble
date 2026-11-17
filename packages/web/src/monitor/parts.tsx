@@ -146,7 +146,7 @@ export function StatusIcons({ c, linked, percent, percentOf, needs = c.needs, be
       {needs && bellHref !== undefined ? (
         <a
           href={bellHref}
-          aria-label="Alert: a plan is waiting for you. Go to it"
+          aria-label="Alert: something is waiting for your answer. Go to it"
           onClick={(event) => {
             c.touch();
             onBell?.(event);
@@ -156,7 +156,7 @@ export function StatusIcons({ c, linked, percent, percentOf, needs = c.needs, be
           {bell}
         </a>
       ) : (
-        <div role="img" aria-label={needs ? "Alert: approval needed" : "No alerts"}>
+        <div role="img" aria-label={needs ? "Alert: something is waiting for your answer" : "No alerts"}>
           {bell}
         </div>
       )}
@@ -179,11 +179,13 @@ export interface HeadlineProps {
   still?: boolean;
   /** Where to go to answer, on a screen that has no keys under the room for it. */
   href?: string | undefined;
+  /** What is there, as the link is named: "the plan", or "the tool that waits". */
+  to?: string | undefined;
   onFollow?: ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined;
 }
 
 /** The large line: who needs a person, or that nobody does. */
-export function Headline({ c, still = false, href, onFollow }: HeadlineProps): ReactNode {
+export function Headline({ c, still = false, href, to = "the plan", onFollow }: HeadlineProps): ReactNode {
   const top = headline(c.view);
   const quiet = top.steady || still;
   const line = (
@@ -199,7 +201,7 @@ export function Headline({ c, still = false, href, onFollow }: HeadlineProps): R
   return (
     <a
       href={href}
-      aria-label={`${top.text}. Go to the plan`}
+      aria-label={`${top.text}. Go to ${to}`}
       onClick={(event) => {
         c.touch();
         onFollow?.(event);
@@ -425,6 +427,31 @@ export function GateKeys({ c }: { c: Console }): ReactNode {
       <button type="button" className="key" onClick={c.sendBack} aria-label={c.armed === "back" ? "Tap again to send the plan back. That ends the run." : "Send back"} style={c.armed === "back" ? filled : hollow}>
         {c.armed === "back" ? "ENDS RUN?" : "SEND BACK"}
       </button>
+    </div>
+  );
+}
+
+/**
+ * The key for an agent that waits to use a tool. It is not answered from here: a yes sends something out of the
+ * app, and the person is owed a look at exactly what. So the one key leads to where that is shown, with the two
+ * answers under it.
+ */
+export function AskKeys({ c, href, onFollow }: { c: Console; href: string; onFollow?: ((event: MouseEvent<HTMLAnchorElement>) => void) | undefined }): ReactNode {
+  if (c.ask === undefined) return null;
+  return (
+    <div style={{ width: 360, display: "flex", gap: 12 }}>
+      <a
+        className="key"
+        href={href}
+        aria-label={`See it and answer: what ${c.sel.name.toLowerCase()} would send to the tool ${c.ask.tool}`}
+        onClick={(event) => {
+          c.touch();
+          onFollow?.(event);
+        }}
+        style={{ ...filled, display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none", boxSizing: "border-box" }}
+      >
+        SEE IT AND ANSWER
+      </a>
     </div>
   );
 }

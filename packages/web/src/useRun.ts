@@ -85,7 +85,11 @@ function describe(event: RunEvent | undefined): string {
     case "artifact.rejected":
       return `The harness sends back ${kindWords(event.kind, event.subject)}`;
     case "tool.used":
-      return `${who(event.role, event.agent)} looks at ${event.target}`;
+      return event.tool === "mcp"
+        ? `${who(event.role, event.agent)} uses the tool ${event.target}`
+        : event.tool === "web_search"
+          ? `${who(event.role, event.agent)} searches the web for ${event.target}`
+          : `${who(event.role, event.agent)} looks at ${event.target}`;
     case "tool.asked":
       return `${who(event.role, event.agent)} asks to use ${event.tool}, and waits for your answer`;
     case "tool.answered":

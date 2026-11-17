@@ -93,6 +93,18 @@ export interface DesignSpec {
   accessibility: string[];
 }
 
+/** A use of a tool that waits for the person: who wants it, which tool on which server, and what would be sent. */
+export interface ToolAsk {
+  id: string;
+  seq: number;
+  agent: string;
+  ink: Ink;
+  server: string;
+  tool: string;
+  arguments: string;
+  at: string;
+}
+
 export interface RunDocument {
   title: string;
   body: string;
@@ -128,6 +140,10 @@ export interface RunDocument {
   release?: { title: string; summary: string; changes: string[]; risks: string[] };
   sentBack: SentBack[];
   lookups: { seq: number; agent: string; ink: Ink; tool: string; target: string; ok: boolean }[];
+  /** Tools an agent is waiting to use until the person says it may, oldest first. `arguments` is exactly what would be sent. */
+  asks: ToolAsk[];
+  /** Every answer such a question was given: whose tool it was, and whether it was allowed. */
+  answers: { seq: number; agent: string; ink: Ink; server: string; tool: string; allowed: boolean; by: string }[];
   members: Member[];
   /** Calls a model has not answered yet. */
   writing: { agent: string; ink: Ink; kind: string; subject?: string }[];
@@ -198,6 +214,8 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
     triage: [],
     sentBack: [],
     lookups: [],
+    asks: [],
+    answers: [],
     members: [],
     writing: [],
     resumes: [],
@@ -258,6 +276,15 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
       case "tool.used":
         doc.lookups.push({ seq: event.seq, agent: event.agent, ink: inkOf(event.role, event.agent), tool: event.tool, target: event.target, ok: event.ok });
         break;
+      case "tool.asked":
+        doc.asks.push({ id: event.ask, seq: event.seq, agent: event.agent, ink: inkOf(event.role, event.agent), server: event.server, tool: event.tool, arguments: event.arguments, at: event.at });
+        break;
+      case "tool.answered": {
+        const asked = doc.asks.find((ask) => ask.id === event.ask);
+        doc.asks = doc.asks.filter((ask) => ask.id !== event.ask);
+        if (asked !== undefined) doc.answers.push({ seq: event.seq, agent: asked.agent, ink: asked.ink, server: asked.server, tool: asked.tool, allowed: event.allowed, by: event.by });
+        break;
+      }
       case "artifact.accepted": {
         const a = event.artifact as Record<string, unknown>;
         if (event.kind === "prd") doc.prd = a as unknown as Prd;
@@ -354,6 +381,8 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         if (event.reason !== undefined) doc.reason = event.reason;
         if (event.cause !== undefined) doc.cause = event.cause;
         inFlight.clear();
+        // Whoever was waiting for an answer has gone. If the work is taken up again, it asks again.
+        doc.asks = [];
         break;
       case "run.resumed":
         // Going again from where the log ends. Replies that were being written when it stopped are gone, and
@@ -362,6 +391,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         delete doc.reason;
         delete doc.cause;
         inFlight.clear();
+        doc.asks = [];
         doc.limits = { maxModelCalls: event.limits.maxModelCalls, maxTokens: event.limits.maxTokens };
         if (event.again?.kind === "security_review") delete doc.security;
         doc.resumes.push({ seq: event.seq, at: event.at, by: event.by, ...(event.note === undefined ? {} : { note: event.note }) });
@@ -390,6 +420,9 @@ export function statusLine(doc: RunDocument): string {
   if (doc.status === "failed" && /^stopped\b/i.test(doc.reason ?? "")) return sentence(doc.reason ?? "");
   if (doc.status === "failed" || doc.status === "escalated") return `Stopped. ${sentence(doc.reason ?? "The run did not finish.")}`;
   if (doc.status === "awaiting_approval") return "Waiting for you to approve the plan.";
+  // Someone waiting on the person comes before whoever is still at work: it is the one thing here that needs them.
+  const ask = doc.asks[0];
+  if (ask) return `Waiting for you: ${NAMES[ask.ink][1].replace(/^The /, "the ")} wants to use the tool ${ask.tool}${doc.asks.length > 1 ? `, and ${doc.asks.length - 1} more ${doc.asks.length === 2 ? "tool waits" : "tools wait"}` : ""}.`;
   const busy = doc.writing[0];
   if (busy) {
     const who = NAMES[busy.ink][1];

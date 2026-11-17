@@ -333,6 +333,10 @@
 .app .pick > label:has(input:checked) { background: var(--ink); color: var(--bg); }
 .app .pick > label:has(input:focus-visible) { z-index: 1; outline: 3px solid var(--ink); outline-offset: 3px; }
 .app .fld textarea.low { min-height: 78px; }
+/* A tool that waits for a yes: what would be sent is shown whole, as it would be sent. */
+.app .sign + .sign { margin-top: 9px; }
+.app .ask-what { margin: 0 0 9px; overflow-wrap: anywhere; }
+.app .ask-sent { max-height: 330px; margin: 0 0 12px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* What a search of the wiki found: one line that says so, then the passages. */
 .app .found-says { margin: 15px 0 0; }
 .app .found-says:empty { display: none; }

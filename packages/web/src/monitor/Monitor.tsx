@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useApp } from "../store.js";
 import { buildMonitor, type MonitorView } from "./model.js";
 import { stopChoices } from "../model/stopped.js";
-import { AgentCard, BootScreen, ClockFace, CoolScreen, GateKeys, Headline, NavKeys, OperatorKeys, Room, StatusIcons, StopKeys, SummaryLine, Wiretap, box } from "./parts.js";
+import { AgentCard, AskKeys, BootScreen, ClockFace, CoolScreen, GateKeys, Headline, NavKeys, OperatorKeys, Room, StatusIcons, StopKeys, SummaryLine, Wiretap, box } from "./parts.js";
 import { useConsole } from "./useConsole.js";
 import "../lcd/lcd.css";
 import "./monitor.css";
@@ -85,7 +85,20 @@ export function Monitor(): ReactNode {
             <Room c={c} workHref={run === undefined ? "#runs" : `#run-${run.id}`} />
           </div>
           <div style={box(15, 486)}>{c.oc ? <Wiretap c={c} /> : <AgentCard c={c} />}</div>
-          <div style={box(15, 750)}>{c.oc ? <OperatorKeys c={c} /> : c.atGate && going ? <GateKeys c={c} /> : c.stop !== undefined ? <StopKeys c={c} /> : <NavKeys c={c} />}</div>
+          <div style={box(15, 750)}>
+            {/* A tool that waits is answered on the run's own page, where what it would send can be read. That holds in Overclock too. */}
+            {c.ask !== undefined && going && run !== undefined ? (
+              <AskKeys c={c} href={`#run-${run.id}`} />
+            ) : c.oc ? (
+              <OperatorKeys c={c} />
+            ) : c.atGate && going ? (
+              <GateKeys c={c} />
+            ) : c.stop !== undefined ? (
+              <StopKeys c={c} />
+            ) : (
+              <NavKeys c={c} />
+            )}
+          </div>
 
           <div className="grid" aria-hidden="true" />
           {c.oc && c.booting && <BootScreen style={box(0, 0, W, H)} />}

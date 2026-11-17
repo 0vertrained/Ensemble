@@ -55,8 +55,10 @@ export interface Console {
   notice: string | undefined;
   /** Someone is waiting on a person. */
   needs: boolean;
-  /** The chosen agent is the one waiting. */
+  /** The chosen agent is the one whose plan is waiting. */
   atGate: boolean;
+  /** The tool the chosen agent is waiting to use, when it is waiting for a yes or a no about one. */
+  ask: { tool: string; server: string } | undefined;
   /** The chosen agent can be paused, boosted or written to. */
   canCommand: boolean;
   /** The run stopped short, and this is what this screen can do about it. Undefined when that is nothing. */
@@ -117,7 +119,7 @@ export function useConsole({ run, view, going, meter, onSendBack, stopped }: Con
   }, [cooling]);
 
   // When someone starts to need a person, the screen turns to them, so the keys that answer are already there.
-  const gate = view.gate;
+  const gate = view.gate ?? view.asks[0]?.seat;
   useEffect(() => {
     if (gate !== undefined) setPicked(gate);
   }, [gate]);
@@ -125,8 +127,9 @@ export function useConsole({ run, view, going, meter, onSendBack, stopped }: Con
   const present = view.seats.filter((seat) => seat.present);
   const selId = picked !== undefined && present.some((seat) => seat.id === picked) ? picked : firstSeat(view);
   const sel = view.seats.find((seat) => seat.id === selId) ?? (view.seats[0] as Seat);
-  const needs = view.gate !== undefined;
-  const atGate = needs && sel.id === view.gate;
+  const needs = view.gate !== undefined || view.asks.length > 0;
+  const atGate = view.gate !== undefined && sel.id === view.gate;
+  const ask = atGate ? undefined : view.asks.find((waiting) => waiting.seat === sel.id);
   const canCommand = going && sel.present && sel.state !== "done";
   const stop = stopped !== undefined && !going && (stopped.canContinue || stopped.canRestart) ? { canContinue: stopped.canContinue, canRestart: stopped.canRestart } : undefined;
 
@@ -266,7 +269,7 @@ export function useConsole({ run, view, going, meter, onSendBack, stopped }: Con
   };
 
   return {
-    run, view, going, meter, day, oc, booting, cooling, chip, present, sel, selId, tick, armed, notice, needs, atGate, canCommand, stop, input,
+    run, view, going, meter, day, oc, booting, cooling, chip, present, sel, selId, tick, armed, notice, needs, atGate, ask, canCommand, stop, input,
     touch, pick, step, approve, sendBack, goOn, again, force, togglePause, toggleBoost, nudge, sendMessage, tapChip, tapClock,
   };
 }
