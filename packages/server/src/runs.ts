@@ -92,6 +92,15 @@ export interface RunSummary {
   cause?: EndCause;
   /** How many tools the run's agents are waiting to use until the person says they may. */
   asks: number;
+  /** The standing order that started the run. Absent when a person did. */
+  by?: string;
+}
+
+/** A run's event as it happens, for whoever listens to every run at once. */
+export interface Heard {
+  id: string;
+  title: string;
+  event: RunEvent;
 }
 
 export type RunMessage =
@@ -276,6 +285,8 @@ export class RunManager {
   private also: ((since: number) => Promise<number>) | undefined;
   /** Repositories being fetched to be read, so that two readers of one share the fetch. */
   private readonly fetching = new Map<string, Promise<string>>();
+  /** Whoever listens to every run at once: what tells the owner that a run needs them. */
+  private readonly watchers = new Set<(heard: Heard) => void>();
 
   constructor(private readonly options: RunManagerOptions) {}
 
@@ -518,6 +529,7 @@ export class RunManager {
       ...(stopped && at.ended?.cause !== undefined ? { cause: at.ended.cause } : {}),
       // Only a run that is going can be answered. What a log says was asked before the app last stopped waits for nobody.
       asks: run === undefined ? 0 : view.asks.filter((ask) => run.asks.has(ask.id)).length,
+      ...(view.by === undefined ? {} : { by: view.by }),
     };
   }
 
@@ -546,6 +558,15 @@ export class RunManager {
     const ids = (await readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name);
     const all = await Promise.all(ids.map((id) => this.summary(id).catch(() => null)));
     return all.filter((s): s is RunSummary => s !== null).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  }
+
+  /**
+   * Listen to every run at once: each event as it is written, with the run it belongs to. Nothing of the past is
+   * heard, and nothing a listener does can reach the run: what it throws is dropped.
+   */
+  watchAll(listener: (heard: Heard) => void): () => void {
+    this.watchers.add(listener);
+    return () => this.watchers.delete(listener);
   }
 
   /** Listen to a run. The listener hears nothing about the past; read `events` first. */
@@ -587,7 +608,11 @@ export class RunManager {
     return meta;
   }
 
-  async start(request: StartRequest): Promise<RunSummary> {
+  /**
+   * Start a run. `by` is the standing order that asks, when no person's press does: it is written into the run's
+   * log, and it is never taken from a request a page sends.
+   */
+  async start(request: StartRequest, options: { by?: string } = {}): Promise<RunSummary> {
     const demo = request.source === "demo";
     const title = (demo ? demoRequest.title : request.title)?.trim() ?? "";
     if (title === "") throw new RunError(400, "A run needs a title: what should the team do?");
@@ -620,7 +645,7 @@ export class RunManager {
     const run: ActiveRun = { events: [], listeners: new Set(), abort: new AbortController(), asks: new Map(), allowance: 0 };
     if (!demo) await this.admit(run);
     try {
-      return await this.begin(request, run, { demo, title, from, repo, sandbox });
+      return await this.begin(request, run, { demo, title, from, repo, sandbox, ...(options.by === undefined ? {} : { by: options.by }) });
     } catch (error) {
       // A run that never got going gives back what it was holding.
       this.holding.delete(run);
@@ -662,7 +687,7 @@ export class RunManager {
   }
 
   /** Connect a run to its log on disk and to whoever is watching it. */
-  private wire(id: string, run: ActiveRun): { wiring: Wiring; store: JsonlEventStore; onEvent: (event: RunEvent) => void } {
+  private wire(id: string, run: ActiveRun, title: string): { wiring: Wiring; store: JsonlEventStore; onEvent: (event: RunEvent) => void } {
     // Someone watching must never be able to break the run they watch.
     const say = (message: RunMessage): void => {
       for (const listener of run.listeners) {
@@ -676,6 +701,13 @@ export class RunManager {
     const onEvent = (event: RunEvent): void => {
       run.events.push(event);
       say({ type: "event", event });
+      for (const watcher of this.watchers) {
+        try {
+          watcher({ id, title, event });
+        } catch {
+          // A listener's trouble is its own.
+        }
+      }
     };
     const store = new JsonlEventStore(path.join(this.dir(id), "events.jsonl"));
     const wiring: Wiring = {
@@ -730,7 +762,7 @@ export class RunManager {
   private async begin(
     request: StartRequest,
     run: ActiveRun,
-    { demo, title, from, repo, sandbox }: { demo: boolean; title: string; from: string | undefined; repo: string; sandbox: Sandbox },
+    { demo, title, from, repo, sandbox, by }: { demo: boolean; title: string; from: string | undefined; repo: string; sandbox: Sandbox; by?: string },
   ): Promise<RunSummary> {
     // Asked for before anything is created, so a missing key is an error message and not a broken run.
     const provider = this.providerFor(demo);
@@ -768,8 +800,9 @@ export class RunManager {
       }
     }
 
-    const wired = this.wire(meta.id, run);
+    const wired = this.wire(meta.id, run, title);
     const config = this.configFor(kept, run.allowance);
+    const startedBy = by === undefined ? {} : { by };
     this.go(meta.id, run, wired, async () => {
       const body = kept.body ?? "";
       if (request.setup && !demo) {
@@ -778,14 +811,23 @@ export class RunManager {
         if (setup.exitCode !== 0) {
           // Recorded as a run that failed at once, so the viewer has one shape to deal with.
           const recorder = new Recorder(meta.id, wired.store, () => new Date(), wired.onEvent);
-          recorder.emit({ type: "run.started", request: { title, body }, developers: 0 });
+          recorder.emit({ type: "run.started", request: { title, body }, developers: 0, ...startedBy });
           recorder.emit({ type: "run.finished", status: "failed", reason: `setup failed: \`${request.setup}\`: ${setup.outputTail.slice(-600)}`, cause: { kind: "internal" } });
           return;
         }
       }
       const before = await snapshotWorkspace(workspace);
       await writeFile(path.join(this.dir(meta.id), "before.json"), JSON.stringify([...before]), "utf8");
-      await runTeam({ request: { title, body }, workspace, provider, config, ...wired.wiring, ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }), ...this.outsideFor(demo, { title, body }) });
+      await runTeam({
+        request: { title, body },
+        workspace,
+        provider,
+        config,
+        ...wired.wiring,
+        ...(by === undefined ? {} : { startedBy: by }),
+        ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }),
+        ...this.outsideFor(demo, { title, body }),
+      });
     });
     return this.summary(meta.id);
   }
@@ -825,7 +867,7 @@ export class RunManager {
       run.allowance = demo ? 0 : resumeTerms(events, { budget: given.budget, reviewRounds: given.limits.reviewRounds, testRounds: given.limits.testRounds }, tokensLeft).limits.maxTokens;
       const before = new Map(JSON.parse(await readFile(path.join(this.dir(id), "before.json"), "utf8")) as [string, string][]);
       const workspace = await Workspace.open(path.join(this.dir(id), "workspace"), { sandbox });
-      const wired = this.wire(id, run);
+      const wired = this.wire(id, run, started.request.title);
       this.go(id, run, wired, () =>
         runTeam({
           request: started.request,
