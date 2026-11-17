@@ -21,6 +21,42 @@ export function proposalsOf(events: readonly ChatEvent[]): Map<string, ProposalV
   return all;
 }
 
+/** A tool the aide asked to use, as it stands: still waiting for the person, answered, or left behind when the aide stopped. */
+export type AskState = "waiting" | "allowed" | "refused" | "dropped";
+
+/**
+ * Every tool the aide asked the person about, by the question's name, as each stands now. A question waits only
+ * while the aide is still working: one that was never answered when it stopped can no longer be.
+ */
+export function asksOf(events: readonly ChatEvent[], busy: boolean): Map<string, AskState> {
+  const all = new Map<string, AskState>();
+  for (const event of events) {
+    if (event.type === "tool.asked") all.set(event.ask, "waiting");
+    else if (event.type === "tool.answered") all.set(event.ask, event.allowed ? "allowed" : event.by === "you" ? "refused" : "dropped");
+    // A turn that ended leaves nothing waiting behind it.
+    else if (event.type === "chat.answered" || event.type === "chat.failed") for (const [ask, state] of all) if (state === "waiting") all.set(ask, "dropped");
+  }
+  if (!busy) for (const [ask, state] of all) if (state === "waiting") all.set(ask, "dropped");
+  return all;
+}
+
+/**
+ * The uses of a tool that never happened because the person, or nobody, said it might not. The log notes each as
+ * a use that did not work, right after the answer; a page that shows the answer does not need to say it twice.
+ */
+export function refusedUses(events: readonly ChatEvent[]): Set<number> {
+  const seqs = new Set<number>();
+  let refused = false;
+  for (const event of events) {
+    if (event.type === "tool.answered") refused = !event.allowed;
+    else if (event.type === "chat.tool") {
+      if (refused && !event.ok) seqs.add(event.seq);
+      refused = false;
+    }
+  }
+  return seqs;
+}
+
 /** What a proposed run would work on, in words. */
 export function whereWords(proposal: Pick<Proposal, "source" | "sample" | "repo" | "folder">): string {
   if (proposal.source === "github") return `A copy of github.com/${proposal.repo ?? ""}`;

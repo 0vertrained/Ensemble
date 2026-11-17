@@ -635,7 +635,7 @@ describe("the aide with tools from outside", () => {
 
     const events = await talk(app, "What does the notes project do?");
 
-    expect(used(events)).toEqual(["project_files notes ok", "project_read notes src/notes.js ok", "project_search notes small project ok", "project_read notes .env refused"]);
+    expect(used(events)).toEqual(["project_files notes ok", "project_read src/notes.js in notes ok", "project_search small project in notes ok", "project_read .env in notes refused"]);
     const second = app.provider.requests.filter((request) => request.kind === "chat")[1]?.prompt ?? "";
     expect(second).toContain("src/notes.js, lines 1-1 of 1\n1 | export const count = (notes) => notes.length;");
     expect(second).toContain("README.md:2: A small project.");
@@ -656,7 +656,7 @@ describe("the aide with tools from outside", () => {
 
     const events = await talk(app, "What did that run leave behind?");
 
-    expect(used(events)).toEqual([`project_read run:${run.id} README.md ok`, "project_files someone/else refused", "project_files /etc refused", "project_files run:nothing refused"]);
+    expect(used(events)).toEqual([`project_read README.md in run:${run.id} ok`, "project_files someone/else refused", "project_files /etc refused", "project_files run:nothing refused"]);
     const second = app.provider.requests.filter((request) => request.kind === "chat")[1]?.prompt ?? "";
     // The run's own copy, as the team left it.
     expect(second).toContain("README.md, lines 1-2 of 2\n1 | # Notes");
@@ -685,7 +685,7 @@ describe("the aide with tools from outside", () => {
 
     const events = await talk(app, "Have a look at github.com/acme/hello and tell me what it does.");
 
-    expect(used(events)).toEqual(["project_read https://github.com/acme/hello main.py ok", "project_search acme/hello hello ok"]);
+    expect(used(events)).toEqual(["project_read main.py in https://github.com/acme/hello ok", "project_search hello in acme/hello ok"]);
     // Fetched once, and read from that copy both times.
     expect(fetched).toEqual(["acme/hello"]);
     expect(app.provider.requests.filter((request) => request.kind === "chat")[1]?.prompt).toContain("1 | print('hello from the repository')");

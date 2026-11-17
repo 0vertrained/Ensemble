@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatEvent } from "../src/data.js";
-import { STARTERS, linkTarget, proposalsOf, whereWords } from "../src/know/talk.js";
+import { STARTERS, asksOf, linkTarget, proposalsOf, refusedUses, whereWords } from "../src/know/talk.js";
 
 const at = (seq: number): { seq: number; at: string } => ({ seq, at: "2026-11-12T00:00:00Z" });
 const put = (seq: number, id: string, title: string): ChatEvent => ({ ...at(seq), type: "proposal.made", id, title, request: "Details.", source: "sample", sample: "todo" });
@@ -45,5 +45,40 @@ describe("the ways to begin", () => {
   it("are named apart, and each puts words in the box", () => {
     expect(new Set(STARTERS.map((s) => s.key)).size).toBe(STARTERS.length);
     expect(STARTERS.every((s) => s.text.trim().length > 0 && s.text.length < 100)).toBe(true);
+  });
+});
+
+describe("the tools the aide asked the person about", () => {
+  const asked = (seq: number, ask: string): ChatEvent => ({ ...at(seq), type: "tool.asked", ask, server: "tracker", tool: "create_issue", arguments: "{}" });
+
+  it("wait while the aide is still working, and read as answered once they are", () => {
+    expect([...asksOf([asked(1, "a1")], true)]).toEqual([["a1", "waiting"]]);
+    expect([...asksOf([asked(1, "a1"), { ...at(2), type: "tool.answered", ask: "a1", allowed: true, by: "you" }, asked(3, "a2"), { ...at(4), type: "tool.answered", ask: "a2", allowed: false, by: "you" }], true)]).toEqual([["a1", "allowed"], ["a2", "refused"]]);
+  });
+
+  it("cannot be answered once the aide has stopped: the question is left behind", () => {
+    // Stopped by the person while it waited.
+    expect(asksOf([asked(1, "a1"), { ...at(2), type: "tool.answered", ask: "a1", allowed: false, by: "nobody" }], false).get("a1")).toBe("dropped");
+    // The app stopped under it, so the log holds no answer at all.
+    expect(asksOf([asked(1, "a1")], false).get("a1")).toBe("dropped");
+    // A turn that ended leaves nothing waiting, even while a later turn is going.
+    expect(asksOf([asked(1, "a1"), { ...at(2), type: "chat.failed", reason: "stopped by you" }, { ...at(3), type: "chat.said", text: "Again." }], true).get("a1")).toBe("dropped");
+    expect(asksOf([], true).size).toBe(0);
+  });
+
+  it("are not also listed as uses that failed when the person said no: the tool was not used", () => {
+    const used = (seq: number, ok: boolean): ChatEvent => ({ ...at(seq), type: "chat.tool", tool: "mcp", target: "tracker.create_issue", ok });
+    const events: ChatEvent[] = [
+      asked(1, "a1"),
+      { ...at(2), type: "tool.answered", ask: "a1", allowed: false, by: "you" },
+      used(3, false),
+      // Allowed, and then the tool itself failed: that is a use that did not work, and is said.
+      asked(4, "a2"),
+      { ...at(5), type: "tool.answered", ask: "a2", allowed: true, by: "you" },
+      used(6, false),
+      // Nothing was asked about this one at all.
+      used(7, false),
+    ];
+    expect([...refusedUses(events)]).toEqual([3]);
   });
 });

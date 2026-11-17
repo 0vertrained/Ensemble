@@ -390,14 +390,19 @@ function projectTools(runs: RunManager, projects: Projects, said: readonly strin
     const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
     return Number.isInteger(n) && n >= 1 ? n : undefined;
   };
-  const where = (args: Record<string, unknown>, more: unknown): string => `${oneLine(args["project"])} ${oneLine(more)}`.trim().slice(0, 200);
+  /** What a request points at, as the conversation's log says it: the file or the words first, then the project. */
+  const where = (args: Record<string, unknown>, more: unknown, join: string): string => {
+    const project = oneLine(args["project"]) || "the sample";
+    const what = oneLine(more);
+    return (what === "" ? project : `${what} ${join} ${project}`).slice(0, 200);
+  };
   const dirOf = (args: Record<string, unknown>): { dir?: string } => (oneLine(args["dir"]) === "" ? {} : { dir: oneLine(args["dir"]) });
 
   return [
     {
       name: "project_files",
       usage: `{"tool": "project_files", "project": "owner/name", "dir": "src"} lists a project's files. Leave dir out for all of them. ${which}`,
-      target: (args) => where(args, args["dir"]),
+      target: (args) => where(args, args["dir"], "in"),
       run: async (args): Promise<ToolAnswer> => {
         const project = await open(args["project"]);
         return "problem" in project ? { ok: false, output: project.problem } : project.tools.run({ tool: "list_files", ...dirOf(args) });
@@ -406,7 +411,7 @@ function projectTools(runs: RunManager, projects: Projects, said: readonly strin
     {
       name: "project_read",
       usage: `{"tool": "project_read", "project": "owner/name", "path": "src/app.js", "startLine": 1} returns a file of a project with line numbers. Leave startLine out to start from the top; at most 400 lines come back at a time.`,
-      target: (args) => where(args, args["path"]),
+      target: (args) => where(args, args["path"], "in"),
       run: async (args): Promise<ToolAnswer> => {
         const project = await open(args["project"]);
         if ("problem" in project) return { ok: false, output: project.problem };
@@ -420,7 +425,7 @@ function projectTools(runs: RunManager, projects: Projects, said: readonly strin
     {
       name: "project_search",
       usage: `{"tool": "project_search", "project": "owner/name", "query": "exact text", "dir": "src"} finds the lines of a project that contain the text. It is not a pattern; dir is optional.`,
-      target: (args) => where(args, args["query"]),
+      target: (args) => where(args, args["query"], "in"),
       run: async (args): Promise<ToolAnswer> => {
         const project = await open(args["project"]);
         if ("problem" in project) return { ok: false, output: project.problem };

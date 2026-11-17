@@ -337,6 +337,7 @@
 .app .sign + .sign { margin-top: 9px; }
 .app .ask-what { margin: 0 0 9px; overflow-wrap: anywhere; }
 .app .ask-sent { max-height: 330px; margin: 0 0 12px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.app .offer.ask { border-color: var(--al); }
 /* What a search of the wiki found: one line that says so, then the passages. */
 .app .found-says { margin: 15px 0 0; }
 .app .found-says:empty { display: none; }

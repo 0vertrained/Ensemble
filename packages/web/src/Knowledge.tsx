@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
+  answerAideTool,
   ApiError,
   getSkill,
   getWiki,
@@ -36,7 +37,7 @@ import {
   type WikiPage,
 } from "./data.js";
 import { around, layout, neighbours, shortTitle } from "./know/graph.js";
-import { STARTERS, linkTarget, proposalsOf, whereWords } from "./know/talk.js";
+import { STARTERS, asksOf, linkTarget, proposalsOf, refusedUses, whereWords, type AskState } from "./know/talk.js";
 import { Key, Panel, Tag, plural } from "./lcd/ui.js";
 import { Shell } from "./Shell.js";
 import { useApp } from "./store.js";
@@ -182,7 +183,69 @@ function useChat(id: string | undefined): { events: ChatEvent[]; draft: string; 
 const TOOL_WORDS: Record<string, string> = {
   wiki_search: "searched the wiki for", wiki_read: "read the page", wiki_write: "wrote the page", skill_read: "opened the skill",
   skill_write: "wrote the skill", runs_list: "looked at the runs", run_read: "read the run", run_propose: "tried to put up the run",
+  project_files: "listed the files of", project_read: "read", project_search: "searched for", web_search: "searched the web for",
+  web_read: "read the web page", mcp: "used the tool",
 };
+
+const ASK_STATE: Record<AskState, string> = { waiting: "Waits for you", allowed: "You allowed it", refused: "You said no", dropped: "Not used" };
+
+/**
+ * A tool the aide wants to use that changes something outside the app. What would be sent is shown whole, and the
+ * person allows it or does not. The aide cannot answer for them, and waits for as long as they take.
+ */
+function AideAsk({ chat, ask, state }: { chat: string; ask: Extract<ChatEvent, { type: "tool.asked" }>; state: AskState }): ReactNode {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const id = useId();
+  const answer = async (allowed: boolean): Promise<void> => {
+    setBusy(true);
+    setError("");
+    try {
+      await answerAideTool(chat, ask.ask, allowed);
+    } catch (problem) {
+      setError(words(problem, "That did not go through. Try again."));
+    }
+    setBusy(false);
+  };
+  const waiting = state === "waiting";
+  return (
+    <section className={`offer${waiting ? " ask" : " past"}`} aria-labelledby={`${id}-title`}>
+      <p className="offer-state">
+        <Tag dim={!waiting} alarm={waiting}>
+          {ASK_STATE[state]}
+        </Tag>
+        <span className="lbl">{state === "dropped" ? "the aide stopped before you answered" : "a tool you asked to be asked about"}</span>
+      </p>
+      <h2 className="offer-title" id={`${id}-title`}>
+        The aide wants to use {ask.tool}
+      </h2>
+      <p className="ask-what">
+        On the server <span className="path">{ask.server}</span>. This is what {waiting ? "would be" : state === "allowed" ? "was" : "would have been"} sent to it:
+      </p>
+      <pre className="code ask-sent" tabIndex={0} aria-label={`What would be sent to ${ask.tool}`}>
+        {ask.arguments}
+      </pre>
+      {waiting && (
+        <>
+          <div className="keys">
+            <Key type="button" className="btn on" onClick={() => void answer(true)} busy={busy}>
+              Allow this once
+            </Key>
+            <Key type="button" className="btn" onClick={() => void answer(false)} busy={busy}>
+              Do not allow
+            </Key>
+          </div>
+          <p className="hint">Nothing is sent until you allow it. If you say no, the aide is told so and answers without the tool.</p>
+        </>
+      )}
+      {error && (
+        <p className="err" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
 
 const OFFER_STATE: Record<ProposalView["state"], string> = { open: "Run put up", replaced: "Replaced", started: "Started" };
 
@@ -317,6 +380,9 @@ export function Chat({ id }: { id: string | undefined }): ReactNode {
 
   const shown = chat.events.filter((event) => event.type !== "chat.started" && event.type !== "model.responded");
   const offers = useMemo(() => proposalsOf(chat.events), [chat.events]);
+  const asks = useMemo(() => asksOf(chat.events, chat.busy), [chat.events, chat.busy]);
+  const unasked = useMemo(() => refusedUses(chat.events), [chat.events]);
+  const waitsForYou = [...asks.values()].includes("waiting");
   const nothingSaid = (current === undefined && chats !== null) || (current !== undefined && chat.loaded && shown.length === 0 && !chat.busy);
   /** Put a beginning in the box, for the person to finish. */
   const begin = (opening: string): void => {
@@ -377,9 +443,13 @@ export function Chat({ id }: { id: string | undefined }): ReactNode {
                     {event.changed === true ? ", after changing it" : ""}
                   </p>
                 );
+              case "tool.asked":
+                return current === undefined ? null : <AideAsk key={event.seq} chat={current} ask={event} state={asks.get(event.ask) ?? "dropped"} />;
               case "chat.tool":
                 // A run that was put up is shown as itself. Only one that could not be put up is a line here.
                 if (event.tool === "run_propose" && event.ok) return null;
+                // A tool the person did not allow was not used, and did not fail. Its card says so.
+                if (unasked.has(event.seq)) return null;
                 return (
                   <p className="talk-tool" key={event.seq}>
                     <span aria-hidden="true">{event.ok ? "> " : "x "}</span>
@@ -416,7 +486,7 @@ export function Chat({ id }: { id: string | undefined }): ReactNode {
               <span className="talk-who">Aide</span>
               {working ? (
                 <p>
-                  working
+                  {waitsForYou ? "waiting for your answer, above" : "working"}
                   <span className="dots" />
                 </p>
               ) : (
