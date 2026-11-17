@@ -1,9 +1,10 @@
 /**
  * When work that starts by itself is due.
  *
- * A standing order is a request the owner wrote once and wants started without them, at set times. This file is
- * the part of that which is only arithmetic, so that it can be tested without a clock: the next moment a set of
- * times comes round, in the owner's own time zone.
+ * A standing order is a request the owner wrote once and wants started without them: at set times, or when an
+ * issue is labelled on a public repository. This file is the part of that which is only arithmetic and reading,
+ * so that it can be tested without a clock or a network: the next moment a set of times comes round, in the
+ * owner's own time zone, and which of a repository's issues an order takes.
  *
  * Nothing here starts anything. Whoever holds the orders asks these questions and starts runs the way a person's
  * press does, under the same limits.
@@ -95,4 +96,53 @@ export function timesInWords(times: Times): string {
   const weekdays = days.length === 5 && [1, 2, 3, 4, 5].every((day) => days.includes(day));
   const which = days.length === 0 || days.length === 7 ? "Every day" : weekdays ? "Every weekday" : `Every ${listed(days.map((day) => DAY_NAMES[day] ?? ""))}`;
   return `${which} at ${at}, ${times.zone.replaceAll("_", " ")} time`;
+}
+
+/** An issue of a repository, as much of it as a run is started from. What it says is its author's, and is untrusted. */
+export interface Issue {
+  number: number;
+  title: string;
+  body: string;
+  author: string;
+  url: string;
+}
+
+/** How much of an issue becomes a request. A run's request is read by every role, so it is kept to a length. */
+const ISSUE_TITLE_CHARS = 200;
+const ISSUE_BODY_CHARS = 8_000;
+
+/**
+ * The issues an order takes, oldest first, out of what GitHub lists for a repository: the open ones that carry
+ * the label, were opened by someone the owner named, and have not been taken before. A pull request is listed
+ * among issues and is passed over. Who opened an issue matters because its words become the team's request:
+ * anyone can open an issue on a public repository, and the owner names whose they act on.
+ */
+export function issuesToTake(listed: unknown, wanted: { label: string; authors: readonly string[]; taken: readonly number[] }): Issue[] {
+  if (!Array.isArray(listed)) return [];
+  const label = wanted.label.trim().toLowerCase();
+  const authors = new Set(wanted.authors.map((author) => author.trim().toLowerCase()).filter((author) => author !== ""));
+  const taken = new Set(wanted.taken);
+  const issues: Issue[] = [];
+  for (const raw of listed as Record<string, unknown>[]) {
+    if (typeof raw !== "object" || raw === null || raw["pull_request"] !== undefined) continue;
+    const number = raw["number"];
+    if (typeof number !== "number" || !Number.isInteger(number) || number <= 0 || taken.has(number)) continue;
+    if (raw["state"] !== undefined && raw["state"] !== "open") continue;
+    const labels = Array.isArray(raw["labels"]) ? (raw["labels"] as unknown[]).map((one) => (typeof one === "string" ? one : typeof one === "object" && one !== null ? String((one as { name?: unknown }).name ?? "") : "").toLowerCase()) : [];
+    if (!labels.includes(label)) continue;
+    const user = raw["user"];
+    const author = typeof user === "object" && user !== null && typeof (user as { login?: unknown }).login === "string" ? ((user as { login: string }).login) : "";
+    if (!authors.has(author.toLowerCase())) continue;
+    const title = typeof raw["title"] === "string" ? raw["title"].replace(/\s+/g, " ").trim() : "";
+    if (title === "") continue;
+    const body = typeof raw["body"] === "string" ? raw["body"] : "";
+    issues.push({
+      number,
+      title: title.slice(0, ISSUE_TITLE_CHARS),
+      body: body.length > ISSUE_BODY_CHARS ? `${body.slice(0, ISSUE_BODY_CHARS)}\n[cut: the issue goes on]` : body,
+      author,
+      url: typeof raw["html_url"] === "string" && /^https:\/\/github\.com\//.test(raw["html_url"]) ? raw["html_url"] : "",
+    });
+  }
+  return issues.sort((a, b) => a.number - b.number);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clockTime, knownZone, nextTime, timesInWords } from "../src/index.js";
+import { clockTime, issuesToTake, knownZone, nextTime, timesInWords } from "../src/index.js";
 
 const at = (iso: string): Date => new Date(iso);
 const next = (days: number[], time: string, zone: string, after: string): string => nextTime({ days, at: time, zone }, at(after)).toISOString();
@@ -57,5 +57,43 @@ describe("when a set of times next comes round", () => {
     expect(timesInWords({ days: [1, 2, 3, 4, 5], at: "18:30", zone: "America/New_York" })).toBe("Every weekday at 18:30, America/New York time");
     expect(timesInWords({ days: [4, 1], at: "09:00", zone: "UTC" })).toBe("Every Monday and Thursday at 09:00, UTC time");
     expect(timesInWords({ days: [0, 6, 3], at: "09:00", zone: "UTC" })).toBe("Every Sunday, Wednesday and Saturday at 09:00, UTC time");
+  });
+});
+
+describe("which issues a standing order takes", () => {
+  const issue = (number: number, more: object = {}): object => ({ number, state: "open", title: `Issue ${number}`, body: `Body of ${number}`, user: { login: "rami" }, labels: [{ name: "ensemble" }], html_url: `https://github.com/acme/app/issues/${number}`, ...more });
+  const wanted = { label: "ensemble", authors: ["Rami"], taken: [] as number[] };
+
+  it("takes the open ones that carry the label and were opened by someone the owner named, oldest first", () => {
+    const listed = [issue(12), issue(7), issue(9, { labels: [{ name: "bug" }] }), issue(10, { user: { login: "stranger" } }), issue(11, { state: "closed" })];
+    expect(issuesToTake(listed, wanted)).toEqual([
+      { number: 7, title: "Issue 7", body: "Body of 7", author: "rami", url: "https://github.com/acme/app/issues/7" },
+      { number: 12, title: "Issue 12", body: "Body of 12", author: "rami", url: "https://github.com/acme/app/issues/12" },
+    ]);
+  });
+
+  it("passes over a pull request, one it has taken before, and one with no title", () => {
+    const listed = [issue(1, { pull_request: { url: "x" } }), issue(2), issue(3), issue(4, { title: "   " })];
+    expect(issuesToTake(listed, { ...wanted, taken: [2] }).map((one) => one.number)).toEqual([3]);
+  });
+
+  it("does not care how the label or a name is capitalised, and reads labels given as plain words", () => {
+    expect(issuesToTake([issue(5, { labels: ["Ensemble"], user: { login: "RAMI" } })], wanted).map((one) => one.number)).toEqual([5]);
+  });
+
+  it("acts on nobody's issues when nobody was named", () => {
+    expect(issuesToTake([issue(1)], { ...wanted, authors: [] })).toEqual([]);
+    expect(issuesToTake([issue(1)], { ...wanted, authors: [" "] })).toEqual([]);
+  });
+
+  it("keeps what it takes from an issue to a length, on one line for the title, and makes do with what is missing", () => {
+    const long = issuesToTake([issue(1, { title: `A   title\nover two lines ${"x".repeat(300)}`, body: "y".repeat(9000), html_url: "javascript:alert(1)" }), issue(2, { body: null })], wanted);
+    expect(long[0]?.title).toHaveLength(200);
+    expect(long[0]?.title.startsWith("A title over two lines")).toBe(true);
+    expect(long[0]?.body.endsWith("[cut: the issue goes on]")).toBe(true);
+    expect(long[0]?.body.length).toBeLessThan(8100);
+    expect(long[0]?.url).toBe("");
+    expect(long[1]?.body).toBe("");
+    for (const not of [undefined, null, "issues", { message: "Not Found" }, [null, 4, "x"]]) expect(issuesToTake(not, wanted)).toEqual([]);
   });
 });
