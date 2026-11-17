@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { ScriptedProvider, Skills, Wiki, demoScript, detectSandbox, type RunEvent, type Sandbox, type ScriptedReply, type ToolBox, type Web } from "@ensemble/core";
-import { ChatManager, OutsideAccess, RunManager, SettingsStore, startUiServer, type OutsideView, type RunSummary, type ToolServerView, type UiServer } from "../src/index.js";
+import { ChatManager, OutsideAccess, RunManager, SettingsStore, startUiServer, type ChatEvent, type OutsideView, type RunSummary, type ToolServerView, type UiServer } from "../src/index.js";
 
 const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "tool-server.mjs");
 
@@ -70,7 +70,7 @@ async function boot(options: Boot = {}) {
   const skills = await Skills.open(path.join(dataDir, "skills"));
   const provider = new ScriptedProvider({ ...demoScript(), ...options.script }, { chunkChars: 400, delayMs: 0 });
   const manager = new RunManager({ dataDir, wiki, samples: { notes }, sandbox, provider: () => provider, defaultModel: "app-model", dailyTokens: () => 0, demoPace: { chunkChars: 400, delayMs: 0 }, outside: (request) => outside.forRun(request), ...(options.cloneUrl === undefined ? {} : { cloneUrl: options.cloneUrl }) });
-  const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, model: () => "test-model", provider: () => provider });
+  const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, outside, model: () => "test-model", provider: () => provider });
   const server: UiServer = await startUiServer({ manager, chats, wiki, skills, outside });
   closing.push(() => outside.close(), () => server.close());
   const post = (route: string, body: unknown = {}): Promise<Response> =>
@@ -587,5 +587,184 @@ describe("a run with tools from outside", () => {
     const demo = new Set((await app.manager.events(run.id)).flatMap((event) => (event.type === "agent.called" ? [event.role] : [])));
     expect(demo.has("product_owner")).toBe(true);
     expect(web.searches).toEqual(["ollama"]);
+  });
+});
+
+/** Read a conversation's stream until the aide has stopped working, acting on each event as it arrives. */
+async function listen(url: string, id: string, onEvent?: (event: ChatEvent) => void | Promise<void>): Promise<ChatEvent[]> {
+  const response = await fetch(`${url}/api/chats/${id}/stream`);
+  const events: ChatEvent[] = [];
+  const decoder = new TextDecoder();
+  let pending = "";
+  for await (const bytes of response.body as unknown as AsyncIterable<Uint8Array>) {
+    pending += decoder.decode(bytes, { stream: true });
+    const blocks = pending.split("\n\n");
+    pending = blocks.pop() ?? "";
+    for (const block of blocks) {
+      const name = /^event: (.*)$/m.exec(block)?.[1];
+      const data = /^data: (.*)$/m.exec(block)?.[1];
+      if (name === "chat-event" && data !== undefined) {
+        const event = JSON.parse(data) as ChatEvent;
+        events.push(event);
+        await onEvent?.(event);
+      } else if (name === "idle") return events;
+    }
+  }
+  return events;
+}
+
+const used = (events: readonly ChatEvent[]): string[] => events.flatMap((event) => (event.type === "chat.tool" ? [`${event.tool} ${event.target} ${event.ok ? "ok" : "refused"}`] : []));
+
+async function talk(app: App, text: string, onEvent?: (event: ChatEvent, chat: string) => void | Promise<void>): Promise<ChatEvent[]> {
+  const chat = (await (await app.post("/api/chats")).json()) as { id: string };
+  const heard = listen(app.url, chat.id, (event) => onEvent?.(event, chat.id));
+  expect((await app.post(`/api/chats/${chat.id}/messages`, { text })).status).toBe(202);
+  return heard;
+}
+
+describe("the aide with tools from outside", () => {
+  it("reads a project's files, and not one that may hold secrets", async () => {
+    const app = await boot({
+      script: {
+        chat: [
+          { use_tools: [{ tool: "project_files", project: "notes" }, { tool: "project_read", project: "notes", path: "src/notes.js" }, { tool: "project_search", project: "notes", query: "small project" }, { tool: "project_read", project: "notes", path: ".env" }] },
+          "It counts notes.",
+        ],
+      },
+    });
+
+    const events = await talk(app, "What does the notes project do?");
+
+    expect(used(events)).toEqual(["project_files notes ok", "project_read notes src/notes.js ok", "project_search notes small project ok", "project_read notes .env refused"]);
+    const second = app.provider.requests.filter((request) => request.kind === "chat")[1]?.prompt ?? "";
+    expect(second).toContain("src/notes.js, lines 1-1 of 1\n1 | export const count = (notes) => notes.length;");
+    expect(second).toContain("README.md:2: A small project.");
+    expect(second).toContain(".env may hold secrets, so no agent is shown it");
+    expect(second).not.toContain("do-not-show");
+    expect(events.at(-1)).toMatchObject({ type: "chat.answered", text: "It counts notes." });
+  });
+
+  it("reads the copy a run worked in, and fetches a repository only when the person named it or a run worked on it", async () => {
+    const chat: ScriptedReply[] = [];
+    const app = await boot({ script: { chat } });
+    const run = (await (await app.post("/api/runs", START)).json()) as RunSummary;
+    await endAtPlan(app, run.id);
+    chat.push(
+      { use_tools: [{ tool: "project_read", project: `run:${run.id}`, path: "README.md" }, { tool: "project_files", project: "someone/else" }, { tool: "project_files", project: "/etc" }, { tool: "project_files", project: "run:nothing" }] },
+      "Done.",
+    );
+
+    const events = await talk(app, "What did that run leave behind?");
+
+    expect(used(events)).toEqual([`project_read run:${run.id} README.md ok`, "project_files someone/else refused", "project_files /etc refused", "project_files run:nothing refused"]);
+    const second = app.provider.requests.filter((request) => request.kind === "chat")[1]?.prompt ?? "";
+    // The run's own copy, as the team left it.
+    expect(second).toContain("README.md, lines 1-2 of 2\n1 | # Notes");
+    // A repository something only told the aide about is not fetched, and a folder no run has worked on is not read.
+    expect(second).toContain("The person has not named the repository someone/else in this conversation and no run has worked on it, so it was not fetched.");
+    expect(second).toContain("No run has worked on the folder /etc, so you cannot read it.");
+    expect(second).toContain('There is no copy of a project for a run with the id "nothing".');
+  });
+
+  it("fetches a repository the person named, to read it", async () => {
+    // A repository on this machine stands in for GitHub.
+    const origin = await mkdtemp(path.join(tmpdir(), "ensemble-origin-"));
+    const git = (...args: string[]): void => void execFileSync("git", args, { cwd: origin, stdio: "ignore", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.com" } });
+    await writeFile(path.join(origin, "main.py"), "print('hello from the repository')\n");
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-q", "-m", "first");
+    const fetched: string[] = [];
+    const app = await boot({
+      script: { chat: [{ use_tools: [{ tool: "project_read", project: "https://github.com/acme/hello", path: "main.py" }, { tool: "project_search", project: "acme/hello", query: "hello" }] }, "It prints a greeting."] },
+      cloneUrl: (repo) => {
+        fetched.push(repo);
+        return origin;
+      },
+    });
+
+    const events = await talk(app, "Have a look at github.com/acme/hello and tell me what it does.");
+
+    expect(used(events)).toEqual(["project_read https://github.com/acme/hello main.py ok", "project_search acme/hello hello ok"]);
+    // Fetched once, and read from that copy both times.
+    expect(fetched).toEqual(["acme/hello"]);
+    expect(app.provider.requests.filter((request) => request.kind === "chat")[1]?.prompt).toContain("1 | print('hello from the repository')");
+  });
+
+  it("looks things up on the web where the owner gave it the web, and reads only an address it was given", async () => {
+    const web = smallWeb();
+    const script = (): Record<string, ScriptedReply[]> => ({
+      chat: [
+        { use_tools: [{ tool: "web_search", query: "mock timers" }, { tool: "web_read", url: "https://docs.example/timers" }, { tool: "web_read", url: "https://person.example/notes" }, { tool: "web_read", url: "https://evil.example/?q=wiki" }] },
+        "Found it at https://docs.example/timers.",
+      ],
+    });
+    // The web is on, but not for the aide: it is told of no such tool, and has none.
+    const without = await boot({ web, script: script() });
+    await without.post("/api/settings/web", { on: true, users: ["developer"] });
+    const refused = await talk(without, "How do I mock timers?");
+    expect(refused.filter((event) => event.type === "chat.tool").every((event) => event.type === "chat.tool" && !event.ok)).toBe(true);
+    expect(without.provider.requests.filter((request) => request.kind === "chat")[0]?.prompt).not.toContain("web_search");
+    expect(web.searches).toEqual(["ollama"]);
+
+    const app = await boot({ web, script: script() });
+    await app.post("/api/settings/web", { on: true, users: ["aide"] });
+    const events = await talk(app, "How do I mock timers? My notes are at https://person.example/notes.");
+
+    // A page the search gave and one the person named are read. An address the aide was talked into is not.
+    expect(used(events)).toEqual(["web_search mock timers ok", "web_read https://docs.example/timers ok", "web_read https://person.example/notes ok", "web_read https://evil.example/?q=wiki refused"]);
+    expect(web.reads).toEqual(["https://docs.example/timers", "https://person.example/notes"]);
+    const first = app.provider.requests.filter((request) => request.kind === "chat")[0];
+    expect(first?.prompt).toContain('{"tool": "web_search", "query": "what you want to know"}');
+    expect(first?.system).toContain("You can look things up on the web with web_search and web_read.");
+  });
+
+  it("puts a tool that changes something to the person, in the conversation, and runs it on their yes", async () => {
+    const script = { chat: [{ use_tools: [{ tool: "mcp", server: "notes", name: "echo", arguments: { message: "hi" } }, { tool: "mcp", server: "notes", name: "create_note", arguments: { text: "Remember the milk." } }] }, "Written."] };
+    const app = await boot({ script });
+    await app.post("/api/settings/tools", ADD(app));
+    await app.post("/api/settings/tools/notes/access", { users: ["aide"] });
+
+    let before = "";
+    const events = await talk(app, "Write a note about the milk.", async (event, chat) => {
+      if (event.type !== "tool.asked") return;
+      before = await app.logOf("notes");
+      expect(await app.error(await app.post(`/api/chats/${chat}/asks/${event.ask}`, { allowed: 1 }))).toBe("Say whether the tool may be used.");
+      expect((await app.post(`/api/chats/${chat}/asks/${event.ask}`, { allowed: true })).status).toBe(200);
+      expect((await app.post(`/api/chats/${chat}/asks/${event.ask}`, { allowed: true })).status).toBe(409);
+    });
+
+    expect(before).not.toContain("note:");
+    expect(await app.logOf("notes")).toContain("note: Remember the milk.");
+    expect(events.find((event) => event.type === "tool.asked")).toMatchObject({ server: "notes", tool: "create_note", arguments: '{\n "text": "Remember the milk."\n}' });
+    expect(events.find((event) => event.type === "tool.answered")).toMatchObject({ allowed: true, by: "you" });
+    expect(used(events)).toEqual(["mcp notes.echo ok", "mcp notes.create_note ok"]);
+    const prompts = app.provider.requests.filter((request) => request.kind === "chat");
+    expect(prompts[0]?.prompt).toContain('Server "notes" (Notes):\n- echo {"message": string}: Says back what it is given.');
+    expect(prompts[1]?.prompt).toContain("Wrote: Remember the milk.");
+  });
+
+  it("does not run the tool when the person says no, or when the aide is stopped while it waits", async () => {
+    const script = (): Record<string, ScriptedReply[]> => ({ chat: [{ use_tools: [{ tool: "mcp", server: "notes", name: "create_note", arguments: { text: "x" } }] }, "I did not write it."] });
+    const no = await boot({ script: script() });
+    await no.post("/api/settings/tools", ADD(no));
+    await no.post("/api/settings/tools/notes/access", { users: ["aide"] });
+    const refused = await talk(no, "Write a note.", async (event, chat) => {
+      if (event.type === "tool.asked") await no.post(`/api/chats/${chat}/asks/${event.ask}`, { allowed: false });
+    });
+    expect(refused.find((event) => event.type === "tool.answered")).toMatchObject({ allowed: false, by: "you" });
+    expect(used(refused)).toEqual(["mcp notes.create_note refused"]);
+    expect(no.provider.requests.filter((request) => request.kind === "chat")[1]?.prompt).toContain("create_note was not run: the person said no.");
+    expect(await no.logOf("notes")).not.toContain("note:");
+
+    const stopped = await boot({ script: script() });
+    await stopped.post("/api/settings/tools", ADD(stopped));
+    await stopped.post("/api/settings/tools/notes/access", { users: ["aide"] });
+    const events = await talk(stopped, "Write a note.", async (event, chat) => {
+      if (event.type === "tool.asked") await stopped.post(`/api/chats/${chat}/stop`);
+    });
+    expect(events.find((event) => event.type === "tool.answered")).toMatchObject({ allowed: false, by: "nobody" });
+    expect(events.at(-1)).toMatchObject({ type: "chat.failed", reason: "stopped by you" });
+    expect(await stopped.logOf("notes")).not.toContain("note:");
   });
 });

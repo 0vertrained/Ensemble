@@ -251,6 +251,10 @@ const exists = (target: string): Promise<boolean> =>
     () => false,
   );
 
+/** How long a copy of a repository fetched for reading is used before it is fetched again, and how many are kept. */
+const READING_FRESH_MS = 10 * 60_000;
+const READING_KEPT = 6;
+
 export class RunError extends Error {
   constructor(
     readonly status: number,
@@ -270,6 +274,8 @@ export class RunManager {
   private found: Promise<Sandbox> | undefined;
   /** Tokens something other than a run has used since a moment, such as the conversations with the aide. */
   private also: ((since: number) => Promise<number>) | undefined;
+  /** Repositories being fetched to be read, so that two readers of one share the fetch. */
+  private readonly fetching = new Map<string, Promise<string>>();
 
   constructor(private readonly options: RunManagerOptions) {}
 
@@ -410,6 +416,52 @@ export class RunManager {
 
   get samples(): string[] {
     return Object.keys(this.options.samples ?? {});
+  }
+
+  /** Where a bundled sample project is kept, for reading it. */
+  sampleDir(name: string): string | undefined {
+    return this.options.samples?.[name];
+  }
+
+  /** A run's own copy of its project, as the team left it, for reading. Undefined for a run that has none here. */
+  async copyOf(id: string): Promise<string | undefined> {
+    const dir = path.join(this.dir(id), "workspace");
+    return (await exists(dir)) ? dir : undefined;
+  }
+
+  /**
+   * A copy of a public repository to read, fetched without credentials when it is first asked for and again once
+   * the copy is old. Only a few are kept. Nothing is ever run in one, and nothing in one can push anywhere.
+   */
+  reading(repo: string): Promise<string> {
+    const going = this.fetching.get(repo);
+    if (going !== undefined) return going;
+    const fetched = this.fetchToRead(repo).finally(() => this.fetching.delete(repo));
+    this.fetching.set(repo, fetched);
+    return fetched;
+  }
+
+  private async fetchToRead(repo: string): Promise<string> {
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(repo)) throw new RunError(400, `"${repo.slice(0, 80)}" is not the name of a repository. Give it as owner/name.`);
+    const root = path.join(this.options.dataDir, "reading");
+    const home = path.join(root, repo.replace("/", "--").toLowerCase());
+    const copy = path.join(home, "copy");
+    const marker = path.join(home, "fetched");
+    const age = await stat(marker).then((s) => Date.now() - s.mtimeMs, () => Infinity);
+    if (age < READING_FRESH_MS && (await exists(copy))) return copy;
+    await rm(home, { recursive: true, force: true });
+    await mkdir(home, { recursive: true });
+    try {
+      await this.clone(repo, copy);
+    } catch (error) {
+      await rm(home, { recursive: true, force: true });
+      throw error;
+    }
+    await writeFile(marker, "", "utf8");
+    // The oldest copies make room for this one.
+    const kept = await Promise.all((await readdir(root, { withFileTypes: true })).filter((e) => e.isDirectory()).map(async (e) => ({ dir: path.join(root, e.name), at: await stat(path.join(root, e.name, "fetched")).then((s) => s.mtimeMs, () => 0) })));
+    for (const old of kept.sort((a, b) => b.at - a.at).slice(READING_KEPT)) await rm(old.dir, { recursive: true, force: true });
+    return copy;
   }
 
   private dir(id: string): string {

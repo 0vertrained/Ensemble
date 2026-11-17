@@ -3,19 +3,25 @@
  * conversation, from which everything a page shows is worked out.
  *
  * The aide's tools are made here, because they reach what the server holds:
- * the wiki, the skills and the runs. It can read all three and write to the
- * first two. It can put a run up for the person to start, and that is all
- * it can do about one: starting it is a request only the person's own page
- * can make. So what a run spends is always spent on a person's say, however
- * the aide came to propose it and whatever it had read. It cannot approve a
- * plan, stop a run, change a setting, remove anything, or touch a file
- * outside the wiki and the skills.
+ * the wiki, the skills, the runs and the projects. It can read all four and
+ * write to the first two. It can put a run up for the person to start, and
+ * that is all it can do about one: starting it is a request only the
+ * person's own page can make. So what a run spends is always spent on a
+ * person's say, however the aide came to propose it and whatever it had
+ * read. It cannot approve a plan, stop a run, change a setting, remove
+ * anything, or change a file outside the wiki and the skills.
+ *
+ * Where the owner has given it the web or a tool server, it can use those
+ * too. A tool the owner wants to be asked about is put to the person in the
+ * conversation, with what would be sent, and runs only on their press.
  */
 import { randomBytes } from "node:crypto";
 import { appendFile, mkdir, readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import {
+  RepoTools,
   SKILL_AFTER_USES,
+  Workspace,
   chatTurn,
   projectRun,
   reflectOnTurn,
@@ -26,8 +32,10 @@ import {
   type ModelProvider,
   type RunEvent,
   type Skills,
+  type ToolAnswer,
   type Wiki,
 } from "@ensemble/core";
+import type { AskPerson, OutsideAccess } from "./outside.js";
 import { RunError, type RunManager, type RunSummary, type StartRequest } from "./runs.js";
 
 /** A run the aide has put up for the person to start: what the team would be asked, and what it would work on a copy of. */
@@ -57,6 +65,13 @@ export type ChatEventBody =
   /** What the person said. */
   | { type: "chat.said"; text: string }
   | { type: "chat.tool"; tool: string; target: string; ok: boolean; wrote?: { kind: "wiki" | "skill"; name: string } }
+  /**
+   * The aide asked for a tool that changes something outside the app, and waits for the person to say whether it
+   * may. `arguments` is exactly what would be sent to the tool.
+   */
+  | { type: "tool.asked"; ask: string; server: string; tool: string; arguments: string }
+  /** The person's answer. "nobody" when the aide was stopped before they gave one. */
+  | { type: "tool.answered"; ask: string; allowed: boolean; by: "you" | "nobody" }
   /** Shaped like a run's, so that what a conversation used is counted the same way. */
   | { type: "model.responded"; model: string; inputTokens: number; outputTokens: number }
   | { type: "chat.answered"; text: string }
@@ -97,6 +112,8 @@ export interface ChatManagerOptions {
   /** The provider for a turn. Called once a turn, so a missing key is reported when something is said. */
   provider?: () => ModelProvider;
   model: () => string;
+  /** What the owner lets the aide use from outside: the web, and the tools on servers they connected. */
+  outside?: Pick<OutsideAccess, "forAide">;
   now?: () => Date;
 }
 
@@ -104,6 +121,8 @@ interface Live {
   events: ChatEvent[];
   listeners: Set<(signal: ChatSignal) => void>;
   abort?: AbortController;
+  /** The tools the aide is waiting to use until the person says they may, each with how to give the answer. */
+  asks: Map<string, (allowed: boolean) => void>;
   /** The last line being written to the log, so that lines reach the file in the order they were made. */
   written: Promise<unknown>;
 }
@@ -309,6 +328,110 @@ function runTools(runs: RunManager, projects: Projects, propose: (made: Omit<Pro
   ];
 }
 
+/** What the aide is told about reading projects, beside the tools' own descriptions. */
+const PROJECT_GUIDANCE =
+  "You can read a project's files with project_files, project_search and project_read. Look before you say what a project does or how a change to it should be made, and name the files you rely on. " +
+  "You cannot change a project: only a run does that, in its own copy.";
+
+/** Whether the person named a repository themselves, in what they said. */
+function namedIn(said: readonly string[], repo: string): boolean {
+  const escaped = repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^A-Za-z0-9._-])${escaped}(?![A-Za-z0-9_-])`, "i").test(said.join("\n"));
+}
+
+/**
+ * What the aide can do to look at a project: list its files, read one, and search them. All three only read,
+ * through the same code a run's roles read a repository with, so a path cannot leave the project and a file that
+ * may hold secrets is not shown.
+ *
+ * It can read the sample, a folder a run has worked on, a run's own copy, and a public repository. A repository
+ * is fetched to be read only when the person named it or a run has worked on it: one the aide was merely told
+ * about by something it read is not fetched.
+ */
+function projectTools(runs: RunManager, projects: Projects, said: readonly string[]): ChatTool[] {
+  const opened = new Map<string, Promise<{ tools: RepoTools } | { problem: string }>>();
+  const which =
+    `"project" is ${projects.samples.length === 1 ? `"sample" for the sample project` : `a sample project (${projects.samples.map((name) => `"${name}"`).join(", ")})`}, ` +
+    `a public GitHub repository as "owner/name", ${projects.folders.length > 0 ? `a folder an earlier run worked on (${projects.folders.slice(0, 8).map((folder) => `"${folder}"`).join(", ")}), ` : ""}` +
+    `or "run:ID" for a run's own copy of its project, as the team left it.`;
+
+  const find = async (project: string): Promise<{ tools: RepoTools } | { problem: string }> => {
+    const at = async (dir: string): Promise<{ tools: RepoTools }> => ({ tools: new RepoTools(await Workspace.open(dir, { sandbox: await runs.sandbox() })) });
+    if (project.startsWith("run:")) {
+      const id = project.slice(4).trim();
+      const dir = await runs.copyOf(id).catch(() => undefined);
+      return dir === undefined ? { problem: `There is no copy of a project for a run with the id "${id}". Use runs_list to see the ids.` } : at(dir);
+    }
+    const sample = projects.samples.includes(project) ? project : (project === "sample" || project === "") && projects.samples.length === 1 ? projects.samples[0] : undefined;
+    const sampleDir = sample === undefined ? undefined : runs.sampleDir(sample);
+    if (sampleDir !== undefined) return at(sampleDir);
+    if (path.isAbsolute(project)) {
+      if (!projects.folders.includes(project)) return { problem: `No run has worked on the folder ${project}, so you cannot read it. The person can start a run on a new folder themselves, from Start a run.` };
+      return (await exists(project)) ? at(project) : { problem: `The folder ${project} is not there any more.` };
+    }
+    const repo = project.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, "");
+    if (!REPO.test(repo)) return { problem: `${project === "" ? `Say which project with "project"` : `"${project}" is not a project you can read`}. ${which}` };
+    if (!projects.repos.some((known) => known.toLowerCase() === repo.toLowerCase()) && !namedIn(said, repo)) {
+      return { problem: `The person has not named the repository ${repo} in this conversation and no run has worked on it, so it was not fetched. Ask them whether you should read it.` };
+    }
+    try {
+      return await at(await runs.reading(repo));
+    } catch (error) {
+      return { problem: error instanceof Error ? error.message : String(error) };
+    }
+  };
+  const open = (raw: unknown): Promise<{ tools: RepoTools } | { problem: string }> => {
+    const project = oneLine(raw);
+    const kept = opened.get(project) ?? find(project);
+    opened.set(project, kept);
+    return kept;
+  };
+  const line = (value: unknown): number | undefined => {
+    const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+    return Number.isInteger(n) && n >= 1 ? n : undefined;
+  };
+  const where = (args: Record<string, unknown>, more: unknown): string => `${oneLine(args["project"])} ${oneLine(more)}`.trim().slice(0, 200);
+  const dirOf = (args: Record<string, unknown>): { dir?: string } => (oneLine(args["dir"]) === "" ? {} : { dir: oneLine(args["dir"]) });
+
+  return [
+    {
+      name: "project_files",
+      usage: `{"tool": "project_files", "project": "owner/name", "dir": "src"} lists a project's files. Leave dir out for all of them. ${which}`,
+      target: (args) => where(args, args["dir"]),
+      run: async (args): Promise<ToolAnswer> => {
+        const project = await open(args["project"]);
+        return "problem" in project ? { ok: false, output: project.problem } : project.tools.run({ tool: "list_files", ...dirOf(args) });
+      },
+    },
+    {
+      name: "project_read",
+      usage: `{"tool": "project_read", "project": "owner/name", "path": "src/app.js", "startLine": 1} returns a file of a project with line numbers. Leave startLine out to start from the top; at most 400 lines come back at a time.`,
+      target: (args) => where(args, args["path"]),
+      run: async (args): Promise<ToolAnswer> => {
+        const project = await open(args["project"]);
+        if ("problem" in project) return { ok: false, output: project.problem };
+        const file = text(args["path"]).trim();
+        if (file === "") return { ok: false, output: `Say which file with "path". Use project_files to see what there is.` };
+        const startLine = line(args["startLine"]);
+        const endLine = line(args["endLine"]);
+        return project.tools.run({ tool: "read_file", path: file, ...(startLine === undefined ? {} : { startLine }), ...(endLine === undefined ? {} : { endLine }) });
+      },
+    },
+    {
+      name: "project_search",
+      usage: `{"tool": "project_search", "project": "owner/name", "query": "exact text", "dir": "src"} finds the lines of a project that contain the text. It is not a pattern; dir is optional.`,
+      target: (args) => where(args, args["query"]),
+      run: async (args): Promise<ToolAnswer> => {
+        const project = await open(args["project"]);
+        if ("problem" in project) return { ok: false, output: project.problem };
+        const query = text(args["query"]).slice(0, 200);
+        if (query.trim().length < 2) return { ok: false, output: `Say what to look for with "query": at least two characters.` };
+        return project.tools.run({ tool: "search", query, ...dirOf(args) });
+      },
+    },
+  ];
+}
+
 export class ChatManager {
   private readonly live = new Map<string, Live>();
   /** Proposals being started right now, so that two presses of the key start one run. */
@@ -330,7 +453,7 @@ export class ChatManager {
     if (held !== undefined) return held;
     const file = path.join(this.dir(id), "events.jsonl");
     if (!(await exists(file))) throw new RunError(404, "no such conversation");
-    const live: Live = { events: readLog(await readFile(file, "utf8")), listeners: new Set(), written: Promise.resolve() };
+    const live: Live = { events: readLog(await readFile(file, "utf8")), listeners: new Set(), asks: new Map(), written: Promise.resolve() };
     // Two readers may get here together; the first one kept is the one both use.
     const first = this.live.get(id) ?? live;
     this.live.set(id, first);
@@ -381,7 +504,7 @@ export class ChatManager {
     const at = this.now().toISOString();
     const id = `${at.slice(0, 19).replace(/[-:T]/g, "")}-${randomBytes(3).toString("hex")}`;
     await mkdir(this.dir(id), { recursive: true });
-    const live: Live = { events: [], listeners: new Set(), written: Promise.resolve() };
+    const live: Live = { events: [], listeners: new Set(), asks: new Map(), written: Promise.resolve() };
     this.live.set(id, live);
     await this.record(id, live, { type: "chat.started" });
     return this.summarise(id, live);
@@ -460,13 +583,16 @@ export class ChatManager {
     });
     const projects: Projects = { samples: runs.samples, ...(await runs.workedOn().catch(() => ({ folders: [], repos: [] }))) };
     const used = (inputTokens: number, outputTokens: number, answered: string = model): Promise<ChatEvent> => this.record(id, live, { type: "model.responded", model: answered, inputTokens, outputTokens });
+    // What the person wrote themselves. An address or a repository they named may be read; one the aide only read about may not.
+    const said = live.events.flatMap((e) => (e.type === "chat.said" ? [e.text] : []));
     try {
+      const outside = this.options.outside?.forAide({ said, ask: (question, signal) => this.ask(id, live, question, signal) }) ?? { tools: [], guidance: [] };
       const result = await chatTurn({
         provider,
         model,
         history,
-        tools: [...wikiTools(wiki), ...skillTools(skills), ...runTools(runs, projects, (made) => this.propose(id, live, made))],
-        guidance: [RUN_GUIDANCE],
+        tools: [...wikiTools(wiki), ...skillTools(skills), ...runTools(runs, projects, (made) => this.propose(id, live, made)), ...projectTools(runs, projects, said), ...outside.tools],
+        guidance: [RUN_GUIDANCE, PROJECT_GUIDANCE, ...outside.guidance],
         context: [
           { title: "How the wiki is kept", body: await wiki.schema(), untrusted: true },
           { title: "The wiki's index", body: await wiki.index(), untrusted: true },
@@ -495,6 +621,36 @@ export class ChatManager {
       const reason = abort.signal.aborted ? "stopped by you" : error instanceof Error ? error.message : String(error);
       await this.record(id, live, { type: "chat.failed", reason }).catch(() => undefined);
     }
+  }
+
+  /**
+   * Put a tool the aide wants to use to the person, and wait for their press. Both the question and the answer are
+   * in the conversation's log. Stopping the aide is an answer too: the tool is not run.
+   */
+  private ask(id: string, live: Live, question: Parameters<AskPerson>[0], signal?: AbortSignal): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      const ask = randomBytes(4).toString("hex");
+      const settle = (allowed: boolean, by: "you" | "nobody"): void => {
+        if (!live.asks.delete(ask)) return;
+        signal?.removeEventListener("abort", gone);
+        void this.record(id, live, { type: "tool.answered", ask, allowed, by }).then(() => resolve(allowed));
+      };
+      const gone = (): void => settle(false, "nobody");
+      live.asks.set(ask, (allowed) => settle(allowed, "you"));
+      void this.record(id, live, { type: "tool.asked", ask, server: question.server, tool: question.tool, arguments: question.arguments }).then(() => {
+        if (signal?.aborted === true) gone();
+        else signal?.addEventListener("abort", gone, { once: true });
+      });
+    });
+  }
+
+  /** Say yes or no to a tool the aide is waiting to use. This is the person's to say, from their own page. */
+  async answerAsk(id: string, ask: string, allowed: unknown): Promise<void> {
+    const live = await this.open(id);
+    if (typeof allowed !== "boolean") throw new RunError(400, "Say whether the tool may be used.");
+    const settle = live.asks.get(ask);
+    if (settle === undefined) throw new RunError(409, "Nothing is waiting for that answer any more.");
+    settle(allowed);
   }
 
   /** Put a run up in a conversation. It takes the place of the one put up before, unless that was started. */

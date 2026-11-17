@@ -451,7 +451,7 @@ async function ui(argv: string[]): Promise<number> {
     boostModel: () => access.boostModel,
     account: access.account,
   });
-  const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, provider: () => access.provider(), model: () => access.models.aide ?? access.models.fast ?? access.models.strong ?? defaultModel });
+  const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, outside, provider: () => access.provider(), model: () => access.models.aide ?? access.models.fast ?? access.models.strong ?? defaultModel });
   // A conversation spends from the same day as the runs, and so does embedding the wiki.
   manager.countAlso(async (since) => (await chats.tokensSince(since)) + (await embedding.tokensSince(since)));
   embedding.limitBy(() => manager.mayEmbed());
