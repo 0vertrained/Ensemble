@@ -1,6 +1,7 @@
 /**
  * What the owner sets in the app itself: the model services and their keys, which model does what, the daily
- * limit, and what is let in from outside (the web, and tool servers with their keys).
+ * limit, what is let in from outside (the web, and tool servers with their keys), and where a message goes
+ * when something needs them.
  *
  * A key is entered in the app, over the private network, and kept in one
  * file inside the data folder. That folder is hidden from every command a
@@ -26,6 +27,7 @@ import {
   type RoleId,
 } from "@ensemble/core";
 import { OllamaAccount } from "./account.js";
+import { savedNotify, type SavedNotify } from "./notify.js";
 import { savedServers, savedWeb, type SavedToolServer, type SavedWeb } from "./outside.js";
 import { RunError } from "./runs.js";
 
@@ -91,6 +93,8 @@ interface Saved {
   web?: SavedWeb;
   /** The tool servers the owner connected, with their keys and what each tool is allowed. */
   toolServers?: SavedToolServer[];
+  /** Whether the owner is sent a message when something needs them, and where it goes. */
+  notify?: SavedNotify;
 }
 
 /** The embedding model the wiki's search by meaning starts with. Any model the service embeds with can take its place. */
@@ -179,6 +183,11 @@ export class SettingsStore {
   /** The tool servers the owner connected. Their keys are in here, so this is never sent to a page as it is. */
   get toolServers(): SavedToolServer[] {
     return savedServers(this.saved.toolServers);
+  }
+
+  /** Whether the owner is sent a message when something needs them, and where. A token is in here, so this is never sent to a page as it is. */
+  get notify(): SavedNotify {
+    return savedNotify(this.saved.notify);
   }
 
   async update(change: (saved: Saved) => void): Promise<void> {

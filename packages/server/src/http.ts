@@ -14,6 +14,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { SkillError, WikiError, describeSandbox, type Skills, type Wiki } from "@ensemble/core";
 import type { ChatManager } from "./chats.js";
+import type { Notifier } from "./notify.js";
 import type { OutsideAccess } from "./outside.js";
 import type { Owner } from "./owner.js";
 import { RunError, type RunManager, type StartRequest } from "./runs.js";
@@ -38,6 +39,8 @@ export interface UiServerOptions {
   skills?: Skills;
   /** What the owner lets in from outside: the web, and tool servers. Left out, the app has neither. */
   outside?: OutsideAccess;
+  /** What tells the owner that something needs them. Left out, nothing does. */
+  notify?: Notifier;
   /** The owner's password. Needed wherever the app listens beyond this computer. */
   owner?: Owner;
   /**
@@ -271,6 +274,9 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       // what each is allowed. Never a server's key, and of what its program is given only the names. Null where the
       // app has none of this.
       outside: options.outside === undefined ? null : await options.outside.view(),
+      // Whether the owner is sent a message when something needs them, and where it goes. The topic's name is in
+      // it, since they have to enter it on their phone. An access token and the second address never are.
+      notify: options.notify === undefined ? null : options.notify.view(),
       // How the wiki's pages are found, the embedding model search by meaning is set to, and whether embeddings come
       // from a server of their own rather than the one the team's key is for. Null without a wiki.
       search:
@@ -336,6 +342,17 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       else if (parts[1] === "tools" && parts[2] !== undefined && parts[3] === "look" && parts[4] === undefined) await outside.lookAgain(parts[2]);
       else if (parts[1] === "tools" && parts[2] !== undefined && parts[3] === "access" && parts[4] === undefined) await outside.setAccess(parts[2], await readJson<unknown>(req));
       else if (parts[1] === "tools" && parts[2] !== undefined && parts[3] === "remove" && parts[4] === undefined) await outside.removeServer(parts[2]);
+      else throw new RunError(404, "There is nothing at that address.");
+      return send(res, 200, await state());
+    }
+    if (parts[0] === "settings" && parts[1] === "notify" && method === "POST") {
+      const notify = options.notify;
+      if (notify === undefined) throw new RunError(409, "This server has nobody to send a message to.");
+      // A message links back to the app at the address this page was served from. A browser says what that is
+      // with every change it asks for, and it was checked above against the names this server answers to.
+      if (parts[2] === undefined) await notify.set(await readJson<unknown>(req), { origin: req.headers.origin ?? `http://${req.headers.host ?? ""}` });
+      else if (parts[2] === "test" && parts[3] === undefined) await notify.test();
+      else if (parts[2] === "topic" && parts[3] === undefined) await notify.rename();
       else throw new RunError(404, "There is nothing at that address.");
       return send(res, 200, await state());
     }

@@ -34,7 +34,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
-import { ChatManager, ModelAccess, OutsideAccess, Owner, RunManager, SettingsStore, WikiEmbedding, readCommit, startUiServer, type SavedService } from "@ensemble/server";
+import { ChatManager, ModelAccess, Notifier, OutsideAccess, Owner, RunManager, SettingsStore, WikiEmbedding, readCommit, startUiServer, type SavedService } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 
 const DEFAULT_MODEL = "gemma4:31b";
@@ -452,6 +452,9 @@ async function ui(argv: string[]): Promise<number> {
     account: access.account,
   });
   const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, outside, provider: () => access.provider(), model: () => access.models.aide ?? access.models.fast ?? access.models.strong ?? defaultModel });
+  // What tells the owner that a run needs them: it hears every run, and says nothing until they turn it on.
+  const notify = new Notifier({ store });
+  manager.watchAll((heard) => notify.heard(heard));
   // A conversation spends from the same day as the runs, and so does embedding the wiki.
   manager.countAlso(async (since) => (await chats.tokensSince(since)) + (await embedding.tokensSince(since)));
   embedding.limitBy(() => manager.mayEmbed());
@@ -469,6 +472,7 @@ async function ui(argv: string[]): Promise<number> {
     port: positiveInt(values.port, "--port") ?? 4317,
     access,
     outside,
+    notify,
     owner: await Owner.open(dataDir),
     ...(signIn === "on" ? { requireSignIn: true } : {}),
     defaultModel,
