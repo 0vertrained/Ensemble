@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { clockTime, issuesToTake, knownZone, nextTime, timesInWords } from "../src/index.js";
+import { clockTime, demoScript, issuesToTake, knownZone, nextTime, timesInWords } from "../src/index.js";
+import { runDemo } from "./helpers.js";
 
 const at = (iso: string): Date => new Date(iso);
 const next = (days: number[], time: string, zone: string, after: string): string => nextTime({ days, at: time, zone }, at(after)).toISOString();
@@ -95,5 +96,14 @@ describe("which issues a standing order takes", () => {
     expect(long[0]?.url).toBe("");
     expect(long[1]?.body).toBe("");
     for (const not of [undefined, null, "issues", { message: "Not Found" }, [null, 4, "x"]]) expect(issuesToTake(not, wanted)).toEqual([]);
+  });
+});
+
+describe("a run that no person's press started", () => {
+  it("says in its own log what started it", async () => {
+    const { result } = await runDemo({ script: demoScript(), options: { startedBy: "Morning check" } });
+    expect(result.events[0]).toMatchObject({ type: "run.started", by: "Morning check" });
+    const byHand = await runDemo({ script: demoScript() });
+    expect(byHand.result.events[0]).not.toHaveProperty("by");
   });
 });

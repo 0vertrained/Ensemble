@@ -143,6 +143,8 @@ export interface RunControls {
 
 export interface RunOptions {
   request: { title: string; body: string };
+  /** What started the run when no person's press did, for the run's own log to say. */
+  startedBy?: string;
   workspace: Workspace;
   provider: ModelProvider;
   /** Decides the plan gate. Required unless config.requirePlanApproval is false. */
@@ -371,6 +373,7 @@ class TeamRun {
         developers: this.config.developers,
         limits: { maxModelCalls: this.config.budget.maxModelCalls, maxTokens: this.config.budget.maxTokens },
         models: { ...this.config.models, roles: this.config.roleModels },
+        ...(this.options.startedBy === undefined ? {} : { by: this.options.startedBy }),
       });
       return;
     }

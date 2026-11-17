@@ -9,6 +9,8 @@ import type { RoleId } from "./roles.js";
 export interface RunView {
   runId: string;
   title: string;
+  /** The standing order that started the run. Absent when a person did. */
+  by?: string;
   status: RunStatus | "running" | "awaiting_approval";
   reason?: string;
   stages: { stage: StageName; status: "running" | "completed" | "skipped" }[];
@@ -66,6 +68,7 @@ export function projectRun(events: readonly RunEvent[]): RunView {
     switch (event.type) {
       case "run.started":
         view.title = event.request.title;
+        if (typeof event.by === "string" && event.by !== "") view.by = event.by;
         break;
       case "stage.started":
         view.stages.push({ stage: event.stage, status: "running" });

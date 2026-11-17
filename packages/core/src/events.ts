@@ -61,6 +61,8 @@ export type EventBody =
       /** What the run may spend and which models it uses. Absent from logs written before these were recorded. */
       limits?: { maxModelCalls: number; maxTokens: number };
       models?: { strong: string; fast: string; roles: Partial<Record<RoleId, string>> };
+      /** What started the run when no person's press did: the name of the standing order. Absent for a run a person started. */
+      by?: string;
     }
   | { type: "stage.started"; stage: StageName }
   | { type: "stage.completed"; stage: StageName }
