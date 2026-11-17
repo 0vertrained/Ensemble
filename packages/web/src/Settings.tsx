@@ -6,6 +6,7 @@ import { Key, Meter, Panel } from "./lcd/ui.js";
 import { ModelChoosing, ModelServices } from "./ModelSettings.js";
 import { Notifications } from "./NotifySettings.js";
 import { ToolServers, WebAccess } from "./OutsideSettings.js";
+import { TerminalAccess } from "./TerminalSettings.js";
 import { Shell } from "./Shell.js";
 import { MIN_PASSWORD } from "./SignIn.js";
 import { useApp } from "./store.js";
@@ -309,6 +310,7 @@ export function Settings() {
           <WebAccess state={state} onState={setState} />
           <ToolServers state={state} onState={setState} />
           <Notifications state={state} onState={setState} />
+          <TerminalAccess />
 
           <Panel title="Daily limits">
             {spend?.legacy && (
