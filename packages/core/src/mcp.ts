@@ -138,7 +138,14 @@ class StdioTransport implements Transport {
       this.waiting.clear();
     };
     child.on("error", (error) => ended(`The server's program could not be started (${error.message}).`));
-    child.on("exit", (code) => ended(`The server's program stopped${code === null ? "" : ` with code ${code}`}.`));
+    // A program's last words can still be on their way when it is known to have stopped. They are waited for: until
+    // its streams close, or a moment longer where something it started is holding them open.
+    let stopped: string | undefined;
+    child.on("exit", (code) => {
+      stopped = `The server's program stopped${code === null ? "" : ` with code ${code}`}.`;
+      setTimeout(() => ended(stopped as string), 250).unref();
+    });
+    child.on("close", () => ended(stopped ?? "The server's program stopped."));
     return child;
   }
 
