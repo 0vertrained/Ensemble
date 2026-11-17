@@ -541,10 +541,11 @@ export function ToolServers({ state, onState }: Shared): ReactNode {
             {kind === "command" ? (
               <>
                 One a line, as <span className="path">NAME=value</span>, by the names the server's instructions give. They are handed to this program only, kept in a
-                file on this machine that no run can read, and not shown again.
+                file on this machine that no run can read, and not shown again. A key lets the server do whatever that key can do: give it one that can only read
+                until you trust the team with more.
               </>
             ) : (
-              "Sent to the server with every request, as a bearer token. Kept in a file on this machine that no run can read, and not shown again."
+              "Sent to the server with every request, as a bearer token. Kept in a file on this machine that no run can read, and not shown again. A key lets the server do whatever that key can do: give it one that can only read until you trust the team with more."
             )}
             {again !== undefined && " Leave it empty to keep what this server already has."}
           </p>

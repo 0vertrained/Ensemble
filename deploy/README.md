@@ -72,6 +72,7 @@ The phone does not buzz when the plan starts waiting: the screen itself raises t
 
 - **Two locks.** Only devices on your Tailscale network can reach the app, and the app asks each browser for the password you chose. The password is kept only as a hash, five wrong tries in a row lock sign-in for a while, and changing it signs every other browser out. Until you choose it, anyone on your Tailscale network could, which is why step 2 comes first. Never turn on Tailscale Funnel for this server: the app does not encrypt its own traffic and counts on Tailscale to do it.
 - **Test runs are sandboxed.** The tests a model wrote, and a project's install command, cannot read the model key, the app's settings, other runs or the GitHub token, cannot change anything but the run's own copy, and tests cannot reach the network. The sandbox is bubblewrap, the one Flatpak uses. It rests on the Linux kernel and is not a virtual machine, so keep the server for this app alone.
+- **Tool servers are sandboxed too.** A tool server you connect by a command runs in the same sandbox, with the network on, a folder of its own and the keys you entered for it. It cannot read the model key, the app's settings or other runs. Its keys are kept in the same file as the model key and are never sent back to a page.
 - **Installing a project uses the network.** A project's own install scripts run shut in, but with the network on, and could send out the copy of that project. Point it at projects you would be willing to install on a spare computer.
 - **The model key** is entered in the app and kept in one file on the server that only the app's account can read. It travels to the server inside Tailscale's encryption and is never sent back to a page.
 - **The two values you paste** stay in the provider's record of how the server was created. One is a Tailscale key that worked once and is now spent. The other is the GitHub token, which can only read the Ensemble repository. The app and its tests are blocked from reading that record.
@@ -96,6 +97,29 @@ Ollama is enough to start. To give the team a stronger model, or a model to fall
 3. Under **Backup models**, name the model a call should go to when its own does not answer. A backup on a different service still works when a whole service is down.
 
 The dollar limit under **Daily limits** reads Ollama's account only. Set the token limit with the other service in mind, and set a spending limit in that service's own console.
+
+## The web, and tools from other servers
+
+Both are off until you turn them on, and both are in **Settings**.
+
+**The web.** Under **The web**, tick who may use it and press **Turn the web on**. The app tries one search with the Ollama key first, and says so if the key may not search. From then on the aide and the roles you ticked can search the web and read a page. Ollama's service fetches the page, never this server.
+
+**A tool server.** Any server that speaks the Model Context Protocol (MCP) can be connected. Under **Tool servers**:
+
+1. Choose **By a command**, give the server a short name, and paste the command its own instructions give, such as `npx -y @modelcontextprotocol/server-memory`.
+2. If it needs a key, write it in the field below the command as `NAME=value`, by the name the server's instructions give. Make that key for this server alone, so it can be revoked by itself. Do not put it in the command, and do not paste it in a chat.
+3. Press **Connect and read its tools**. The app starts the program on the server and lists its tools. The first start of an `npx` server downloads it, which can take a minute.
+4. The server opens in the list above the form. Tick who may use it, check what each tool may do, and press **Save**.
+
+What to know before you connect one:
+
+- **Nothing that can write to your GitHub yet.** A key that can write, given to a tool server, is the one way this setup could change a repository of yours. Until the team has been tried on a fork, give a GitHub server a token that can only read, or leave its writing tools **Off**.
+- **A tool that changes something waits for you.** A tool set to **Ask me** stops its agent until you answer on the run's page, where what would be sent is shown. The bell at the top of every screen blinks and the monitor shows who is waiting. The phone does not buzz.
+- **The program is shut in.** It runs in the same sandbox as a run's tests, with the network, a folder of its own and the keys you gave it. It cannot read the model key, the app's settings, other runs or the GitHub token. It can send out whatever an agent hands it, so give a server only to the roles that need it.
+- **The server's word is not checked.** A tool starts as **Allow** only where its server says it only reads. Read the list before you save it. If the server describes a tool differently later, that tool stops being used until you press **Look again**.
+- **`npx` works because Node is installed.** A server whose command needs something else, such as `uvx` or `docker`, needs that on the server first. `setup.sh` does not install it, and it was not part of the rehearsal below.
+
+To try both with a real model without touching this server: on GitHub, open the repository's **Actions** tab, choose **Proof: tools from outside**, and press **Run workflow**. It uses the `OLLAMA_API_KEY` secret the other live runs use. The job's summary says what the team looked up, which tool it used, and how the run ended.
 
 ## If the key cannot make embeddings
 
