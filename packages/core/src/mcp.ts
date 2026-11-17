@@ -90,12 +90,19 @@ interface Transport {
   tell(message: Message): Promise<void>;
   /** Called once the handshake has settled the version, for a transport that has to say it on every message. */
   agreed?(protocol: string): void;
+  /** False once the way to the server is known to be gone, as when its program has stopped. */
+  readonly alive: boolean;
   close(): Promise<void>;
 }
 
 export interface StdioServer {
   /** Start the server's program. Called once, when the client connects. */
   start: () => ChildProcessWithoutNullStreams;
+  /**
+   * End a program that did not leave when its input was closed. Left out, the program alone is signalled; whoever
+   * started it in a group of its own ends the whole group here, so that nothing it started is left behind.
+   */
+  end?: (child: ChildProcessWithoutNullStreams, signal: "SIGTERM" | "SIGKILL") => void;
 }
 
 class StdioTransport implements Transport {
@@ -106,6 +113,10 @@ class StdioTransport implements Transport {
   private gone: string | undefined;
 
   constructor(private readonly server: StdioServer) {}
+
+  get alive(): boolean {
+    return this.gone === undefined;
+  }
 
   private begin(): ChildProcessWithoutNullStreams {
     if (this.child !== undefined) return this.child;
@@ -201,8 +212,9 @@ class StdioTransport implements Transport {
     // Asked to stop the polite way first: its input is closed. A program that stays is ended.
     const left = new Promise<void>((resolve) => child.once("exit", () => resolve()));
     child.stdin.end();
-    const patience = setTimeout(() => child.kill("SIGTERM"), 1500);
-    const last = setTimeout(() => child.kill("SIGKILL"), 4000);
+    const end = this.server.end ?? ((program, signal) => void program.kill(signal));
+    const patience = setTimeout(() => end(child, "SIGTERM"), 1500);
+    const last = setTimeout(() => end(child, "SIGKILL"), 4000);
     await left;
     clearTimeout(patience);
     clearTimeout(last);
@@ -220,6 +232,8 @@ class HttpTransport implements Transport {
   private session: string | undefined;
   private protocol: string | undefined;
   private readonly fetch: typeof fetch;
+  /** A server at an address is asked anew each time, so there is no connection here that could have gone. */
+  readonly alive = true;
 
   constructor(private readonly server: HttpServer) {
     this.fetch = server.fetch ?? fetch;
@@ -491,6 +505,11 @@ export class McpClient {
     const answer = await this.ask("tools/call", { name, arguments: args }, CALL_MS, signal);
     if (answer.error !== undefined) return { ok: false, text: `The server refused the call: ${text(answer.error.message).slice(0, 300) || "it did not say why"}` };
     return answerText(answer.result);
+  }
+
+  /** False once the server is known to be gone. A client that is not alive is of no further use: make another. */
+  get alive(): boolean {
+    return this.transport.alive;
   }
 
   close(): Promise<void> {

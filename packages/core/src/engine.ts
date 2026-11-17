@@ -167,10 +167,11 @@ export interface RunOptions {
    */
   wiki?: Pick<Wiki, "list" | "read" | "index" | "passages" | "searchStatus">;
   /**
-   * What reaches outside the project, for one role: the web, and the tools on servers the owner connected. Asked
-   * once for each role that may be handed such things. Nothing for a role the owner has given none.
+   * What reaches outside the project, for one role: the web, and the tools on servers the owner connected, each
+   * as a box of its own. Asked once for each role that may be handed such things. Empty for a role the owner has
+   * given none.
    */
-  outside?: (role: RoleId) => ToolBox | undefined;
+  outside?: (role: RoleId) => readonly ToolBox[];
   /**
    * Puts a tool that changes something outside the project to the owner, and settles with their yes or no.
    * Without it nobody can be asked, and no such tool is run.
@@ -298,7 +299,7 @@ class TeamRun {
   /** Set when the wiki has pages: a role can then search it and open a page for itself. */
   private wikiTools: ToolBox | undefined;
   /** What each role is handed from outside the project, asked for once a run. */
-  private readonly outside = new Map<RoleId, ToolBox | undefined>();
+  private readonly outside = new Map<RoleId, readonly ToolBox[]>();
 
   constructor(private readonly options: RunOptions) {
     const given = resolveConfig(options.config);
@@ -590,8 +591,8 @@ class TeamRun {
    * project. The product owner and the tech lead are not given the repository.
    */
   private kit(role: RoleId, repo?: ToolBox): { tools?: ToolBox } {
-    if (!this.outside.has(role)) this.outside.set(role, this.options.outside?.(role));
-    const boxes = [repo, this.wikiTools, this.outside.get(role)].filter((box): box is ToolBox => box !== undefined);
+    if (!this.outside.has(role)) this.outside.set(role, this.options.outside?.(role) ?? []);
+    const boxes = [repo, this.wikiTools, ...(this.outside.get(role) ?? [])].filter((box): box is ToolBox => box !== undefined);
     return boxes.length === 0 ? {} : { tools: boxes.length === 1 ? (boxes[0] as ToolBox) : new Toolkit(boxes) };
   }
 

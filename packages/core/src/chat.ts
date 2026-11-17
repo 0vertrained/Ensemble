@@ -39,7 +39,8 @@ export interface ChatTool {
   usage: string;
   /** What a request points at, for the conversation's log. */
   target(args: Record<string, unknown>): string;
-  run(args: Record<string, unknown>): Promise<ToolAnswer>;
+  /** The signal ends when the turn is stopped, for a tool that can be a long time answering or waits on the person. */
+  run(args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolAnswer>;
 }
 
 export interface ToolUse {
@@ -204,7 +205,7 @@ export async function chatTurn(options: ChatTurnOptions): Promise<ChatTurnResult
       } else {
         target = tool.target(request);
         try {
-          answer = await tool.run(request);
+          answer = await tool.run(request, options.signal);
         } catch (error) {
           answer = { ok: false, output: error instanceof Error ? error.message : String(error) };
         }

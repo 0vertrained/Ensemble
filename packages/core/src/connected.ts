@@ -54,12 +54,18 @@ export function describeServers(servers: readonly ConnectedServer[]): string {
 export class ConnectedTools implements ToolBox {
   readonly needs = ["outside.use"] as const;
   readonly about: NonNullable<ToolBox["about"]>;
+  private readonly given: () => readonly ConnectedServer[];
 
+  /**
+   * `servers` may be a function, asked each time: what the owner changes while work is going on then holds from
+   * that moment. A tool they switch off is gone from the next prompt, and one they want to be asked about is asked about.
+   */
   constructor(
-    private readonly servers: readonly ConnectedServer[],
+    servers: readonly ConnectedServer[] | (() => readonly ConnectedServer[]),
     private readonly call: ToolCaller,
   ) {
-    const first = servers[0];
+    this.given = typeof servers === "function" ? servers : () => servers;
+    const first = this.given()[0];
     const sample = `{"tool": "mcp", "server": "${first?.id ?? "server"}", "name": "${first?.tools[0]?.name ?? "tool_name"}", "arguments": {}}`;
     this.about = {
       heading: "Using the connected tools",
@@ -79,14 +85,18 @@ export class ConnectedTools implements ToolBox {
       `- {"tool": "mcp", "server": "server-name", "name": "tool_name", "arguments": {...}} runs one tool on a server the owner has connected and returns what it said. ` +
       `Give the arguments the tool lists; one marked with a question mark may be left out. A tool marked "the owner is asked first" changes something outside the project: ` +
       `the owner sees what you would send and may say no, so ask for it only when the job needs it. The servers and their tools, in the servers' own words:\n` +
-      fence(describeServers(this.servers))
+      fence(describeServers(this.servers) || "No server is connected for you at the moment.")
     );
+  }
+
+  private get servers(): readonly ConnectedServer[] {
+    return this.given();
   }
 
   private find(request: ToolRequest): { server: ConnectedServer; tool: ConnectedTool } | string {
     if (request.tool !== "mcp") return `${request.tool} is not a connected tool`;
     const server = this.servers.find((one) => one.id === request.server);
-    if (server === undefined) return `There is no connected server called "${request.server}". The servers are: ${this.servers.map((one) => one.id).join(", ")}.`;
+    if (server === undefined) return `There is no connected server called "${request.server}". The servers are: ${this.servers.map((one) => one.id).join(", ") || "none"}.`;
     const tool = server.tools.find((one) => one.name === request.name);
     if (tool === undefined) return `The server "${server.id}" has no tool called "${request.name}" that you may use. Its tools are: ${server.tools.map((one) => one.name).join(", ")}.`;
     return { server, tool };

@@ -161,7 +161,7 @@ describe("who may be handed what reaches outside the project", () => {
       options: {
         outside: (role) => {
           askedFor.push(role);
-          return role === "product_owner" || role === "developer" ? new WebLookup(web, known) : undefined;
+          return role === "product_owner" || role === "developer" ? [new WebLookup(web, known)] : [];
         },
       },
     });

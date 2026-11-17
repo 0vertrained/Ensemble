@@ -94,7 +94,7 @@ describe("a tool that changes something outside the project", () => {
     const { result, provider } = await runDemo({
       script: { prd: [create, ...(demoScript()["prd"] ?? [])] },
       options: {
-        outside: (role) => (role === "product_owner" ? box : undefined),
+        outside: (role) => (role === "product_owner" ? [box] : []),
         permit: async (request) => {
           asked.push(request);
           // Nothing has been sent while the owner is still deciding.
@@ -125,7 +125,7 @@ describe("a tool that changes something outside the project", () => {
     const { box, calls } = connected();
     const { result, provider } = await runDemo({
       script: { prd: [create, ...(demoScript()["prd"] ?? [])] },
-      options: { outside: (role) => (role === "product_owner" ? box : undefined), permit: async () => ({ allowed: false, by: "you" }) },
+      options: { outside: (role) => (role === "product_owner" ? [box] : []), permit: async () => ({ allowed: false, by: "you" }) },
     });
 
     expect(result.status).toBe("succeeded");
@@ -137,7 +137,7 @@ describe("a tool that changes something outside the project", () => {
 
   it("is not run where there is nobody to ask", async () => {
     const { box, calls } = connected();
-    const { result, provider } = await runDemo({ script: { prd: [create, ...(demoScript()["prd"] ?? [])] }, options: { outside: (role) => (role === "product_owner" ? box : undefined) } });
+    const { result, provider } = await runDemo({ script: { prd: [create, ...(demoScript()["prd"] ?? [])] }, options: { outside: (role) => (role === "product_owner" ? [box] : []) } });
 
     expect(result.status).toBe("succeeded");
     expect(calls).toEqual([]);
@@ -151,7 +151,7 @@ describe("a tool that changes something outside the project", () => {
     let asked = 0;
     const { result } = await runDemo({
       script: { prd: [long, ...(demoScript()["prd"] ?? [])] },
-      options: { outside: (role) => (role === "product_owner" ? box : undefined), permit: async () => ((asked += 1), { allowed: true, by: "you" }) },
+      options: { outside: (role) => (role === "product_owner" ? [box] : []), permit: async () => ((asked += 1), { allowed: true, by: "you" }) },
     });
 
     expect(result.status).toBe("succeeded");
@@ -168,7 +168,7 @@ describe("a tool that changes something outside the project", () => {
     const { result } = await runDemo({
       script: { prd: [create, ...(demoScript()["prd"] ?? [])] },
       options: {
-        outside: (role) => (role === "product_owner" ? box : undefined),
+        outside: (role) => (role === "product_owner" ? [box] : []),
         onEvent: (event) => seen.push(event),
         signal: stop.signal,
         // The owner never answers. The run is stopped while it waits.
@@ -191,7 +191,7 @@ describe("a tool that changes something outside the project", () => {
   it("runs freely when the owner did not ask to be asked about it", async () => {
     const { box, calls } = connected();
     const search = { use_tools: [{ tool: "mcp", server: "tracker", name: "search_issues", arguments: { query: "login" } }] };
-    const { result } = await runDemo({ script: { prd: [search, ...(demoScript()["prd"] ?? [])] }, options: { outside: (role) => (role === "product_owner" ? box : undefined) } });
+    const { result } = await runDemo({ script: { prd: [search, ...(demoScript()["prd"] ?? [])] }, options: { outside: (role) => (role === "product_owner" ? [box] : []) } });
 
     expect(result.status).toBe("succeeded");
     expect(calls).toEqual(['tracker.search_issues {"query":"login"}']);
