@@ -14,6 +14,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { SkillError, WikiError, describeSandbox, type Skills, type Wiki } from "@ensemble/core";
 import type { ChatManager } from "./chats.js";
+import type { OutsideAccess } from "./outside.js";
 import type { Owner } from "./owner.js";
 import { RunError, type RunManager, type StartRequest } from "./runs.js";
 import { DEFAULT_EMBED_MODEL, MOST_BACKUPS, type ModelAccess } from "./settings.js";
@@ -35,6 +36,8 @@ export interface UiServerOptions {
   chats?: ChatManager;
   wiki?: Wiki;
   skills?: Skills;
+  /** What the owner lets in from outside: the web, and tool servers. Left out, the app has neither. */
+  outside?: OutsideAccess;
   /** The owner's password. Needed wherever the app listens beyond this computer. */
   owner?: Owner;
   /**
@@ -264,6 +267,10 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       boostModel: options.access?.boostModel ?? null,
       // Every model service and which model does what. A key is never part of it: only where it comes from and how it ends.
       models: { services: options.access?.services ?? [], chosen: options.access?.models ?? {}, mostBackups: MOST_BACKUPS },
+      // What is let in from outside: whether the web is on and for whom, and each tool server with its tools and
+      // what each is allowed. Never a server's key, and of what its program is given only the names. Null where the
+      // app has none of this.
+      outside: options.outside === undefined ? null : await options.outside.view(),
       // How the wiki's pages are found, the embedding model search by meaning is set to, and whether embeddings come
       // from a server of their own rather than the one the team's key is for. Null without a wiki.
       search:
@@ -320,6 +327,17 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
     if (parts[0] === "models" && method === "GET") {
       const models = await (options.access?.listModels() ?? Promise.resolve([])).catch(() => [] as string[]);
       return send(res, 200, { models });
+    }
+    if (parts[0] === "settings" && method === "POST" && (parts[1] === "web" || parts[1] === "tools")) {
+      const outside = options.outside;
+      if (outside === undefined) throw new RunError(409, "This server has nothing from outside to set up.");
+      if (parts[1] === "web" && parts[2] === undefined) await outside.setWeb(await readJson<unknown>(req));
+      else if (parts[1] === "tools" && parts[2] === undefined) await outside.setServer(await readJson<unknown>(req));
+      else if (parts[1] === "tools" && parts[2] !== undefined && parts[3] === "look" && parts[4] === undefined) await outside.lookAgain(parts[2]);
+      else if (parts[1] === "tools" && parts[2] !== undefined && parts[3] === "access" && parts[4] === undefined) await outside.setAccess(parts[2], await readJson<unknown>(req));
+      else if (parts[1] === "tools" && parts[2] !== undefined && parts[3] === "remove" && parts[4] === undefined) await outside.removeServer(parts[2]);
+      else throw new RunError(404, "There is nothing at that address.");
+      return send(res, 200, await state());
     }
     if (parts[0] === "settings" && method === "POST") {
       const access = options.access;
@@ -444,6 +462,10 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
         return send(res, 200, { changes: await manager.changes(id) });
       } else if (parts[2] === "approval" && method === "POST") {
         manager.approve(id, await readJson<{ approved: boolean; note?: string }>(req));
+        return send(res, 200, { ok: true });
+      } else if (parts[2] === "asks" && parts[3] !== undefined && parts[4] === undefined && method === "POST") {
+        // The person's yes or no to a tool an agent is waiting to use.
+        manager.answer(id, parts[3], (await readJson<{ allowed?: unknown }>(req)).allowed);
         return send(res, 200, { ok: true });
       } else if (parts[2] === "stop" && method === "POST") {
         manager.stop(id);

@@ -36,6 +36,7 @@ import {
   type ArtifactKind,
   type EndCause,
   type ModelProvider,
+  type PermitDecision,
   type RoleId,
   type RunControls,
   type RunEvent,
@@ -44,6 +45,7 @@ import {
   type Sandbox,
   type Standing,
   type TeamConfigInput,
+  type ToolBox,
   type Wiki,
 } from "@ensemble/core";
 
@@ -88,6 +90,8 @@ export interface RunSummary {
   whyNotRestart?: string;
   /** Why a run that stopped short ended, for saying what continuing it will do. Absent when it was cut off. */
   cause?: EndCause;
+  /** How many tools the run's agents are waiting to use until the person says they may. */
+  asks: number;
 }
 
 export type RunMessage =
@@ -134,6 +138,11 @@ export interface RunManagerOptions {
   boostModel?: () => string | undefined;
   /** The team's wiki. Every run is shown the pages that bear on its request; no run writes to it. */
   wiki?: Wiki;
+  /**
+   * What the owner lets a run's roles use from outside the project: the web, and the tools on servers they
+   * connected. Asked once for each real run, with what the run was asked to do. The demo is handed nothing.
+   */
+  outside?: (request: { title: string; body: string }) => (role: RoleId) => readonly ToolBox[];
   account?: { read(options?: { fresh?: boolean }): Promise<AccountReading | null> };
   /** How often the account is read while runs are going. */
   watchMs?: number;
@@ -162,7 +171,7 @@ interface Meta {
 }
 
 /** What a run's work needs to reach its log and the people watching it. */
-type Wiring = Pick<RunOptions, "store" | "runId" | "onEvent" | "onText" | "onRestart" | "onThinking" | "onControls" | "signal" | "approve">;
+type Wiring = Pick<RunOptions, "store" | "runId" | "onEvent" | "onText" | "onRestart" | "onThinking" | "onControls" | "signal" | "approve" | "permit">;
 
 /** What a run was started with, and how much of it is known. */
 interface Known {
@@ -223,6 +232,8 @@ interface ActiveRun {
   listeners: Set<(message: RunMessage) => void>;
   abort: AbortController;
   decide?: (decision: ApprovalDecision) => void;
+  /** The tools an agent has asked for that wait on the person's yes or no, each with how to give it. */
+  asks: Map<string, (decision: PermitDecision) => void>;
   /** What a person can do to the run's agents, once the run has started. */
   controls?: RunControls;
   /** The most tokens this run may still use, counted against the day. 0 for the demo. */
@@ -453,6 +464,8 @@ export class RunManager {
       ...(noContinue === undefined ? {} : { whyNotContinue: noContinue }),
       ...(noRestart === undefined ? {} : { whyNotRestart: noRestart }),
       ...(stopped && at.ended?.cause !== undefined ? { cause: at.ended.cause } : {}),
+      // Only a run that is going can be answered. What a log says was asked before the app last stopped waits for nobody.
+      asks: run === undefined ? 0 : view.asks.filter((ask) => run.asks.has(ask.id)).length,
     };
   }
 
@@ -552,7 +565,7 @@ export class RunManager {
     if (sandbox.status.kind === "none" && sandbox.status.refuses) {
       throw new RunError(503, `Runs are switched off on this machine: the commands of a run must be isolated here, and ${sandbox.status.reason}.`);
     }
-    const run: ActiveRun = { events: [], listeners: new Set(), abort: new AbortController(), allowance: 0 };
+    const run: ActiveRun = { events: [], listeners: new Set(), abort: new AbortController(), asks: new Map(), allowance: 0 };
     if (!demo) await this.admit(run);
     try {
       return await this.begin(request, run, { demo, title, from, repo, sandbox });
@@ -591,6 +604,11 @@ export class RunManager {
     }
   }
 
+  /** What a run's roles are handed from outside the project. Nothing for the demo, which calls no model and reaches nowhere. */
+  private outsideFor(demo: boolean, request: { title: string; body: string }): Pick<RunOptions, "outside"> {
+    return demo || this.options.outside === undefined ? {} : { outside: this.options.outside(request) };
+  }
+
   /** Connect a run to its log on disk and to whoever is watching it. */
   private wire(id: string, run: ActiveRun): { wiring: Wiring; store: JsonlEventStore; onEvent: (event: RunEvent) => void } {
     // Someone watching must never be able to break the run they watch.
@@ -624,6 +642,11 @@ export class RunManager {
         new Promise<ApprovalDecision>((resolve) => {
           run.decide = resolve;
         }),
+      // A tool that changes something outside the project waits here until the person answers on their page.
+      permit: (request) =>
+        new Promise<PermitDecision>((resolve) => {
+          run.asks.set(request.ask, resolve);
+        }),
     };
     return { wiring, store, onEvent };
   }
@@ -646,6 +669,7 @@ export class RunManager {
       .finally(async () => {
         this.holding.delete(run);
         this.active.delete(id);
+        run.asks.clear();
         await unlink(this.marker(id)).catch(() => undefined);
         for (const listener of run.listeners) listener({ type: "end" });
       });
@@ -709,7 +733,7 @@ export class RunManager {
       }
       const before = await snapshotWorkspace(workspace);
       await writeFile(path.join(this.dir(meta.id), "before.json"), JSON.stringify([...before]), "utf8");
-      await runTeam({ request: { title, body }, workspace, provider, config, ...wired.wiring, ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }) });
+      await runTeam({ request: { title, body }, workspace, provider, config, ...wired.wiring, ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }), ...this.outsideFor(demo, { title, body }) });
     });
     return this.summary(meta.id);
   }
@@ -737,7 +761,7 @@ export class RunManager {
       throw new RunError(503, `Runs are switched off on this machine: the commands of a run must be isolated here, and ${sandbox.status.reason}.`);
     }
     const demo = request.source === "demo";
-    const run: ActiveRun = { events: [...events], listeners: new Set(), abort: new AbortController(), allowance: 0, continuedAt: events.length };
+    const run: ActiveRun = { events: [...events], listeners: new Set(), abort: new AbortController(), asks: new Map(), allowance: 0, continuedAt: events.length };
     // The day's limits hold for a run that goes on as they do for one that starts.
     if (!demo) await this.admit(run);
     try {
@@ -758,6 +782,7 @@ export class RunManager {
           config,
           ...wired.wiring,
           ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }),
+          ...this.outsideFor(demo, started.request),
           resume: { events, before, by: options.by ?? "you", ...(note.trim() === "" ? {} : { note }), ...(tokensLeft === undefined ? {} : { tokensLeft }) },
         }),
       );
@@ -831,6 +856,20 @@ export class RunManager {
     const decide = run.decide;
     delete run.decide;
     decide({ approved: decision.approved, by: "you", ...(note === "" ? {} : { note }) });
+  }
+
+  /**
+   * Say yes or no to a tool an agent of a run is waiting to use. The run writes the answer to its own log, and
+   * on a yes it sends the tool what the person was shown.
+   */
+  answer(id: string, ask: string, allowed: unknown): void {
+    this.dir(id);
+    if (typeof allowed !== "boolean") throw new RunError(400, "Say whether the tool may be used.");
+    const run = this.active.get(id);
+    const settle = run?.asks.get(ask);
+    if (run === undefined || settle === undefined) throw new RunError(409, "Nothing is waiting for that answer any more.");
+    run.asks.delete(ask);
+    settle({ allowed, by: "you" });
   }
 
   /**

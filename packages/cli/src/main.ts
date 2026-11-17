@@ -34,7 +34,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
-import { ChatManager, ModelAccess, Owner, RunManager, SettingsStore, WikiEmbedding, readCommit, startUiServer, type SavedService } from "@ensemble/server";
+import { ChatManager, ModelAccess, OutsideAccess, Owner, RunManager, SettingsStore, WikiEmbedding, readCommit, startUiServer, type SavedService } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 
 const DEFAULT_MODEL = "gemma4:31b";
@@ -419,8 +419,9 @@ async function ui(argv: string[]): Promise<number> {
     ...(env["OPENAI_API_KEY"]?.trim() ? [{ id: "openai", kind: "openai" as const, name: "OpenAI", baseUrl: env["OPENAI_BASE_URL"]?.trim() || "https://api.openai.com/v1", apiKey: env["OPENAI_API_KEY"].trim() }] : []),
     ...(env["OPENROUTER_API_KEY"]?.trim() ? [{ id: "openrouter", kind: "openai" as const, name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", apiKey: env["OPENROUTER_API_KEY"].trim() }] : []),
   ];
+  const store = await SettingsStore.open(dataDir);
   const access = new ModelAccess({
-    store: await SettingsStore.open(dataDir),
+    store,
     envServices,
     ...(env["OLLAMA_API_KEY"] ? { envKey: env["OLLAMA_API_KEY"] } : {}),
     ...(env["OLLAMA_HOST"] !== undefined ? { host: env["OLLAMA_HOST"] } : {}),
@@ -434,9 +435,13 @@ async function ui(argv: string[]): Promise<number> {
   const embedding = new WikiEmbedding({ access, dataDir });
   const wiki = await Wiki.open(path.join(dataDir, "wiki"), { embedder: embedding });
   const skills = await Skills.open(path.join(dataDir, "skills"));
-  const manager = new RunManager({
+  // What the owner lets in from outside: the web, and tool servers. A server's program is shut in the way a run's
+  // commands are, so it is the run manager's sandbox that it is started in.
+  const outside: OutsideAccess = new OutsideAccess({ store, dataDir, webKey: () => access.ollamaKey, sandbox: () => manager.sandbox() });
+  const manager: RunManager = new RunManager({
     dataDir,
     wiki,
+    outside: (request) => outside.forRun(request),
     samples: { tasklist: path.join(root, "examples", "tasklist") },
     provider: () => access.provider(),
     defaultModel,
@@ -463,6 +468,7 @@ async function ui(argv: string[]): Promise<number> {
     webRoot: path.join(root, "packages", "web", "dist"),
     port: positiveInt(values.port, "--port") ?? 4317,
     access,
+    outside,
     owner: await Owner.open(dataDir),
     ...(signIn === "on" ? { requireSignIn: true } : {}),
     defaultModel,
@@ -489,9 +495,17 @@ async function ui(argv: string[]): Promise<number> {
     (search) => console.log(search.meaning ? `The wiki is searched by meaning as well as by words, with ${search.model}.` : `The wiki is searched by its words. ${search.reason ?? ""}`.trim()),
     () => undefined,
   );
-  await new Promise<void>((resolve) => process.once("SIGINT", resolve));
+  // Ctrl+C, or the service manager stopping the app, as it does to bring in an update.
+  await new Promise<void>((resolve) => {
+    process.once("SIGINT", resolve);
+    process.once("SIGTERM", resolve);
+  });
+  // The programs of tool servers are this app's to end: none is left running behind it.
+  await outside.close();
   await server.close();
-  return 0;
+  // A run that is still going would keep the process alive until its model answered. It is left where its log
+  // ends instead, and picked up from there when the app next starts.
+  process.exit(0);
 }
 
 async function demo(dirArg: string | undefined): Promise<number> {

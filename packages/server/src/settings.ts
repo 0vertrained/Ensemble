@@ -1,6 +1,6 @@
 /**
- * What the owner sets in the app itself: the model services and their keys, which model does what, and the daily
- * limit.
+ * What the owner sets in the app itself: the model services and their keys, which model does what, the daily
+ * limit, and what is let in from outside (the web, and tool servers with their keys).
  *
  * A key is entered in the app, over the private network, and kept in one
  * file inside the data folder. That folder is hidden from every command a
@@ -26,6 +26,7 @@ import {
   type RoleId,
 } from "@ensemble/core";
 import { OllamaAccount } from "./account.js";
+import { savedServers, savedWeb, type SavedToolServer, type SavedWeb } from "./outside.js";
 import { RunError } from "./runs.js";
 
 /** The two ways a service beside Ollama can be spoken to. */
@@ -86,6 +87,10 @@ interface Saved {
   embedModel?: string;
   services?: SavedService[];
   models?: ModelChoices;
+  /** Whether the web can be looked at, and by whom. */
+  web?: SavedWeb;
+  /** The tool servers the owner connected, with their keys and what each tool is allowed. */
+  toolServers?: SavedToolServer[];
 }
 
 /** The embedding model the wiki's search by meaning starts with. Any model the service embeds with can take its place. */
@@ -166,6 +171,16 @@ export class SettingsStore {
     };
   }
 
+  /** Whether the web can be looked at, and by whom. Off until the owner turns it on. */
+  get web(): SavedWeb {
+    return savedWeb(this.saved.web);
+  }
+
+  /** The tool servers the owner connected. Their keys are in here, so this is never sent to a page as it is. */
+  get toolServers(): SavedToolServer[] {
+    return savedServers(this.saved.toolServers);
+  }
+
   async update(change: (saved: Saved) => void): Promise<void> {
     const next = { ...this.saved };
     change(next);
@@ -236,6 +251,14 @@ export class ModelAccess {
 
   get keySource(): KeySource {
     return this.options.envKey ? "environment" : this.options.store.ollamaApiKey ? "saved" : "none";
+  }
+
+  /**
+   * The key for Ollama's own service, for the parts of the app that ask that service for something other than a
+   * model's reply: its web search takes the same key its models do. Never sent to a page.
+   */
+  get ollamaKey(): string | undefined {
+    return this.key;
   }
 
   /** The end of the key, so the owner can tell which one is in use. Never the key. */
