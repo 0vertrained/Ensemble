@@ -145,7 +145,7 @@ To the ntfy app:
 What to know:
 
 - **What a message holds.** Which run it is about, why it needs you, and a link to it. Never code, a plan or what an agent wrote. Untick **Name the run** to leave the run's title out too.
-- **Nothing is answered from a message.** It tells you, and that is all. A plan is approved in the app, which the message links to.
+- **Nothing is answered from a message.** It tells you, and that is all. A plan is approved in the app, which the message links to, or through the bot described under **Talk to the team on Discord**.
 - **On Discord, the webhook's address is the lock.** Anyone who has it can post to the channel. It is kept on this server and never shown again. **Forget the saved address** makes this server forget it; to cut the address off for good, delete the webhook in Discord.
 - **On ntfy, the topic's name is the lock.** Anyone who has it can read these messages and send you one. Do not post it anywhere. **New topic name** makes another and cuts the old one off; follow the new one on the phone afterwards.
 - **The link opens only on your network.** It is the app's Tailscale address, so tapping a message works while Tailscale is on.
@@ -167,6 +167,40 @@ What to know:
 - **Name whose issues count.** Left empty, only the repository owner's issues are taken. An issue's words become the team's request, so add an account only if you would let that person type into **Start a run**.
 - **One at a time.** An order starts nothing while a run it started is still going or waiting for you, so unanswered plans do not pile up. Its card says when that is why it is waiting.
 - **The server restarts for updates.** A time that falls in a restart is acted on when the app is back. One that is found more than an hour late is skipped, and the card says so.
+
+## Talk to the team on Discord
+
+A bot of your own on Discord. What you say to it in a direct message is said to the aide, and the answer comes back there. A plan that waits, a tool that asks, and a run the aide put up each arrive with keys to press. The server calls out to Discord, so no port is opened and the firewall stays as it is.
+
+It is separate from the messages to your phone above. Those go one way and carry no work. This goes both ways, and what you say, what the aide answers and the plans you are asked about pass through Discord. Leave it off for work that must not leave the server.
+
+In a browser, at `discord.com/developers/applications`, signed in to Discord:
+
+1. Press **New Application** and give it a name, such as Ensemble.
+2. Open **Bot**. Press **Reset Token** and copy the token. Discord shows it once. Leave the three switches under **Privileged Gateway Intents** off: the bot asks for none of them.
+3. Open **OAuth2**, and in the **URL Generator** tick **bot**. It needs no permissions. Open the address it makes, choose a server that is yours alone, and authorize. The bot is now in that server, which is what lets you message it.
+
+In the app:
+
+1. Open **Settings** and find **Talk to the team on Discord**.
+2. Paste the token and press **Turn the bot on**. The panel says when the line to Discord is up, and shows a code.
+
+In Discord:
+
+1. In your server's list of members, tap the bot and choose **Message**.
+2. Send it the code. It answers that it is yours, and the panel in the app says whom it answers.
+
+Then say anything to it. A few words are commands when they are the whole message: `runs`, `new`, `stop` and `help`.
+
+What to know:
+
+- **It answers one account.** The first account to send the code is the one it answers. Messages and presses from anyone else, and anything said in a server's channel, are ignored. Whoever holds that Discord account is you to the bot: **Forget whom it answers** in Settings cuts it off.
+- **The code works once.** It lasts ten minutes, and five wrong guesses void it. **New code** makes another.
+- **A plan is read before it is approved.** The message carries the tasks and, before the keys, what the team said it cannot do. **Send it back** asks why, and takes your next message as the reason; `cancel` leaves the plan waiting.
+- **It can do less than the app.** It talks to the aide, answers a plan, answers a tool and starts a run the aide put up. It changes no setting and opens no pull request, and stopping or continuing a run is done in the app.
+- **The token is a key.** Paste it into the app and nowhere else. It is kept in `/var/lib/ensemble/data/settings.json`, which only the service account can read, and is never shown again. **Reset Token** in Discord's pages ends it.
+- **With the messages to a phone also on, a plan reaches you twice.** Turn those off, or keep both.
+- **It has not been tried against Discord itself.** It was built and tested against a stand-in for Discord that speaks the same protocol. If the panel says the line is down, it says why in Discord's own terms.
 
 ## From a terminal
 
