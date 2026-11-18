@@ -21,7 +21,8 @@ const requirements = (cannotDo = []) => ({
   constraints: ["Plain ES modules.", "No dependencies."],
   acceptanceCriteria: [
     { id: "AC-1", statement: "The `about` command prints exactly one line." },
-    { id: "AC-2", statement: "The line contains the name TaskList, with that capitalisation." },
+    // A value a criterion fixes is written in quotes, which is what the tests are held to.
+    { id: "AC-2", statement: "The line contains the name 'TaskList', with that capitalisation." },
     { id: "AC-3", statement: "The line says that the app keeps a list of tasks." },
     { id: "AC-4", statement: "The line ends with a full stop." },
   ],
@@ -99,6 +100,44 @@ const SEATS = {
       changes: ["src/cli.js: a case for `about`.", "test/about.test.js: the line is one line, names TaskList and ends with a full stop."],
       risks: [],
     }),
+};
+
+/** The change that adds the `about` command, printing a line. A file is read before it is changed. */
+const change = (printed) => (prompt) =>
+  !prompt.includes("return formatList(store.all());") && !prompt.includes('case "about":')
+    ? json({ use_tools: [{ tool: "read_file", path: "src/cli.js" }] })
+    : prompt.includes('case "about":')
+      ? // The command is there already, with the wrong line: that line is replaced by the right one.
+        json({ taskId: "T-1", summary: "Print the line the requirements state", files: [], edits: [{ path: "src/cli.js", find: /case "about":\n\s+return "([^"]*)";/.exec(prompt)?.[0] ?? "", replace: `case "about":\n      return "${printed}";` }] })
+      : json({ taskId: "T-1", summary: "Add the about command", files: [], edits: [{ path: "src/cli.js", find: '    case "list":\n      return formatList(store.all());', replace: `    case "list":\n      return formatList(store.all());\n    case "about":\n      return "${printed}";` }] });
+
+/** A test file for `about`, which holds the line to what `holds` says of it. */
+const tests = (name, holds) => ({
+  files: [
+    {
+      path: "test/about.test.js",
+      content: ['import assert from "node:assert/strict";', 'import { test } from "node:test";', 'import { run } from "../src/cli.js";', 'import { createStore } from "../src/store.js";', "", `test("${name}", () => {`, '  const printed = run(["about"], createStore());', ...holds.map((one) => `  ${one}`), "});", ""].join("\n"),
+    },
+  ],
+  covers: ["AC-1", "AC-2", "AC-3", "AC-4"].map((criterion) => ({ criterion, test: name })),
+});
+
+/**
+ * A team that gets it wrong and is put right by the harness, which is the case a rehearsal most needs: the
+ * developer writes the app's name in small letters, and the tester's first tests would pass whatever the name
+ * was. Told by the harness which value its tests leave out, the tester writes it in. The tests then fail, the
+ * tech lead says the code is wrong, and the developer, shown why its task was reopened, writes the name as the
+ * requirements state it.
+ */
+export const putRight = {
+  change_set: (prompt) => change(prompt.includes("Why this task was reopened") ? "TaskList keeps a list of tasks." : "tasklist keeps a list of tasks.")(prompt),
+  test_suite: (prompt) =>
+    json(
+      prompt.includes("no test has it written out")
+        ? tests("about names the app as the requirements state it", ['assert.equal(printed.split("\\n").length, 1);', 'assert.ok(printed.includes("TaskList"));', 'assert.ok(printed.endsWith("."));'])
+        : tests("about prints one line with a full stop", ['assert.equal(printed.split("\\n").length, 1);', 'assert.ok(printed.endsWith("."));']),
+    ),
+  defect_report: () => json({ defects: [{ owner: "T-1", description: "about prints the app's name in small letters. AC-2 states 'TaskList', with that capitalisation, and the test holds it to that." }] }),
 };
 
 /** A product owner that never says what the team cannot do: it asks for the house rules and takes on what is left, without a word about the rest. */

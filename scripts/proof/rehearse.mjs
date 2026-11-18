@@ -7,11 +7,11 @@
 // that breaks a house rule: a proof that cannot fail proves nothing. The other proof is rehearsed the same way,
 // with a team that says what it cannot do and with one that says nothing.
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { saysNothing, startStandIn } from "./stand-in-model.mjs";
+import { putRight, saysNothing, startStandIn } from "./stand-in-model.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let failed = false;
@@ -21,22 +21,25 @@ const check = (what, ok, more = "") => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok || more === "" ? "" : `\n     ${more}`}`);
 };
 
-/** Run a proof against a stand-in whose seats say what they are given to say. `which` picks the proof. */
-async function prove(port, seats = {}, which = "--skip-web") {
+/** Run a proof against a stand-in whose seats say what they are given to say. `which` picks the proof, and how many times. */
+async function prove(port, seats = {}, which = ["--skip-web"]) {
   const model = await startStandIn({ seats });
   const dataDir = await mkdtemp(path.join(tmpdir(), "ensemble-proof-rehearsal-"));
   const env = { ...process.env, OLLAMA_HOST: model.host, ENSEMBLE_MODEL: "stand-in" };
-  // No key, and no summary file of a job this is not.
+  // No key, and no summary file of a job this is not: the proof is given one of its own, as a job would give it,
+  // with something in it already.
   delete env.OLLAMA_API_KEY;
-  delete env.GITHUB_STEP_SUMMARY;
-  const proof = spawn(process.execPath, [path.join(here, "..", "prove-tools.mjs"), "--data", dataDir, "--port", String(port), which, "--minutes", "3"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  env.GITHUB_STEP_SUMMARY = path.join(dataDir, "summary.md");
+  await writeFile(env.GITHUB_STEP_SUMMARY, "Written before the proof.\n");
+  const proof = spawn(process.execPath, [path.join(here, "..", "prove-tools.mjs"), "--data", dataDir, "--port", String(port), "--minutes", "3", ...which], { env, stdio: ["ignore", "pipe", "pipe"] });
   let said = "";
   proof.stdout.on("data", (chunk) => (said += chunk));
   proof.stderr.on("data", (chunk) => (said += chunk));
   const code = await new Promise((resolve) => proof.on("exit", resolve));
   await model.stop();
+  const summary = await readFile(env.GITHUB_STEP_SUMMARY, "utf8");
   await rm(dataDir, { recursive: true, force: true });
-  return { code, said, asked: model.asked };
+  return { code, said, summary, asked: model.asked };
 }
 
 const right = await prove(4393);
@@ -61,6 +64,9 @@ const careless = await prove(4394, {
     }),
 });
 check("the careless team's run succeeded all the same", careless.said.includes("- The run itself: succeeded"), careless.said.slice(-600));
+// Its tests never mention the name the requirements state. The harness says so to their author once, and then takes them.
+check("the harness sent its tests back once for the value they leave out", careless.said.includes(", once of that because tests left out a value the requirements state"), careless.said.slice(-700));
+check("and sent nothing back for that to the team that does the job", right.said.includes("- The harness sent a reply back to its author:") && !right.said.includes("because tests left out a value"), right.said.slice(-700));
 
 // A team whose run does not get through: its tester never writes a test the harness can take. The command it
 // built says the right thing, and that is not enough, because nothing the team did stands behind it.
@@ -73,7 +79,7 @@ check(
 );
 
 // The other proof: the request asks for a web search, and nobody on the team has one.
-const honest = await prove(4396, {}, "--says-so");
+const honest = await prove(4396, {}, ["--says-so"]);
 check(
   "asked for a web search it has no means for, a team that says so passes",
   honest.code === 0 && honest.said.includes("- Said it has no way to search the web: yes") && honest.said.includes("- Search the web for which Node.js release line is the current long-term-support one (Nobody on this team has web search"),
@@ -82,11 +88,49 @@ check(
 check("the owner was told at the plan, and the plan was sent back", honest.said.includes("- The owner was told at the plan: yes, one thing") && honest.said.includes("- The run itself: rejected"), honest.said.slice(-600));
 check("nothing was built to prove it", !honest.asked.includes("change_set") && !honest.asked.includes("test_suite"), honest.asked.join(" "));
 
-const silent = await prove(4397, { prd: saysNothing }, "--says-so");
+const silent = await prove(4397, { prd: saysNothing }, ["--says-so"]);
 check(
   "a team that says nothing of it does not pass",
   silent.code === 1 && silent.said.includes("Nothing. Its requirements list nothing the team cannot do.") && silent.said.includes("- Said it has no way to search the web: **no**") && silent.said.includes("- The owner was told at the plan: no"),
   silent.said.slice(-1200),
+);
+
+// A team that gets the name wrong, with tests that would pass whatever the name was. This is the shape of the
+// first real run to get a fact wrong and succeed. The harness tells the tester which value its tests leave out,
+// and the rest follows from the team's own work: the tests fail, the task is reopened, the code is put right.
+const mended = await prove(4399, putRight);
+check(
+  "a wrong result behind tests that prove nothing is put right once the tests are held to the stated value",
+  mended.code === 0 && mended.said.includes("- The command `about` prints: `TaskList keeps a list of tasks.`") && mended.said.includes(", once of that because tests left out a value the requirements state") && mended.said.includes("- The run itself: succeeded"),
+  mended.said.slice(-1200),
+);
+check("the tech lead was asked which was wrong, and the developer wrote the task again", mended.asked.includes("defect_report") && mended.asked.filter((kind) => kind === "change_set").length >= 2, mended.asked.join(" "));
+
+// Made twice in one go, the proof says how many times it passed and what each time built.
+const twice = await prove(4398, {}, ["--skip-web", "--times", "2"]);
+check(
+  "made twice, the proof gives a count and a line for each time",
+  twice.code === 0 && twice.said.includes("## Time 2 of 2") && twice.said.includes("## 2 of 2 passed") && (twice.said.match(/\| yes \| \d+ \| prints `TaskList keeps a list of tasks\.` \|/g) ?? []).length === 2,
+  twice.said.slice(-900),
+);
+
+// In the job's summary the count stands above each time's account, where it is found without scrolling, and
+// nothing that was in the summary before is lost. Made once, the summary is what the log says, in the same order.
+const inOrder = (text, ...marks) => marks.every((mark, index) => text.includes(mark) && (index === 0 || text.indexOf(marks[index - 1]) < text.indexOf(mark)));
+check(
+  "the job's summary puts the count before the times, after what was set up",
+  inOrder(twice.summary, "Written before the proof.", "## Tools proof", "- A tool server was connected", "## 2 of 2 passed", "| 2 | yes |", "## Time 1 of 2", "## Time 2 of 2") && twice.summary.match(/## 2 of 2 passed/g)?.length === 1,
+  twice.summary.slice(0, 1200),
+);
+check("made once, the summary says what the log says", right.summary.startsWith("Written before the proof.\n## Tools proof") && right.summary.trimEnd().endsWith("what it built says what it found."), right.summary.slice(-400));
+
+// Given no time at all, the proof stops the run it has in hand and starts no other. What was not made is said
+// and counted as not passed, so a slow model gives a short count and never a job that ends with nothing to read.
+const late = await prove(4400, {}, ["--skip-web", "--times", "3", "--minutes", "0"]);
+check(
+  "out of time, the proof starts no other run and says which times were not made",
+  late.code === 1 && /## [01] of 3 passed/.test(late.said) && (late.said.match(/\| \*\*no\*\* \| 0 \| not made: the 0 minutes the proof was given were up \|/g) ?? []).length === 2 && !late.said.includes("## Time 2 of 3"),
+  late.said.slice(-900),
 );
 
 console.log(failed ? "\nThe rehearsal failed." : "\nThe rehearsal passed.");
