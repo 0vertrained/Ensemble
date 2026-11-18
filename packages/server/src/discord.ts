@@ -720,6 +720,8 @@ export class DiscordBot {
           ].join("\n"),
           [{ label: "Start this run", id: `start:${chat}:${event.id}`, kind: "go" }],
         );
+      case "tidy.proposed":
+        return this.send(`-# The aide put ${event.remove.length === 1 ? "a skill" : `${event.remove.length} skills`} up to be taken off its shelf: ${clip(event.remove.map((one) => oneLine(discordText(one.name))).join(", "), 200)}. You decide, in the app.`);
       case "skill.written":
         return this.send(`-# The aide wrote down how it did that, as the skill ${clip(oneLine(discordText(event.name)), 80)}.`);
       case "chat.answered":

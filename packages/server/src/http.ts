@@ -469,6 +469,11 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       // POST, so it takes the page's own token: nothing but the person's page can ask for it.
       if (id !== undefined && parts[2] === "proposals" && parts[3] !== undefined && parts[4] === undefined && method === "GET") return send(res, 200, await chats.proposal(id, parts[3]));
       if (id !== undefined && parts[2] === "proposals" && parts[3] !== undefined && parts[4] === "start" && method === "POST") return send(res, 201, await chats.start(id, parts[3]));
+      // The person's answer to skills the aide put up for removal: the ones named are taken away, the rest stay.
+      // Taking a skill away is the person's alone to do, so it is a POST from their own page.
+      if (id !== undefined && parts[2] === "tidy" && parts[3] !== undefined && parts[4] === undefined && method === "POST") {
+        return send(res, 200, await chats.tidy(id, parts[3], (await readJson<{ remove?: unknown }>(req)).remove));
+      }
       // The person's yes or no to a tool the aide is waiting to use. A POST, so only their own page can give it.
       if (id !== undefined && parts[2] === "asks" && parts[3] !== undefined && parts[4] === undefined && method === "POST") {
         await chats.answerAsk(id, parts[3], (await readJson<{ allowed?: unknown }>(req)).allowed);

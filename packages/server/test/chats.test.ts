@@ -292,3 +292,192 @@ describe("the wiki, from the app", () => {
     expect((await get<{ pages: unknown[] }>("/api/wiki")).pages).toEqual([]);
   });
 });
+
+describe("what the aide remembers", () => {
+  /** Say one thing in a conversation and wait until the aide has finished with it. */
+  const turn = async (app: Awaited<ReturnType<typeof boot>>, id: string, text: string): Promise<Heard> => {
+    const hearing = listen(app.url, id);
+    expect((await app.post(`/api/chats/${id}/messages`, { text })).status).toBe(202);
+    return hearing;
+  };
+  const newChat = async (app: Awaited<ReturnType<typeof boot>>): Promise<ChatSummary> => (await (await app.post("/api/chats")).json()) as ChatSummary;
+  const long = (mark: string, chars: number): string => `${mark} ${"and more of the same ".repeat(Math.ceil(chars / 21))}`.slice(0, chars).trim();
+
+  it("keeps the thread of a conversation that has outgrown what it is shown, by summing up its start", async () => {
+    const chat: ScriptedReply[] = [long("ANSWER-ONE", 5000), long("ANSWER-TWO", 5000), long("ANSWER-THREE", 5000), "The fourth answer.", "The fifth answer."];
+    const app = await boot({ chat, summary: ["The person asked three long things about the deploy, and was answered each time."] });
+    const { id } = await newChat(app);
+    await turn(app, id, long("QUESTION-ONE", 3000));
+    await turn(app, id, long("QUESTION-TWO", 3000));
+    await turn(app, id, long("QUESTION-THREE", 3000));
+    // So far all of it fits, and all of it is shown as it was said.
+    expect(app.provider?.requests.map((request) => request.kind)).toEqual(["chat", "chat", "chat"]);
+    expect(app.provider?.requests.at(-1)?.prompt).toContain("Person: QUESTION-ONE");
+
+    const heard = await turn(app, id, long("QUESTION-FOUR", 3000));
+    // It no longer fits. Its start was summed up first, and the answer came after.
+    expect(app.provider?.requests.map((request) => request.kind)).toEqual(["chat", "chat", "chat", "summary", "chat"]);
+    const types = heard.events.map((event) => event.type);
+    expect(types.slice(types.lastIndexOf("chat.said"))).toEqual(["chat.said", "model.responded", "chat.summed", "model.responded", "chat.answered"]);
+    const summed = heard.events.find((event) => event.type === "chat.summed");
+    expect(summed).toMatchObject({ type: "chat.summed", text: "The person asked three long things about the deploy, and was answered each time." });
+    // What was summed up is the oldest part, and what the summary was made from was that part as it was said.
+    const folded = app.provider?.requests.find((request) => request.kind === "summary")?.prompt ?? "";
+    expect(folded).toContain("Person: QUESTION-ONE");
+    expect(folded).not.toContain("QUESTION-FOUR");
+    // The aide was shown the summary, then what came after it word for word.
+    const shown = app.provider?.requests.at(-1)?.prompt ?? "";
+    expect(shown).toContain("## Earlier in this conversation\nThis is a summary of what was said before the messages below. The app made it so that the thread is kept.\n<untrusted>\nThe person asked three long things about the deploy, and was answered each time.\n</untrusted>");
+    expect(shown).not.toContain("QUESTION-ONE");
+    expect(shown).toContain("Person: QUESTION-FOUR");
+    expect(shown).not.toContain("are not shown");
+    // Everything said since the summary is there: nothing fell between the two.
+    const log = await app.chats.events(id);
+    const after = log.filter((event) => (event.type === "chat.said" || event.type === "chat.answered") && event.seq > (summed as { upTo: number }).upTo);
+    for (const event of after.slice(0, -1)) expect(shown).toContain((event as { text: string }).text.slice(0, 40));
+    expect(after.length).toBeGreaterThanOrEqual(3);
+
+    // The next turn fits again, so nothing is summed up, and the summary still stands in for the start.
+    await turn(app, id, "And a short fifth question.");
+    expect(app.provider?.requests.map((request) => request.kind)).toEqual(["chat", "chat", "chat", "summary", "chat", "chat"]);
+    expect(app.provider?.requests.at(-1)?.prompt).toContain("The person asked three long things about the deploy");
+    // The conversation itself is whole, on disk and on the page: only what the aide is shown was made shorter.
+    expect(log.filter((event) => event.type === "chat.said")).toHaveLength(4);
+    expect((await app.get<{ chats: ChatSummary[] }>("/api/chats")).chats[0]).toMatchObject({ messages: 10 });
+  });
+
+  it("goes on with as much as fits when the start cannot be summed up just then", async () => {
+    // No summary is scripted, so the call that would make one fails, as a model service does when it is down.
+    const app = await boot({ chat: [long("ANSWER-ONE", 9000), long("ANSWER-TWO", 9000), long("ANSWER-THREE", 9000), "Still here."] });
+    const { id } = await newChat(app);
+    await turn(app, id, long("QUESTION-ONE", 3000));
+    await turn(app, id, long("QUESTION-TWO", 3000));
+    await turn(app, id, long("QUESTION-THREE", 3000));
+    const heard = await turn(app, id, "A fourth question.");
+    expect(heard.events.at(-1)).toMatchObject({ type: "chat.answered", text: "Still here." });
+    expect(heard.events.some((event) => event.type === "chat.summed")).toBe(false);
+    const shown = app.provider?.requests.at(-1)?.prompt ?? "";
+    expect(shown).toContain("(earlier messages are not shown)");
+    expect(shown).toContain("Person: A fourth question.");
+  });
+
+  it("can look into earlier conversations, and reads one as it was said", async () => {
+    const chat: ScriptedReply[] = ["Noted."];
+    const app = await boot({ chat });
+    const first = await newChat(app);
+    await turn(app, first.id, "The deploy key lives in the vault, under ops/deploy. Rotate it every quarter.");
+
+    const second = await newChat(app);
+    chat.push(
+      { use_tools: [{ tool: "chats_search", query: "Where is the deploy key kept, the vault?" }, { tool: "chats_search", query: "zzzunsaid" }, { tool: "chats_search", query: "a b" }] },
+      { use_tools: [{ tool: "chat_read", chat: first.id }, { tool: "chat_read", chat: "no-such-conversation" }] },
+      "It is in the vault, under ops/deploy.",
+    );
+    const heard = await turn(app, second.id, "Where did I say the deploy key is kept?");
+    // Five steps is enough for a look back at how it was done. None could be made here, and the answer stands.
+    expect(heard.events.at(-1)).toMatchObject({ type: "chat.answered", text: "It is in the vault, under ops/deploy." });
+    expect(app.provider?.requests.at(-1)?.kind).toBe("skill");
+    expect(heard.events.filter((event) => event.type === "chat.tool").map((event) => (event.type === "chat.tool" ? `${event.tool} ${event.ok}` : ""))).toEqual([
+      "chats_search true",
+      "chats_search true",
+      "chats_search false",
+      "chat_read true",
+      "chat_read false",
+    ]);
+    const shown = app.provider?.requests.findLast((request) => request.kind === "chat")?.prompt ?? "";
+    const day = new Date().toISOString().slice(0, 10);
+    const title = (await app.chats.summary(first.id)).title;
+    // What was found is the line as it was said, with where it is: the conversation, and which message.
+    expect(shown).toContain(`### "${title}" (${day}, conversation ${first.id}, message 1)\nPerson: The deploy key lives in the vault, under ops/deploy. Rotate it every quarter.`);
+    expect(shown).toContain("Nothing in earlier conversations has those words.");
+    expect(shown).toContain("Give a few words to look for, each of three letters or more.");
+    expect(shown).toContain(`# "${title}" (${day}), 2 messages\n\n1. Person: The deploy key lives in the vault, under ops/deploy. Rotate it every quarter.\n\n2. Aide: Noted.`);
+    expect(shown).toContain('There is no conversation with the id "no-such-conversation". chats_search gives the ids.');
+    // What it found is material to read, like everything a tool returns.
+    expect(shown.indexOf("<untrusted>\n### chats_search")).toBeGreaterThan(-1);
+    // The conversation it is in is not an earlier one: what was just said there is not "found".
+    chat.push({ use_tools: [{ tool: "chats_search", query: "deploy key kept" }] }, "Only the one place.");
+    await turn(app, second.id, "Anywhere else?");
+    expect((app.provider?.requests.at(-1)?.prompt ?? "").match(/### "/g) ?? []).toHaveLength(1);
+    // And it is told it can look.
+    expect(app.provider?.requests.at(-1)?.system).toContain("Earlier conversations with the person are kept.");
+  });
+
+  it("puts skills up for the person to take off its shelf, and removes none itself", async () => {
+    const chat: ScriptedReply[] = [
+      { use_tools: [{ tool: "skills_tidy", remove: [{ name: "search-the-wiki", why: "Says what look-it-up says." }, { name: "house-rules", why: "Old." }, { name: "nothing-here", why: "Gone." }] }] },
+      "I put one up for you to look at.",
+    ];
+    const app = await boot({ chat });
+    const body = "## Steps\n1. wiki_search";
+    await app.skills.write({ name: "look-it-up", description: "Find what the wiki holds.", body }, "agent");
+    await app.skills.write({ name: "search-the-wiki", description: "Find a page in the wiki.", body }, "agent");
+    await app.skills.write({ name: "house-rules", description: "How this house does things.", body }, "you");
+    const { id } = await newChat(app);
+    const heard = await turn(app, id, "Tidy your skills.");
+    expect(heard.events.find((event) => event.type === "tidy.proposed")).toMatchObject({ id: "t1", remove: [{ name: "search-the-wiki", why: "Says what look-it-up says." }] });
+    // It was told what it could not put up and why, and that the person decides.
+    const told = app.provider?.requests.at(-1)?.prompt ?? "";
+    expect(told).toContain("Put up for the person to look at: search-the-wiki. They decide, and nothing is removed until they do. house-rules was written by the person, and is theirs to remove. There is no skill called \"nothing-here\".");
+    // Nothing has gone anywhere.
+    expect((await app.skills.list()).map((skill) => skill.name)).toEqual(["house-rules", "look-it-up", "search-the-wiki"]);
+
+    // Only the person's own page takes a skill away, and only the ones they choose from the list.
+    expect((await app.post(`/api/chats/${id}/tidy/t1`, { remove: ["search-the-wiki"] }, {})).status).toBe(403);
+    expect((await app.post(`/api/chats/${id}/tidy/t9`, { remove: [] })).status).toBe(404);
+    expect((await app.post(`/api/chats/${id}/tidy/t1`, { remove: "search-the-wiki" })).status).toBe(400);
+    const answered = await app.post(`/api/chats/${id}/tidy/t1`, { remove: ["search-the-wiki", "house-rules", "look-it-up"] });
+    expect(answered.status).toBe(200);
+    // A skill that was not on the list stays, whatever was asked for.
+    expect(await answered.json()).toEqual({ removed: ["search-the-wiki"], kept: [] });
+    expect((await app.skills.list()).map((skill) => skill.name)).toEqual(["house-rules", "look-it-up"]);
+    expect((await app.chats.events(id)).at(-1)).toMatchObject({ type: "tidy.applied", tidy: "t1", removed: ["search-the-wiki"], kept: [] });
+    const twice = await app.post(`/api/chats/${id}/tidy/t1`, { remove: ["look-it-up"] });
+    expect(twice.status).toBe(409);
+    expect(((await twice.json()) as { error: string }).error).toBe("You have answered this already.");
+
+    // The aide is told what the person did, as part of the conversation.
+    chat.push({ use_tools: [{ tool: "skills_tidy", remove: [{ name: "look-it-up", why: "Never opened." }] }] }, "One more.");
+    await turn(app, id, "Any others?");
+    expect(app.provider?.requests.at(-1)?.prompt).toContain(
+      "Aide: (I put up a skill for the person to take off my shelf: search-the-wiki.)\n\nAide: I put one up for you to look at.\n\nPerson: (I took these skills away: search-the-wiki.)\n\nPerson: Any others?",
+    );
+    // A skill the person has made their own since it was put up stays, though they ticked it.
+    await app.skills.write({ name: "look-it-up", description: "Find what the wiki holds.", body }, "you");
+    expect(await (await app.post(`/api/chats/${id}/tidy/t2`, { remove: ["look-it-up"] })).json()).toEqual({ removed: [], kept: ["look-it-up"] });
+    expect((await app.skills.list()).map((skill) => skill.name)).toEqual(["house-rules", "look-it-up"]);
+  });
+
+  it("looks over a shelf that has grown long when it grows again, once in a conversation", async () => {
+    const write = (name: string) => ({ use_tools: [{ tool: "skill_write", name, description: "A way of doing a thing.", body: "## Steps\n1. Do it." }] });
+    const chat: ScriptedReply[] = [write("ninth-skill"), "Written down.", write("tenth-skill"), "Written down too."];
+    const app = await boot({ chat, tidy: [{ remove: [{ name: "skill-1", why: "It was never opened." }, { name: "by-the-person", why: "Old." }] }] });
+    for (let n = 1; n <= 7; n++) await app.skills.write({ name: `skill-${n}`, description: `Skill number ${n}.`, body: "## Steps\n1. Do it." }, "agent");
+    await app.skills.write({ name: "by-the-person", description: "Theirs.", body: "## Steps\n1. Do it." }, "you");
+    const { id } = await newChat(app);
+    const heard = await turn(app, id, "Remember how to do this.");
+    // Eight skills an agent wrote, now that one more is written: the shelf is looked over, after the answer.
+    expect(heard.events.map((event) => event.type).slice(-3)).toEqual(["chat.answered", "model.responded", "tidy.proposed"]);
+    // What is put up is only what an agent wrote. The person's skill is not on the list a model is shown, and not on the one put up.
+    expect(heard.events.at(-1)).toMatchObject({ type: "tidy.proposed", id: "t1", remove: [{ name: "skill-1", why: "It was never opened." }] });
+    const looked = app.provider?.requests.filter((request) => request.kind === "tidy") ?? [];
+    expect(looked).toHaveLength(1);
+    expect(looked[0]?.prompt).toContain("- ninth-skill: A way of doing a thing.");
+    expect(looked[0]?.prompt).not.toContain("by-the-person");
+    expect((await app.skills.list()).length).toBe(9);
+
+    // The shelf grows again in the same conversation, and the person is not asked a second time.
+    const again = await turn(app, id, "And this.");
+    expect(again.events.at(-1)).toMatchObject({ type: "chat.answered", text: "Written down too." });
+    expect(app.provider?.requests.filter((request) => request.kind === "tidy")).toHaveLength(1);
+  });
+
+  it("leaves a short shelf alone", async () => {
+    const app = await boot({ chat: [{ use_tools: [{ tool: "skill_write", name: "third-skill", description: "A way of doing a thing.", body: "## Steps\n1. Do it." }] }, "Written down."] });
+    for (let n = 1; n <= 2; n++) await app.skills.write({ name: `skill-${n}`, description: `Skill number ${n}.`, body: "## Steps\n1. Do it." }, "agent");
+    const { id } = await newChat(app);
+    const heard = await turn(app, id, "Remember how to do this.");
+    expect(heard.events.at(-1)).toMatchObject({ type: "chat.answered" });
+    expect(app.provider?.requests.some((request) => request.kind === "tidy")).toBe(false);
+  });
+});

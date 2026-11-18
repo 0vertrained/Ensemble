@@ -22,7 +22,12 @@ import {
   RepoTools,
   SKILL_AFTER_USES,
   Workspace,
+  TIDY_AFTER_SKILLS,
+  TIDY_MOST,
   chatTurn,
+  foldUpTo,
+  lookOverShelf,
+  sumUpEarlier,
   projectRun,
   reflectOnTurn,
   skillTools,
@@ -81,7 +86,41 @@ export type ChatEventBody =
   /** The aide put up a run. It replaces the one it put up before, if that was not started. */
   | ({ type: "proposal.made" } & Proposal)
   /** The person started it. `changed` when they did so from the start form, where it can be changed first. */
-  | { type: "proposal.started"; proposal: string; run: string; title: string; changed?: true; via?: string };
+  | { type: "proposal.started"; proposal: string; run: string; title: string; changed?: true; via?: string }
+  /**
+   * The start of the conversation was summed up, because it no longer fits in what the aide is shown. `upTo` is
+   * the last thing said that the summary covers. From then on the aide is shown the summary and what came after.
+   */
+  | { type: "chat.summed"; upTo: number; text: string }
+  /** Skills the aide thinks could be taken off its shelf, put up for the person to look at. It removes none itself. */
+  | { type: "tidy.proposed"; id: string; remove: { name: string; why: string; opened: number }[] }
+  /** What the person did with them: the ones they took away, and the ones that stayed. */
+  | { type: "tidy.applied"; tidy: string; removed: string[]; kept: string[] };
+
+/** Skills put up for removal in a conversation, as the list stands now. */
+export interface TidyView {
+  id: string;
+  /** Each skill put up, with why, and how many times it had been opened when it was put up. */
+  remove: { name: string; why: string; opened: number }[];
+  /** Open until the person answers it, or the aide puts up another in its place. */
+  state: "open" | "answered" | "replaced";
+  removed?: string[];
+}
+
+/** Every list of skills put up for removal in a conversation, oldest first. One is open at a time. */
+export function tidiesIn(events: readonly ChatEvent[]): TidyView[] {
+  const all: TidyView[] = [];
+  for (const event of events) {
+    if (event.type === "tidy.proposed") {
+      for (const earlier of all) if (earlier.state === "open") earlier.state = "replaced";
+      all.push({ id: event.id, remove: event.remove, state: "open" });
+    } else if (event.type === "tidy.applied") {
+      const found = all.find((one) => one.id === event.tidy);
+      if (found !== undefined) Object.assign(found, { state: "answered", removed: event.removed });
+    }
+  }
+  return all;
+}
 
 export type ChatEvent = ChatEventBody & { seq: number; at: string };
 
@@ -331,6 +370,16 @@ function runTools(runs: RunManager, projects: Projects, propose: (made: Omit<Pro
 }
 
 /** What the aide is told about reading projects, beside the tools' own descriptions. */
+const MEMORY_GUIDANCE =
+  "Earlier conversations with the person are kept. When they refer to something said before that you do not see here, look for it with chats_search before you say you do not know. " +
+  "Your skills are counted each time you open one. When the person asks you to tidy them, or you see two that say the same thing, put the ones that could go up with skills_tidy. You cannot remove a skill: the person decides.";
+
+/** The words of a question worth looking for: each once, without the short ones that are in everything. */
+function termsOf(query: string): string[] {
+  const words = query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+  return [...new Set(words)].slice(0, 8);
+}
+
 const PROJECT_GUIDANCE =
   "You can read a project's files with project_files, project_search and project_read. Look before you say what a project does or how a change to it should be made, and name the files you rely on. " +
   "You cannot change a project: only a run does that, in its own copy.";
@@ -574,32 +623,65 @@ export class ChatManager {
     const { wiki, skills, runs } = this.options;
     const model = this.options.model();
     // What was said, and with it what happened between the lines: a run put up, and a run started.
-    const history: ChatMessage[] = live.events.flatMap((e): ChatMessage[] => {
+    const said = (e: ChatEvent): (ChatMessage & { seq: number })[] => {
       switch (e.type) {
         case "chat.said":
-          return [{ from: "you", text: e.text }];
+          return [{ seq: e.seq, from: "you", text: e.text }];
         case "chat.answered":
-          return [{ from: "aide", text: e.text }];
+          return [{ seq: e.seq, from: "aide", text: e.text }];
         case "proposal.made":
-          return [{ from: "aide", text: `(I put up a run for the person to start: "${e.title}", on ${whereOf(e)}.)` }];
+          return [{ seq: e.seq, from: "aide", text: `(I put up a run for the person to start: "${e.title}", on ${whereOf(e)}.)` }];
         case "proposal.started":
-          return [{ from: "you", text: `(I started that run${e.changed === true ? ", after changing it" : ""}. Its id is ${e.run}.)` }];
+          return [{ seq: e.seq, from: "you", text: `(I started that run${e.changed === true ? ", after changing it" : ""}. Its id is ${e.run}.)` }];
+        case "tidy.proposed":
+          return [{ seq: e.seq, from: "aide", text: `(I put up ${e.remove.length === 1 ? "a skill" : `${e.remove.length} skills`} for the person to take off my shelf: ${e.remove.map((one) => one.name).join(", ")}.)` }];
+        case "tidy.applied":
+          return [{ seq: e.seq, from: "you", text: e.removed.length === 0 ? "(I kept all of those skills.)" : `(I took these skills away: ${e.removed.join(", ")}.${e.kept.length === 0 ? "" : ` I kept: ${e.kept.join(", ")}.`})` }];
         default:
           return [];
       }
-    });
+    };
+    // The start of a long conversation is not shown word for word: it is kept as a summary, and what came after
+    // the summary is shown as it was said.
+    const summed = live.events.findLast((e): e is Extract<ChatEvent, { type: "chat.summed" }> => e.type === "chat.summed");
+    let earlier = summed?.text;
+    let history: (ChatMessage & { seq: number })[] = live.events.flatMap(said).filter((message) => summed === undefined || message.seq > summed.upTo);
     const projects: Projects = { samples: runs.samples, ...(await runs.workedOn().catch(() => ({ folders: [], repos: [] }))) };
     const used = (inputTokens: number, outputTokens: number, answered: string = model): Promise<ChatEvent> => this.record(id, live, { type: "model.responded", model: answered, inputTokens, outputTokens });
     // What the person wrote themselves. An address or a repository they named may be read; one the aide only read about may not.
-    const said = live.events.flatMap((e) => (e.type === "chat.said" ? [e.text] : []));
+    const theirs = live.events.flatMap((e) => (e.type === "chat.said" ? [e.text] : []));
     try {
-      const outside = this.options.outside?.forAide({ said, ask: (question, signal) => this.ask(id, live, question, signal) }) ?? { tools: [], guidance: [] };
+      // When what is left to show has outgrown what fits, its oldest part is folded into the summary first. If
+      // that cannot be done just now, the turn goes on with as much as fits, and it is tried again next time.
+      const fold = foldUpTo(history);
+      if (fold > 0) {
+        try {
+          const made = await sumUpEarlier({ provider, model, earlier: history.slice(0, fold), ...(earlier === undefined ? {} : { before: earlier }), signal: abort.signal });
+          await used(made.inputTokens, made.outputTokens);
+          if (made.text !== "") {
+            await this.record(id, live, { type: "chat.summed", upTo: (history[fold - 1] as { seq: number }).seq, text: made.text });
+            earlier = made.text;
+            history = history.slice(fold);
+          }
+        } catch (error) {
+          if (abort.signal.aborted) throw error;
+        }
+      }
+      const outside = this.options.outside?.forAide({ said: theirs, ask: (question, signal) => this.ask(id, live, question, signal) }) ?? { tools: [], guidance: [] };
       const result = await chatTurn({
         provider,
         model,
         history,
-        tools: [...wikiTools(wiki), ...skillTools(skills), ...runTools(runs, projects, (made) => this.propose(id, live, made)), ...projectTools(runs, projects, said), ...outside.tools],
-        guidance: [RUN_GUIDANCE, PROJECT_GUIDANCE, ...outside.guidance],
+        ...(earlier === undefined ? {} : { earlier }),
+        tools: [
+          ...wikiTools(wiki),
+          ...skillTools(skills),
+          ...this.memoryTools(id, live),
+          ...runTools(runs, projects, (made) => this.propose(id, live, made)),
+          ...projectTools(runs, projects, theirs),
+          ...outside.tools,
+        ],
+        guidance: [RUN_GUIDANCE, PROJECT_GUIDANCE, MEMORY_GUIDANCE, ...outside.guidance],
         context: [
           { title: "How the wiki is kept", body: await wiki.schema(), untrusted: true },
           { title: "The wiki's index", body: await wiki.index(), untrusted: true },
@@ -616,18 +698,171 @@ export class ChatManager {
 
       // Work that took several steps is looked at once more: was there a way of doing it worth keeping?
       const wroteOne = result.uses.some((use) => use.wrote?.kind === "skill");
+      let grew = wroteOne;
       if (result.uses.length >= SKILL_AFTER_USES && !wroteOne && !abort.signal.aborted) {
-        const look = await reflectOnTurn({ provider, model, history: [...history, { from: "aide", text: result.text }], uses: result.uses, shelf: await skills.index(), signal: abort.signal });
-        await used(look.inputTokens, look.outputTokens);
-        if (look.draft !== undefined) {
+        // The look back is a nicety. If it cannot be made just then, the answer the person already has stands.
+        const look = await reflectOnTurn({ provider, model, history: [...history, { from: "aide", text: result.text }], uses: result.uses, shelf: await skills.index(), signal: abort.signal }).catch(() => undefined);
+        if (look !== undefined) await used(look.inputTokens, look.outputTokens);
+        if (look?.draft !== undefined) {
           const skill = await skills.write(look.draft, "agent").catch(() => undefined);
-          if (skill !== undefined) await this.record(id, live, { type: "skill.written", name: skill.name, description: skill.description });
+          if (skill !== undefined) {
+            await this.record(id, live, { type: "skill.written", name: skill.name, description: skill.description });
+            grew = true;
+          }
+        }
+      }
+
+      // A shelf that has just grown, and has grown long, is looked over once in a conversation for skills that
+      // could go. What is found is put in front of the person. Nothing is removed here.
+      if (grew && !abort.signal.aborted && !live.events.some((e) => e.type === "tidy.proposed")) {
+        const shelf = (await skills.list()).filter((skill) => skill.by === "agent");
+        if (shelf.length >= TIDY_AFTER_SKILLS) {
+          const over = await lookOverShelf({ provider, model, shelf, now: this.now(), signal: abort.signal }).catch(() => undefined);
+          if (over !== undefined) {
+            await used(over.inputTokens, over.outputTokens);
+            await this.putUpTidy(id, live, over.remove);
+          }
         }
       }
     } catch (error) {
       const reason = abort.signal.aborted ? "stopped by you" : error instanceof Error ? error.message : String(error);
       await this.record(id, live, { type: "chat.failed", reason }).catch(() => undefined);
     }
+  }
+
+  /**
+   * What the aide can do with what it remembers: look into earlier conversations, and put skills up for the
+   * person to take off its shelf. It reads; it removes nothing.
+   */
+  private memoryTools(current: string, live: Live): ChatTool[] {
+    interface Line {
+      from: "Person" | "Aide";
+      text: string;
+    }
+    const spoken = (events: readonly ChatEvent[]): Line[] => events.flatMap((e): Line[] => (e.type === "chat.said" ? [{ from: "Person", text: e.text }] : e.type === "chat.answered" ? [{ from: "Aide", text: e.text }] : []));
+    return [
+      {
+        name: "chats_search",
+        usage: `{"tool": "chats_search", "query": "words to look for"} finds where something was said in earlier conversations with the person, and gives the lines around it with each conversation's id.`,
+        target: (args) => text(args["query"]).slice(0, 120),
+        run: async (args) => {
+          const terms = termsOf(text(args["query"]));
+          if (terms.length === 0) return { ok: false, output: "Give a few words to look for, each of three letters or more." };
+          const need = terms.length <= 2 ? terms.length : Math.ceil(terms.length * 0.6);
+          const hits: { chat: ChatSummary; index: number; from: string; text: string; score: number; at: number }[] = [];
+          for (const chat of await this.list()) {
+            if (chat.id === current) continue;
+            const lines = spoken((await this.open(chat.id)).events);
+            for (const [index, line] of lines.entries()) {
+              const low = line.text.toLowerCase();
+              const found = terms.filter((term) => low.includes(term));
+              if (found.length >= need) hits.push({ chat, index, from: line.from, text: line.text, score: found.length, at: low.indexOf(found[0] ?? "") });
+            }
+          }
+          if (hits.length === 0) return { ok: true, output: "Nothing in earlier conversations has those words." };
+          hits.sort((a, b) => b.score - a.score || b.chat.updatedAt.localeCompare(a.chat.updatedAt) || b.index - a.index);
+          const taken = new Map<string, number>();
+          const shown = hits.filter((hit) => {
+            const count = taken.get(hit.chat.id) ?? 0;
+            taken.set(hit.chat.id, count + 1);
+            return count < 2;
+          });
+          return {
+            ok: true,
+            output: shown
+              .slice(0, 6)
+              .map((hit) => {
+                const from = Math.max(0, hit.at - 160);
+                const piece = `${from > 0 ? "…" : ""}${hit.text.slice(from, hit.at + 240).replace(/\s+/g, " ").trim()}${hit.at + 240 < hit.text.length ? "…" : ""}`;
+                return `### "${hit.chat.title}" (${hit.chat.updatedAt.slice(0, 10)}, conversation ${hit.chat.id}, message ${hit.index + 1})\n${hit.from}: ${piece}`;
+              })
+              .join("\n\n"),
+          };
+        },
+      },
+      {
+        name: "chat_read",
+        usage: `{"tool": "chat_read", "chat": "the id chats_search gave", "from": 1} returns an earlier conversation as it was said, from that message on.`,
+        target: (args) => text(args["chat"]).slice(0, 60),
+        run: async (args) => {
+          const id = text(args["chat"]).trim();
+          const found = (await this.list()).find((chat) => chat.id === id);
+          if (found === undefined) return { ok: false, output: `There is no conversation with the id "${id.slice(0, 60)}". chats_search gives the ids.` };
+          const lines = spoken((await this.open(id)).events);
+          const from = Math.min(Math.max(1, Math.floor(Number(args["from"]) || 1)), Math.max(1, lines.length));
+          const out: string[] = [`# "${found.title}" (${found.updatedAt.slice(0, 10)}), ${lines.length} messages`];
+          let chars = 0;
+          let at = from - 1;
+          for (; at < lines.length; at++) {
+            const line = `${at + 1}. ${lines[at]?.from}: ${lines[at]?.text}`;
+            if (chars > 0 && chars + line.length > 6000) break;
+            out.push(line.slice(0, 6000));
+            chars += line.length;
+          }
+          if (at < lines.length) out.push(`(There is more. Ask again with "from": ${at + 1}.)`);
+          return { ok: true, output: out.join("\n\n") };
+        },
+      },
+      {
+        name: "skills_tidy",
+        usage: `{"tool": "skills_tidy", "remove": [{"name": "skill-name", "why": "one plain sentence"}]} puts skills you wrote up for the person to take off your shelf: one that says what another says, or one that is never opened. You cannot remove a skill yourself, and one the person wrote cannot be put up.`,
+        target: (args) => (Array.isArray(args["remove"]) ? args["remove"].map((one) => text((one as { name?: unknown } | null)?.name)).join(", ") : "").slice(0, 200),
+        run: async (args) => {
+          const asked = (Array.isArray(args["remove"]) ? args["remove"] : []).flatMap((one) => {
+            const name = text((one as { name?: unknown } | null)?.name).trim();
+            const why = text((one as { why?: unknown } | null)?.why).replace(/\s+/g, " ").trim().slice(0, 200);
+            return name === "" ? [] : [{ name, why }];
+          });
+          if (asked.length === 0) return { ok: false, output: "Name the skills that could go, each with why." };
+          if (asked.some((one) => one.why === "")) return { ok: false, output: "Say why for each skill, in a sentence. The person reads it before they decide." };
+          const { put, left } = await this.putUpTidy(current, live, asked);
+          if (put.length === 0) return { ok: false, output: `Nothing was put up. ${left.join(" ")}` };
+          return { ok: true, output: `Put up for the person to look at: ${put.join(", ")}. They decide, and nothing is removed until they do.${left.length === 0 ? "" : ` ${left.join(" ")}`}` };
+        },
+      },
+    ];
+  }
+
+  /**
+   * Put skills up for the person to take away. Only skills that are there and that an agent wrote can be put
+   * up: what the person wrote is theirs. Says which were put up, and why each of the others was not.
+   */
+  private async putUpTidy(id: string, live: Live, asked: readonly { name: string; why: string }[]): Promise<{ put: string[]; left: string[] }> {
+    const shelf = new Map((await this.options.skills.list()).map((skill) => [skill.name, skill]));
+    const remove: { name: string; why: string; opened: number }[] = [];
+    const left: string[] = [];
+    for (const one of asked.slice(0, TIDY_MOST)) {
+      const skill = shelf.get(one.name);
+      if (skill === undefined) left.push(`There is no skill called "${one.name.slice(0, 60)}".`);
+      else if (skill.by !== "agent") left.push(`${skill.name} was written by the person, and is theirs to remove.`);
+      else if (!remove.some((kept) => kept.name === skill.name)) remove.push({ name: skill.name, why: one.why, opened: skill.opened });
+    }
+    if (asked.length > TIDY_MOST) left.push(`Only the first ${TIDY_MOST} were looked at.`);
+    if (remove.length > 0) await this.record(id, live, { type: "tidy.proposed", id: `t${tidiesIn(live.events).length + 1}`, remove });
+    return { put: remove.map((one) => one.name), left };
+  }
+
+  /**
+   * The person's answer to skills put up for removal: the ones they chose are taken away, and the rest stay.
+   * Removing a skill is theirs alone to do, and this is where they do it from a conversation.
+   */
+  async tidy(id: string, tidyId: string, chosen: unknown): Promise<{ removed: string[]; kept: string[] }> {
+    const live = await this.open(id);
+    const found = tidiesIn(live.events).find((one) => one.id === tidyId);
+    if (found === undefined) throw new RunError(404, "There is no such list in this conversation.");
+    if (found.state === "answered") throw new RunError(409, "You have answered this already.");
+    if (found.state === "replaced") throw new RunError(409, "The aide put up another list after this one. Answer that one.");
+    if (!Array.isArray(chosen) || chosen.some((name) => typeof name !== "string")) throw new RunError(400, "Say which of the skills to take away.");
+    const removed: string[] = [];
+    for (const { name } of found.remove) {
+      if (!chosen.includes(name)) continue;
+      // Looked at again at the moment of removing: a skill the person has since made their own stays.
+      const skill = await this.options.skills.read(name);
+      if (skill !== undefined && skill.by === "agent" && (await this.options.skills.remove(name))) removed.push(name);
+    }
+    const kept = found.remove.map((one) => one.name).filter((name) => !removed.includes(name));
+    await this.record(id, live, { type: "tidy.applied", tidy: tidyId, removed, kept });
+    return { removed, kept };
   }
 
   /**
