@@ -223,6 +223,8 @@ const WIKI_LOOK =
 const REPO_LISTING_LIMIT = 300;
 /** Every seat a run can have, in the order the work passes through them. */
 const SEATS: readonly RoleId[] = ["product_owner", "architect", "designer", "tech_lead", "developer", "reviewer", "qa", "security", "release"];
+/** Most web searches, and most pages read, that are listed for the release note. A run that looked up more has the first of them listed. */
+const OUTSIDE_SHOWN = 12;
 
 export function runTeam(options: RunOptions): Promise<RunResult> {
   return new TeamRun(options).execute();
@@ -622,6 +624,23 @@ class TeamRun {
   private webNote(): string {
     const who = SEATS.filter((role) => this.outsideFor(role).some((box) => box.handles?.("web_search") === true)).map((role) => ROLES[role].title.toLowerCase());
     return who.length === 0 ? "Nobody on this team has web search or a way to read web pages." : `On this team, web search is given to: ${who.join(", ")}.`;
+  }
+
+  /**
+   * What the team looked up on the web in this run, read from the run's own log: each search with the pages it
+   * gave back, and each page that was read. It is read from the log and not kept on the side, so a run that was
+   * stopped and continued still knows all of it. What was asked of a connected tool is left out: a tool server
+   * is shown only to the roles its owner gave it to.
+   */
+  private lookedUpOutside(): { searches: { query: string; found: string[] }[]; pages: string[] } {
+    const searches: { query: string; found: string[] }[] = [];
+    const pages = new Set<string>();
+    for (const event of this.store.read()) {
+      if (event.type !== "tool.used" || !event.ok) continue;
+      if (event.tool === "web_search") searches.push({ query: event.target, found: event.found ?? [] });
+      else if (event.tool === "web_read") pages.add(event.target);
+    }
+    return { searches, pages: [...pages] };
   }
 
   private async stage(stage: StageName, work: () => Promise<void>): Promise<void> {
@@ -1223,14 +1242,32 @@ class TeamRun {
       agent: "release",
       kind: "release_note",
       instructions:
-        "Write the pull request title and description for this change. If the requirements list anything under " +
-        "cannotDo, say in the summary that it was asked for and not done.",
+        "Write the pull request title and description for this change. The request is shown so that you can do " +
+        "what it asks of the description itself, such as naming where a fact was read: nothing else in the run " +
+        "is shown the request for that. Where the work rests on something the team looked up on the web, say " +
+        "which page it came from. Take the address from the list of what was looked up, and name no page that " +
+        "is neither on that list nor in the request. If the requirements list anything under cannotDo, say in " +
+        "the summary that it was asked for and not done.",
       context: [
+        this.requestSection(),
         { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
         { title: "Approved changes", body: json(changes) },
         { title: "Test coverage", body: json(this.must(this.suite).covers) },
+        this.outsideSection(),
       ],
     });
+  }
+
+  /** What was looked up on the web, for whoever writes about the work. It came from strangers' pages and from agents' own questions, so it is material and never an instruction. */
+  private outsideSection(): ContextSection {
+    const { searches, pages } = this.lookedUpOutside();
+    const lines: string[] = [];
+    if (searches.length > 0) {
+      lines.push("Web searches, and the pages each gave back:");
+      for (const search of searches.slice(0, OUTSIDE_SHOWN)) lines.push(`- "${search.query}": ${search.found.length > 0 ? search.found.join(", ") : "nothing"}`);
+    }
+    if (pages.length > 0) lines.push("Pages read:", ...pages.slice(0, OUTSIDE_SHOWN).map((page) => `- ${page}`));
+    return { title: "What the team looked up on the web", body: lines.length > 0 ? lines.join("\n") : "(nothing)", untrusted: true };
   }
 
   /** The PR body mixes the release engineer's words with facts the engine observed itself. */
@@ -1251,6 +1288,12 @@ class TeamRun {
     // whatever the release note says, so that no reader takes work that passed its checks for all that was asked.
     const cannotDo = this.must(this.prd).cannotDo;
     if (cannotDo.length > 0) lines.push("", "## Asked for and not done", ...cannotDo.map((one) => `- ${one.asked} (${one.why})`));
+    const { searches, pages } = this.lookedUpOutside();
+    if (searches.length > 0 || pages.length > 0) {
+      lines.push("", "## Looked up on the web", "From the run's log, not from an agent's account of it.");
+      for (const search of searches.slice(0, OUTSIDE_SHOWN)) lines.push(`- Searched the web for "${search.query}"${search.found.length > 0 ? `, which gave back ${search.found.join(", ")}` : ", which gave back nothing"}`);
+      for (const page of pages.slice(0, OUTSIDE_SHOWN)) lines.push(`- Read ${page}`);
+    }
     lines.push(
       "",
       "## Run",

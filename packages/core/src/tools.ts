@@ -55,6 +55,8 @@ export const Lookup = z.object({ use_tools: z.array(ToolRequest).min(1).max(MAX_
 export interface ToolResult {
   ok: boolean;
   output: string;
+  /** The addresses of the pages a search gave back. Kept in the run's log, so that it says what was found and not only what was asked. */
+  found?: readonly string[];
 }
 
 /**
@@ -421,7 +423,7 @@ export class WebLookup implements ToolBox {
         const hits = await this.web.search(request.query, signal);
         if (hits.length === 0) return { ok: true, output: `The search for "${request.query}" found nothing.` };
         for (const hit of hits) this.known.add(hit.url);
-        return { ok: true, output: hits.map((hit) => `### ${hit.title}\n${hit.url}\n${hit.content.slice(0, WEB_HIT_CHARS)}`).join("\n\n") };
+        return { ok: true, output: hits.map((hit) => `### ${hit.title}\n${hit.url}\n${hit.content.slice(0, WEB_HIT_CHARS)}`).join("\n\n"), found: hits.map((hit) => hit.url) };
       }
       if (request.tool === "web_read") {
         const url = webAddress(request.url);

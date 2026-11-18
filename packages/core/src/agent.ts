@@ -111,6 +111,8 @@ const GROUND_RULES = [
   "If the material is not enough to do the job properly, say so inside the artifact instead of inventing detail.",
 ].join("\n");
 
+/** Most addresses a search found that are kept in the log with it. */
+const FOUND_KEPT = 8;
 /** How much of a rejected reply is shown back to its author and kept in the log. */
 const REPLY_EXCERPT_CHARS = 6_000;
 /** How much tool output one agent turn may collect. Past this the agent has to answer with what it has. */
@@ -574,6 +576,7 @@ export class AgentRunner {
         target: toolTarget(request),
         ok: result.ok,
         chars: output.length,
+        ...(result.ok && result.found !== undefined && result.found.length > 0 ? { found: result.found.slice(0, FOUND_KEPT).map((address) => address.slice(0, 300)) } : {}),
       });
     }
     return charsLeft;

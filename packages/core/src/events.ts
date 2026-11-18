@@ -107,7 +107,11 @@ export type EventBody =
    * An agent used a tool: it looked at the repository, in the wiki or on the web, or ran a tool on a server the
    * owner connected. `target` is what the request pointed at: a path, a search, an address, or a server and its tool.
    */
-  | { type: "tool.used"; role: RoleId; agent: string; tool: string; target: string; ok: boolean; chars: number }
+  /**
+   * An agent looked at something. `target` is what it asked for. `found` is there for a web search that gave
+   * something back: the addresses of the pages, so the log says what was found and not only what was asked.
+   */
+  | { type: "tool.used"; role: RoleId; agent: string; tool: string; target: string; ok: boolean; chars: number; found?: string[] }
   /**
    * An agent asked for a tool that changes something outside the project, and its work waits until the owner
    * says whether it may. `arguments` is exactly what would be sent to the tool.
