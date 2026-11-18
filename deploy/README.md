@@ -197,6 +197,7 @@ What to know:
 - **It answers one account.** The first account to send the code is the one it answers. Messages and presses from anyone else, and anything said in a server's channel, are ignored. Whoever holds that Discord account is you to the bot: **Forget whom it answers** in Settings cuts it off.
 - **The code works once.** It lasts ten minutes, and five wrong guesses void it. **New code** makes another.
 - **A plan is read before it is approved.** The message carries the tasks and, before the keys, what the team said it cannot do. **Send it back** asks why, and takes your next message as the reason; `cancel` leaves the plan waiting.
+- **The aide takes one thing at a time.** While it is still writing an answer, a second message is turned away, and `stop` ends the first. Once its answer has come, what you say next is kept and said to it when it has finished its turn, so nothing has to be typed twice.
 - **It can do less than the app.** It talks to the aide, answers a plan, answers a tool and starts a run the aide put up. It changes no setting and opens no pull request, and stopping or continuing a run is done in the app.
 - **The token is a key.** Paste it into the app and nowhere else. It is kept in `/var/lib/ensemble/data/settings.json`, which only the service account can read, and is never shown again. **Reset Token** in Discord's pages ends it.
 - **With the messages to a phone also on, a plan reaches you twice.** Turn those off, or keep both.

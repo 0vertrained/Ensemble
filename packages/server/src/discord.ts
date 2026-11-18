@@ -237,6 +237,10 @@ export class DiscordBot {
   private work: Promise<unknown> = Promise.resolve();
   /** The turns of the aide that were begun here, each with how to stop listening to it. */
   private readonly turns = new Map<string, () => void>();
+  /** The turns whose answer the owner already has, while the aide finishes what it does after one. */
+  private readonly answered = new Set<string>();
+  /** What the owner said in that time, in the order it was said. It is said to the aide when the turn is over. */
+  private readonly held = new Map<string, string[]>();
 
   constructor(private readonly options: DiscordOptions) {
     this.ask = options.fetch ?? fetch;
@@ -279,6 +283,8 @@ export class DiscordBot {
     this.hangUp();
     for (const stop of this.turns.values()) stop();
     this.turns.clear();
+    this.answered.clear();
+    this.held.clear();
   }
 
   // ------------------------------------------------------------------ settings
@@ -637,6 +643,8 @@ export class DiscordBot {
     const chats = this.options.chats;
     if (chats === undefined) return void (await this.send("This app has no aide to talk to."));
     const chat = await chats.create();
+    // What was waiting to be said belonged to the conversation that is being left.
+    this.held.clear();
     await this.keep((saved) => ({ ...saved, chat: chat.id }));
     await this.send("A new conversation. What you say next begins it.");
   }
@@ -644,6 +652,8 @@ export class DiscordBot {
   private async stopAide(): Promise<void> {
     const chat = this.saved.chat;
     if (this.options.chats === undefined || chat === undefined) return void (await this.send("The aide is not answering anything."));
+    // Stopping the aide stops what was waiting to be said to it too.
+    this.held.delete(chat);
     await this.options.chats.stop(chat).then(
       () => this.send("Stopped."),
       (error: unknown) => this.send(error instanceof RunError ? error.message : "That did not go through."),
@@ -661,7 +671,12 @@ export class DiscordBot {
       await this.keep((saved) => ({ ...saved, chat: id }));
     }
     const id = chat;
-    if (this.turns.has(id)) return void (await this.send("The aide is still answering. Wait for it, or say `stop`."));
+    if (this.turns.has(id)) {
+      // The answer is with the owner already, and the aide is only finishing what it does after one, such as
+      // writing down how it did the work. What is said in that time is not turned away: it is said when the turn is over.
+      if (this.answered.has(id)) return void this.held.set(id, [...(this.held.get(id) ?? []), text]);
+      return void (await this.send("The aide is still answering. Wait for it, or say `stop`."));
+    }
     const used: string[] = [];
     // The bot shows as typing for as long as the aide is at work.
     const typing = setInterval(() => void this.typing(), 8000);
@@ -683,6 +698,12 @@ export class DiscordBot {
   private endTurn(chat: string): void {
     this.turns.get(chat)?.();
     this.turns.delete(chat);
+    this.answered.delete(chat);
+    // What the owner said while the aide was finishing is said now, one thing at a time and after what is in hand.
+    const waiting = this.held.get(chat);
+    const text = waiting?.shift();
+    if (waiting !== undefined && waiting.length === 0) this.held.delete(chat);
+    if (text !== undefined) this.next(() => this.talk(text));
   }
 
   private async typing(): Promise<void> {
@@ -725,8 +746,10 @@ export class DiscordBot {
       case "skill.written":
         return this.send(`-# The aide wrote down how it did that, as the skill ${clip(oneLine(discordText(event.name)), 80)}.`);
       case "chat.answered":
+        this.answered.add(chat);
         return this.send(`${used.length > 0 ? `-# The aide used: ${clip(used.join(", "), 200)}\n` : ""}${discordText(event.text)}`);
       case "chat.failed":
+        this.answered.add(chat);
         return this.send(`The aide could not answer: ${clip(oneLine(event.reason), 300)}`);
       default:
         return;

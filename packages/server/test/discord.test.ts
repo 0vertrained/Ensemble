@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { ScriptedProvider, Skills, Wiki, demoScript, detectSandbox, type RunEvent, type ScriptedReply } from "@ensemble/core";
+import { ScriptedProvider, Skills, Wiki, demoScript, detectSandbox, type ModelProvider, type ModelRequest, type RunEvent, type ScriptedReply } from "@ensemble/core";
 import { ChatManager, DiscordBot, OutsideAccess, RunManager, SettingsStore, discordParts, discordText, startUiServer, type DiscordView, type RunSummary } from "../src/index.js";
 import { discordStandIn, type DiscordStandIn, type Person, type Posted } from "./fixtures/discord-stand-in.js";
 
@@ -37,6 +37,17 @@ interface Boot {
   heartbeatMs?: number;
   dataDir?: string;
   discord?: DiscordStandIn;
+  /** Make a call to the aide's model wait, to stand where a model would be taking its time. */
+  hold?: (request: ModelRequest) => Promise<void>;
+}
+
+/** Something that waits until it is opened. */
+function gate(): { wait: Promise<void>; open: () => void } {
+  let open = (): void => {};
+  const wait = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { wait, open };
 }
 
 /** The app beside a stand-in for Discord, with the bot's line a real one. */
@@ -58,7 +69,18 @@ async function boot(options: Boot = {}) {
   const skills = await Skills.open(path.join(dataDir, "skills"));
   const outside = new OutsideAccess({ store, dataDir, webKey: () => undefined, sandbox: async () => sandbox });
   const manager = new RunManager({ dataDir, wiki, samples: { notes }, sandbox, provider: () => provider, defaultModel: "app-model", dailyTokens: () => 0, demoPace: { chunkChars: 400, delayMs: 0 }, outside: (request) => outside.forRun(request) });
-  const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, outside, model: () => "test-model", provider: () => provider });
+  const { hold } = options;
+  const aide: ModelProvider =
+    hold === undefined
+      ? provider
+      : {
+          name: provider.name,
+          complete: async (request) => {
+            await hold(request);
+            return provider.complete(request);
+          },
+        };
+  const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, outside, model: () => "test-model", provider: () => aide });
   const bot = new DiscordBot({ store, runs: manager, chats, api: discord.api, retryMs: 20, random: () => 0.1 });
   manager.watchAll((heard) => bot.heard(heard));
   const server = await startUiServer({ manager, chats, wiki, skills, outside, discord: bot });
@@ -230,6 +252,112 @@ describe("the bot on Discord", () => {
     app.discord.dm(OWNER, "New");
     await app.told("A new conversation. What you say next begins it.");
     expect((await app.chats.list()).length).toBe(2);
+  });
+
+  it("turns away what is said while the aide is still answering, and keeps what is said while it finishes its turn", async () => {
+    const search = (query: string) => ({ tool: "wiki_search", query });
+    const first = gate();
+    const lookBack = gate();
+    let calls = 0;
+    const app = await boot({
+      chat: [{ use_tools: [search("a"), search("b"), search("c")] }, { use_tools: [search("d"), search("e")] }, "Nothing on any of those.", "Now that is answered too."],
+      // Work of five steps is looked back on, which is one more call to the model after the answer is out.
+      script: { skill: [{ name: "Look It Up", description: "Find what the wiki holds on a subject.", body: "## When to use\nA question about the team.\n## Steps\n1. wiki_search\n## Watch out for\nNothing." }] },
+      hold: async (request) => {
+        if (request.kind === "chat" && calls++ === 0) await first.wait;
+        if (request.kind === "skill") await lookBack.wait;
+      },
+    });
+    await app.paired();
+
+    // The aide has not answered yet. A second thing said is turned away, with how to stop the first.
+    app.discord.dm(OWNER, "Check five things.");
+    await until(() => app.discord.typing >= 1, "the aide to be at work");
+    app.discord.dm(OWNER, "Are you there?");
+    await app.told("The aide is still answering. Wait for it, or say `stop`.");
+    first.open();
+
+    // Its answer is out, and it is writing down how it did the work. What is said now is kept for it, and not turned away.
+    await app.told("Nothing on any of those.");
+    app.discord.dm(OWNER, "And one more thing.");
+    app.discord.dm(OWNER, "And another.");
+    await aWhile();
+    expect(app.said("The aide is still answering")).toHaveLength(1);
+    const [chat] = await app.chats.list();
+    const id = chat?.id ?? "";
+    const of = async (type: string) => (await app.chats.events(id)).filter((event) => event.type === type);
+    expect(await of("chat.said")).toHaveLength(1);
+    expect(chat?.busy).toBe(true);
+
+    // When the turn is over, each thing is said to the aide in the order it was said, and answered.
+    lookBack.open();
+    await until(async () => (await of("chat.answered")).length === 3, "all three answers");
+    expect((await of("chat.said")).map((event) => (event.type === "chat.said" ? [event.text, event.via] : []))).toEqual([
+      ["Check five things.", "discord"],
+      ["And one more thing.", "discord"],
+      ["And another.", "discord"],
+    ]);
+    expect(await of("skill.written")).toHaveLength(1);
+    await until(() => app.said("Now that is answered too.").length === 2, "both answers to reach Discord");
+    expect(app.said("The aide is still answering")).toHaveLength(1);
+  });
+
+  it("drops what was waiting to be said when the owner begins a new conversation", async () => {
+    const search = (query: string) => ({ tool: "wiki_search", query });
+    const lookBack = gate();
+    const app = await boot({
+      chat: [{ use_tools: [search("a"), search("b"), search("c")] }, { use_tools: [search("d"), search("e")] }, "Nothing on any of those.", "A fresh start."],
+      script: { skill: [{ name: "Look It Up", description: "Find what the wiki holds on a subject.", body: "## When to use\nA question.\n## Steps\n1. wiki_search\n## Watch out for\nNothing." }] },
+      hold: async (request) => {
+        if (request.kind === "skill") await lookBack.wait;
+      },
+    });
+    await app.paired();
+    app.discord.dm(OWNER, "Check five things.");
+    await app.told("Nothing on any of those.");
+    app.discord.dm(OWNER, "This is for the old conversation.");
+    app.discord.dm(OWNER, "new");
+    await app.told("A new conversation. What you say next begins it.");
+    // The aide was still at its look back all the while, so what was said was waiting, and not said.
+    expect((await app.chats.list()).some((one) => one.busy)).toBe(true);
+    lookBack.open();
+    const [fresh, old] = await app.chats.list();
+    await until(async () => (await app.chats.list()).every((one) => !one.busy), "the aide to be done");
+    await aWhile();
+    // Neither conversation was told what was waiting: it belonged to the one that was left.
+    for (const one of [fresh, old]) {
+      expect((await app.chats.events(one?.id ?? "")).filter((event) => event.type === "chat.said").map((event) => (event.type === "chat.said" ? event.text : ""))).not.toContain("This is for the old conversation.");
+    }
+    app.discord.dm(OWNER, "Hello again.");
+    await app.told("A fresh start.");
+  });
+
+  it("drops what was waiting to be said when the owner stops the aide", async () => {
+    const search = (query: string) => ({ tool: "wiki_search", query });
+    const lookBack = gate();
+    const app = await boot({
+      chat: [{ use_tools: [search("a"), search("b"), search("c")] }, { use_tools: [search("d"), search("e")] }, "Nothing on any of those.", "Here again."],
+      script: { skill: [{ name: "Look It Up", description: "Find what the wiki holds on a subject.", body: "## When to use\nA question.\n## Steps\n1. wiki_search\n## Watch out for\nNothing." }] },
+      hold: async (request) => {
+        if (request.kind === "skill") await lookBack.wait;
+      },
+    });
+    await app.paired();
+    app.discord.dm(OWNER, "Check five things.");
+    await app.told("Nothing on any of those.");
+    app.discord.dm(OWNER, "Never mind this.");
+    app.discord.dm(OWNER, "stop");
+    await app.told("Stopped.");
+    lookBack.open();
+    const [chat] = await app.chats.list();
+    await until(async () => (await app.chats.list()).every((one) => !one.busy), "the aide to be done");
+    await aWhile();
+    const said = async (): Promise<string[]> => (await app.chats.events(chat?.id ?? "")).flatMap((event) => (event.type === "chat.said" ? [event.text] : []));
+    expect(await said()).toEqual(["Check five things."]);
+    // The conversation goes on from there with whatever is said next.
+    app.discord.dm(OWNER, "Are you back?");
+    await app.told("Here again.");
+    expect(await said()).toEqual(["Check five things.", "Are you back?"]);
   });
 
   it("puts up a run the aide proposed, starts it only on the owner's press, and takes their answer to its plan", async () => {
