@@ -28,6 +28,7 @@ import type {
 } from "./artifacts.js";
 import { BudgetTracker, type BudgetLimits, type ModelPrice } from "./budget.js";
 import { json, renderFiles, reviewCall, specSections, type Spec } from "./calls.js";
+import { unprovenValues } from "./coverage.js";
 import { renderChange } from "./diff.js";
 import { resolveChange } from "./edits.js";
 import { RunStopped } from "./errors.js";
@@ -727,7 +728,10 @@ class TeamRun {
       instructions:
         "Write the PRD for the request. Number the acceptance criteria AC-1, AC-2, and so on. Each criterion " +
         "states behavior someone could observe by using the result: for a given input or action, what happens. " +
-        "Give every capability in the request at least one criterion, including its edge cases. Do not write " +
+        "Give every capability in the request at least one criterion, including its edge cases. Where a " +
+        "criterion fixes an exact value that can be checked letter for letter, such as a name, a number, a " +
+        "version or a message, write that value in single quotes, and not in brackets or as an example: the " +
+        "design and the tests are held to what is quoted. Do not write " +
         "criteria about file names or locations, tooling, dependencies, or about tests existing or passing: put " +
         "technical limits from the request in constraints, and leave testing to the team's process. " +
         "Set hasUserInterface to true only when the work adds or changes something a person looks at on a " +
@@ -752,7 +756,10 @@ class TeamRun {
       kind: "architecture",
       instructions:
         `Design the change. List every file to create or modify, and the contract of each public file. ` +
-        `Tests live under ${this.config.testDir} and belong to QA, so do not list test files.` +
+        `Tests live under ${this.config.testDir} and belong to QA, so do not list test files. A value the ` +
+        `requirements give in quotes is exact. Design the change so that the result has that value where the ` +
+        `criterion says so, and do not take the value from somewhere it could come out different, such as the ` +
+        `machine the code runs on.` +
         (this.tools === undefined
           ? ""
           : ` The repository already has code, and so far you have seen only its file names. Start by reading ` +
@@ -1154,7 +1161,9 @@ class TeamRun {
         `Write tests under ${this.config.testDir} that prove each acceptance criterion. They will be run with ` +
         `\`${this.config.testCommand}\`. Give every criterion at least one named test that would fail if the ` +
         `criterion were violated. In covers, give the exact name of that test as it is written in the file; ` +
-        `naming a file is not coverage.` +
+        `naming a file is not coverage. Where a criterion gives a value in quotes, a test holds the result to ` +
+        `that value, written out in the test. Never work an expected value out the way the code would: a test ` +
+        `that computes its expectation as the code computes its answer passes whatever the code does.` +
         (examples.length === 0
           ? ""
           : ` The repository already has tests. Start by reading one, and write yours the same way: the same ` +
@@ -1165,6 +1174,8 @@ class TeamRun {
       ...this.kit("qa", this.qaTools),
       // QA never sees the implementation, so an existing test is its only example of how the code is called.
       ground: (_, read) => ([...read].some((p) => p.startsWith(this.config.testDir)) ? [] : examples),
+      // A value a criterion states has to be written out in the tests. Put to QA once: the check reads text.
+      insist: (s) => unprovenValues(prd.acceptanceCriteria, s.files),
       validate: (s) => {
         const problems = this.pathProblems(s.files.map((f) => f.path), "tests");
         for (const f of s.files) if (owned.has(f.path)) problems.push(`${f.path} belongs to a development task`);

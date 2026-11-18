@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { statedValues, unheldValues, unprovenValues } from "../src/index.js";
+import { demoScript, statedValues, unheldValues, unprovenValues, type RunEvent } from "../src/index.js";
+import { runDemo } from "./helpers.js";
+
+/** The scripted team's requirements, with what its first criterion states changed. */
+const prdStating = (statement: string): object => {
+  const prd = demoScript()["prd"]?.at(-1) as { acceptanceCriteria: { id: string; statement: string }[] };
+  return { ...prd, acceptanceCriteria: prd.acceptanceCriteria.map((criterion) => (criterion.id === "AC-1" ? { ...criterion, statement } : criterion)) };
+};
+const sentBack = (events: readonly RunEvent[], kind: string): Extract<RunEvent, { type: "artifact.rejected" }>[] =>
+  events.filter((event): event is Extract<RunEvent, { type: "artifact.rejected" }> => event.type === "artifact.rejected" && event.kind === kind);
 
 describe("the values an acceptance criterion states", () => {
   it("are what it puts in single or double quotes", () => {
@@ -75,5 +84,48 @@ describe("holding the tests to the values the criteria state", () => {
     // The same finding, as it is kept for whoever reads about the work afterwards.
     expect(unheldValues(criteria, mirrors)).toEqual([{ criterion: "AC-2", values: ["v26"] }]);
     expect(unheldValues(criteria, [{ content: "about TaskList v26" }])).toEqual([]);
+  });
+});
+
+describe("a tester whose tests leave out a value a criterion states", () => {
+  it("is sent back once, told which value, and whatever comes back is taken", async () => {
+    // The scripted tester does not have this value in its tests, and says the same thing however often it is asked.
+    const { result, provider } = await runDemo({ script: { prd: [prdStating("slugify of 'Zebra Crossing' is 'zebra-crossing', with no punctuation.")] } });
+    expect(result.status).toBe("succeeded");
+    const back = sentBack(result.events, "test_suite");
+    expect(back).toHaveLength(1);
+    expect(back[0]?.errors[0]).toBe("AC-1 states 'Zebra Crossing' and 'zebra-crossing', and no test has them written out.");
+    // It is told what to do, and that a word quoted only to name something needs nothing done.
+    expect(back[0]?.errors[1]).toContain("Write each value above into a test that fails when the result does not have it.");
+    expect(back[0]?.errors[1]).toContain("where that is all that is listed, send the same tests again");
+    expect(back[0]?.errors).toHaveLength(2);
+    // It is not a failed attempt: the tester is asked again as for the first time, shown its reply and what is missing.
+    const asked = result.events.filter((event) => event.type === "agent.called" && event.kind === "test_suite");
+    expect(asked.map((event) => (event.type === "agent.called" ? event.attempt : 0))).toEqual([1, 1]);
+    const second = provider.requests.filter((request) => request.role === "qa")[1]?.prompt ?? "";
+    expect(second).toContain("## Why it was rejected\nGo through each item below, change your previous reply wherever an item calls for it, and send the complete artifact again.\n- AC-1 states 'Zebra Crossing' and 'zebra-crossing'");
+    // It is not told that the same reply will be turned down: for a word quoted only to name something, the same reply is the right one.
+    expect(second).not.toContain("Sending the same reply again will be rejected again");
+    // The check reads text and can be wrong, so it had its one say: the same tests were then taken, and run.
+    expect(result.events.filter((event) => event.type === "artifact.accepted" && event.kind === "test_suite")).toHaveLength(1);
+    expect(result.events.some((event) => event.type === "command.ran" && event.exitCode === 0)).toBe(true);
+  });
+
+  it("is not sent back when its tests have the value written out", async () => {
+    // "hello-world" is in the scripted tester's tests.
+    const { result } = await runDemo({ script: { prd: [prdStating("slugify of a title with punctuation is 'hello-world'.")] } });
+    expect(result.status).toBe("succeeded");
+    expect(sentBack(result.events, "test_suite")).toEqual([]);
+  });
+
+  it("tells each seat the one rule: what the requirements state is what the result has to be", async () => {
+    const { provider } = await runDemo();
+    const told = (role: string): string => provider.requests.find((request) => request.role === role)?.prompt ?? "";
+    expect(told("product_owner")).toContain("write that value in single quotes, and not in brackets or as an example: the design and the tests are held to what is quoted");
+    expect(told("architect")).toContain("A value the requirements give in quotes is exact. Design the change so that the result has that value where the criterion says so");
+    expect(told("architect")).toContain("do not take the value from somewhere it could come out different, such as the machine the code runs on");
+    expect(told("reviewer")).toContain("the change has to produce exactly that value where the criterion says so");
+    expect(told("reviewer")).toContain("breaks the criterion whatever the architecture says");
+    expect(told("qa")).toContain("Never work an expected value out the way the code would: a test that computes its expectation as the code computes its answer passes whatever the code does.");
   });
 });

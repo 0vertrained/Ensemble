@@ -81,7 +81,10 @@ export function reviewCall(
       `Review the change for task ${task.id} against the acceptance criteria it serves (${task.criteria.join(", ")}) ` +
       `and the architecture's contracts. Judge only this task's scope: work that belongs to another task is not ` +
       `missing from this one, so do not ask for it. Ask for changes only when you find a defect: the change ` +
-      `breaks an acceptance criterion, breaks a contract, or breaks something that worked before. Mark a defect ` +
+      `breaks an acceptance criterion, breaks a contract, or breaks something that worked before. Where a ` +
+      `criterion gives a value in quotes, the change has to produce exactly that value where the criterion ` +
+      `says so: code that gives another, or that takes the value from somewhere it could come out different, ` +
+      `such as the machine it runs on, breaks the criterion whatever the architecture says. Mark a defect ` +
       `blocker or major and name an input that shows it. A different way of writing the same computation is not ` +
       `a defect, and neither is a preference about style or wording: record those as minor, and approve.` +
       (reopenedFor.length > 0
