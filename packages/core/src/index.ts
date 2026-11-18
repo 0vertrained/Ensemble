@@ -7,6 +7,7 @@ export * from "./engine.js";
 export * from "./errors.js";
 export * from "./events.js";
 export * from "./plan.js";
+export * from "./coverage.js";
 export * from "./projection.js";
 export * from "./provider.js";
 export * from "./resume.js";
