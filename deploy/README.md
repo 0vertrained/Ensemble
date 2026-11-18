@@ -193,6 +193,37 @@ What to know:
 - **It is one line at a time.** There is no start form in it. Ask the aide to put up a run and type `/start`, or use the app.
 - **`ensemble` on the server is new.** It is written by `setup.sh` and was not part of the rehearsal below.
 
+## A draft pull request on a fork
+
+A run that worked on a repository from GitHub can have its work opened there as a draft pull request. It is off until you turn it on, it writes to forks only, and it happens only when you press for it on a finished run's page. Nothing is merged.
+
+Use a fork, and not a project that matters: this is for finding out how good the team's work is.
+
+On GitHub's website:
+
+1. Open the project you want to try the team on and press **Fork**. The copy is made under your own account. Leave its **Actions** tab as it is: a new fork runs no workflows, and that is what you want while a model's code arrives there.
+2. Press your picture, then **Settings**, then **Developer settings** at the foot of the list, then **Personal access tokens**, then **Fine-grained tokens**, and **Generate new token**.
+3. Give it a name and a short life, such as 30 days. Under **Repository access** choose **Only select repositories** and pick the fork, and nothing else.
+4. Under **Permissions**, for the repository, set **Contents** to **Read and write** and **Pull requests** to **Read and write**. Leave **Workflows** at no access: GitHub then refuses any push that changes a workflow, which is a second lock beside the app's own.
+5. Generate the token and copy it. GitHub shows it once.
+
+In the app:
+
+1. Open **Settings** and find **Pull requests on GitHub**.
+2. Paste the token, and list the fork as `owner/name`.
+3. Press **Turn pull requests on**. The app asks GitHub whether the repository is a fork you can write to, and has git ask whether a push would be let in. Nothing is sent to the fork. What GitHub said is shown under the keys, and a refusal says which thing it was.
+
+Then start a run on the fork: **Start a run**, a public GitHub repository, `owner/name`. When it finishes with every check passed, the end of its page has **Open a draft pull request**. The key asks first. On your yes the run's branch is pushed to the fork as `ensemble/` and the run's id, and one draft is opened from it to the fork's main branch. From the terminal, `/pr` does the same.
+
+What to know:
+
+- **The token is a key.** Paste it into the app and nowhere else. The app takes a fine-grained token only: a classic one can write to every repository of yours, and is turned down. It is kept in `/var/lib/ensemble/data/settings.json`, which only the service account can read, and is never shown again. **Forget the saved token** removes it here; deleting it on GitHub is what ends it.
+- **The fork is public if the project is.** Everyone who can see the fork can read what is pushed to it.
+- **The app opens the draft and does nothing more to it.** Closing it and deleting its branch are done on GitHub.
+- **Mentions and issue numbers arrive as plain text.** The team's words are written so that GitHub notifies nobody and links to no issue, with an invisible character after each `@` and `#`. Copy a command from the files, not from the pull request.
+- **A run that changed a workflow is not pushed.** Its work is still in the run's page.
+- **It has not been tried against GitHub itself.** It was built and tested against a stand-in for GitHub. The first press on your fork is the first real one, and if GitHub says no, the app shows what it said.
+
 ## If the server is too small for desks
 
 Before a reviewer reads a developer's change, the app copies the run's project to a desk and runs the project's tests there, and a developer can run commands at its own desk. Each desk is a whole copy of the project, with what it installed, and is removed when its task is done. A small project costs nothing to speak of. A project whose installed packages run to gigabytes takes that much disk again for each task being worked on, and the time to copy it.
