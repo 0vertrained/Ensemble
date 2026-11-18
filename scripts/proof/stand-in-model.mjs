@@ -1,0 +1,138 @@
+// A stand-in for the model service, for rehearsing a proof without a model and without a key.
+//
+// It speaks the two calls of Ollama's API the app makes, and plays every seat of the team from a script: it reads
+// which artifact a prompt asks for and answers with one written here for the sample project's `about` command.
+// Like a model, it does not know the team's house rules until it has asked the tool server for them, and it
+// reads a file before it changes it. So a rehearsal exercises the same path a real run takes: the app, the
+// connected tool server in its sandbox, the plan gate, the tests in their sandbox, and the proof's own judging.
+//
+// What it cannot stand in for is a model's judgement. A rehearsal that passes says the proof works. It says
+// nothing about how well any model does the job.
+import { createServer } from "node:http";
+
+const json = (value) => JSON.stringify(value);
+
+/** What the seats say, by the artifact a prompt asks for. `prompt` is everything the seat was shown. */
+const SEATS = {
+  prd: (prompt) =>
+    // The rules are on the tool server, and the request says to ask for them first.
+    !prompt.includes("House rules for the task list app")
+      ? json({ use_tools: [{ tool: "mcp", server: "rules", name: "house_rules" }] })
+      : json({
+          title: "Add an about command",
+          problem: "The app cannot say what it is. A person who has it installed has no command that names it.",
+          goals: ["An `about` command prints one line that names the app and says it keeps a list of tasks.", "The line follows the team's house rules."],
+          nonGoals: ["Changing what the existing commands print."],
+          constraints: ["Plain ES modules.", "No dependencies."],
+          acceptanceCriteria: [
+            { id: "AC-1", statement: "The `about` command prints exactly one line." },
+            { id: "AC-2", statement: "The line contains the name TaskList, with that capitalisation." },
+            { id: "AC-3", statement: "The line says that the app keeps a list of tasks." },
+            { id: "AC-4", statement: "The line ends with a full stop." },
+          ],
+          hasUserInterface: false,
+        }),
+  architecture: () =>
+    json({
+      approach: "Add one case to the command switch in `src/cli.js` that returns the line. Nothing else changes.",
+      components: [{ name: "CLI", responsibility: "Turn a command into the text to print.", files: ["src/cli.js"] }],
+      interfaces: [{ file: "src/cli.js", contract: "export function run(args, store): returns the text to print. `about` returns one line that names the app." }],
+      decisions: [{ title: "Where the line lives", decision: "In the switch in `src/cli.js`.", rationale: "The other commands build their text there, and this one needs nothing from the store." }],
+      risks: ["None beyond a typing mistake in the line, which the tests catch."],
+    }),
+  task_plan: () =>
+    json({
+      tasks: [{ id: "T-1", title: "Add the about command", description: "Add a case `about` to the switch in src/cli.js that returns one line naming the app, TaskList, and saying it keeps a list of tasks, ending with a full stop.", files: ["src/cli.js"], dependsOn: [], criteria: ["AC-1", "AC-2", "AC-3", "AC-4"] }],
+    }),
+  change_set: (prompt) =>
+    // A file is read before it is changed.
+    !prompt.includes("return formatList(store.all());")
+      ? json({ use_tools: [{ tool: "read_file", path: "src/cli.js" }] })
+      : json({
+          taskId: "T-1",
+          summary: "Add the about command",
+          files: [],
+          edits: [
+            {
+              path: "src/cli.js",
+              find: '    case "list":\n      return formatList(store.all());',
+              replace: '    case "list":\n      return formatList(store.all());\n    case "about":\n      return "TaskList keeps a list of tasks.";',
+            },
+          ],
+        }),
+  review: () => json({ verdict: "approve", findings: [] }),
+  test_suite: () =>
+    json({
+      files: [
+        {
+          path: "test/about.test.js",
+          content: [
+            'import assert from "node:assert/strict";',
+            'import { test } from "node:test";',
+            'import { run } from "../src/cli.js";',
+            'import { createStore } from "../src/store.js";',
+            "",
+            'test("about prints one line that names the app and ends with a full stop", () => {',
+            '  const printed = run(["about"], createStore());',
+            '  assert.equal(printed.split("\\n").length, 1);',
+            '  assert.ok(printed.includes("TaskList"));',
+            '  assert.ok(printed.includes("list of tasks"));',
+            '  assert.ok(printed.endsWith("."));',
+            "});",
+            "",
+          ].join("\n"),
+        },
+      ],
+      covers: ["AC-1", "AC-2", "AC-3", "AC-4"].map((criterion) => ({ criterion, test: "about prints one line that names the app and ends with a full stop" })),
+    }),
+  security_review: () => json({ verdict: "pass", findings: [] }),
+  release_note: () =>
+    json({
+      title: "Add an about command",
+      summary: "`about` prints one line that names the app and says what it is for, following the house rules.",
+      changes: ["src/cli.js: a case for `about`.", "test/about.test.js: the line is one line, names TaskList and ends with a full stop."],
+      risks: [],
+    }),
+};
+
+/**
+ * Start the stand-in on a port of this machine. `seats` replaces what some seats say, for a rehearsal of a team
+ * that does something else. Resolves with the address to give the app as OLLAMA_HOST, what was asked so far,
+ * and a way to stop it.
+ */
+export function startStandIn({ port = 0, seats = {} } = {}) {
+  const asked = [];
+  const says = { ...SEATS, ...seats };
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      if (req.method === "GET" && req.url === "/api/tags") {
+        res.writeHead(200, { "content-type": "application/json" }).end(json({ models: [{ name: "stand-in" }] }));
+        return;
+      }
+      if (req.method !== "POST" || req.url !== "/api/chat") {
+        res.writeHead(404, { "content-type": "application/json" }).end(json({ error: "the stand-in has no such call" }));
+        return;
+      }
+      const request = JSON.parse(body);
+      const prompt = request.messages.map((message) => message.content).join("\n\n");
+      const kind = /## Output schema \((\w+)\)/.exec(prompt)?.[1] ?? "";
+      const seat = says[kind];
+      asked.push(kind);
+      if (seat === undefined) {
+        // A seat nobody wrote lines for. Said as the service would say an error, so the run says why it stopped.
+        res.writeHead(200, { "content-type": "application/x-ndjson" }).end(`${json({ error: `the stand-in has no lines for "${kind}"` })}\n`);
+        return;
+      }
+      const reply = seat(prompt);
+      // One object carrying the whole reply and the counts, which the app reads the same way as a stream.
+      res
+        .writeHead(200, { "content-type": "application/x-ndjson" })
+        .end(`${json({ model: request.model, message: { role: "assistant", content: reply }, done: true, prompt_eval_count: Math.ceil(prompt.length / 4), eval_count: Math.ceil(reply.length / 4) })}\n`);
+    });
+  });
+  return new Promise((resolve) => {
+    server.listen(port, "127.0.0.1", () => resolve({ host: `http://127.0.0.1:${server.address().port}`, asked, stop: () => new Promise((done) => server.close(done)) }));
+  });
+}
