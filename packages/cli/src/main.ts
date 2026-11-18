@@ -34,7 +34,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
-import { ChatManager, ModelAccess, Notifier, Offering, OutsideAccess, Owner, RunManager, SettingsStore, StandingOrders, WikiEmbedding, readCommit, startUiServer, type SavedService } from "@ensemble/server";
+import { ChatManager, DiscordBot, ModelAccess, Notifier, Offering, OutsideAccess, Owner, RunManager, SettingsStore, StandingOrders, WikiEmbedding, readCommit, startUiServer, type SavedService } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 import { runTerminal } from "./term.js";
 
@@ -473,8 +473,19 @@ async function ui(argv: string[]): Promise<number> {
   // What offers a finished run back as a draft pull request on a fork. It does nothing until the owner turns
   // it on in Settings, and then only on their press, one run at a time.
   const github = new Offering({ store, runs: manager });
+  // The bot on Discord the owner talks to, when they have set one up. It hears every run, as the messages do,
+  // and answers one account only.
+  const discord = new DiscordBot({ store, runs: manager, chats });
+  manager.watchAll((heard) => discord.heard(heard));
   // The requests that start by themselves. Each starts a run the way a press on Start does, under the same limits.
-  const orders = await StandingOrders.open({ dataDir, manager, tell: (message) => notify.tell(message) });
+  const orders = await StandingOrders.open({
+    dataDir,
+    manager,
+    tell: (message) => {
+      notify.tell(message);
+      discord.tell(message);
+    },
+  });
   // A conversation spends from the same day as the runs, and so does embedding the wiki.
   manager.countAlso(async (since) => (await chats.tokensSince(since)) + (await embedding.tokensSince(since)));
   embedding.limitBy(() => manager.mayEmbed());
@@ -497,6 +508,7 @@ async function ui(argv: string[]): Promise<number> {
     orders,
     notify,
     github,
+    discord,
     owner: await Owner.open(dataDir),
     ...(signIn === "on" ? { requireSignIn: true } : {}),
     defaultModel,
@@ -520,6 +532,8 @@ async function ui(argv: string[]): Promise<number> {
   if (picked.length > 0) console.log(`Picked up ${picked.length === 1 ? "the run" : `${picked.length} runs`} that ${picked.length === 1 ? "was" : "were"} going when the app last stopped.`);
   // Only now does anything start by itself: an order waits for the run it started, and that run is going again.
   orders.start();
+  // The line to Discord is opened if the owner had it on. Nothing listens here: the app calls out.
+  discord.start();
   // Whether the model service makes embeddings is found out by asking it for one. The app does not wait for the answer.
   void wiki.prepareSearch().then(
     (search) => console.log(search.meaning ? `The wiki is searched by meaning as well as by words, with ${search.model}.` : `The wiki is searched by its words. ${search.reason ?? ""}`.trim()),
@@ -531,6 +545,7 @@ async function ui(argv: string[]): Promise<number> {
     process.once("SIGTERM", resolve);
   });
   orders.close();
+  discord.close();
   // The programs of tool servers are this app's to end: none is left running behind it.
   await outside.close();
   await server.close();

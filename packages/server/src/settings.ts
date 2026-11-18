@@ -27,6 +27,7 @@ import {
   type RoleId,
 } from "@ensemble/core";
 import { OllamaAccount } from "./account.js";
+import { savedDiscord, type SavedDiscord } from "./discord.js";
 import { savedGithub, type SavedGithub } from "./github.js";
 import { savedNotify, type SavedNotify } from "./notify.js";
 import { savedServers, savedWeb, type SavedToolServer, type SavedWeb } from "./outside.js";
@@ -98,6 +99,8 @@ interface Saved {
   notify?: SavedNotify;
   /** Whether a finished run may be offered as a pull request, with which token, and on which repositories. */
   github?: SavedGithub;
+  /** The bot on Discord the owner talks to: its token, and the one account it answers. */
+  discord?: SavedDiscord;
 }
 
 /** The embedding model the wiki's search by meaning starts with. Any model the service embeds with can take its place. */
@@ -191,6 +194,11 @@ export class SettingsStore {
   /** Whether the owner is sent a message when something needs them, and where. A token is in here, so this is never sent to a page as it is. */
   get notify(): SavedNotify {
     return savedNotify(this.saved.notify);
+  }
+
+  /** The bot on Discord and whom it answers. The token is in here, so this is never sent to a page as it is. */
+  get discord(): SavedDiscord {
+    return savedDiscord(this.saved.discord);
   }
 
   /** Whether pull requests may be opened, and where. The token is in here, so this is never sent to a page as it is. */

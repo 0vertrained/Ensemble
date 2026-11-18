@@ -14,6 +14,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { SkillError, WikiError, describeSandbox, type Skills, type Wiki } from "@ensemble/core";
 import type { ChatManager } from "./chats.js";
+import type { DiscordBot } from "./discord.js";
 import type { Offering } from "./github.js";
 import type { Notifier } from "./notify.js";
 import type { StandingOrders } from "./orders.js";
@@ -49,6 +50,8 @@ export interface UiServerOptions {
   notify?: Notifier;
   /** What offers a finished run back as a pull request on a fork. Left out, the app writes nothing to GitHub at all. */
   github?: Offering;
+  /** The bot on Discord the owner talks to. Left out, the app has none. */
+  discord?: DiscordBot;
   /** The owner's password. Needed wherever the app listens beyond this computer. */
   owner?: Owner;
   /**
@@ -305,6 +308,8 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       // Whether a finished run may be offered as a pull request, and on which repositories. Whether there is a
       // token, and never the token.
       github: options.github === undefined ? null : options.github.view(),
+      // The bot on Discord: whether it is on, what Discord calls it and whom it answers. Never its token.
+      discord: options.discord === undefined ? null : options.discord.view(),
       // How the wiki's pages are found, the embedding model search by meaning is set to, and whether embeddings come
       // from a server of their own rather than the one the team's key is for. Null without a wiki.
       search:
@@ -385,6 +390,13 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       } else if (parts[2] === "test" && parts[3] === undefined) await notify.test();
       else if (parts[2] === "topic" && parts[3] === undefined) await notify.rename();
       else throw new RunError(404, "There is nothing at that address.");
+      return send(res, 200, await state());
+    }
+    if (parts[0] === "settings" && parts[1] === "discord" && parts[2] === undefined && method === "POST") {
+      const discord = options.discord;
+      if (discord === undefined) throw new RunError(409, "This server has no bot on Discord.");
+      // A message links back to the app at the address this page was served from, as the messages to a phone do.
+      await discord.set(await readJson<unknown>(req), { origin: req.headers.origin ?? `http://${req.headers.host ?? ""}` });
       return send(res, 200, await state());
     }
     if (parts[0] === "settings" && parts[1] === "github" && parts[2] === undefined && method === "POST") {
