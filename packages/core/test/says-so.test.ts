@@ -27,7 +27,12 @@ describe("a request that asks for what the team has no way to do", () => {
   it("tells the product owner to say so, and who on the team can search the web", async () => {
     const none = await runDemo();
     const asked = none.provider.requests.find((request) => request.role === "product_owner")?.prompt ?? "";
-    expect(asked).toContain("List each such thing in cannotDo, in the request's own words, and say why. Put nothing easier in its place");
+    expect(asked).toContain("List each such thing in cannotDo, in the request's own words, and say why. What is listed there is left out of this work, and the rest of the request is still done.");
+    // Saying it is half of it. The first real team to say it could not search the web kept the criterion that needed
+    // the search, and the next role met it from memory.
+    expect(asked).toContain("Write no goal or acceptance criterion that needs it or passes it off as done, and put nothing in its place");
+    expect(asked).toContain("a fact the request asks to be looked up, and that nobody here can look up, is not in the result at all, from memory or as a guess");
+    expect(asked).toContain("Say in a non-goal what the result is left without.");
     expect(asked).toContain("Nobody on this team has web search or a way to read web pages.");
     // Nobody else is asked to judge what the team can do.
     for (const request of none.provider.requests.filter((one) => one.role !== "product_owner")) expect(request.prompt).not.toContain("Nobody on this team has web search");

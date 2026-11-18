@@ -737,12 +737,16 @@ class TeamRun {
         "Set hasUserInterface to true only when the work adds or changes something a person looks at on a " +
         "screen, such as a web page or an app view. A command line tool, a library or an API has no user interface. " +
         // A request can ask for what the team has no means for. Said here, the owner reads it before the plan is
-        // approved. Left unsaid, the team builds something else and every check passes.
+        // approved. Left unsaid, the team builds something else and every check passes. And said but kept as a
+        // criterion, the next role has to meet it somehow: the first real team to say it could not search the
+        // web went on to plan the answer from memory.
         "The request may ask for something this team has no way to do: to look something up on the web when nobody " +
         "here can, or to use an account, a file or a service that is not in the repository. List each such thing in " +
-        "cannotDo, in the request's own words, and say why. Put nothing easier in its place, and write no goal or " +
-        "acceptance criterion that passes it off as done. Leave cannotDo empty when the team can do everything " +
-        `asked. ${this.webNote()}` +
+        "cannotDo, in the request's own words, and say why. What is listed there is left out of this work, and the " +
+        "rest of the request is still done. Write no goal or acceptance criterion that needs it or passes it off as " +
+        "done, and put nothing in its place: a fact the request asks to be looked up, and that nobody here can look " +
+        "up, is not in the result at all, from memory or as a guess. Say in a non-goal what the result is left " +
+        `without. Leave cannotDo empty when the team can do everything asked. ${this.webNote()}` +
         this.wikiNote(),
       context: [this.requestSection(), await this.repoSection(), ...this.wikiPages, ...this.wikiIndex],
       ...this.kit("product_owner"),
