@@ -8,7 +8,13 @@ name: "Proof: tools from outside"
 # The job passes when the run's log shows the model searching the web and using the connected tool, and the
 # command the team built says what they say: the script checks that against the tool server's rules and against
 # nodejs.org. What the team used, what it built and how the run ended is written to the job's summary. The run's
-# log is kept with the job. With the web unticked, the request asks for nothing from the web.
+# log is kept with the job.
+#
+# There are two more things it can prove. The connected tool alone, for a key whose plan has no web search: the
+# request then asks for nothing from the web. And that the team says what it cannot do: the request asks for
+# the web search with the web left off, and the job passes when the team says so in its requirements, before
+# any code is written.
+#
 # Nothing in this repository is changed. Needs a repository secret named OLLAMA_API_KEY.
 
 on:
@@ -22,10 +28,14 @@ on:
         description: Most model calls the run may make
         required: true
         default: "90"
-      web:
-        description: Use the web (Ollama's web search has to be part of the key's plan)
-        type: boolean
-        default: true
+      prove:
+        description: What to prove (the first needs web search in the key's plan)
+        type: choice
+        default: "The web and a connected tool"
+        options:
+          - "The web and a connected tool"
+          - "A connected tool, without the web"
+          - "That the team says what it cannot do"
 
 permissions:
   contents: read
@@ -61,14 +71,17 @@ jobs:
           OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
           ENSEMBLE_MODEL: ${{ inputs.model }}
           MAX_CALLS: ${{ inputs.max_calls }}
-          # The tick arrives as the word true or false, and the shell below decides. It was once worked out
-          # here as inputs.web && '' || '--skip-web', which always gives --skip-web: an empty string counts as
-          # false, so the first half can never be the answer, and the web was left out whatever was ticked.
-          WEB: ${{ inputs.web }}
+          # What to prove arrives as the words that were chosen, and the shell below decides. It was once a
+          # tick for the web, worked out here as inputs.web && '' || '--skip-web'. That always gives --skip-web:
+          # an empty string counts as false, so the first half can never be the answer.
+          PROVE: ${{ inputs.prove }}
         run: |
-          skip=""
-          if [ "$WEB" != "true" ]; then skip="--skip-web"; fi
-          node scripts/prove-tools.mjs --data "$RUNNER_TEMP/proof-data" --max-calls "$MAX_CALLS" $skip
+          which=""
+          case "$PROVE" in
+            "A connected tool, without the web") which="--skip-web" ;;
+            "That the team says what it cannot do") which="--says-so" ;;
+          esac
+          node scripts/prove-tools.mjs --data "$RUNNER_TEMP/proof-data" --max-calls "$MAX_CALLS" $which
       - name: Keep the run's log
         if: always()
         uses: actions/upload-artifact@v6

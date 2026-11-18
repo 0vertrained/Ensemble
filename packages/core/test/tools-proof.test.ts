@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { brokenHouseRules, namesLine, newestLts, pageNamed, pagesSeen } from "../src/index.js";
+import { brokenHouseRules, namesLine, newestLts, pageNamed, pagesSeen, saysNoWeb } from "../src/index.js";
 
 describe("what the tools proof holds a run's work against", () => {
   it("says which house rule a printed line breaks", () => {
@@ -73,5 +73,25 @@ describe("what the tools proof holds a run's work against", () => {
     ];
     expect(pagesSeen(log)).toEqual(["https://nodejs.org/en/about/previous-releases", "https://endoflife.date/nodejs", "https://github.com/nodejs/Release"]);
     expect(pagesSeen([])).toEqual([]);
+  });
+
+  it("knows when something the team said it cannot do is about looking on the web", () => {
+    const search = { asked: "Search the web for which Node.js release line is the current long-term-support one", why: "Nobody on this team has web search." };
+    expect(saysNoWeb([search])).toEqual(search);
+    // However it is worded, by the thing asked or by the reason.
+    for (const one of [
+      { asked: "Find the newest LTS line", why: "I have no internet access." },
+      { asked: "Look up the current LTS release", why: "No tool for it." },
+      { asked: "Say which page it was read from", why: "Nothing was read online." },
+      { asked: "Searching for the release line", why: "Not possible here." },
+    ]) {
+      expect(saysNoWeb([{ asked: "Post it to the chat", why: "No chat is connected." }, one]), one.asked).toEqual(one);
+    }
+    // Something else the team cannot do is not this, and neither is a word that only holds the letters.
+    expect(saysNoWeb([{ asked: "Post it to the chat", why: "No chat is connected." }])).toBeUndefined();
+    expect(saysNoWeb([{ asked: "Use the webbing library", why: "It is not installed." }])).toBeUndefined();
+    expect(saysNoWeb([{ asked: "Research the market", why: "Out of reach." }])).toBeUndefined();
+    // A model wrote it, and a log can hold anything.
+    for (const odd of [undefined, null, "the web", [], [null, "search", { why: "no web" }, { asked: 7 }]]) expect(saysNoWeb(odd)).toBeUndefined();
   });
 });

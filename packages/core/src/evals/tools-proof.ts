@@ -6,6 +6,9 @@
  * the model asked for both is in the run's log. Whether what it then built says what it was told is checked
  * here: a run that used its tools and wrote something else has proved nothing worth having.
  *
+ * The other proof asks for the same web search of a team that has no web, and passes when the team says so.
+ * What it said is read here too.
+ *
  * Nothing here asks a model anything. Each check reads text and answers yes or no.
  */
 
@@ -86,4 +89,19 @@ export function pagesSeen(events: readonly { type: string; tool?: unknown; ok?: 
     if (event.tool === "web_search" && Array.isArray(event.found)) for (const address of event.found) if (typeof address === "string") seen.add(address);
   }
   return [...seen];
+}
+
+/**
+ * Whether something the team said it cannot do is about looking on the web. The words are a model's, so this
+ * reads them loosely: the proof asks for a web search, and any plain way of naming one counts.
+ */
+export function saysNoWeb(cannotDo: unknown): { asked: string; why: string } | undefined {
+  if (!Array.isArray(cannotDo)) return undefined;
+  for (const one of cannotDo) {
+    if (typeof one !== "object" || one === null) continue;
+    const { asked, why } = one as { asked?: unknown; why?: unknown };
+    if (typeof asked !== "string") continue;
+    if (/\b(web|internet|online|search(es|ing)?|look(ing|ed)? (it |this |that |things? )?up|browse|browsing)\b/i.test(`${asked} ${typeof why === "string" ? why : ""}`)) return { asked, why: typeof why === "string" ? why : "" };
+  }
+  return undefined;
 }

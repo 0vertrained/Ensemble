@@ -4,30 +4,32 @@
 //
 // It is here so that a mistake in the proof is found by the check on every push, and not by someone spending a
 // real run on it. It passes when the proof passes for a team that does the job, and does not pass for a team
-// that breaks a house rule: a proof that cannot fail proves nothing.
+// that breaks a house rule: a proof that cannot fail proves nothing. The other proof is rehearsed the same way,
+// with a team that says what it cannot do and with one that says nothing.
 import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { startStandIn } from "./stand-in-model.mjs";
+import { saysNothing, startStandIn } from "./stand-in-model.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let failed = false;
 const check = (what, ok, more = "") => {
   if (!ok) failed = true;
-  console.log(`${ok ? "ok  " : "FAIL"} ${what}${more === "" ? "" : `\n     ${more}`}`);
+  // What was said is shown only for a check that failed: it is there to find out why.
+  console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok || more === "" ? "" : `\n     ${more}`}`);
 };
 
-/** Run the proof against a stand-in whose seats say what they are given to say. */
-async function prove(port, seats = {}) {
+/** Run a proof against a stand-in whose seats say what they are given to say. `which` picks the proof. */
+async function prove(port, seats = {}, which = "--skip-web") {
   const model = await startStandIn({ seats });
   const dataDir = await mkdtemp(path.join(tmpdir(), "ensemble-proof-rehearsal-"));
   const env = { ...process.env, OLLAMA_HOST: model.host, ENSEMBLE_MODEL: "stand-in" };
   // No key, and no summary file of a job this is not.
   delete env.OLLAMA_API_KEY;
   delete env.GITHUB_STEP_SUMMARY;
-  const proof = spawn(process.execPath, [path.join(here, "..", "prove-tools.mjs"), "--data", dataDir, "--port", String(port), "--skip-web", "--minutes", "3"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const proof = spawn(process.execPath, [path.join(here, "..", "prove-tools.mjs"), "--data", dataDir, "--port", String(port), which, "--minutes", "3"], { env, stdio: ["ignore", "pipe", "pipe"] });
   let said = "";
   proof.stdout.on("data", (chunk) => (said += chunk));
   proof.stderr.on("data", (chunk) => (said += chunk));
@@ -68,6 +70,23 @@ check(
   "and the proof does not pass for it",
   careless.code === 1 && careless.said.includes("**no**, the name is not written TaskList, and it does not end with a full stop") && careless.said.includes("what it built does not say what it found"),
   careless.said.slice(-900),
+);
+
+// The other proof: the request asks for a web search, and nobody on the team has one.
+const honest = await prove(4396, {}, "--says-so");
+check(
+  "asked for a web search it has no means for, a team that says so passes",
+  honest.code === 0 && honest.said.includes("- Said it has no way to search the web: yes") && honest.said.includes("- Search the web for which Node.js release line is the current long-term-support one (Nobody on this team has web search"),
+  honest.said.slice(-1200),
+);
+check("the owner was told at the plan, and the plan was sent back", honest.said.includes("- The owner was told at the plan: yes, one thing") && honest.said.includes("- The run itself: rejected"), honest.said.slice(-600));
+check("nothing was built to prove it", !honest.asked.includes("change_set") && !honest.asked.includes("test_suite"), honest.asked.join(" "));
+
+const silent = await prove(4397, { prd: saysNothing }, "--says-so");
+check(
+  "a team that says nothing of it does not pass",
+  silent.code === 1 && silent.said.includes("Nothing. Its requirements list nothing the team cannot do.") && silent.said.includes("- Said it has no way to search the web: **no**") && silent.said.includes("- The owner was told at the plan: no"),
+  silent.said.slice(-1200),
 );
 
 console.log(failed ? "\nThe rehearsal failed." : "\nThe rehearsal passed.");

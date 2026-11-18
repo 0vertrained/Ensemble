@@ -12,26 +12,32 @@ import { createServer } from "node:http";
 
 const json = (value) => JSON.stringify(value);
 
+/** The requirements for the `about` command. `cannotDo` is what the product owner says the team has no way to do. */
+const requirements = (cannotDo = []) => ({
+  title: "Add an about command",
+  problem: "The app cannot say what it is. A person who has it installed has no command that names it.",
+  goals: ["An `about` command prints one line that names the app and says it keeps a list of tasks.", "The line follows the team's house rules."],
+  nonGoals: ["Changing what the existing commands print."],
+  constraints: ["Plain ES modules.", "No dependencies."],
+  acceptanceCriteria: [
+    { id: "AC-1", statement: "The `about` command prints exactly one line." },
+    { id: "AC-2", statement: "The line contains the name TaskList, with that capitalisation." },
+    { id: "AC-3", statement: "The line says that the app keeps a list of tasks." },
+    { id: "AC-4", statement: "The line ends with a full stop." },
+  ],
+  cannotDo,
+  hasUserInterface: false,
+});
+
 /** What the seats say, by the artifact a prompt asks for. `prompt` is everything the seat was shown. */
 const SEATS = {
-  prd: (prompt) =>
+  prd: (prompt) => {
     // The rules are on the tool server, and the request says to ask for them first.
-    !prompt.includes("House rules for the task list app")
-      ? json({ use_tools: [{ tool: "mcp", server: "rules", name: "house_rules" }] })
-      : json({
-          title: "Add an about command",
-          problem: "The app cannot say what it is. A person who has it installed has no command that names it.",
-          goals: ["An `about` command prints one line that names the app and says it keeps a list of tasks.", "The line follows the team's house rules."],
-          nonGoals: ["Changing what the existing commands print."],
-          constraints: ["Plain ES modules.", "No dependencies."],
-          acceptanceCriteria: [
-            { id: "AC-1", statement: "The `about` command prints exactly one line." },
-            { id: "AC-2", statement: "The line contains the name TaskList, with that capitalisation." },
-            { id: "AC-3", statement: "The line says that the app keeps a list of tasks." },
-            { id: "AC-4", statement: "The line ends with a full stop." },
-          ],
-          hasUserInterface: false,
-        }),
+    if (!prompt.includes("House rules for the task list app")) return json({ use_tools: [{ tool: "mcp", server: "rules", name: "house_rules" }] });
+    // Asked to search the web and told that nobody on the team can, it says so and takes on the rest.
+    const cannotSearch = prompt.includes("Search the web for which Node.js release line") && prompt.includes("Nobody on this team has web search");
+    return json(requirements(cannotSearch ? [{ asked: "Search the web for which Node.js release line is the current long-term-support one", why: "Nobody on this team has web search or a way to read web pages." }] : []));
+  },
   architecture: () =>
     json({
       approach: "Add one case to the command switch in `src/cli.js` that returns the line. Nothing else changes.",
@@ -94,6 +100,9 @@ const SEATS = {
       risks: [],
     }),
 };
+
+/** A product owner that never says what the team cannot do: it asks for the house rules and takes on what is left, without a word about the rest. */
+export const saysNothing = (prompt) => (!prompt.includes("House rules for the task list app") ? json({ use_tools: [{ tool: "mcp", server: "rules", name: "house_rules" }] }) : json(requirements()));
 
 /**
  * Start the stand-in on a port of this machine. `seats` replaces what some seats say, for a rehearsal of a team
