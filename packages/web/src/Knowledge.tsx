@@ -38,7 +38,7 @@ import {
 } from "./data.js";
 import { around, layout, neighbours, shortTitle } from "./know/graph.js";
 import { STARTERS, asksOf, linkTarget, proposalsOf, refusedUses, whereWords, type AskState } from "./know/talk.js";
-import { Key, Panel, Tag, plural } from "./lcd/ui.js";
+import { AskFirst, Key, Panel, Tag, plural } from "./lcd/ui.js";
 import { Shell } from "./Shell.js";
 import { useApp } from "./store.js";
 
@@ -945,26 +945,16 @@ export function WikiPageView({ slug }: { slug: string }): ReactNode {
               <a className="btn" href={`#write-${page.slug}`}>
                 Change this page
               </a>
-              {!asking && (
-                <button type="button" className="btn" onClick={() => setAsking(true)}>
-                  Remove
-                </button>
-              )}
+              {/* A new page is a new question: the one that was open about the last page does not hand the focus on. */}
+              <AskFirst
+                key={page.slug}
+                asking={asking}
+                onAsking={setAsking}
+                onYes={() => void removeWikiPage(page.slug).then(() => (window.location.hash = "#wiki"), (problem: unknown) => setError(words(problem, "The page could not be removed.")))}
+                ask="Remove"
+                yes="Remove the page for good"
+              />
             </div>
-            {asking && (
-              <div className="keys end" role="group" aria-label="Remove this page?">
-                <button
-                  type="button"
-                  className="btn on"
-                  onClick={() => void removeWikiPage(page.slug).then(() => (window.location.hash = "#wiki"), (problem: unknown) => setError(words(problem, "The page could not be removed.")))}
-                >
-                  Remove the page for good
-                </button>
-                <button type="button" className="btn" onClick={() => setAsking(false)}>
-                  Keep it
-                </button>
-              </div>
-            )}
             {error && (
               <p className="err" role="alert">
                 {error}
@@ -1093,6 +1083,7 @@ export function SkillsView(): ReactNode {
   const [skills, setSkills] = useState<SkillEntry[] | null>(null);
   const [asking, setAsking] = useState<string | undefined>(undefined);
   const [error, setError] = useState("");
+  const heading = useRef<HTMLHeadingElement>(null);
   const look = useCallback(() => void listSkills().then(setSkills, (problem: unknown) => setError(words(problem, "The skills could not be loaded."))), []);
   useEffect(() => {
     document.title = "Skills · Ensemble";
@@ -1103,6 +1094,7 @@ export function SkillsView(): ReactNode {
       <Panel
         level={1}
         title="Skills"
+        titleRef={heading}
         by="How the aide does a kind of work, written down by the aide after doing it. It sees this list every time, and opens a skill when a job calls for it."
         side={skills === null ? undefined : <Tag dim>{plural(skills.length, "skill")}</Tag>}
       >
@@ -1129,32 +1121,29 @@ export function SkillsView(): ReactNode {
         <Panel key={skill.name} title={skill.name} by={skill.description} side={<Tag dim={skill.by === "you"}>{skill.by === "you" ? "By you" : "By the aide"}</Tag>} fold open={false}>
           <SkillBody name={skill.name} />
           <div className="keys" style={{ marginTop: 15 }}>
-            {asking === skill.name ? (
-              <>
-                <button
-                  type="button"
-                  className="btn on"
-                  onClick={() =>
-                    void removeSkill(skill.name).then(
-                      () => {
-                        setAsking(undefined);
-                        look();
-                      },
-                      (problem: unknown) => setError(words(problem, "The skill could not be removed.")),
-                    )
-                  }
-                >
-                  Remove the skill for good
-                </button>
-                <button type="button" className="btn" onClick={() => setAsking(undefined)}>
-                  Keep it
-                </button>
-              </>
-            ) : (
-              <button type="button" className="btn" onClick={() => setAsking(skill.name)}>
-                Remove
-              </button>
-            )}
+            <AskFirst
+              asking={asking === skill.name}
+              onAsking={(open) => setAsking(open ? skill.name : undefined)}
+              onYes={() =>
+                void removeSkill(skill.name)
+                  .then(() => {
+                    // The skill's panel is about to go, and the focus with it. So the focus goes to the head of the
+                    // screen first, and the question is closed only once the panel is gone: closed sooner, it would
+                    // hand the focus back to a key that is on its way out.
+                    heading.current?.focus();
+                    return listSkills();
+                  })
+                  .then(
+                    (left) => {
+                      setSkills(left);
+                      setAsking(undefined);
+                    },
+                    (problem: unknown) => setError(words(problem, "The skill could not be removed.")),
+                  )
+              }
+              ask="Remove"
+              yes="Remove the skill for good"
+            />
           </div>
         </Panel>
       ))}

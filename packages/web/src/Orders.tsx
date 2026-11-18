@@ -7,7 +7,7 @@
  */
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, getOrders, getState, orderNow, removeOrder, saveOrder, turnOrder, type OrderNote, type OrderView, type OrdersView, type ServerState, type StartRequest } from "./data.js";
-import { Key, Notice, Panel, Robot, Tag, plural } from "./lcd/ui.js";
+import { AskFirst, Key, Notice, Panel, Robot, Tag, plural } from "./lcd/ui.js";
 import { Shell } from "./Shell.js";
 import { useApp } from "./store.js";
 
@@ -177,20 +177,7 @@ function OrderCard({ order, looksEvery, onView, onRemoved }: { order: OrderView;
         <a className="btn" href={`#order-${order.id}`}>
           Change
         </a>
-        {removing ? (
-          <>
-            <Key type="button" className="btn" onClick={() => void remove()} busy={busy !== ""}>
-              {busy === "remove" ? "Removing" : `Yes, remove ${order.name}`}
-            </Key>
-            <Key type="button" className="btn" onClick={() => setRemoving(false)} busy={busy !== ""}>
-              Keep it
-            </Key>
-          </>
-        ) : (
-          <Key type="button" className="btn" onClick={() => setRemoving(true)} busy={busy !== ""}>
-            Remove
-          </Key>
-        )}
+        <AskFirst asking={removing} onAsking={setRemoving} onYes={() => void remove()} ask="Remove" yes={busy === "remove" ? "Removing" : `Yes, remove ${order.name}`} busy={busy !== ""} />
       </div>
       {removing && <p className="hint">Removing it stops it from starting anything more. The runs it started stay as they are.</p>}
       {trigger.kind === "times" && !removing && <p className="hint">Start it now starts the run at your press, like a run from the start form. The next start stays when it was.</p>}

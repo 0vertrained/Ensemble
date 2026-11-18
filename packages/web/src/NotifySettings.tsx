@@ -7,7 +7,7 @@
  */
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, renameNotifyTopic, saveNotify, testNotify, type NotifyKind, type ServerState } from "./data.js";
-import { Key, Notice, Panel, Tag } from "./lcd/ui.js";
+import { AskFirst, Key, Notice, Panel, Tag } from "./lcd/ui.js";
 
 const KINDS: { kind: NotifyKind; name: string; says: string }[] = [
   { kind: "plan", name: "A plan is waiting for you", says: "The team writes no code until you approve it." },
@@ -68,7 +68,10 @@ export function Notifications({ state, onState }: { state: ServerState; onState:
       setServer("");
       setDropToken(false);
       setDropHook(false);
-      setRenaming(false);
+      // A question that was answered yes is over, and so is one about messages that are now off. One that is
+      // still open when something else is saved is left open: closing it would take the focus from the key
+      // that was pressed.
+      if (what === "rename" || what === "off") setRenaming(false);
       // The keys that only an "on" panel has go when it is turned off. Focus moves to the one key that is left.
       if (what === "off") main.current?.focus();
     } catch (problem) {
@@ -242,20 +245,7 @@ export function Notifications({ state, onState }: { state: ServerState; onState:
               <Key type="button" className="btn" onClick={() => void test()} busy={busy !== ""}>
                 {busy === "test" ? "Sending" : "Send a test"}
               </Key>
-              {renaming ? (
-                <>
-                  <Key type="button" className="btn" onClick={() => void rename()} busy={busy !== ""}>
-                    {busy === "rename" ? "Changing it" : "Yes, change the name"}
-                  </Key>
-                  <Key type="button" className="btn" onClick={() => setRenaming(false)} busy={busy !== ""}>
-                    Keep it
-                  </Key>
-                </>
-              ) : (
-                <Key type="button" className="btn" onClick={() => setRenaming(true)} busy={busy !== ""}>
-                  New topic name
-                </Key>
-              )}
+              <AskFirst asking={renaming} onAsking={setRenaming} onYes={() => void rename()} ask="New topic name" yes={busy === "rename" ? "Changing it" : "Yes, change the name"} busy={busy !== ""} />
               <Key type="button" className="btn" onClick={() => void off()} busy={busy !== ""}>
                 {busy === "off" ? "Turning them off" : "Turn messages off"}
               </Key>

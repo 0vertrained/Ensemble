@@ -13,7 +13,7 @@ import {
   type ToolServerView,
   type ToolView,
 } from "./data.js";
-import { Key, Notice, Panel, Tag, plural } from "./lcd/ui.js";
+import { AskFirst, Key, Notice, Panel, Tag, plural } from "./lcd/ui.js";
 
 /** Who can be given something from outside a project, in the order they work, with what each does. */
 const USERS: { id: OutsideUser; name: string; does: string }[] = [
@@ -323,20 +323,7 @@ function ServerCard({ server, onState, startOpen, onRemoved }: { server: ToolSer
             <Key type="button" className="btn" onClick={() => void look()} busy={busy !== ""}>
               {busy === "look" ? "Connecting to it" : "Look again"}
             </Key>
-            {removing ? (
-              <>
-                <Key type="button" className="btn" onClick={() => void remove()} busy={busy !== ""}>
-                  {busy === "remove" ? "Removing" : `Yes, remove ${server.name}`}
-                </Key>
-                <Key type="button" className="btn" onClick={() => setRemoving(false)} busy={busy !== ""}>
-                  Keep it
-                </Key>
-              </>
-            ) : (
-              <Key type="button" className="btn" onClick={() => setRemoving(true)} busy={busy !== ""}>
-                Remove
-              </Key>
-            )}
+            <AskFirst asking={removing} onAsking={setRemoving} onYes={() => void remove()} ask="Remove" yes={busy === "remove" ? "Removing" : `Yes, remove ${server.name}`} busy={busy !== ""} />
           </div>
           {removing && <p className="hint">Removing it forgets its keys and what you set for its tools.</p>}
         </form>

@@ -2,7 +2,7 @@
  * The pieces the app's own screens are made of: panels, robots, tags and
  * meters, drawn on the same display as the team's room.
  */
-import { useId, type ButtonHTMLAttributes, type MouseEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type MouseEvent, type ReactNode, type Ref } from "react";
 import { useDisplay } from "./display.js";
 import { seatRow, type AgentState } from "../monitor/model.js";
 
@@ -61,11 +61,13 @@ export interface PanelProps {
   open?: boolean;
   /** The body runs to the panel's edges, for a list whose rows are lit across their whole width. */
   flush?: boolean;
+  /** Given, the title can take the focus: for when the thing that had it is gone from the page. */
+  titleRef?: Ref<HTMLHeadingElement>;
   children?: ReactNode;
 }
 
 /** A bordered part of a screen, with whoever wrote it standing on the rule under its title. */
-export function Panel({ id, title, level = 2, seat, stance = "wait", by, side, unlit = false, fold = false, open = true, flush = false, children }: PanelProps): ReactNode {
+export function Panel({ id, title, level = 2, seat, stance = "wait", by, side, unlit = false, fold = false, open = true, flush = false, titleRef, children }: PanelProps): ReactNode {
   const own = useId();
   const titleId = `${id ?? own}-title`;
   const Heading = `h${level}` as "h1" | "h2" | "h3";
@@ -73,7 +75,7 @@ export function Panel({ id, title, level = 2, seat, stance = "wait", by, side, u
     <>
       {seat !== undefined && <Robot seat={seat} stance={stance} />}
       <div className="pnl-names">
-        <Heading className="pnl-title" id={titleId}>
+        <Heading className="pnl-title" id={titleId} ref={titleRef} tabIndex={titleRef === undefined ? undefined : -1}>
           {title}
         </Heading>
         {by !== undefined && by !== "" && <p className="pnl-by">{by}</p>}
@@ -122,6 +124,72 @@ export function Key({ busy = false, onClick, children, ...rest }: ButtonHTMLAttr
     >
       {children}
     </button>
+  );
+}
+
+/**
+ * A key whose press has to be confirmed. Pressed, two keys take its place: one that changes nothing, and one
+ * that goes ahead. The key that changes nothing stands where the press was and is at least as wide as the key
+ * it took the place of, so that a second press by mistake, in the same spot, does no harm. The focus goes with
+ * them: to the key that changes nothing while the question is open, and back to this key when the answer is to
+ * keep things as they are. Without that, the key that was pressed is gone from the page with the focus on it,
+ * and whoever pressed it with the keyboard is set down at the top of the page.
+ *
+ * Whether the question is open is the caller's to hold, so that it can say beside the keys what going ahead
+ * means, and close the question when the work is done.
+ */
+export function AskFirst({
+  asking,
+  onAsking,
+  onYes,
+  ask,
+  yes,
+  keep = "Keep it",
+  busy = false,
+}: {
+  asking: boolean;
+  onAsking: (asking: boolean) => void;
+  onYes: () => void;
+  /** What the key says before it is pressed. */
+  ask: ReactNode;
+  /** What the key that goes ahead says. */
+  yes: ReactNode;
+  /** What the key that changes nothing says. */
+  keep?: ReactNode;
+  busy?: boolean;
+}): ReactNode {
+  const asks = useRef<HTMLButtonElement>(null);
+  const keeps = useRef<HTMLButtonElement>(null);
+  const was = useRef(asking);
+  /** How wide the key that asked was drawn. */
+  const [wide, setWide] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (was.current === asking) return;
+    was.current = asking;
+    (asking ? keeps : asks).current?.focus();
+  }, [asking]);
+  return asking ? (
+    <>
+      <Key type="button" className="btn" style={wide === undefined ? undefined : { minWidth: wide }} onClick={() => onAsking(false)} busy={busy} ref={keeps}>
+        {keep}
+      </Key>
+      <Key type="button" className="btn" onClick={onYes} busy={busy}>
+        {yes}
+      </Key>
+    </>
+  ) : (
+    <Key
+      type="button"
+      className="btn"
+      onClick={() => {
+        setWide(asks.current?.offsetWidth);
+        onAsking(true);
+      }}
+      busy={busy}
+      ref={asks}
+    >
+      {ask}
+    </Key>
   );
 }
 
