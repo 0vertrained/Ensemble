@@ -68,7 +68,7 @@ const USAGE = `ensemble <command>
         defect and three correct ones. Reports defects caught and false alarms.
         Takes the same model flags as run.
 
-  bench --out <path> [--tasks <dir>] [--only <id,id>] [--parallel <n>] [--max-calls <n>]
+  bench --out <path> [--tasks <dir>] [--only <id,id>] [--parallel <n>] [--max-calls <n>] [--no-desks]
         Run the team on every benchmark task and score each result with checks
         the team never sees. Takes the same model flags as run.
 
@@ -351,6 +351,9 @@ async function bench(argv: string[]): Promise<number> {
       only: { type: "string" },
       parallel: { type: "string" },
       "max-calls": { type: "string" },
+      // Without desks no change is tried before review and developers run no commands: the benchmark as it was
+      // before there were desks, for seeing what they are worth on the same tasks and the same model.
+      "no-desks": { type: "boolean", default: false },
       ...MODEL_FLAGS,
     },
   });
@@ -378,7 +381,7 @@ async function bench(argv: string[]): Promise<number> {
   const report = await runBenchmark({
     tasks,
     provider,
-    config: { ...settings, ...(maxCalls === undefined ? {} : { budget: { maxModelCalls: maxCalls } }) },
+    config: { ...settings, ...(maxCalls === undefined ? {} : { budget: { maxModelCalls: maxCalls } }), ...(values["no-desks"] ? { trial: false, commands: false } : {}) },
     parallel: positiveInt(values.parallel, "--parallel") ?? 1,
     storeFor: (task) => new JsonlEventStore(path.join(out, task.id, "events.jsonl")),
     onEvent: (task, event) => {

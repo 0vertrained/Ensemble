@@ -9,6 +9,7 @@ import {
   summarizeBenchmark,
   type BenchmarkTaskResult,
   type ScriptedReply,
+  type TeamConfigInput,
 } from "../src/index.js";
 import { CART, CART_TEST, shopScript } from "./shop.js";
 
@@ -54,13 +55,13 @@ async function fixture(task: object = {}) {
   return { root, tasks: await loadBenchmark(path.join(root, "bench"), root) };
 }
 
-async function run(script: Record<string, ScriptedReply[]> = {}, task: object = {}) {
+async function run(script: Record<string, ScriptedReply[]> = {}, config: TeamConfigInput = {}, task: object = {}) {
   const { tasks } = await fixture(task);
   const results: { result: BenchmarkTaskResult; diff: string }[] = [];
   const report = await runBenchmark({
     tasks,
     provider: new ScriptedProvider({ ...shopScript(), ...script }),
-    config: { models: { fast: "small", strong: "large" } },
+    config: { models: { fast: "small", strong: "large" }, ...config },
     onResult: (result, diff) => void results.push({ result, diff }),
   });
   return { report, result: report.tasks[0] as BenchmarkTaskResult, diff: results[0]?.diff ?? "" };
@@ -77,6 +78,20 @@ const wrongButSelfConsistent = (): Record<string, ScriptedReply[]> => {
 };
 
 describe("the benchmark", () => {
+  it("says what desks did, and says so when it was run without them", async () => {
+    const off = await run();
+    expect(off.report.desks).toEqual({ trial: false, commands: false });
+    expect(off.result).toMatchObject({ trials: { made: 0, failed: 0 }, commands: 0 });
+    expect(summarizeBenchmark(off.report)).toContain("Desks     off: no change was tried before review, and developers ran no commands");
+
+    const on = await run({}, { trial: true });
+    expect(on.report.desks).toEqual({ trial: true, commands: false });
+    // Two tasks, each tried once, and the shop's own test passes with both.
+    expect(on.result.trials).toEqual({ made: 2, failed: 0 });
+    expect(on.report.summary).toMatchObject({ trials: 2, trialsFailed: 0, commands: 0, solved: 1 });
+    expect(summarizeBenchmark(on.report)).toContain("Desks     2 change(s) tried before review, 0 of them failing the project's tests; no commands for developers");
+  });
+
   it("counts a task as solved when every hidden check passes", async () => {
     const { report, result, diff } = await run();
     expect(result.status).toBe("succeeded");
@@ -121,7 +136,7 @@ describe("the benchmark", () => {
   });
 
   it("leaves out a task whose starting project is missing, and says why", async () => {
-    const { report, result } = await run({}, { base: "not-checked-out" });
+    const { report, result } = await run({}, {}, { base: "not-checked-out" });
     expect(result).toMatchObject({ status: "skipped", solved: false, checks: [] });
     expect(result.reason).toContain("not-checked-out is not here");
     expect(report.summary).toMatchObject({ scored: 0, solved: 0, modelCalls: 0 });
@@ -129,7 +144,7 @@ describe("the benchmark", () => {
   });
 
   it("stops before the team starts when the project cannot be set up", async () => {
-    const { result } = await run({}, { setup: "echo no network >&2; exit 3" });
+    const { result } = await run({}, {}, { setup: "echo no network >&2; exit 3" });
     expect(result).toMatchObject({ status: "setup_failed", modelCalls: 0 });
     expect(result.reason).toContain("no network");
   });

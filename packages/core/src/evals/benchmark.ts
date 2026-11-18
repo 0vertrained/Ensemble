@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { unifiedDiff } from "../diff.js";
-import { runTeam, type TeamConfigInput } from "../engine.js";
+import { resolveConfig, runTeam, type TeamConfigInput } from "../engine.js";
 import { MemoryEventStore, type EventStore, type RunEvent, type RunStatus } from "../events.js";
 import { projectRun } from "../projection.js";
 import type { ModelProvider } from "../provider.js";
@@ -77,6 +77,10 @@ export interface BenchmarkTaskResult {
   rejectedArtifacts: number;
   reworkRounds: number;
   testRuns: number;
+  /** Times the harness tried a change at a desk before review, and how many of those the change failed. */
+  trials: { made: number; failed: number };
+  /** Commands the developers ran at their desks. */
+  commands: number;
   durationSec: number;
   models: string[];
   filesChanged: string[];
@@ -85,8 +89,14 @@ export interface BenchmarkTaskResult {
 export interface BenchmarkReport {
   startedAt: string;
   models: { strong: string; fast: string; roles: Record<string, string> };
+  /** Whether changes were tried at a desk before review, and whether developers could run commands there. */
+  desks: { trial: boolean; commands: boolean };
   tasks: BenchmarkTaskResult[];
   summary: {
+    /** Trials made over all tasks, how many of them a change failed, and the commands developers ran. */
+    trials: number;
+    trialsFailed: number;
+    commands: number;
     scored: number;
     solved: number;
     reportedSuccess: number;
@@ -213,6 +223,8 @@ const empty = (loaded: LoadedTask, status: BenchmarkTaskResult["status"], reason
   checks: [],
   solved: false,
   overclaimed: false,
+  trials: { made: 0, failed: 0 },
+  commands: 0,
   modelCalls: 0,
   tokens: 0,
   lookups: 0,
@@ -283,6 +295,8 @@ async function runOne(loaded: LoadedTask, options: BenchmarkOptions): Promise<{ 
     rejectedArtifacts: view.rejectedArtifacts,
     reworkRounds: Object.values(view.tasks).reduce((sum, t) => sum + t.reworkRounds, 0),
     testRuns: view.testRuns.length,
+    trials: view.trials,
+    commands: run.events.filter((e) => e.type === "tool.used" && e.tool === "run").length,
     durationSec: Math.round((Date.now() - started) / 1000),
     models: [...new Set(run.events.flatMap((e) => (e.type === "model.responded" ? [e.model] : [])))].sort(),
     filesChanged: changed,
@@ -305,6 +319,7 @@ export async function runBenchmark(options: BenchmarkOptions): Promise<Benchmark
 
   const tasks = options.tasks.flatMap((t) => results.get(t.task.id) ?? []);
   const scored = tasks.filter((t) => t.checks.length > 0);
+  const given = resolveConfig(options.config);
   return {
     startedAt,
     models: {
@@ -312,8 +327,12 @@ export async function runBenchmark(options: BenchmarkOptions): Promise<Benchmark
       fast: options.config?.models?.fast ?? "fast",
       roles: { ...options.config?.roleModels },
     },
+    desks: { trial: given.trial, commands: given.commands },
     tasks,
     summary: {
+      trials: tasks.reduce((sum, t) => sum + t.trials.made, 0),
+      trialsFailed: tasks.reduce((sum, t) => sum + t.trials.failed, 0),
+      commands: tasks.reduce((sum, t) => sum + t.commands, 0),
       scored: scored.length,
       solved: scored.filter((t) => t.solved).length,
       reportedSuccess: scored.filter((t) => t.status === "succeeded").length,
@@ -335,6 +354,11 @@ export function summarizeBenchmark(report: BenchmarkReport): string {
     `Checks    ${summary.checksPassed} of ${summary.checksTotal} passed`,
     `Reported  the team called ${summary.reportedSuccess} of ${summary.scored} runs a success; ${summary.overclaimed} of those failed a hidden check`,
     `Cost      ${summary.modelCalls} model calls, ${summary.tokens} tokens`,
+    // The same benchmark with desks off is the comparison that says what they bought.
+    report.desks.trial || report.desks.commands
+      ? `Desks     ${report.desks.trial ? `${summary.trials} change(s) tried before review, ${summary.trialsFailed} of them failing the project's tests` : "no trials"}; ` +
+        `${report.desks.commands ? `${summary.commands} command(s) run by developers` : "no commands for developers"}`
+      : `Desks     off: no change was tried before review, and developers ran no commands`,
     "",
   ];
   for (const task of report.tasks) {
