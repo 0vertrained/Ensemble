@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ScriptedProvider, Skills, Wiki, type ModelProvider, type RunEvent, type ScriptedReply } from "@ensemble/core";
-import { ChatManager, RunManager, startUiServer, type ChatEvent, type ChatSummary, type RunSummary, type UiServer } from "../src/index.js";
+import { ChatManager, RunManager, runDigest, startUiServer, type ChatEvent, type ChatSummary, type RunSummary, type UiServer } from "../src/index.js";
 
 let server: UiServer | undefined;
 afterEach(async () => {
@@ -173,6 +173,29 @@ describe("talking with the aide", () => {
     expect(last).toContain("# Add text utilities: slugify and truncate\nStatus: rejected (Too wide.)");
     expect(last).toContain("- AC-1: slugify lowercases its input");
     expect(last).toContain('There is no run with the id "nope".');
+  });
+
+  it("is shown what the team said it could not do, so it never says that all of a request was done", () => {
+    const at = { runId: "r1", at: "2026-11-18T08:00:00.000Z" };
+    const prd = {
+      title: "Add an about command",
+      problem: "The app cannot say what it is.",
+      goals: ["An about command"],
+      nonGoals: [],
+      constraints: [],
+      acceptanceCriteria: [{ id: "AC-1", statement: "about prints one line." }],
+      cannotDo: [{ asked: "Search the web for the newest long-term-support line", why: "Nobody on this team has web search." }],
+      hasUserInterface: false,
+    };
+    const digest = runDigest([
+      { ...at, seq: 1, type: "run.started", request: { title: "Add an about command", body: "Search the web, and add about." }, developers: 1, limits: { maxModelCalls: 10, maxTokens: 1000 }, models: { fast: "m", strong: "m", roles: {} } } as RunEvent,
+      { ...at, seq: 2, type: "artifact.accepted", role: "product_owner", agent: "product-owner", kind: "prd", artifact: prd },
+      { ...at, seq: 3, type: "run.finished", status: "succeeded", cannotDo: 1 },
+    ]);
+    expect(digest).toContain("## Requirements\nThe app cannot say what it is.\n- AC-1: about prints one line.\n\n## Asked for, and the team said it has no way to do it\n- Search the web for the newest long-term-support line (Nobody on this team has web search.)");
+    // Requirements from before there was such a place say nothing of it.
+    const { cannotDo: _none, ...older } = prd;
+    expect(runDigest([{ ...at, seq: 1, type: "artifact.accepted", role: "product_owner", agent: "product-owner", kind: "prd", artifact: older }])).not.toContain("no way to do it");
   });
 
   it("spends from the same day as the runs, and stops when the day is used up", async () => {

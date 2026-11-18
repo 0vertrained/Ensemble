@@ -242,7 +242,14 @@ export function messageFor(heard: Heard, names: boolean): Outgoing | undefined {
   const event = heard.event;
   switch (event.type) {
     case "approval.requested":
-      return { kind: "plan", title: "A plan is waiting for you", text: `${run}: the team has a plan. No code is written until you approve it.`, path, urgent: true };
+      // That the team said it cannot do part of the request is told. What the part is stays in the app: it is the team's own words.
+      return {
+        kind: "plan",
+        title: "A plan is waiting for you",
+        text: `${run}: the team has a plan${(event.cannotDo ?? 0) > 0 ? ", and says it cannot do part of what was asked" : ""}. No code is written until you approve it.`,
+        path,
+        urgent: true,
+      };
     case "tool.asked": {
       const who = ROLE_WORDS[event.role] ?? event.role.replaceAll("_", " ");
       return {
@@ -254,7 +261,10 @@ export function messageFor(heard: Heard, names: boolean): Outgoing | undefined {
       };
     }
     case "run.finished": {
-      if (event.status === "succeeded") return { kind: "ended", title: "A run finished", text: `${run}: the work is done and ready for you to read.`, path };
+      if (event.status === "succeeded") {
+        const short = (event.cannotDo ?? 0) > 0;
+        return { kind: "ended", title: "A run finished", text: `${run}: the work is done and ready for you to read${short ? ". Part of what was asked was not done, as the team said before you approved the plan" : ""}.`, path };
+      }
       const cause = event.cause;
       // What the owner did themselves is not news to them.
       if (cause?.kind === "plan" || (cause?.kind === "stopped" && (event.reason ?? "stopped by you") === "stopped by you")) return undefined;

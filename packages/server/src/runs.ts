@@ -94,6 +94,8 @@ export interface RunSummary {
   asks: number;
   /** The standing order that started the run. Absent when a person did. */
   by?: string;
+  /** How many things the request asks for that the team said it has no way to do. They are in the run's requirements. */
+  cannotDo: number;
 }
 
 /** A run's event as it happens, for whoever listens to every run at once. */
@@ -529,6 +531,7 @@ export class RunManager {
       ...(stopped && at.ended?.cause !== undefined ? { cause: at.ended.cause } : {}),
       // Only a run that is going can be answered. What a log says was asked before the app last stopped waits for nobody.
       asks: run === undefined ? 0 : view.asks.filter((ask) => run.asks.has(ask.id)).length,
+      cannotDo: view.cannotDo,
       ...(view.by === undefined ? {} : { by: view.by }),
     };
   }

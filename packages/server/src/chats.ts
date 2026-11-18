@@ -196,8 +196,10 @@ export function runDigest(events: readonly RunEvent[]): string {
   if (started?.type === "run.started" && started.request.body !== "") lines.push(`\n## The request\n${started.request.body}`);
   const latest = new Map<string, unknown>();
   for (const event of events) if (event.type === "artifact.accepted") latest.set(event.subject === undefined ? event.kind : `${event.kind} ${event.subject}`, event.artifact);
-  const prd = latest.get("prd") as { problem?: string; acceptanceCriteria?: { id: string; statement: string }[] } | undefined;
+  const prd = latest.get("prd") as { problem?: string; acceptanceCriteria?: { id: string; statement: string }[]; cannotDo?: { asked: string; why: string }[] } | undefined;
   if (prd !== undefined) lines.push(`\n## Requirements\n${prd.problem ?? ""}\n${(prd.acceptanceCriteria ?? []).map((c) => `- ${c.id}: ${c.statement}`).join("\n")}`);
+  // What the team said it could not do comes straight after what it took on, so the aide never tells the owner that all of it was done.
+  if ((prd?.cannotDo ?? []).length > 0) lines.push(`\n## Asked for, and the team said it has no way to do it\n${(prd?.cannotDo ?? []).map((one) => `- ${one.asked} (${one.why})`).join("\n")}`);
   const architecture = latest.get("architecture") as { approach?: string; decisions?: { title: string; decision: string; rationale: string }[] } | undefined;
   if (architecture !== undefined) {
     lines.push(`\n## Architecture\n${architecture.approach ?? ""}\n${(architecture.decisions ?? []).map((d) => `- ${d.title}: ${d.decision} (${d.rationale})`).join("\n")}`);

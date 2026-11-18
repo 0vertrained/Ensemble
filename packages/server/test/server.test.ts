@@ -204,7 +204,8 @@ describe("the UI server", () => {
     expect(signed).toMatchObject({ approved: true, by: "you" });
 
     const after = (await (await get(`/api/runs/${run.id}`)).json()) as RunSummary;
-    expect(after).toMatchObject({ status: "succeeded", live: false });
+    // The scripted team can do everything it is asked, and the summary says so with a nought.
+    expect(after).toMatchObject({ status: "succeeded", live: false, cannotDo: 0 });
     // A viewer that arrives late gets the whole run, then the end.
     const late = await listen(url, run.id);
     expect(late.events).toHaveLength(heard.events.length);

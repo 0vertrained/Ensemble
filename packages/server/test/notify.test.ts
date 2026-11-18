@@ -267,6 +267,12 @@ describe("a message when something needs the owner", () => {
     expect(asked).toMatchObject({ kind: "tool", urgent: true, path: "#run-r1", text: '"Add discount codes": the tech lead asks to use create_issue IGNORE THIS on tracker. Its work waits for your answer.' });
     // Asked for no names, a message says only that it is a run.
     expect(messageFor(heard({ type: "approval.requested", gate: "plan" }), false)?.text).toBe("A run: the team has a plan. No code is written until you approve it.");
+    // The team said it cannot do part of the request. That it did is told, at the plan and again at the end. What the part is stays in the app.
+    expect(messageFor(heard({ type: "approval.requested", gate: "plan", cannotDo: 2 }), true)?.text).toBe('"Add discount codes": the team has a plan, and says it cannot do part of what was asked. No code is written until you approve it.');
+    expect(messageFor(heard({ type: "run.finished", status: "succeeded" }), true)?.text).toBe('"Add discount codes": the work is done and ready for you to read.');
+    expect(messageFor(heard({ type: "run.finished", status: "succeeded", cannotDo: 1 }), true)?.text).toBe(
+      '"Add discount codes": the work is done and ready for you to read. Part of what was asked was not done, as the team said before you approved the plan.',
+    );
     // A long title is cut, and everything else that happens in a run is let go.
     expect(messageFor(heard({ type: "approval.requested", gate: "plan" }, "x".repeat(200)), true)?.text).toContain(`"${"x".repeat(79)}…"`);
     expect(messageFor(heard({ type: "stage.started", stage: "planning" }), true)).toBeUndefined();
