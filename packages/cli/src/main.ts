@@ -34,7 +34,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
-import { ChatManager, ModelAccess, Notifier, OutsideAccess, Owner, RunManager, SettingsStore, StandingOrders, WikiEmbedding, readCommit, startUiServer, type SavedService } from "@ensemble/server";
+import { ChatManager, ModelAccess, Notifier, Offering, OutsideAccess, Owner, RunManager, SettingsStore, StandingOrders, WikiEmbedding, readCommit, startUiServer, type SavedService } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 import { runTerminal } from "./term.js";
 
@@ -470,6 +470,9 @@ async function ui(argv: string[]): Promise<number> {
   // What tells the owner that a run needs them: it hears every run, and says nothing until they turn it on.
   const notify = new Notifier({ store });
   manager.watchAll((heard) => notify.heard(heard));
+  // What offers a finished run back as a draft pull request on a fork. It does nothing until the owner turns
+  // it on in Settings, and then only on their press, one run at a time.
+  const github = new Offering({ store, runs: manager });
   // The requests that start by themselves. Each starts a run the way a press on Start does, under the same limits.
   const orders = await StandingOrders.open({ dataDir, manager, tell: (message) => notify.tell(message) });
   // A conversation spends from the same day as the runs, and so does embedding the wiki.
@@ -493,6 +496,7 @@ async function ui(argv: string[]): Promise<number> {
     outside,
     orders,
     notify,
+    github,
     owner: await Owner.open(dataDir),
     ...(signIn === "on" ? { requireSignIn: true } : {}),
     defaultModel,

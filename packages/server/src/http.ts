@@ -14,6 +14,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { SkillError, WikiError, describeSandbox, type Skills, type Wiki } from "@ensemble/core";
 import type { ChatManager } from "./chats.js";
+import type { Offering } from "./github.js";
 import type { Notifier } from "./notify.js";
 import type { StandingOrders } from "./orders.js";
 import type { OutsideAccess } from "./outside.js";
@@ -46,6 +47,8 @@ export interface UiServerOptions {
   orders?: StandingOrders;
   /** What tells the owner that something needs them. Left out, nothing does. */
   notify?: Notifier;
+  /** What offers a finished run back as a pull request on a fork. Left out, the app writes nothing to GitHub at all. */
+  github?: Offering;
   /** The owner's password. Needed wherever the app listens beyond this computer. */
   owner?: Owner;
   /**
@@ -299,6 +302,9 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       // Whether the owner is sent a message when something needs them, and where it goes. The topic's name is in
       // it, since they have to enter it on their phone. An access token and the second address never are.
       notify: options.notify === undefined ? null : options.notify.view(),
+      // Whether a finished run may be offered as a pull request, and on which repositories. Whether there is a
+      // token, and never the token.
+      github: options.github === undefined ? null : options.github.view(),
       // How the wiki's pages are found, the embedding model search by meaning is set to, and whether embeddings come
       // from a server of their own rather than the one the team's key is for. Null without a wiki.
       search:
@@ -380,6 +386,13 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       else if (parts[2] === "topic" && parts[3] === undefined) await notify.rename();
       else throw new RunError(404, "There is nothing at that address.");
       return send(res, 200, await state());
+    }
+    if (parts[0] === "settings" && parts[1] === "github" && parts[2] === undefined && method === "POST") {
+      const github = options.github;
+      if (github === undefined) throw new RunError(409, "This server opens no pull requests.");
+      // What GitHub said about each repository goes back with the answer, and is no part of what is kept.
+      const done = await github.set(await readJson<unknown>(req));
+      return send(res, 200, { ...((await state()) as Record<string, unknown>), checked: done.checked });
     }
     if (parts[0] === "orders" && options.orders !== undefined) {
       const orders = options.orders;
@@ -539,6 +552,14 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
         return send(res, 200, await manager.continue(id, { note: (await readJson<{ note?: unknown }>(req)).note }));
       } else if (parts[2] === "again" && method === "POST") {
         return send(res, 201, await manager.again(id));
+      } else if (parts[2] === "pull-request" && parts[3] === undefined && method === "GET") {
+        // Whether a pull request can be opened for this run as things stand, and why not when it cannot.
+        return send(res, 200, options.github === undefined ? { can: false, why: "This server opens no pull requests." } : await options.github.standing(id));
+      } else if (parts[2] === "pull-request" && parts[3] === undefined && method === "POST") {
+        // The one thing the app writes outside its own folders, and only on this press. Every reason not to comes
+        // before anything leaves the machine, and what was opened goes into the run's log.
+        if (options.github === undefined) throw new RunError(409, "This server opens no pull requests.");
+        return send(res, 200, await options.github.openFor(id));
       } else if (parts[2] === "agents" && parts[3] !== undefined && parts[4] !== undefined && parts[5] === undefined && method === "POST") {
         // What a person does to one agent from the monitor. Like every other change, it needs the page's token
         // and, where the server asks for one, the owner's sign-in: both were checked before this point.

@@ -3,6 +3,7 @@ export * from "./http.js";
 export * from "./settings.js";
 export * from "./outside.js";
 export * from "./notify.js";
+export * from "./github.js";
 export * from "./orders.js";
 export * from "./owner.js";
 export * from "./account.js";

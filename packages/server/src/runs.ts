@@ -36,6 +36,7 @@ import {
   type ApprovalDecision,
   type ArtifactKind,
   type EndCause,
+  type EventBody,
   type ModelProvider,
   type PermitDecision,
   type RoleId,
@@ -97,6 +98,13 @@ export interface RunSummary {
   by?: string;
   /** How many things the request asks for that the team said it has no way to do. They are in the run's requirements. */
   cannotDo: number;
+  /** The repository on GitHub the run's project was fetched from. Absent when it came from anywhere else. */
+  repo?: string;
+  /** How many commits the harness recorded for the run, and the branch they are on. */
+  commits: number;
+  branch?: string;
+  /** The pull request the owner had opened from the run's branch. */
+  pullRequest?: { repo: string; number: number; url: string; draft: boolean };
 }
 
 /** A run's event as it happens, for whoever listens to every run at once. */
@@ -534,7 +542,58 @@ export class RunManager {
       asks: run === undefined ? 0 : view.asks.filter((ask) => run.asks.has(ask.id)).length,
       cannotDo: view.cannotDo,
       ...(view.by === undefined ? {} : { by: view.by }),
+      ...(meta.request?.source === "github" && typeof meta.request.repo === "string" ? { repo: meta.request.repo } : {}),
+      commits: view.commits.length,
+      ...(view.branch === undefined ? {} : { branch: view.branch }),
+      ...(view.pullRequest === undefined ? {} : { pullRequest: view.pullRequest }),
     };
+  }
+
+  /**
+   * What a finished run brings to be offered as a pull request, or the reason it has nothing to offer. The
+   * words of the pull request are the engine's own, kept when the run ended: its release note, with what the
+   * harness verified and what it looked up, from the run's log.
+   */
+  async offer(id: string): Promise<{ id: string; repo: string; ledger: string; workspace: string; branch: string; title: string; body: string; commits: number }> {
+    const run = await this.summary(id);
+    if (run.live) throw new RunError(409, "This run is still going. A pull request is opened from a run that has finished.");
+    if (run.status !== "succeeded") throw new RunError(409, "A pull request is opened from a run that finished with every check passed, and this one did not.");
+    if (run.pullRequest !== undefined) throw new RunError(409, `A pull request is open for this run already: ${run.pullRequest.url}`);
+    if (run.repo === undefined) throw new RunError(409, "This run was not started on a repository from GitHub, so there is nowhere to open a pull request.");
+    if (run.branch === undefined || run.commits === 0) throw new RunError(409, "This run recorded no commits, so there is nothing to open a pull request from.");
+    const kept = await readFile(path.join(this.dir(id), "pull-request.json"), "utf8").then(
+      (text) => JSON.parse(text) as { title?: unknown; body?: unknown },
+      () => ({}) as { title?: unknown; body?: unknown },
+    );
+    return {
+      id,
+      repo: run.repo,
+      ledger: this.ledgerDir(id),
+      workspace: path.join(this.dir(id), "workspace"),
+      branch: run.branch,
+      title: typeof kept.title === "string" && kept.title !== "" ? kept.title : run.title,
+      body: typeof kept.body === "string" ? kept.body : "",
+      commits: run.commits,
+    };
+  }
+
+  /** Write into a finished run's log something a person did to it afterwards, and tell whoever is watching. */
+  async noted(id: string, body: EventBody): Promise<void> {
+    await this.meta(id);
+    if (this.active.has(id)) throw new RunError(409, "This run is still going.");
+    const events = await this.events(id);
+    const last = events.reduce((seq, event) => Math.max(seq, event.seq), 0);
+    const title = events[0]?.type === "run.started" ? events[0].request.title : id;
+    const heard = (event: RunEvent): void => {
+      for (const watcher of this.watchers) {
+        try {
+          watcher({ id, title, event });
+        } catch {
+          // Nothing a listener does can reach the run.
+        }
+      }
+    };
+    new Recorder(id, new JsonlEventStore(path.join(this.dir(id), "events.jsonl")), () => new Date(), heard, last).emit(body);
   }
 
   /** Why a run that is not going cannot be picked up where it stopped, or undefined when it can. */
@@ -824,17 +883,20 @@ export class RunManager {
       }
       const before = await snapshotWorkspace(workspace);
       await writeFile(path.join(this.dir(meta.id), "before.json"), JSON.stringify([...before]), "utf8");
-      await runTeam({
-        request: { title, body },
-        workspace,
-        ...(ledger === undefined ? {} : { ledger }),
-        provider,
-        config,
-        ...wired.wiring,
-        ...(by === undefined ? {} : { startedBy: by }),
-        ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }),
-        ...this.outsideFor(demo, { title, body }),
-      });
+      await this.keep(
+        meta.id,
+        await runTeam({
+          request: { title, body },
+          workspace,
+          ...(ledger === undefined ? {} : { ledger }),
+          provider,
+          config,
+          ...wired.wiring,
+          ...(by === undefined ? {} : { startedBy: by }),
+          ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }),
+          ...this.outsideFor(demo, { title, body }),
+        }),
+      );
     });
     return this.summary(meta.id);
   }
@@ -876,18 +938,21 @@ export class RunManager {
       const workspace = await Workspace.open(path.join(this.dir(id), "workspace"), { sandbox });
       const ledger = await this.ledger(id, workspace);
       const wired = this.wire(id, run, started.request.title);
-      this.go(id, run, wired, () =>
-        runTeam({
-          request: started.request,
-          workspace,
-          ...(ledger === undefined ? {} : { ledger }),
-          provider,
-          config,
-          ...wired.wiring,
-          ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }),
-          ...this.outsideFor(demo, started.request),
-          resume: { events, before, by: options.by ?? "you", ...(note.trim() === "" ? {} : { note }), ...(tokensLeft === undefined ? {} : { tokensLeft }) },
-        }),
+      this.go(id, run, wired, async () =>
+        this.keep(
+          id,
+          await runTeam({
+            request: started.request,
+            workspace,
+            ...(ledger === undefined ? {} : { ledger }),
+            provider,
+            config,
+            ...wired.wiring,
+            ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }),
+            ...this.outsideFor(demo, started.request),
+            resume: { events, before, by: options.by ?? "you", ...(note.trim() === "" ? {} : { note }), ...(tokensLeft === undefined ? {} : { tokensLeft }) },
+          }),
+        ),
       );
     } catch (error) {
       this.holding.delete(run);
@@ -955,6 +1020,15 @@ export class RunManager {
     await rm(keep, { recursive: true, force: true });
     // If it cannot be moved it is dropped, and the ledger starts from the project as it is.
     await rename(path.join(dest, ".git"), keep).catch(() => rm(path.join(dest, ".git"), { recursive: true, force: true }));
+  }
+
+  /**
+   * Keep the words a finished run would open a pull request with: the engine's own, built from the release note
+   * and from what the run's log holds. They are kept so that they are the same words whenever the owner asks.
+   */
+  private async keep(id: string, result: { pullRequest?: { title: string; body: string } }): Promise<void> {
+    if (result.pullRequest === undefined) return;
+    await writeFile(path.join(this.dir(id), "pull-request.json"), JSON.stringify(result.pullRequest, null, 2) + "\n", "utf8").catch(() => undefined);
   }
 
   /** Where a run's ledger is kept: beside its workspace, never in it. */
