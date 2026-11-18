@@ -23,7 +23,7 @@ import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { RunEvent } from "@ensemble/core";
-import type { ChatEvent, ChatSummary, OrderView, OrdersView, RunSummary, Went } from "@ensemble/server";
+import type { ChatEvent, ChatSummary, OfferStanding, OrderView, OrdersView, RunSummary, Went } from "@ensemble/server";
 
 /** The commit this copy was handed out at. The app writes it in when it serves the file; a copy run from the code has none. */
 const HANDED_OUT_AT = "__ENSEMBLE_COMMIT__";
@@ -593,6 +593,7 @@ const HELP: [string, string][] = [
   ["/stop [n]", "Stop a run that is going."],
   ["/continue [n] [note]", "Pick up a run that stopped short, with a note to the team if you give one."],
   ["/again [n]", "Start a stopped run over, as a new run."],
+  ["/pr [n]", "Open a finished run's work as a draft pull request on the fork it worked on. It asks first."],
   ["/orders", "List the standing orders. /order now|on|off <n> acts on one."],
   ["/wiki <question>", "Search the wiki."],
   ["/new", "Begin a new conversation with the aide. /chats lists them, /chat <n> goes back to one."],
@@ -798,6 +799,8 @@ export class Terminal {
         return this.goOn(args);
       case "again":
         return this.again(args[0]);
+      case "pr":
+        return this.pullRequest(args[0]);
       case "orders":
         return this.listOrders();
       case "order":
@@ -903,6 +906,7 @@ export class Terminal {
     for (const ask of run.live ? read.asks : []) this.loud(`${ask.agent} asks to use ${oneLine(ask.tool)} on ${oneLine(ask.server)}. /asks shows what would be sent.`);
     if (!run.live && run.canContinue) this.note("It can be picked up where it stopped: /continue.");
     else if (!run.live && run.whyNotContinue !== undefined && run.status !== "succeeded") this.note(oneLine(run.whyNotContinue));
+    if (run.pullRequest !== undefined) this.say(wrap(`A ${run.pullRequest.draft ? "draft " : ""}pull request is open for it: ${oneLine(run.pullRequest.url)}`, this.width));
     const recent = events.flatMap((event) => eventLine(event) ?? []).slice(-6);
     if (recent.length > 0) {
       this.say();
@@ -1020,6 +1024,26 @@ export class Terminal {
     const next = await this.post<RunSummary>(`/api/runs/${run.id}/again`);
     this.told.set(next.id, standing(next));
     this.say(`Started "${clip(oneLine(next.title), 60)}" over, as a new run. /watch follows it.`);
+  }
+
+  /**
+   * Offer a finished run's work back to the fork it worked on: its branch pushed there, and a draft pull request
+   * opened. It is the one thing that leaves the app, so the question says exactly what would happen, and where
+   * nobody is there to answer it nothing is done.
+   */
+  private async pullRequest(given: string | undefined): Promise<void> {
+    const run = await this.pick(given);
+    const title = clip(oneLine(run.title), 60);
+    if (run.pullRequest !== undefined) return this.note(`A pull request is open for "${title}" already: ${oneLine(run.pullRequest.url)}`);
+    const offer = await this.get<OfferStanding>(`/api/runs/${run.id}/pull-request`);
+    // The app's own reason, as an error: a script that asked for a pull request and got none has to be able to tell.
+    if (!offer.can) throw new ApiError(409, `No pull request for "${title}": ${oneLine(offer.why)}`);
+    const where = `github.com/${oneLine(offer.repo)}`;
+    const question = `Push the ${plural(offer.commits, "commit")} of "${title}" to ${where}, as the branch ${oneLine(offer.branch)}, and open a draft pull request there? Everyone who can see that repository can read it. Nothing is merged, and it cannot be taken back from here.`;
+    if (!(await this.confirm(question))) return this.note("Nothing was pushed.");
+    const after = await this.post<RunSummary>(`/api/runs/${run.id}/pull-request`);
+    if (this.options.json === true) return this.say(JSON.stringify(after.pullRequest ?? null, null, 2));
+    this.say(wrap(`A ${after.pullRequest?.draft === false ? "" : "draft "}pull request is open on ${where}: ${oneLine(after.pullRequest?.url ?? "")}`, this.width));
   }
 
   /**
