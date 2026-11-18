@@ -121,6 +121,8 @@ What to know before you connect one:
 
 To try both with a real model without touching this server: on GitHub, open the repository's **Actions** tab, choose **Proof: tools from outside**, and press **Run workflow**. It uses the `OLLAMA_API_KEY` secret the other live runs use. **What to prove** has three choices. **The web and a connected tool** is the one to start with: the job's summary says what the team looked up, which tool it used, what the command it built prints, and how the run ended, and the job passes only when the team used what it was given and what it built says what it found. **A connected tool, without the web** is for a key whose plan has no web search. **That the team says what it cannot do** asks for the web search with the web left off, and passes when the team says so in its requirements, before any code is written.
 
+One run says little about a model: the first request to be run twice on the same harness passed once and failed once. **Times to make the proof** makes it that many times in one job, up to ten, one run after another. Each time is a whole run with its own budget of model calls, so five times can spend five times as much. The summary ends with how many passed and a line for what each built, and the job passes only when every time does. The job gives all of them 50 minutes together: a time that cannot begin by then is not made, and the count says so.
+
 ## Runs that start by themselves, and a message when one needs you
 
 Both are off until you set them up. Do the message first: a run that starts by itself has nobody watching when its plan is ready.
