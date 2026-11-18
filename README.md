@@ -478,8 +478,7 @@ benchmarks      tasks with hidden checks and reference solutions
 - Runs started from the command line with `run` are handed none of this: the web and tool servers are in the app.
 - How well the aide thinks an idea through, and how good a request it writes, depends on the model. That has been tried with scripted replies only, not with a real model.
 - A run the aide puts up uses the app's default models and settings. To choose others, open it in the start form.
-- A long conversation shows the model its newest messages only; older ones are left out of the prompt, not summarised.
-- Nothing prunes or merges skills yet. A skill the aide writes takes effect at once; remove one you do not want.
+- Nothing merges two skills into one. A skill the aide writes takes effect at once; remove one you do not want.
 - The graph has no zoom or pan, and names every page only while there are fewer than about thirty.
 - Pages and answers are shown from a subset of Markdown: headings, lists, code, bold, links. Tables and images are shown as their text.
 - Beside a wide screen the team's room is drawn a little smaller when the window is too short to hold it, which leaves its pixels uneven on a screen that is not high-density.
