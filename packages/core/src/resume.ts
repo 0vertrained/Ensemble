@@ -216,7 +216,9 @@ function identity(body: EventBody): string | undefined {
     case "rework.requested":
       return `${body.type}|${body.taskId}|${body.source}|${body.round}`;
     case "files.written":
-      return `${body.type}|${body.agent}|${body.paths.join("\n")}`;
+      return `${body.type}|${body.agent}|${body.paths.join("\n")}|${(body.removed ?? []).join("\n")}`;
+    case "trial.ran":
+      return `${body.type}|${body.taskId}|${body.round}`;
     case "command.ran":
       return `${body.type}|${body.command}`;
     case "approval.requested":
@@ -250,6 +252,8 @@ export class Replay {
   private readonly artifacts = new Map<string, unknown[]>();
   private readonly decisions: RecordedDecision[] = [];
   private readonly commands: CommandResult[] = [];
+  /** The trials the log holds for each task, oldest first: how each ended, and how the tests stood before it. */
+  private readonly trials = new Map<string, (CommandResult & { before: "passed" | "failed" })[]>();
   private readonly unmatched = new Map<string, number>();
 
   constructor(events: readonly RunEvent[]) {
@@ -266,7 +270,21 @@ export class Replay {
           break;
         }
         case "files.written":
-          for (const path of event.paths) this.touched.add(path);
+          for (const path of [...event.paths, ...(event.removed ?? [])]) this.touched.add(path);
+          break;
+        case "trial.ran":
+          this.trials.set(event.taskId, [
+            ...(this.trials.get(event.taskId) ?? []),
+            {
+              exitCode: event.exitCode,
+              timedOut: event.timedOut,
+              durationMs: event.durationMs,
+              outputTail: event.outputTail,
+              sandbox: event.sandbox ?? "none",
+              ...(event.stoppedFor === undefined ? {} : { stoppedFor: event.stoppedFor }),
+              before: event.before,
+            },
+          ]);
           break;
         case "task.assigned":
           this.assigned.set(event.taskId, event.agent);
@@ -312,7 +330,7 @@ export class Replay {
   /** The paths an accepted change or test suite names, so that one cut off while landing is still put back. */
   private touch(artifact: unknown): void {
     if (typeof artifact !== "object" || artifact === null) return;
-    const { files, edits } = artifact as { files?: unknown; edits?: unknown };
+    const { files, edits, deletes } = artifact as { files?: unknown; edits?: unknown; deletes?: unknown };
     for (const list of [files, edits]) {
       if (!Array.isArray(list)) continue;
       for (const entry of list) {
@@ -320,6 +338,8 @@ export class Replay {
         if (typeof path === "string") this.touched.add(path);
       }
     }
+    // A file a change removed is put back too, and removed again when the change lands again.
+    if (Array.isArray(deletes)) for (const path of deletes) if (typeof path === "string") this.touched.add(path);
   }
 
   /** Drop the newest answer of a kind, so that it is asked for again. */
@@ -340,6 +360,11 @@ export class Replay {
   /** The next test run the log holds. */
   command(): CommandResult | undefined {
     return this.commands.shift();
+  }
+
+  /** The next trial the log holds for a task: a trial that was made is not made again. */
+  trial(taskId: string): (CommandResult & { before: "passed" | "failed" }) | undefined {
+    return this.trials.get(taskId)?.shift();
   }
 
   /** True when the log already holds this event. It is then counted as matched, and must not be written again. */

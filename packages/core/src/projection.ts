@@ -25,6 +25,13 @@ export interface RunView {
   lookups: number;
   testRuns: { passed: boolean; durationMs: number }[];
   filesWritten: string[];
+  /** Files the run took away and did not write again. */
+  filesRemoved: string[];
+  /** Times the harness tried a change at a desk before review, and how many of those the change failed. */
+  trials: { made: number; failed: number };
+  /** The commits the harness made for the run, oldest first, and the branch they are on. */
+  commits: { sha: string; message: string; taskId?: string }[];
+  branch?: string;
   /** Times the run was picked up again after it had stopped. */
   resumed: number;
   /** Tools an agent has asked for that wait on the owner's yes or no, oldest first. */
@@ -60,11 +67,15 @@ export function projectRun(events: readonly RunEvent[]): RunView {
     lookups: 0,
     testRuns: [],
     filesWritten: [],
+    filesRemoved: [],
+    trials: { made: 0, failed: 0 },
+    commits: [],
     resumed: 0,
     asks: [],
     cannotDo: 0,
   };
   const files = new Set<string>();
+  const gone = new Set<string>();
   let waiting = false;
 
   for (const event of events) {
@@ -118,7 +129,22 @@ export function projectRun(events: readonly RunEvent[]): RunView {
         break;
       }
       case "files.written":
-        for (const p of event.paths) files.add(p);
+        for (const p of event.paths) {
+          files.add(p);
+          gone.delete(p);
+        }
+        for (const p of event.removed ?? []) {
+          gone.add(p);
+          files.delete(p);
+        }
+        break;
+      case "trial.ran":
+        view.trials.made += 1;
+        if (event.exitCode !== 0 || event.timedOut) view.trials.failed += 1;
+        break;
+      case "commit.made":
+        view.commits.push({ sha: event.sha, message: event.message, ...(event.taskId === undefined ? {} : { taskId: event.taskId }) });
+        view.branch = event.branch;
         break;
       case "command.ran":
         view.testRuns.push({ passed: event.exitCode === 0 && !event.timedOut, durationMs: event.durationMs });
@@ -156,5 +182,6 @@ export function projectRun(events: readonly RunEvent[]): RunView {
     }
   }
   view.filesWritten = [...files].sort();
+  view.filesRemoved = [...gone].sort();
   return view;
 }

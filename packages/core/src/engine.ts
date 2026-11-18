@@ -29,15 +29,17 @@ import type {
 import { BudgetTracker, type BudgetLimits, type ModelPrice } from "./budget.js";
 import { json, LEFT_OUT, renderFiles, requirementSections, reviewCall, specSections, type Spec } from "./calls.js";
 import { quoted, unheldValues, unprovenValues } from "./coverage.js";
+import { Desk, type DeskChange } from "./desk.js";
 import { renderChange } from "./diff.js";
 import { resolveChange } from "./edits.js";
 import { RunStopped } from "./errors.js";
 import { MemoryEventStore, Recorder, type EndCause, type EventBody, type EventStore, type RunEvent, type RunStatus, type StageName } from "./events.js";
 import { computeWaves, planProblems } from "./plan.js";
+import type { Ledger } from "./ledger.js";
 import type { ModelProvider } from "./provider.js";
 import { Replay, resumeTerms, type ResumeOptions, type ResumeTerms } from "./resume.js";
 import { can, ROLES, teamOf, type Capability, type ModelTier, type RoleId, type TeamMember } from "./roles.js";
-import { RepoTools, Toolkit, WikiLookup, type ToolBox } from "./tools.js";
+import { CommandTools, RepoTools, Toolkit, WikiLookup, type ToolBox } from "./tools.js";
 import type { Wiki } from "./wiki.js";
 import { isSensitivePath, type CommandResult, type Workspace } from "./workspace.js";
 
@@ -65,8 +67,22 @@ export interface TeamConfig {
     testRounds: number;
     /** Times one agent turn may look at the repository before it has to answer. */
     lookups: number;
+    /** Times one task's change is sent back to its developer for what a trial found, before a reviewer reads it. */
+    trialRounds: number;
   };
   requirePlanApproval: boolean;
+  /**
+   * Try each developer's change at a desk before review: the project's tests are run on a copy of the project
+   * with the change applied, and a change that breaks them goes back to its developer first.
+   */
+  trial: boolean;
+  /**
+   * Let a developer run commands at its desk. A model writes these commands, so they run only where commands
+   * are shut in a sandbox: on a machine without one the developer is not offered them at all.
+   */
+  commands: boolean;
+  /** How long one command a developer runs at its desk may take. */
+  commandTimeoutMs: number;
 }
 
 export const DEFAULT_CONFIG: TeamConfig = {
@@ -79,8 +95,11 @@ export const DEFAULT_CONFIG: TeamConfig = {
   roleModels: {},
   pricing: {},
   budget: { maxCostUsd: 5, maxModelCalls: 80, maxTokens: 2_000_000 },
-  limits: { schemaRetries: 2, reviewRounds: 2, testRounds: 2, lookups: 4 },
+  limits: { schemaRetries: 2, reviewRounds: 2, testRounds: 2, lookups: 4, trialRounds: 2 },
   requirePlanApproval: true,
+  trial: true,
+  commands: true,
+  commandTimeoutMs: 60_000,
 };
 
 export type TeamConfigInput = Partial<Omit<TeamConfig, "budget" | "limits" | "models">> & {
@@ -89,9 +108,18 @@ export type TeamConfigInput = Partial<Omit<TeamConfig, "budget" | "limits" | "mo
   models?: Partial<TeamConfig["models"]>;
 };
 
+/**
+ * Whether desks are in use when a run's own configuration does not say: they are, unless the machine has them
+ * switched off with ENSEMBLE_DESKS=off. That turns off both the trial of each change before review and the
+ * commands a developer may run, for a machine too small to copy a project for every task.
+ */
+const desksByDefault = (): boolean => (process.env["ENSEMBLE_DESKS"] ?? "").trim().toLowerCase() !== "off";
+
 export function resolveConfig(input: TeamConfigInput = {}): TeamConfig {
   const config: TeamConfig = {
     ...DEFAULT_CONFIG,
+    trial: desksByDefault(),
+    commands: desksByDefault(),
     ...input,
     budget: { ...DEFAULT_CONFIG.budget, ...input.budget },
     limits: { ...DEFAULT_CONFIG.limits, ...input.limits },
@@ -142,11 +170,30 @@ export interface RunControls {
   tell(agent: string, text: string): string;
 }
 
+/** What a trial of a change found: how the project's tests ended with it applied, and how they stood before it. */
+export interface Trial {
+  passed: boolean;
+  before: "passed" | "failed";
+  outputTail: string;
+}
+
+/** How much of a trial's output is put in front of a developer or a reviewer. The end is kept: a failure says why there. */
+const TRIAL_OUTPUT_CHARS = 4_000;
+
+/** A trial, in a sentence, for whoever is shown it. */
+export function trialSaid(trial: Trial, command: string): string {
+  const ran = `The harness put this change on a copy of the project and ran \`${command}\` there.`;
+  if (trial.passed) return `${ran} ${trial.before === "passed" ? "The tests pass with it, as they did before it." : "The tests were failing before the change, and pass with it."}`;
+  return `${ran} ${trial.before === "passed" ? "The tests passed before the change, and fail with it." : "The tests were failing before the change, and still fail with it."}`;
+}
+
 export interface RunOptions {
   request: { title: string; body: string };
   /** What started the run when no person's press did, for the run's own log to say. */
   startedBy?: string;
   workspace: Workspace;
+  /** Where landed work is recorded as commits. Left out, the run keeps no commits. */
+  ledger?: Ledger;
   provider: ModelProvider;
   /** Decides the plan gate. Required unless config.requirePlanApproval is false. */
   approve?: ApprovalHandler;
@@ -294,6 +341,15 @@ class TeamRun {
   private startFiles: readonly string[] = [];
   /** The latest change for each task that passed review. Only these are in the workspace. */
   private readonly approved = new Map<string, Change>();
+  /** The desk each task's developer has: a copy of the project holding its latest change. Thrown away when the task lands. */
+  private readonly desks = new Map<string, Desk>();
+  /** How many trials each task has had in this run. */
+  private readonly trialsOf = new Map<string, number>();
+  /** How many times work has landed. What the project's tests do with nothing new applied is asked once for each. */
+  private landings = 0;
+  private standing: { landings: number; passed: Promise<boolean> } | undefined;
+  /** Every file the run has written or removed, for the commit that catches up what an interruption left out. */
+  private readonly landed = { written: new Set<string>(), removed: new Set<string>() };
   private readonly developerOf = new Map<string, string>();
   /** What each task's files held when the task first started, for showing its change as a diff. */
   private readonly beforeTask = new Map<string, Map<string, string>>();
@@ -362,9 +418,11 @@ class TeamRun {
   }
 
   /** Write an event, unless this run is being continued and its log already holds it. */
-  private emit(body: EventBody): void {
-    if (this.replay?.holds(body) === true) return;
+  /** Write an event, unless the log of a run that is being continued holds it already. Says whether it was written. */
+  private emit(body: EventBody): boolean {
+    if (this.replay?.holds(body) === true) return false;
     this.recorder.emit(body);
+    return true;
   }
 
   /** The first event of this stretch of the run: its start, or its being picked up again. */
@@ -379,6 +437,7 @@ class TeamRun {
         limits: { maxModelCalls: this.config.budget.maxModelCalls, maxTokens: this.config.budget.maxTokens },
         models: { ...this.config.models, roles: this.config.roleModels },
         ...(this.options.startedBy === undefined ? {} : { by: this.options.startedBy }),
+        ...(this.config.trial ? { trial: true } : {}),
       });
       return;
     }
@@ -423,6 +482,11 @@ class TeamRun {
       }
     }
     this.over = true;
+    // No desk outlives the run, however it ended.
+    await Promise.all([...this.desks.keys()].map((taskId) => this.clearDesk(taskId)));
+    // Work that landed while the ledger was out of step with it, as when the app stopped between a landing and
+    // its commit, is recorded now. Nothing is recorded when the branch already has it all.
+    if (this.landed.written.size + this.landed.removed.size > 0) await this.record("Work the record had missed", [...this.landed.written], [...this.landed.removed]);
     // Work that got through every check is still not all that was asked when the team said it could not do part of it.
     const cannotDo = status === "succeeded" ? (this.prd?.cannotDo.length ?? 0) : 0;
     this.recorder.emit({ type: "run.finished", status, ...(reason === undefined ? {} : { reason }), ...(cause === undefined ? {} : { cause }), ...(cannotDo > 0 ? { cannotDo } : {}) });
@@ -600,8 +664,8 @@ class TeamRun {
    * is one; in the wiki, when the team has one; and whatever the owner lets that role use from outside the
    * project. The product owner and the tech lead are not given the repository.
    */
-  private kit(role: RoleId, repo?: ToolBox): { tools?: ToolBox } {
-    const boxes = [repo, this.wikiTools, ...this.outsideFor(role)].filter((box): box is ToolBox => box !== undefined);
+  private kit(role: RoleId, repo?: ToolBox, own?: ToolBox): { tools?: ToolBox } {
+    const boxes = [repo, own, this.wikiTools, ...this.outsideFor(role)].filter((box): box is ToolBox => box !== undefined);
     return boxes.length === 0 ? {} : { tools: boxes.length === 1 ? (boxes[0] as ToolBox) : new Toolkit(boxes) };
   }
 
@@ -712,10 +776,119 @@ class TeamRun {
   }
 
   /** The single place files reach the workspace. Capability is checked here, in code. */
-  private async land(role: RoleId, agent: string, capability: Capability, files: readonly FileWrite[]): Promise<void> {
+  /**
+   * Put work that passed its gate into the workspace, and record it. `removed` are files the work takes away.
+   * `commit` says what the commit is called and which task it is for; `gone` are files the caller has already
+   * removed that belong in the same commit.
+   */
+  private async land(
+    role: RoleId,
+    agent: string,
+    capability: Capability,
+    files: readonly FileWrite[],
+    more: { removed?: readonly string[]; gone?: readonly string[]; commit?: { message: string; taskId?: string } } = {},
+  ): Promise<void> {
     if (!can(role, capability)) throw new Error(`${role} lacks the ${capability} capability`);
+    const removed = more.removed ?? [];
+    if (removed.length > 0) await this.workspace.remove(removed);
     await this.workspace.write(files);
-    this.emit({ type: "files.written", agent, paths: files.map((f) => f.path) });
+    this.landings += 1;
+    const paths = files.map((f) => f.path);
+    for (const path of paths) {
+      this.landed.written.add(path);
+      this.landed.removed.delete(path);
+    }
+    for (const path of [...removed, ...(more.gone ?? [])]) {
+      this.landed.removed.add(path);
+      this.landed.written.delete(path);
+    }
+    const fresh = this.emit({ type: "files.written", agent, paths, ...(removed.length > 0 ? { removed: [...removed] } : {}) });
+    // Work a continued run is landing again is in the ledger already, as it was when it first landed.
+    if (fresh && more.commit !== undefined) await this.record(more.commit.message, paths, [...removed, ...(more.gone ?? [])], more.commit.taskId);
+  }
+
+  /** Record files as a commit on the run's branch, when the run keeps a ledger. A ledger that fails loses the commit, not the run. */
+  private async record(message: string, written: readonly string[], removed: readonly string[], taskId?: string): Promise<void> {
+    const ledger = this.options.ledger;
+    if (ledger === undefined) return;
+    const sha = await ledger.commit(message, written, removed).catch(() => undefined);
+    if (sha !== undefined) this.emit({ type: "commit.made", sha, message: message.split("\n")[0] ?? message, branch: ledger.branch, ...(taskId === undefined ? {} : { taskId }) });
+  }
+
+  // ---- desks ---------------------------------------------------------------------------
+
+  /** Whether the project's own tests pass at a desk with nothing new on it, for the work landed so far. Asked once for each landing. */
+  private testsStandBefore(): Promise<boolean> {
+    if (this.standing?.landings !== this.landings) {
+      this.standing = {
+        landings: this.landings,
+        passed: (async () => {
+          const desk = await Desk.open(this.workspace);
+          try {
+            const result = await desk.run(this.config.testCommand, this.config.testTimeoutMs);
+            return result.exitCode === 0 && !result.timedOut;
+          } finally {
+            await desk.dispose();
+          }
+        })(),
+      };
+    }
+    return this.standing.passed;
+  }
+
+  /**
+   * Try a developer's change before a reviewer reads it: put it on a desk, a copy of the project, and run the
+   * project's tests there. Gives back undefined when no trial could be made, which is never held against a change.
+   *
+   * A change is held responsible only for tests that passed before it. So the same tests are also run at a desk
+   * with nothing new on it, once for each time work lands, and a project whose tests were failing already
+   * does not send every change back.
+   */
+  private async tryChange(task: Task, agent: string, change: Change): Promise<Trial | undefined> {
+    if (!this.config.trial) return undefined;
+    const round = (this.trialsOf.get(task.id) ?? 0) + 1;
+    this.trialsOf.set(task.id, round);
+    let result: CommandResult;
+    let before: "passed" | "failed";
+    // A trial the log already holds is not made again: what it found is what the run went on from.
+    const recorded = this.replay?.trial(task.id);
+    if (recorded !== undefined) {
+      ({ before, ...result } = recorded);
+    } else {
+      try {
+        before = (await this.testsStandBefore()) ? "passed" : "failed";
+        const desk = await Desk.open(this.workspace, { files: change.files, deletes: change.deletes });
+        await this.desks.get(task.id)?.dispose();
+        this.desks.set(task.id, desk);
+        result = await desk.run(this.config.testCommand, this.config.testTimeoutMs);
+      } catch {
+        return undefined;
+      }
+    }
+    this.emit({ type: "trial.ran", taskId: task.id, agent, round, command: this.config.testCommand, ...result, before });
+    return { passed: result.exitCode === 0 && !result.timedOut, before, outputTail: result.outputTail };
+  }
+
+  /** The desk a task's developer runs its commands at: the one its change was last tried at, or a new one holding what it has written so far. */
+  private commandsFor(task: Task, soFar: () => DeskChange): ToolBox | undefined {
+    if (!this.config.commands || !this.workspace.isolated) return undefined;
+    return new CommandTools({
+      timeoutMs: this.config.commandTimeoutMs,
+      desk: async () => {
+        let desk = this.desks.get(task.id);
+        if (desk === undefined) {
+          desk = await Desk.open(this.workspace, soFar());
+          this.desks.set(task.id, desk);
+        }
+        return desk.workspace;
+      },
+    });
+  }
+
+  private async clearDesk(taskId: string): Promise<void> {
+    const desk = this.desks.get(taskId);
+    this.desks.delete(taskId);
+    await desk?.dispose().catch(() => undefined);
   }
 
   // ---- stages --------------------------------------------------------------------------
@@ -802,7 +975,9 @@ class TeamRun {
       instructions:
         `Split the work into tasks numbered T-1, T-2, and so on. ${this.config.developers} developers work in ` +
         `parallel, so keep tasks independent where the design allows it. Do not create tasks for writing tests ` +
-        `and do not list any file under ${this.config.testDir}: QA writes every test after implementation.` +
+        `and do not list any file under ${this.config.testDir}: QA writes every test after implementation. ` +
+        `A task's files are every file it creates, changes, removes or renames: a file to be removed is listed ` +
+        `under the name it has now, and one to be renamed under both names.` +
         this.wikiNote(),
       context: [...this.specSections(), ...this.wikiPages, ...this.wikiIndex],
       ...this.kit("tech_lead"),
@@ -891,9 +1066,15 @@ class TeamRun {
   }
 
   /**
-   * Developer writes, reviewer judges, and nothing reaches the workspace until
-   * the review gate passes. `feedback` carries the reason for a redo, either
-   * review findings or a defect found by the tests.
+   * Developer writes, the harness tries it, reviewer judges, and nothing reaches the workspace until the
+   * review gate passes. `feedback` carries the reason for a redo, either review findings or a defect found
+   * by the tests.
+   *
+   * The trial comes first because it costs no reviewer: the change is put on a desk, a copy of the project, and
+   * the project's tests are run there. A change that breaks tests that passed before it goes back to its
+   * developer with what the tests printed, a bounded number of times. After that it goes to the reviewer
+   * whatever the trial found, with the finding in front of them: a trial reads an exit code, and an exit code
+   * cannot tell a defect from a test another task was always going to change.
    */
   private async implementTask(task: Task, feedback: readonly string[]): Promise<void> {
     const agent = this.must(this.developerOf.get(task.id));
@@ -916,126 +1097,181 @@ class TeamRun {
       const current = base.get(file.path);
       if (current !== undefined) pending.set(file.path, current);
     }
+    // The files this task takes away, over all its rounds. One written again in a later round is no longer one.
+    const removed = new Set<string>();
     let reworking = pending.size > 0;
     // Why the task was reopened. This stays in front of the developer and the reviewer for every round: in one
     // run a developer made the fix, the reviewer raised something else, and the next version quietly dropped it.
     const reopenedFor = [...feedback];
     let fromReview: string[] = [];
     const earlierFindings: string[][] = [];
+    let fromTrial: Trial | undefined;
+    let reviewRound = 0;
+    let trialRound = 0;
+    const soFar = (): DeskChange => ({ files: [...pending].map(([path, content]) => ({ path, content })), deletes: [...removed] });
+    const commands = this.commandsFor(task, soFar);
 
-    for (let round = 0; ; round++) {
-      const context: ContextSection[] = [...this.specSections(), ...this.wikiPages, { title: "Your task", body: json(task) }];
-      const upstream = await this.existingFiles(
-        [...new Set(dependencies.flatMap((d) => (this.approved.get(d.id)?.files ?? []).map((f) => f.path)))].filter(
-          (p) => !task.files.includes(p),
-        ),
-      );
-      if (upstream.length > 0) context.push({ title: "Code your task depends on", body: renderFiles(upstream) });
-      if (base.size > 0) {
-        context.push({
-          title: reworking ? "Your previous version" : "Current contents of your files",
-          body: renderFiles([...base].map(([path, content]) => ({ path, content }))),
-          untrusted: true,
-        });
-      }
-      if (reopenedFor.length > 0) {
-        context.push({
-          title: "Why this task was reopened",
-          body:
-            `${reopenedFor.map((r) => `- ${r}`).join("\n")}\n` +
-            `Your change has to fix this, and must keep fixing it whatever else you are asked to change.`,
-          untrusted: true,
-        });
-      }
-      if (fromReview.length > 0) {
-        context.push({ title: "What the reviewer asked for", body: fromReview.map((r) => `- ${r}`).join("\n"), untrusted: true });
-      }
-
-      const missing = task.files.filter((f) => !base.has(f));
-      const submitted = await this.agents.produce({
-        role: "developer",
-        agent,
-        kind: "change_set",
-        subject: task.id,
-        instructions:
-          `Implement task ${task.id}. You own these files and may change no others: ${task.files.join(", ")}. ` +
-          (base.size === 0
-            ? `Put the complete contents of each one in files. `
-            : `To change a file that already exists, use edits: each edit names the file, the exact text to find ` +
-              `(it must appear in the file once) and the text to put in its place. Keep each edit small and leave ` +
-              `the rest of the file as it is. Use files, with complete contents, only for ` +
-              (missing.length > 0 ? `files that do not exist yet (${missing.join(", ")})` : `a file you are rewriting from top to bottom`) +
-              `. `) +
-          `Implement only what this task describes; other tasks cover the rest. Do not write tests; QA does that.` +
-          this.wikiNote(),
-        context,
-        validate: (c) => {
-          const problems = this.changeProblems(c, task);
-          if (problems.length > 0) return problems;
-          const resolved = resolveChange(c, base);
-          return resolved.ok ? [] : resolved.problems;
-        },
-        ...this.kit("developer", this.tools),
-      });
-      const resolved = resolveChange(submitted, base);
-      if (!resolved.ok) throw new Error(`a change passed validation but could not be applied: ${resolved.problems.join("; ")}`);
-      for (const file of resolved.change.files) {
-        base.set(file.path, file.content);
-        pending.set(file.path, file.content);
-      }
-      const change: Change = {
-        ...resolved.change,
-        files: [...pending].map(([path, content]) => ({ path, content })),
-      };
-
-      const review = await this.agents.produce({
-        ...reviewCall(this.spec(), task, change, plan.tasks.filter((t) => t.id !== task.id), {
-          inRepository: this.tools !== undefined,
-          before,
-          reopenedFor,
-          earlierFindings,
-        }),
-        ...this.withTools(),
-      });
-      // Only a defect stops a change. A reviewer that asks for changes but lists nothing above minor has
-      // stated a preference, and a preference does not send work back.
-      const blocking = review.findings.filter((f) => f.severity !== "minor");
-      const passed = review.verdict === "approve" || blocking.length === 0;
-      this.emit({
-        type: "gate.evaluated",
-        gate: "review",
-        subject: task.id,
-        passed,
-        detail:
-          review.verdict === "approve"
-            ? "approved"
-            : passed
-              ? `approved: ${review.findings.length} minor finding(s) noted, none blocking`
-              : `${blocking.length} finding(s)`,
-      });
-
-      if (passed) {
-        await this.land("developer", agent, "workspace.write", change.files);
-        this.approved.set(task.id, change);
-        return;
-      }
-      if (round >= this.config.limits.reviewRounds) {
-        throw new RunStopped(
-          "escalated",
-          `${task.id} was still not approved after ${this.config.limits.reviewRounds} rework round(s)`,
-          { kind: "review", taskId: task.id },
+    try {
+      for (;;) {
+        const context: ContextSection[] = [...this.specSections(), ...this.wikiPages, { title: "Your task", body: json(task) }];
+        const upstream = await this.existingFiles(
+          [...new Set(dependencies.flatMap((d) => (this.approved.get(d.id)?.files ?? []).map((f) => f.path)))].filter(
+            (p) => !task.files.includes(p),
+          ),
         );
+        if (upstream.length > 0) context.push({ title: "Code your task depends on", body: renderFiles(upstream) });
+        if (base.size > 0) {
+          context.push({
+            title: reworking ? "Your previous version" : "Current contents of your files",
+            body: renderFiles([...base].map(([path, content]) => ({ path, content }))),
+            untrusted: true,
+          });
+        }
+        if (removed.size > 0) context.push({ title: "Files your previous version removes", body: [...removed].map((path) => `- ${path}`).join("\n") });
+        if (reopenedFor.length > 0) {
+          context.push({
+            title: "Why this task was reopened",
+            body:
+              `${reopenedFor.map((r) => `- ${r}`).join("\n")}\n` +
+              `Your change has to fix this, and must keep fixing it whatever else you are asked to change.`,
+            untrusted: true,
+          });
+        }
+        if (fromReview.length > 0) {
+          context.push({ title: "What the reviewer asked for", body: fromReview.map((r) => `- ${r}`).join("\n"), untrusted: true });
+        }
+        if (fromTrial !== undefined) {
+          context.push({
+            title: "What happened when the harness tried your change",
+            body:
+              `${trialSaid(fromTrial, this.config.testCommand)}\n` +
+              `Change your work so that they pass.${commands === undefined ? "" : " You can run the command yourself at your desk, which holds your change, to see more."} ` +
+              `If what fails is not your task's doing, such as a test of something another task owns, or a test that expects what this task is meant to change, ` +
+              `send your change again as it is and say so in its summary.\n\n` +
+              `What the tests printed, from the end:\n${fromTrial.outputTail.trimEnd().slice(-TRIAL_OUTPUT_CHARS)}`,
+            untrusted: true,
+          });
+        }
+
+        const missing = task.files.filter((f) => !base.has(f));
+        const submitted = await this.agents.produce({
+          role: "developer",
+          agent,
+          kind: "change_set",
+          subject: task.id,
+          instructions:
+            `Implement task ${task.id}. You own these files and may change no others: ${task.files.join(", ")}. ` +
+            (base.size === 0
+              ? `Put the complete contents of each one in files. `
+              : `To change a file that already exists, use edits: each edit names the file, the exact text to find ` +
+                `(it must appear in the file once) and the text to put in its place. Keep each edit small and leave ` +
+                `the rest of the file as it is. Use files, with complete contents, only for ` +
+                (missing.length > 0 ? `files that do not exist yet (${missing.join(", ")})` : `a file you are rewriting from top to bottom`) +
+                `. To remove one of your files, name it in deletes; to rename one, name the old file in deletes and ` +
+                `put its contents in files under the new name. `) +
+            `Implement only what this task describes; other tasks cover the rest. Do not write tests; QA does that.` +
+            (this.config.trial ? ` Before a reviewer reads your change, the harness runs \`${this.config.testCommand}\` on a copy of the project with your change applied.` : "") +
+            this.wikiNote(),
+          context,
+          validate: (c) => {
+            const problems = this.changeProblems(c, task);
+            if (problems.length > 0) return problems;
+            const resolved = resolveChange(c, base);
+            return resolved.ok ? [] : resolved.problems;
+          },
+          ...this.kit("developer", this.tools, commands),
+        });
+        const resolved = resolveChange(submitted, base);
+        if (!resolved.ok) throw new Error(`a change passed validation but could not be applied: ${resolved.problems.join("; ")}`);
+        for (const file of resolved.change.files) {
+          base.set(file.path, file.content);
+          pending.set(file.path, file.content);
+          removed.delete(file.path);
+        }
+        for (const path of resolved.change.deletes ?? []) {
+          base.delete(path);
+          pending.delete(path);
+          removed.add(path);
+        }
+        const change: Change = { taskId: resolved.change.taskId, summary: resolved.change.summary, files: [...pending].map(([path, content]) => ({ path, content })) };
+        if (removed.size > 0) change.deletes = [...removed];
+
+        // A reopened task is there to make failing tests pass, so for it a trial that still fails is its own
+        // failure. For any other, only tests the change itself broke are.
+        const trial = await this.tryChange(task, agent, change);
+        const failedIt = trial !== undefined && !trial.passed && (trial.before === "passed" || reopenedFor.length > 0);
+        if (trial !== undefined && failedIt && trialRound < this.config.limits.trialRounds) {
+          trialRound += 1;
+          fromTrial = trial;
+          reworking = true;
+          this.emit({
+            type: "rework.requested",
+            taskId: task.id,
+            source: "trial",
+            round: trialRound,
+            reasons: [trial.before === "passed" ? "the project's tests passed before the change and fail with it" : "the project's tests still fail with the change"],
+          });
+          continue;
+        }
+        fromTrial = undefined;
+
+        const review = await this.agents.produce({
+          ...reviewCall(this.spec(), task, change, plan.tasks.filter((t) => t.id !== task.id), {
+            inRepository: this.tools !== undefined,
+            before,
+            reopenedFor,
+            earlierFindings,
+            ...(trial === undefined ? {} : { trial: { said: trialSaid(trial, this.config.testCommand), ...(trial.passed ? {} : { output: trial.outputTail.trimEnd().slice(-TRIAL_OUTPUT_CHARS) }) } }),
+          }),
+          ...this.withTools(),
+        });
+        // Only a defect stops a change. A reviewer that asks for changes but lists nothing above minor has
+        // stated a preference, and a preference does not send work back.
+        const blocking = review.findings.filter((f) => f.severity !== "minor");
+        const passed = review.verdict === "approve" || blocking.length === 0;
+        this.emit({
+          type: "gate.evaluated",
+          gate: "review",
+          subject: task.id,
+          passed,
+          detail:
+            review.verdict === "approve"
+              ? "approved"
+              : passed
+                ? `approved: ${review.findings.length} minor finding(s) noted, none blocking`
+                : `${blocking.length} finding(s)`,
+        });
+
+        if (passed) {
+          await this.land("developer", agent, "workspace.write", change.files, {
+            removed: change.deletes ?? [],
+            commit: { message: `${task.id}: ${task.title}\n\n${change.summary}`, taskId: task.id },
+          });
+          this.approved.set(task.id, change);
+          return;
+        }
+        if (reviewRound >= this.config.limits.reviewRounds) {
+          throw new RunStopped(
+            "escalated",
+            `${task.id} was still not approved after ${this.config.limits.reviewRounds} rework round(s)`,
+            { kind: "review", taskId: task.id },
+          );
+        }
+        reviewRound += 1;
+        fromReview = blocking.map((f) => `[${f.severity}]${f.file ? ` ${f.file}:` : ""} ${f.comment}`);
+        earlierFindings.push(fromReview);
+        reworking = true;
+        this.emit({
+          type: "rework.requested",
+          taskId: task.id,
+          source: "review",
+          round: reviewRound,
+          reasons: fromReview,
+        });
       }
-      fromReview = blocking.map((f) => `[${f.severity}]${f.file ? ` ${f.file}:` : ""} ${f.comment}`);
-      earlierFindings.push(fromReview);
-      reworking = true;
-      this.emit({
-        type: "rework.requested",
-        taskId: task.id,
-        source: "review",
-        round: round + 1,
-        reasons: fromReview,
-      });
+    } finally {
+      // Landed or not, the task's turn is over, and its desk goes with it.
+      await this.clearDesk(task.id);
     }
   }
 
@@ -1064,7 +1300,7 @@ class TeamRun {
       if (seen.has(file.path)) problems.push(`${file.path} appears twice in files`);
       seen.add(file.path);
     }
-    const touched = [...new Set([...change.files, ...change.edits].map((f) => f.path))];
+    const touched = [...new Set([...[...change.files, ...change.edits].map((f) => f.path), ...(change.deletes ?? [])])];
     for (const path of touched) {
       if (!task.files.includes(path)) {
         problems.push(`${path} is not owned by ${task.id}. Change only these files: ${task.files.join(", ")}.`);
@@ -1206,7 +1442,7 @@ class TeamRun {
     const kept = new Set(suite.files.map((f) => f.path));
     const stale = (previous?.files ?? []).map((f) => f.path).filter((p) => !kept.has(p));
     if (stale.length > 0) await this.workspace.remove(stale);
-    await this.land("qa", "qa", "tests.write", suite.files);
+    await this.land("qa", "qa", "tests.write", suite.files, { gone: stale, commit: { message: `Tests for ${prd.title}` } });
     this.suite = suite;
   }
 
@@ -1221,6 +1457,8 @@ class TeamRun {
   private async securityReview(): Promise<void> {
     const files = [...(await this.landedCode()), ...this.must(this.suite).files];
     const existing = new Map([...this.beforeRun].flatMap(([path, content]) => (content === null ? [] : [[path, content] as const])));
+    // Files the run took away and did not write again. A removal can be the change that matters: a check that is gone.
+    const gone = [...new Set([...this.approved.values()].flatMap((change) => change.deletes ?? []))].filter((path) => !files.some((file) => file.path === path));
     const review = await this.agents.produce({
       role: "security",
       agent: "security",
@@ -1232,7 +1470,7 @@ class TeamRun {
           : ""),
       context: [
         ...requirementSections(this.must(this.prd)),
-        { title: "The combined change", body: renderChange(files, existing), untrusted: true },
+        { title: "The combined change", body: renderChange(files, existing, gone), untrusted: true },
       ],
     });
     const passed = review.verdict === "pass";

@@ -63,6 +63,8 @@ export type EventBody =
       models?: { strong: string; fast: string; roles: Partial<Record<RoleId, string>> };
       /** What started the run when no person's press did: the name of the standing order. Absent for a run a person started. */
       by?: string;
+      /** Whether each change is tried at a desk before review. Absent from logs written before changes were tried. */
+      trial?: boolean;
     }
   | { type: "stage.started"; stage: StageName }
   | { type: "stage.completed"; stage: StageName }
@@ -123,8 +125,32 @@ export type EventBody =
   | { type: "task.assigned"; taskId: string; agent: string }
   | { type: "task.completed"; taskId: string; agent: string }
   | { type: "gate.evaluated"; gate: "review" | "tests" | "security" | "plan_approval"; subject?: string; passed: boolean; detail: string }
-  | { type: "rework.requested"; taskId: string; source: "review" | "tests"; round: number; reasons: string[] }
-  | { type: "files.written"; agent: string; paths: string[] }
+  /** `trial` is the harness itself: it tried a change against the project's tests before any reviewer read it. */
+  | { type: "rework.requested"; taskId: string; source: "review" | "tests" | "trial"; round: number; reasons: string[] }
+  /** `removed` are the files a change took away. Absent from logs written before a change could remove one. */
+  | { type: "files.written"; agent: string; paths: string[]; removed?: string[] }
+  /**
+   * The harness put a developer's change on a desk, a copy of the project, and ran the project's tests there,
+   * before review. `before` is how the same tests ended at a desk without the change: a change is only held
+   * responsible for tests that passed before it.
+   */
+  | {
+      type: "trial.ran";
+      taskId: string;
+      agent: string;
+      /** Which trial of this task it was, from 1. */
+      round: number;
+      command: string;
+      exitCode: number | null;
+      timedOut: boolean;
+      durationMs: number;
+      outputTail: string;
+      sandbox?: "bubblewrap" | "seatbelt" | "none";
+      stoppedFor?: "disk";
+      before: "passed" | "failed";
+    }
+  /** The harness recorded landed work as a commit on the run's own branch. `taskId` is left out for the tests. */
+  | { type: "commit.made"; sha: string; message: string; branch: string; taskId?: string }
   | {
       type: "command.ran";
       command: string;

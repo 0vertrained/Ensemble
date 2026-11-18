@@ -99,7 +99,11 @@ function describe(event: RunEvent | undefined): string {
     case "task.completed":
       return `${event.taskId} is in place`;
     case "rework.requested":
-      return `${event.taskId} is sent back by the ${event.source === "tests" ? "tests" : "reviewer"}`;
+      return event.source === "trial" ? `${event.taskId} is sent back by the harness, which tried it` : `${event.taskId} is sent back by the ${event.source === "tests" ? "tests" : "reviewer"}`;
+    case "trial.ran":
+      return `The harness tries ${event.taskId} at a desk: the tests ${event.exitCode === 0 && !event.timedOut ? "pass" : "fail"}`;
+    case "commit.made":
+      return `The harness records ${event.taskId ?? "the tests"} as a commit`;
     case "gate.evaluated":
       return `${GATES[event.gate] ?? event.gate}${event.subject ? ` of ${event.subject}` : ""} ${event.passed ? "passes" : "does not pass"}`;
     case "command.ran":
@@ -111,7 +115,7 @@ function describe(event: RunEvent | undefined): string {
     case "approval.resolved":
       return event.approved ? "The plan is approved" : "The plan is sent back";
     case "files.written":
-      return `${who("", event.agent)} puts ${event.paths.length} file${event.paths.length === 1 ? "" : "s"} in place`;
+      return `${who("", event.agent)} puts ${event.paths.length} file${event.paths.length === 1 ? "" : "s"} in place${(event.removed ?? []).length > 0 ? ` and takes ${(event.removed ?? []).length} away` : ""}`;
     case "operator.paused":
       return `You pause ${whom(event.agent)}`;
     case "operator.resumed":
@@ -143,6 +147,7 @@ export function anchorOf(event: RunEvent | undefined): string | undefined {
     case "artifact.accepted":
       return event.kind === "change_set" || event.kind === "review" ? `task-${event.subject}` : byKind[event.kind];
     case "rework.requested":
+    case "trial.ran":
       return `task-${event.taskId}`;
     case "command.ran":
       return "sec-tests";

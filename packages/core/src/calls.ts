@@ -61,7 +61,7 @@ export function specSections(spec: Spec): ContextSection[] {
 export function reviewCall(
   spec: Spec,
   task: Task,
-  change: Pick<Change, "files">,
+  change: Pick<Change, "files" | "deletes">,
   otherTasks: readonly Task[] = [],
   options: {
     /** The run started in a repository that already had code. */
@@ -72,12 +72,18 @@ export function reviewCall(
     reopenedFor?: readonly string[];
     /** The reviewer's own blocking findings from earlier rounds on this task, oldest first. */
     earlierFindings?: readonly (readonly string[])[];
+    /**
+     * What the harness found when it tried the change before this review: in a sentence, and what the tests
+     * printed when they did not pass.
+     */
+    trial?: { said: string; output?: string };
   } = {},
 ): AgentCall<"review"> {
   const reopenedFor = options.reopenedFor ?? [];
   const earlier = options.earlierFindings ?? [];
   const before = options.before ?? new Map<string, string>();
-  const hasDiff = change.files.some((f) => before.has(f.path));
+  const deletes = change.deletes ?? [];
+  const hasDiff = change.files.some((f) => before.has(f.path)) || deletes.some((path) => (before.get(path) ?? "") !== "");
   const context: ContextSection[] = [...specSections(spec), { title: "The task under review", body: json(task) }];
   if (otherTasks.length > 0) {
     // Without this the reviewer holds one task responsible for the whole PRD and sends it back for work it does not own.
@@ -101,7 +107,15 @@ export function reviewCall(
       untrusted: true,
     });
   }
-  context.push({ title: "The change under review", body: renderChange(change.files, before), untrusted: true });
+  context.push({ title: "The change under review", body: renderChange(change.files, before, deletes), untrusted: true });
+  if (options.trial !== undefined) {
+    // A fact the harness found by running the tests, and not anyone's account of the change.
+    context.push({
+      title: "What the harness found when it tried the change",
+      body: options.trial.output === undefined ? options.trial.said : `${options.trial.said}\n\nWhat the tests printed, from the end:\n${options.trial.output}`,
+      untrusted: true,
+    });
+  }
   return {
     role: "reviewer",
     agent: "reviewer",
@@ -128,6 +142,11 @@ export function reviewCall(
       (hasDiff
         ? ` Files that already existed are shown as a diff: lines starting with - were removed and lines ` +
           `starting with + were added.`
+        : "") +
+      (options.trial !== undefined
+        ? ` The harness has run the project's tests with this change applied, and what it found is shown. Tests ` +
+          `the change turned from passing to failing are a defect of the change, unless they test what this task ` +
+          `is meant to change or something another task owns.`
         : "") +
       (options.inRepository === true
         ? ` The change has not been applied yet, so the repository still holds the code as it was before it. ` +
