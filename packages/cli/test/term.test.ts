@@ -535,6 +535,19 @@ describe("the terminal app against a running app", () => {
 
     await terminal.command("wiki", ["how", "are", "times", "shown"]);
     expect(me.take()).toBe("Time zones  found by words\n  Times are kept in UTC and shown in the reader's own zone.\n");
+
+    // The status says whether messages reach a phone and, when they do, by which way. Never the address they go to.
+    await terminal.command("status", []);
+    expect(me.take()).toContain("Phone    messages are off; turn them on in the app's Settings\n");
+    const hook = "https://discord.com/api/webhooks/123456789012345678/abcDEFghiJKLmnoPQRstuVWXyz0123456789-_abcDEFghiJKLmnoPQRstuVWXyz01";
+    expect((await app.post("/api/settings/notify", { on: true, discord: hook })).status).toBe(200);
+    await terminal.command("status", []);
+    const status = me.take();
+    expect(status).toContain("Phone    messages are on, to a Discord channel\n");
+    expect(status).not.toContain("webhooks");
+    expect((await app.post("/api/settings/notify", { on: true, to: "ntfy" })).status).toBe(200);
+    await terminal.command("status", []);
+    expect(me.take()).toContain("Phone    messages are on, to the ntfy app\n");
     await expect(terminal.command("wiki", [])).rejects.toThrow("Say what to look for: /wiki <question>");
     // For a script, a list is JSON.
     const script = desk([], { interactive: false });
