@@ -91,9 +91,15 @@ const USAGE = `ensemble <command>
         is entered in the app's Settings; without one only the demo runs.
         ENSEMBLE_DAILY_TOKENS limits what all runs may use in a day, and
         ENSEMBLE_DAILY_USD what the Ollama account may spend in a day by
-        Ollama's own count, until limits are set in Settings. When the app listens beyond this computer
-        (--listen), it asks for the owner's password: the first person to
-        open it chooses one. ENSEMBLE_SIGN_IN=on asks for it here too.
+        Ollama's own count, until limits are set in Settings.
+        It listens on localhost unless --listen (or ENSEMBLE_LISTEN) gives
+        this machine's Tailscale address; it refuses any other address,
+        because it does not encrypt its own traffic and counts on a private
+        network to do so. --allow-host (or ENSEMBLE_ALLOW_HOSTS) adds a name
+        it may be addressed by, such as the name Tailscale gives this
+        machine. When the app listens beyond this computer, it asks for the
+        owner's password: the first person to open it chooses one.
+        ENSEMBLE_SIGN_IN=on asks for it here too.
 
   term [--server <address>] [command]
         Use the app from a terminal: talk to the aide, start a run it put up,
@@ -110,12 +116,6 @@ const USAGE = `ensemble <command>
         Forget the owner's password and sign every browser out, for an owner
         who is locked out. Stop the app first; the next person to open it
         chooses a new password.
-        It listens on localhost unless --listen (or ENSEMBLE_LISTEN) gives
-        this machine's Tailscale address; it refuses any other address,
-        because it does not encrypt its own traffic and counts on a private
-        network to do so. --allow-host (or ENSEMBLE_ALLOW_HOSTS)
-        adds a name it may be addressed by, such as the name Tailscale
-        gives this machine.
 
   demo [dir]
         Run the scripted team end to end. No model or key needed: replies are
