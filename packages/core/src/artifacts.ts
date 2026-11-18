@@ -102,15 +102,19 @@ export const ChangeSet = z
     files: z.array(FileWrite).default([]).describe("Complete contents, for new files and full rewrites"),
     /** So a small change to a large file does not mean retyping the file. */
     edits: z.array(Edit).default([]).describe("Find-and-replace changes to files that already exist"),
+    /** A rename is a file removed here and written under its new name in files. */
+    deletes: z.array(RepoPath).default([]).describe("Files to remove. To rename a file, remove it here and put it in files under its new name"),
   })
-  .refine((c) => c.files.length + c.edits.length > 0, { message: "a change needs at least one file or one edit" });
+  .refine((c) => c.files.length + c.edits.length + c.deletes.length > 0, { message: "a change needs at least one file, one edit or one file to remove" });
 export type ChangeSet = z.infer<typeof ChangeSet>;
 
-/** A change set with its edits applied: the complete new contents of every file it touches. */
+/** A change set with its edits applied: the complete new contents of every file it touches, and the files it removes. */
 export interface Change {
   taskId: string;
   summary: string;
   files: FileWrite[];
+  /** Files the change removes. Left out by changes recorded before a change could remove one. */
+  deletes?: string[];
 }
 
 const Finding = z.object({

@@ -88,17 +88,24 @@ export function unifiedDiff(before: string, after: string, context = 5): string 
 
 /**
  * A change as a reviewer should read it: a diff for each file that existed
- * before, complete contents for each file that did not.
+ * before, complete contents for each file that did not, and a line for each
+ * file the change removes, with what it held where that is known.
  */
-export function renderChange(files: readonly FileWrite[], before: ReadonlyMap<string, string>): string {
-  return files
-    .map((file) => {
+export function renderChange(files: readonly FileWrite[], before: ReadonlyMap<string, string>, deletes: readonly string[] = []): string {
+  return [
+    ...files.map((file) => {
       const old = before.get(file.path);
       if (old === undefined) return `### ${file.path}\n\`\`\`\n${file.content}\n\`\`\``;
       const diff = unifiedDiff(old, file.content);
       return diff === ""
         ? `### ${file.path}\n(no change to the existing file)`
         : `### ${file.path} (changes to the existing file)\n\`\`\`diff\n${diff}\n\`\`\``;
-    })
-    .join("\n\n");
+    }),
+    ...deletes.map((path) => {
+      const old = before.get(path);
+      return old === undefined || old === ""
+        ? `### ${path} (the file is removed)`
+        : `### ${path} (the file is removed)\n\`\`\`diff\n${unifiedDiff(old, "")}\n\`\`\``;
+    }),
+  ].join("\n\n");
 }

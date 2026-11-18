@@ -3,7 +3,9 @@
  *
  * A developer can send whole files, or edits: "find this text, put that in
  * its place". An edit only applies when its find text is in the file exactly
- * once, so a change can never land somewhere the developer did not mean.
+ * once, so a change can never land somewhere the developer did not mean. It
+ * can also name files to remove: a file is removed only when it is there,
+ * and never in the same change that writes or edits it.
  */
 import type { Change, ChangeSet, FileWrite } from "./artifacts.js";
 
@@ -62,6 +64,15 @@ export function resolveChange(change: ChangeSet, base: ReadonlyMap<string, strin
     edited.set(edit.path, current.slice(0, at) + replace + current.slice(at + find.length));
   }
 
+  const deletes = [...new Set(change.deletes ?? [])];
+  for (const path of deletes) {
+    if (written.has(path) || edited.has(path) || change.edits.some((edit) => edit.path === path)) {
+      problems.push(`deletes (${path}): ${path} is also written or edited in this change. Remove a file or change it, not both.`);
+    } else if (!base.has(path)) {
+      problems.push(`deletes (${path}): ${path} does not exist, so there is nothing to remove.`);
+    }
+  }
+
   if (problems.length > 0) return { ok: false, problems };
   // Models retyping a file tend to drop its final newline, which shows up as a change nobody asked for.
   for (const [path, content] of written) {
@@ -71,5 +82,5 @@ export function resolveChange(change: ChangeSet, base: ReadonlyMap<string, strin
     }
   }
   const files: FileWrite[] = [...written, ...edited].map(([path, content]) => ({ path, content }));
-  return { ok: true, change: { taskId: change.taskId, summary: change.summary, files } };
+  return { ok: true, change: { taskId: change.taskId, summary: change.summary, files, ...(deletes.length > 0 ? { deletes } : {}) } };
 }
