@@ -487,7 +487,7 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     case "wiki.consulted":
       return { text: `  the team was handed ${plural(event.pages.length, "page")} of the wiki` };
     case "approval.requested":
-      return { text: "The plan is ready, and waits for you. /plan reads it.", loud: true };
+      return { text: `The plan is ready, and waits for you.${(event.cannotDo ?? 0) > 0 ? " The team says it cannot do part of what was asked." : ""} /plan reads it.`, loud: true };
     case "approval.resolved":
       return { text: `  The plan was ${event.approved ? "approved" : "sent back"} by ${oneLine(event.by)}.` };
     case "operator.paused":
@@ -498,7 +498,13 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     case "operator.message":
       return { text: `  ${event.agent} was ${event.type.slice(9)} from the monitor` };
     case "run.finished":
-      return { text: event.status === "succeeded" ? "Finished. Every check passed." : `Stopped: ${clip(oneLine(event.reason ?? "it could not go on"), 300)}`, loud: true };
+      return {
+        text:
+          event.status === "succeeded"
+            ? `Finished. Every check passed.${(event.cannotDo ?? 0) > 0 ? " Part of what was asked was not done: /plan says which." : ""}`
+            : `Stopped: ${clip(oneLine(event.reason ?? "it could not go on"), 300)}`,
+        loud: true,
+      };
     default:
       return undefined;
   }
@@ -513,16 +519,30 @@ interface PlanTask {
 }
 
 /** What is known of a run from its events: the plan as it stands, and the tools that wait for an answer. */
-export function readRun(events: readonly RunEvent[]): { title: string; body: string; plan?: PlanTask[]; planWaits: boolean; asks: { id: string; agent: string; server: string; tool: string; arguments: string }[]; last?: RunEvent } {
+export function readRun(events: readonly RunEvent[]): {
+  title: string;
+  body: string;
+  plan?: PlanTask[];
+  planWaits: boolean;
+  asks: { id: string; agent: string; server: string; tool: string; arguments: string }[];
+  /** What the request asks for that the team said it has no way to do, each with the reason. */
+  cannotDo: { asked: string; why: string }[];
+  last?: RunEvent;
+} {
   let title = "";
   let body = "";
   let plan: PlanTask[] | undefined;
   let planWaits = false;
+  let cannotDo: { asked: string; why: string }[] = [];
   const asks = new Map<string, { id: string; agent: string; server: string; tool: string; arguments: string }>();
   for (const event of events) {
     if (event.type === "run.started") {
       title = event.request.title;
       body = event.request.body;
+    } else if (event.type === "artifact.accepted" && event.kind === "prd") {
+      // A model wrote these, and a log can hold anything: only what has the shape is kept.
+      const said = (event.artifact as { cannotDo?: unknown } | null)?.cannotDo;
+      cannotDo = Array.isArray(said) ? said.flatMap((one: unknown) => (typeof one === "object" && one !== null && typeof (one as { asked?: unknown }).asked === "string" ? [{ asked: (one as { asked: string }).asked, why: String((one as { why?: unknown }).why ?? "") }] : [])) : [];
     } else if (event.type === "artifact.accepted" && event.kind === "task_plan") {
       const tasks = (event.artifact as { tasks?: unknown }).tasks;
       if (Array.isArray(tasks)) plan = tasks as PlanTask[];
@@ -533,7 +553,7 @@ export function readRun(events: readonly RunEvent[]): { title: string; body: str
     if (event.type === "run.finished" || event.type === "run.resumed") asks.clear();
   }
   const last = events.at(-1);
-  return { title, body, ...(plan === undefined ? {} : { plan }), planWaits, asks: [...asks.values()], ...(last === undefined ? {} : { last }) };
+  return { title, body, ...(plan === undefined ? {} : { plan }), planWaits, asks: [...asks.values()], cannotDo, ...(last === undefined ? {} : { last }) };
 }
 
 /** What would be sent to a tool, set out to be read: JSON as lines, and anything else as it is. */
@@ -882,10 +902,19 @@ export class Terminal {
     const run = await this.pick(given);
     const read = readRun(await this.eventsOf(run.id));
     if (read.plan === undefined) return this.note(`"${clip(oneLine(run.title), 60)}" has no plan yet.`);
-    if (this.options.json === true) return this.say(JSON.stringify(read.plan, null, 2));
+    if (this.options.json === true) return this.say(JSON.stringify(read.cannotDo.length > 0 ? { cannotDo: read.cannotDo, tasks: read.plan } : read.plan, null, 2));
     this.say(this.paint.bold(wrap(oneLine(read.title), this.width)));
     if (read.body.trim() !== "") this.note(clip(oneLine(read.body), 400));
     this.say();
+    if (read.cannotDo.length > 0) {
+      // Before the tasks, so that it is read before an answer is given. The words are the team's own.
+      this.say(this.paint.bold(wrap(`The team says it cannot do ${read.cannotDo.length === 1 ? "one thing" : `${read.cannotDo.length} things`} you asked for. The plan goes ahead without ${read.cannotDo.length === 1 ? "it" : "them"}.`, this.width)));
+      for (const one of read.cannotDo) {
+        this.say(wrap(`- ${clip(oneLine(one.asked), 300)}`, this.width, "  ").trimStart());
+        if (one.why.trim() !== "") this.say(this.paint.dim(wrap(clip(oneLine(one.why), 300), this.width, "  ")));
+      }
+      this.say();
+    }
     for (const task of read.plan) {
       this.say(`${this.paint.bold(oneLine(task.id))}  ${wrap(oneLine(task.title), this.width - 6).replaceAll("\n", "\n      ")}`);
       this.say(wrap(oneLine(task.description), this.width, "      "));
@@ -900,7 +929,8 @@ export class Terminal {
     const run = await this.pick(given);
     const read = readRun(await this.eventsOf(run.id));
     if (!run.live || !read.planWaits) throw new ApiError(409, `"${clip(oneLine(run.title), 60)}" has no plan waiting for an answer.`);
-    if (!(await this.confirm(`Approve the plan of "${clip(oneLine(run.title), 60)}", ${plural(read.plan?.length ?? 0, "task")}? The team starts writing code.`))) return this.note("Left as it is.");
+    const short = read.cannotDo.length === 0 ? "" : ` It says it cannot do ${read.cannotDo.length === 1 ? "one thing" : `${read.cannotDo.length} things`} you asked for: /plan says which.`;
+    if (!(await this.confirm(`Approve the plan of "${clip(oneLine(run.title), 60)}", ${plural(read.plan?.length ?? 0, "task")}?${short} The team starts writing code.`))) return this.note("Left as it is.");
     await this.post(`/api/runs/${run.id}/approval`, { approved: true });
     this.say("Approved. /watch follows the team.");
   }

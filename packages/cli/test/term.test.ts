@@ -193,6 +193,9 @@ describe("what the terminal prints", () => {
     expect(eventLine(event({ type: "approval.requested", gate: "plan" }))).toEqual({ text: "The plan is ready, and waits for you. /plan reads it.", loud: true });
     expect(eventLine(event({ type: "run.finished", status: "failed", reason: "budget exhausted" }))).toEqual({ text: "Stopped: budget exhausted", loud: true });
     expect(eventLine(event({ type: "run.finished", status: "succeeded" }))?.text).toBe("Finished. Every check passed.");
+    // The team said it could not do part of the request: said where the plan waits, and again at the end.
+    expect(eventLine(event({ type: "approval.requested", gate: "plan", cannotDo: 1 }))?.text).toBe("The plan is ready, and waits for you. The team says it cannot do part of what was asked. /plan reads it.");
+    expect(eventLine(event({ type: "run.finished", status: "succeeded", cannotDo: 1 }))?.text).toBe("Finished. Every check passed. Part of what was asked was not done: /plan says which.");
     // The many small events of a run are not lines.
     expect(eventLine(event({ type: "model.responded", role: "qa", agent: "qa", model: "m", inputTokens: 1, outputTokens: 1, costUsd: 0 }))).toBeUndefined();
   });
@@ -201,12 +204,19 @@ describe("what the terminal prints", () => {
     const plan = { tasks: [{ id: "T-1", title: "slugify", description: "d", files: ["src/a.js"], dependsOn: [], criteria: [] }] };
     const asked = { type: "tool.asked", ask: "a1", role: "developer", agent: "developer-1", server: "tracker", tool: "create_issue", arguments: "{}" };
     const events = [event({ type: "run.started", request: { title: "T", body: "B" }, developers: 1 }), event({ type: "artifact.accepted", role: "tech_lead", agent: "tech-lead", kind: "task_plan", artifact: plan }), event({ type: "approval.requested", gate: "plan" })];
-    expect(readRun(events)).toMatchObject({ title: "T", body: "B", plan: plan.tasks, planWaits: true, asks: [] });
+    expect(readRun(events)).toMatchObject({ title: "T", body: "B", plan: plan.tasks, planWaits: true, asks: [], cannotDo: [] });
+    // What the team said it cannot do is read out of the requirements. Only what has the shape is kept: a log can hold anything.
+    const prd = { cannotDo: [{ asked: "Search the web", why: "Nobody here can." }, { asked: 7 }, "nothing", { asked: "Post it to the chat" }] };
+    expect(readRun([event({ type: "artifact.accepted", role: "product_owner", agent: "product-owner", kind: "prd", artifact: prd }), ...events]).cannotDo).toEqual([
+      { asked: "Search the web", why: "Nobody here can." },
+      { asked: "Post it to the chat", why: "" },
+    ]);
+    expect(readRun([event({ type: "artifact.accepted", role: "product_owner", agent: "product-owner", kind: "prd", artifact: { cannotDo: "all of it" } })]).cannotDo).toEqual([]);
     expect(readRun([...events, event({ type: "approval.resolved", gate: "plan", approved: true, by: "you" }), event(asked)])).toMatchObject({ planWaits: false, asks: [{ id: "a1", agent: "developer-1", tool: "create_issue" }] });
     expect(readRun([...events, event(asked), event({ type: "tool.answered", ask: "a1", allowed: false, by: "you" })]).asks).toEqual([]);
     // A question from before the run stopped waits for nobody once the run has been picked up again.
     expect(readRun([...events, event(asked), event({ type: "run.resumed", by: "restart", limits: {} })]).asks).toEqual([]);
-    expect(readRun([])).toEqual({ title: "", body: "", planWaits: false, asks: [] });
+    expect(readRun([])).toEqual({ title: "", body: "", planWaits: false, asks: [], cannotDo: [] });
   });
 
   it("takes an address as it is typed, and keeps a session where only this account can read it", async () => {
@@ -414,6 +424,40 @@ describe("the terminal app against a running app", () => {
     await expect(terminal.command("chat", ["7"])).rejects.toThrow("There is no conversation 7 in the list.");
     await terminal.command("chat", ["1"]);
     expect(me.take()).toBe('Back in "What is in the notes project?". What you say next goes on from there.\n');
+  });
+
+  it("says what the team cannot do before the tasks of a plan, and again when the plan is approved", async () => {
+    // The product owner says the team has no way to search, in words that try to clear the screen on the way.
+    const prd = { ...(demoScript()["prd"]?.at(-1) as object), cannotDo: [{ asked: "Search the web for the newest line\u001b[2J", why: "Nobody on this team has web search." }] };
+    const app = await boot({ script: { prd: [prd] } });
+    const run = await app.manager.start({ source: "sample", sample: "notes", title: "Count the notes", body: "Search the web, then show how many.", testCommand: "node --test" });
+    await until(async () => (await app.manager.summary(run.id)).status === "awaiting_approval", "the plan to wait");
+    expect(await app.manager.summary(run.id)).toMatchObject({ cannotDo: 1 });
+
+    const me = desk();
+    const terminal = new Terminal(new Client(app.url), me.io);
+    await terminal.command("plan", []);
+    const plan = me.take();
+    expect(plan).not.toContain("\u001b");
+    const flat = plan.replace(/\s+/g, " ");
+    // The words are the team's own, with what would have cleared the screen taken out of them.
+    expect(flat).toContain("The team says it cannot do one thing you asked for. The plan goes ahead without it. - Search the web for the newest line Nobody on this team has web search.");
+    // It stands before the tasks, where it is read before an answer is given.
+    expect(plan.indexOf("The team says it cannot do")).toBeLessThan(plan.indexOf("T-1"));
+    expect(plan.indexOf("The team says it cannot do")).toBeGreaterThan(plan.indexOf("Count the notes"));
+
+    // Approving says it once more, in the question itself.
+    me.answers.push("n");
+    await terminal.command("approve", []);
+    expect(me.asked.at(-1)).toContain("It says it cannot do one thing you asked for: /plan says which. The team starts writing code.");
+    expect(me.take()).toContain("Left as it is.");
+
+    // For a script, the plan is JSON, and what cannot be done is in it beside the tasks.
+    const script = desk([], { interactive: false });
+    await new Terminal(new Client(app.url), script.io, { json: true }).command("plan", []);
+    const read = JSON.parse(script.take()) as { cannotDo: { asked: string }[]; tasks: { id: string }[] };
+    expect(read.cannotDo).toHaveLength(1);
+    expect(read.tasks[0]?.id).toBe("T-1");
   });
 
   it("shows what a waiting tool would be sent before it asks, and answers for the person", async () => {

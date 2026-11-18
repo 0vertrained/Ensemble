@@ -39,11 +39,11 @@ export function describe(event: RunEvent): string | null {
     case "command.ran":
       return `  RAN \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.sandbox === undefined ? "" : event.sandbox === "none" ? " (not isolated)" : " (isolated)"}`;
     case "approval.requested":
-      return `  WAITING for your approval of the ${event.gate}`;
+      return `  WAITING for your approval of the ${event.gate}${(event.cannotDo ?? 0) > 0 ? `. The team says it cannot do ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for` : ""}`;
     case "approval.resolved":
       return `  ${event.approved ? "APPROVED" : "DECLINED"} by ${event.by}`;
     case "run.finished":
-      return `DONE   ${event.status}${event.reason === undefined ? "" : `: ${event.reason}`}`;
+      return `DONE   ${event.status}${event.reason === undefined ? "" : `: ${event.reason}`}${(event.cannotDo ?? 0) > 0 ? `, with ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for not done` : ""}`;
     default:
       return null;
   }
