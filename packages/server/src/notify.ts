@@ -106,6 +106,70 @@ function serverAddress(given: string): string | undefined {
   return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 }
 
+/** The hosts a Discord app copies a webhook's address with. All of them are the one service. */
+const DISCORD_HOSTS = ["discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com", "canary.discordapp.com", "ptb.discordapp.com"];
+
+/**
+ * A Discord webhook's address as it was pasted, written the one standard way. Undefined when it is not one.
+ * The number of a thread in the channel is kept when the address names one.
+ */
+export function discordAddress(given: string): string | undefined {
+  try {
+    const url = new URL(given.trim());
+    if (url.protocol !== "https:" || !DISCORD_HOSTS.includes(url.hostname) || url.port !== "" || url.username !== "" || url.password !== "") return undefined;
+    const found = /^\/api(?:\/v\d{1,2})?\/webhooks\/(\d{5,25})\/([A-Za-z0-9_-]{20,200})\/?$/.exec(url.pathname);
+    if (found === null) return undefined;
+    const thread = url.searchParams.get("thread_id") ?? "";
+    return `https://discord.com/api/webhooks/${found[1]}/${found[2]}${/^\d{5,25}$/.test(thread) ? `?thread_id=${thread}` : ""}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * One line of text made into its own letters for Discord. A backslash before a character Discord would read as
+ * formatting, as a mention or as the start of a link makes it that character and nothing more. Only those
+ * characters are touched, so an ordinary title reads the same in a notification that shows the text as it was
+ * sent.
+ */
+function asLetters(words: string): string {
+  return (
+    words
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/[\\*_~`|[\]<@]/g, "\\$&")
+      // An address written out is broken up, so that Discord does not make a link of it.
+      .replace(/:\/\//g, ":\\//")
+      // At the start of a line a few more mean something: a quotation, a heading, a list.
+      .replace(/^[>#-]/, "\\$&")
+      .replace(/^(\d+)\./, "$1\\.")
+  );
+}
+
+/** What Discord's webhook is sent. */
+export interface DiscordMessage {
+  username: string;
+  content: string;
+  allowed_mentions: { parse: never[] };
+  flags: number;
+}
+
+/** The most characters Discord takes in a message. */
+const DISCORD_MOST = 2000;
+
+/**
+ * A message as Discord's webhook takes it: its title, what it says, and the link back to the app, a line each.
+ * Nothing in it can mention anyone, whatever a title holds. Discord is asked not to fetch the link to draw a
+ * preview of it: the link is the app's own address, which is private.
+ */
+export function discordMessage(message: Outgoing, link?: string): DiscordMessage {
+  const words = `${asLetters(message.title)}\n${asLetters(message.text)}`;
+  // The words are cut to leave room for the link, which is never cut.
+  const room = DISCORD_MOST - (link === undefined ? 0 : link.length + 1);
+  const cut = words.length > room ? `${words.slice(0, Math.max(0, room - 1)).replace(/\\+$/, "")}…` : words;
+  return { username: "Ensemble", content: link === undefined ? cut : `${cut}\n${link}`, allowed_mentions: { parse: [] }, flags: 4 };
+}
+
 /** The app's own address, from where a page was served: scheme, host and port, and nothing after. */
 function origin(given: unknown): string | undefined {
   const whole = address(text(given));

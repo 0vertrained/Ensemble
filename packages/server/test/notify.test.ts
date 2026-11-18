@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { demoRequest, detectSandbox, type RunEvent } from "@ensemble/core";
-import { Notifier, RunManager, SettingsStore, messageFor, newTopic, savedNotify, startUiServer, type Heard, type NotifyView, type RunSummary, type UiServer } from "../src/index.js";
+import { Notifier, RunManager, SettingsStore, discordAddress, discordMessage, messageFor, newTopic, savedNotify, startUiServer, type Heard, type NotifyView, type RunSummary, type UiServer } from "../src/index.js";
+
+/** A webhook of a Discord channel, as Discord copies its address. Made up: no channel has it. */
+const HOOK_ID = "123456789012345678";
+const HOOK_TOKEN = "abcDEFghiJKLmnoPQRstuVWXyz0123456789-_abcDEFghiJKLmnoPQRstuVWXyz01";
+const HOOK = `https://discord.com/api/webhooks/${HOOK_ID}/${HOOK_TOKEN}`;
+
 
 const closing: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => {
@@ -273,5 +279,67 @@ describe("a message when something needs the owner", () => {
       about: { plan: true, tool: true, ended: false, orders: true },
       names: false,
     });
+  });
+
+  it("writes a title so that Discord reads it as letters: it mentions nobody, formats nothing, and hides no link", () => {
+    const said = (words: string): string => discordMessage({ kind: "plan", title: "A plan is waiting for you", text: words }).content.split("\n")[1] ?? "";
+    // An ordinary title is sent as it was written, so it reads the same wherever the text is shown as sent.
+    const plain = '"Fix issue #12 (again)": the team has a plan. It\'s 100% ready, isn\'t it?';
+    expect(said(plain)).toBe(plain);
+    // Mentions of everyone, of a person, of a role, and a channel's name.
+    expect(said('"@everyone @here <@123> <@&456> <#789>": x')).toBe('"\\@everyone \\@here \\<\\@123> \\<\\@&456> \\<#789>": x');
+    // A link under other words, and an address written out.
+    expect(said("[free money](https://evil.example) at https://evil.example/login <https://evil.example>")).toBe(
+      "\\[free money\\](https:\\//evil.example) at https:\\//evil.example/login \\<https:\\//evil.example>",
+    );
+    // Bold, underline, struck out, code, hidden, and a backslash of the title's own.
+    expect(said("**bold** __under__ ~~gone~~ `code` ||hidden|| a\\*b")).toBe("\\*\\*bold\\*\\* \\_\\_under\\_\\_ \\~\\~gone\\~\\~ \\`code\\` \\|\\|hidden\\|\\| a\\\\\\*b");
+    // What means something only at the start of a line.
+    expect(said("> quoted")).toBe("\\> quoted");
+    expect(said("# Heading")).toBe("\\# Heading");
+    expect(said("- item")).toBe("\\- item");
+    expect(said("12. twelfth")).toBe("12\\. twelfth");
+    // More than one line is folded into one, so nothing of a title starts a line of its own.
+    expect(said("one\n# two\r\n\n> three")).toBe("one # two > three");
+
+    // The whole message: nobody can be mentioned by it whatever it holds, and Discord is asked for no preview of the link.
+    const whole = discordMessage({ kind: "ended", title: "A run finished", text: "x".repeat(3000) }, "http://100.64.0.1:4317/#run-abc");
+    expect(whole).toMatchObject({ username: "Ensemble", allowed_mentions: { parse: [] }, flags: 4 });
+    // Discord takes 2,000 characters. The words are cut to fit, and the link never is.
+    expect(whole.content).toHaveLength(2000);
+    expect(whole.content.endsWith("x…\nhttp://100.64.0.1:4317/#run-abc")).toBe(true);
+    // A cut never leaves half of a pair behind.
+    const cut = discordMessage({ kind: "ended", title: "T", text: "*".repeat(3000) }).content;
+    expect(cut.length).toBeLessThanOrEqual(2000);
+    expect(cut.endsWith("\\*…")).toBe(true);
+    expect(cut.split("\\").length).toBe(cut.split("*").length);
+  });
+
+  it("takes a Discord webhook's address in each form Discord copies it, and nothing else", () => {
+    expect(discordAddress(HOOK)).toBe(HOOK);
+    for (const host of ["discordapp.com", "canary.discord.com", "ptb.discord.com", "DISCORD.COM"]) {
+      expect(discordAddress(`https://${host}/api/v10/webhooks/${HOOK_ID}/${HOOK_TOKEN}/`)).toBe(HOOK);
+    }
+    // The number of a thread in the channel is kept. Anything else after the address is not.
+    expect(discordAddress(`${HOOK}?wait=false&thread_id=998877665544332211`)).toBe(`${HOOK}?thread_id=998877665544332211`);
+    expect(discordAddress(`${HOOK}?thread_id=not-a-number`)).toBe(HOOK);
+    for (const not of [
+      "",
+      `discord.com/api/webhooks/${HOOK_ID}/${HOOK_TOKEN}`,
+      `http://discord.com/api/webhooks/${HOOK_ID}/${HOOK_TOKEN}`,
+      `https://discord.com.evil.example/api/webhooks/${HOOK_ID}/${HOOK_TOKEN}`,
+      `https://evil.example/api/webhooks/${HOOK_ID}/${HOOK_TOKEN}`,
+      `https://evil.example/?https://discord.com/api/webhooks/${HOOK_ID}/${HOOK_TOKEN}`,
+      `https://user:pass@discord.com/api/webhooks/${HOOK_ID}/${HOOK_TOKEN}`,
+      `https://discord.com:8443/api/webhooks/${HOOK_ID}/${HOOK_TOKEN}`,
+      `https://discord.com/api/webhooks/${HOOK_ID}/short`,
+      `https://discord.com/api/webhooks/${HOOK_ID}`,
+      // The addresses Discord has for messages in Slack's and GitHub's own shapes. This app sends neither.
+      `${HOOK}/slack`,
+      `${HOOK}/github`,
+      "https://discord.com/channels/123456789012345678/123456789012345678",
+    ]) {
+      expect(discordAddress(not), not).toBeUndefined();
+    }
   });
 });
