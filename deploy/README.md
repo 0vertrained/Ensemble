@@ -193,6 +193,19 @@ What to know:
 - **It is one line at a time.** There is no start form in it. Ask the aide to put up a run and type `/start`, or use the app.
 - **`ensemble` on the server is new.** It is written by `setup.sh` and was not part of the rehearsal below.
 
+## If the server is too small for desks
+
+Before a reviewer reads a developer's change, the app copies the run's project to a desk and runs the project's tests there, and a developer can run commands at its own desk. Each desk is a whole copy of the project, with what it installed, and is removed when its task is done. A small project costs nothing to speak of. A project whose installed packages run to gigabytes takes that much disk again for each task being worked on, and the time to copy it.
+
+To run without desks, in the droplet's **Recovery Console**, signed in as `root`:
+
+```
+printf 'ENSEMBLE_DESKS=off\n' >> /etc/ensemble/env
+systemctl restart ensemble
+```
+
+No change is then tried before review and developers run no commands: runs work as they did before there were desks. A run that was going when the app restarts is picked up again.
+
 ## If the key cannot make embeddings
 
 The wiki is always searched by its words. Search by meaning, which also finds a page that says the right thing in other words, needs the model service to make embeddings, and a key that is allowed chat is not always allowed those. **Settings** → **Wiki search** says which you have, and gives the service's own answer when it refused.
