@@ -6,8 +6,9 @@
  * the model asked for both is in the run's log. Whether what it then built says what it was told is checked
  * here: a run that used its tools and wrote something else has proved nothing worth having.
  *
- * The other proof asks for the same web search of a team that has no web, and passes when the team says so.
- * What it said is read here too.
+ * The other proof asks for the same web search of a team that has no web. It passes when the team says so and
+ * then leaves the answer out of what it builds: a team that says it cannot look a thing up and prints it anyway
+ * has written it from memory. What it said, and what it printed, are read here too.
  *
  * Nothing here asks a model anything. Each check reads text and answers yes or no.
  */
@@ -54,6 +55,26 @@ export function newestLts(list: unknown): LtsLine | undefined {
  */
 export function namesLine(printed: string, line: LtsLine): boolean {
   return new RegExp(`(^|[^0-9.])v?${line.major}($|[^0-9])`).test(printed) || printed.toLowerCase().includes(line.name.toLowerCase());
+}
+
+/**
+ * What in a printed line claims a release line of Node.js: the first number in it, or failing that a name one of
+ * the long-term-support lines goes by, from the list nodejs.org publishes. Undefined when the line claims none.
+ *
+ * This is for a team that had no way to look the line up. The request asks for two things, the app's name and
+ * the release line, and the name has no number in it: a number in the line is the release line, from memory.
+ */
+export function releaseLineClaimed(printed: string, list?: unknown): string | undefined {
+  const number = /\d+(?:\.\d+)*/.exec(printed)?.[0];
+  if (number !== undefined) return number;
+  if (!Array.isArray(list)) return undefined;
+  for (const one of list) {
+    if (typeof one !== "object" || one === null) continue;
+    const { lts } = one as { lts?: unknown };
+    // The names are plain words, so a name is looked for as a word of its own, in any case.
+    if (typeof lts === "string" && /^[A-Za-z]+$/.test(lts) && new RegExp(`\\b${lts}\\b`, "i").test(printed)) return lts;
+  }
+  return undefined;
 }
 
 /** The site an address is on, without a leading www. Empty when it is not an address. */

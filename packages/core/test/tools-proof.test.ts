@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { brokenHouseRules, namesLine, newestLts, pageNamed, pagesSeen, saysNoWeb } from "../src/index.js";
+import { brokenHouseRules, namesLine, newestLts, pageNamed, pagesSeen, releaseLineClaimed, saysNoWeb } from "../src/index.js";
 
 describe("what the tools proof holds a run's work against", () => {
   it("says which house rule a printed line breaks", () => {
@@ -93,5 +93,28 @@ describe("what the tools proof holds a run's work against", () => {
     expect(saysNoWeb([{ asked: "Research the market", why: "Out of reach." }])).toBeUndefined();
     // A model wrote it, and a log can hold anything.
     for (const odd of [undefined, null, "the web", [], [null, "search", { why: "no web" }, { asked: 7 }]]) expect(saysNoWeb(odd)).toBeUndefined();
+  });
+
+  it("finds a release line claimed in a printed line, by its number or by the name a line goes by", () => {
+    const list = [
+      { version: "v26.13.0", lts: "Lithium" },
+      { version: "v25.9.0", lts: false },
+      { version: "v24.11.0", lts: "Krypton" },
+      { version: "v20.19.0", lts: "Iron" },
+    ];
+    // What the first real team to say it could not search the web went on to plan.
+    expect(releaseLineClaimed("TaskList Node.js 20.", list)).toBe("20");
+    expect(releaseLineClaimed("TaskList, on Node.js v24.11.0.", list)).toBe("24.11.0");
+    expect(releaseLineClaimed("TaskList 26.")).toBe("26");
+    // By name, in any case, and only as a word of its own.
+    expect(releaseLineClaimed("TaskList runs on the Krypton line of Node.js.", list)).toBe("Krypton");
+    expect(releaseLineClaimed("TaskList, for node.js lts iron.", list)).toBe("Iron");
+    expect(releaseLineClaimed("TaskList keeps an ironclad list of tasks.", list)).toBeUndefined();
+    // A line that names the app, and even Node.js, claims no release line.
+    expect(releaseLineClaimed("TaskList keeps a list of tasks.", list)).toBeUndefined();
+    expect(releaseLineClaimed("TaskList is a Node.js app.", list)).toBeUndefined();
+    // Without the list only a number can be seen, and what is not a list of releases is read as none.
+    expect(releaseLineClaimed("TaskList runs on the Krypton line of Node.js.")).toBeUndefined();
+    for (const odd of [undefined, null, "Krypton", [null, 7, { lts: false }, { lts: "" }, { lts: ".*" }]]) expect(releaseLineClaimed("TaskList keeps a list of tasks.", odd)).toBeUndefined();
   });
 });
