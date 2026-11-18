@@ -63,13 +63,27 @@ function siteOf(address: string): string {
 }
 
 /**
- * The page a release note says an answer was read from: the first address in it that is on a site the run read
- * a page of, or failing that the first address in it. `read` says whether the run read a page of that site.
- * Undefined when the note names no address at all.
+ * The page a release note says an answer came from: the first address in it that is on a site the run looked
+ * at, or failing that the first address in it. `seen` says whether the run looked at that site: read a page of
+ * it, or was given one of its pages by a search. Undefined when the note names no address at all.
  */
-export function pageNamed(note: unknown, pagesRead: readonly string[]): { address: string; read: boolean } | undefined {
+export function pageNamed(note: unknown, pagesSeen: readonly string[]): { address: string; seen: boolean } | undefined {
   const named = (JSON.stringify(note ?? {}).match(/https?:\/\/[^\s"'<>)\]\\]+/g) ?? []).map((address) => address.replace(/[.,;:]+$/, ""));
-  const sites = new Set(pagesRead.map(siteOf).filter((site) => site !== ""));
+  const sites = new Set(pagesSeen.map(siteOf).filter((site) => site !== ""));
   const one = named.find((address) => sites.has(siteOf(address))) ?? named[0];
-  return one === undefined ? undefined : { address: one, read: sites.has(siteOf(one)) };
+  return one === undefined ? undefined : { address: one, seen: sites.has(siteOf(one)) };
+}
+
+/**
+ * The pages a run looked at on the web, from its log: each page it read, and each page a search gave back.
+ * Takes the log as it is written, and reads nothing else from it.
+ */
+export function pagesSeen(events: readonly { type: string; tool?: unknown; ok?: unknown; target?: unknown; found?: unknown }[]): string[] {
+  const seen = new Set<string>();
+  for (const event of events) {
+    if (event.type !== "tool.used" || event.ok !== true) continue;
+    if (event.tool === "web_read" && typeof event.target === "string") seen.add(event.target);
+    if (event.tool === "web_search" && Array.isArray(event.found)) for (const address of event.found) if (typeof address === "string") seen.add(address);
+  }
+  return [...seen];
 }

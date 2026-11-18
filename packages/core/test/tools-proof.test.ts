@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { brokenHouseRules, namesLine, newestLts, pageNamed } from "../src/index.js";
+import { brokenHouseRules, namesLine, newestLts, pageNamed, pagesSeen } from "../src/index.js";
 
 describe("what the tools proof holds a run's work against", () => {
   it("says which house rule a printed line breaks", () => {
@@ -44,17 +44,34 @@ describe("what the tools proof holds a run's work against", () => {
     expect(namesLine("TaskList Node.js v22.21.1.", { major: 22, name: "Jod" })).toBe(true);
   });
 
-  it("finds the page a release note names, and whether the run read a page of that site", () => {
-    const read = ["https://nodejs.org/en/about/previous-releases", "https://endoflife.date/nodejs"];
+  it("finds the page a release note names, and whether the run looked at that site", () => {
+    const seen = ["https://nodejs.org/en/about/previous-releases", "https://endoflife.date/nodejs"];
     const note = { title: "Add about", summary: "The line was read from https://www.nodejs.org/en/about/previous-releases.", changes: ["src/cli.js"], risks: [] };
-    expect(pageNamed(note, read)).toEqual({ address: "https://www.nodejs.org/en/about/previous-releases", read: true });
-    // An address on a site the run read comes before one it did not, wherever each stands in the note.
-    expect(pageNamed({ summary: "See https://example.com/blog and (https://endoflife.date/nodejs)." }, read)).toEqual({ address: "https://endoflife.date/nodejs", read: true });
-    // A page is named, and the run read nothing of that site: said, and left to the reader to weigh.
-    expect(pageNamed({ summary: "Read from https://example.com/node-lts" }, read)).toEqual({ address: "https://example.com/node-lts", read: false });
-    expect(pageNamed({ summary: "Read from https://nodejs.org/en/about/previous-releases" }, [])).toEqual({ address: "https://nodejs.org/en/about/previous-releases", read: false });
+    expect(pageNamed(note, seen)).toEqual({ address: "https://www.nodejs.org/en/about/previous-releases", seen: true });
+    // An address on a site the run looked at comes before one it did not, wherever each stands in the note.
+    expect(pageNamed({ summary: "See https://example.com/blog and (https://endoflife.date/nodejs)." }, seen)).toEqual({ address: "https://endoflife.date/nodejs", seen: true });
+    // A page is named, and the run looked at nothing of that site: said, and left to the reader to weigh.
+    expect(pageNamed({ summary: "Read from https://example.com/node-lts" }, seen)).toEqual({ address: "https://example.com/node-lts", seen: false });
+    expect(pageNamed({ summary: "Read from https://nodejs.org/en/about/previous-releases" }, [])).toEqual({ address: "https://nodejs.org/en/about/previous-releases", seen: false });
     // No address at all: a site's name in passing is not a page.
-    expect(pageNamed({ summary: "Read from the Node.js website, nodejs.org." }, read)).toBeUndefined();
-    expect(pageNamed(undefined, read)).toBeUndefined();
+    expect(pageNamed({ summary: "Read from the Node.js website, nodejs.org." }, seen)).toBeUndefined();
+    expect(pageNamed(undefined, seen)).toBeUndefined();
+  });
+
+  it("reads from a run's log which pages it looked at: those it read, and those a search gave back", () => {
+    const log = [
+      { type: "tool.used", tool: "web_search", target: "current Node.js LTS", ok: true, found: ["https://nodejs.org/en/about/previous-releases", "https://endoflife.date/nodejs", 7] },
+      { type: "tool.used", tool: "web_read", target: "https://github.com/nodejs/Release", ok: true },
+      // A search that failed found nothing, a page that was refused was not read, and other tools are not the web.
+      { type: "tool.used", tool: "web_search", target: "x", ok: false, found: ["https://lost.example/"] },
+      { type: "tool.used", tool: "web_read", target: "https://refused.example/", ok: false },
+      { type: "tool.used", tool: "read_file", target: "src/cli.js", ok: true },
+      { type: "tool.used", tool: "mcp", target: "rules.house_rules", ok: true },
+      { type: "artifact.accepted", kind: "prd" },
+      // A log kept before a search's pages were written down still reads: the search found nothing that is known.
+      { type: "tool.used", tool: "web_search", target: "older", ok: true },
+    ];
+    expect(pagesSeen(log)).toEqual(["https://nodejs.org/en/about/previous-releases", "https://endoflife.date/nodejs", "https://github.com/nodejs/Release"]);
+    expect(pagesSeen([])).toEqual([]);
   });
 });
