@@ -109,6 +109,9 @@ describe("a tester whose tests leave out a value a criterion states", () => {
     // The check reads text and can be wrong, so it had its one say: the same tests were then taken, and run.
     expect(result.events.filter((event) => event.type === "artifact.accepted" && event.kind === "test_suite")).toHaveLength(1);
     expect(result.events.some((event) => event.type === "command.ran" && event.exitCode === 0)).toBe(true);
+    // The tests passed, which says nothing about a value they leave out. So the pull request says it, from the harness.
+    expect(result.pullRequest?.body).toContain("## Stated in the requirements and in no test\nThe harness looks in the tests for each value the requirements put in quotes.");
+    expect(result.pullRequest?.body).toContain("\n- AC-1: 'Zebra Crossing' and 'zebra-crossing'\n");
   });
 
   it("is not sent back when its tests have the value written out", async () => {
@@ -116,6 +119,7 @@ describe("a tester whose tests leave out a value a criterion states", () => {
     const { result } = await runDemo({ script: { prd: [prdStating("slugify of a title with punctuation is 'hello-world'.")] } });
     expect(result.status).toBe("succeeded");
     expect(sentBack(result.events, "test_suite")).toEqual([]);
+    expect(result.pullRequest?.body).not.toContain("in no test");
   });
 
   it("tells each seat the one rule: what the requirements state is what the result has to be", async () => {

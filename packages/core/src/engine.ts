@@ -28,7 +28,7 @@ import type {
 } from "./artifacts.js";
 import { BudgetTracker, type BudgetLimits, type ModelPrice } from "./budget.js";
 import { json, renderFiles, reviewCall, specSections, type Spec } from "./calls.js";
-import { unprovenValues } from "./coverage.js";
+import { quoted, unheldValues, unprovenValues } from "./coverage.js";
 import { renderChange } from "./diff.js";
 import { resolveChange } from "./edits.js";
 import { RunStopped } from "./errors.js";
@@ -1294,6 +1294,17 @@ class TeamRun {
       `- \`${this.config.testCommand}\` passed in ${report.durationMs} ms (run by the harness, not reported by an agent)`,
       ...this.must(this.suite).covers.map((c) => `- ${c.criterion}: ${c.test}`),
     ];
+    // What the tests' author was asked for once and left as it was. It is said here because the tests passing
+    // says nothing about it: a test without the value passes whether or not the result has it.
+    const unheld = unheldValues(this.must(this.prd).acceptanceCriteria, this.must(this.suite).files);
+    if (unheld.length > 0) {
+      lines.push(
+        "",
+        "## Stated in the requirements and in no test",
+        "The harness looks in the tests for each value the requirements put in quotes. A test without the value can pass when the result does not have it. A word quoted only to name something, such as a command, is listed here too.",
+        ...unheld.map((one) => `- ${one.criterion}: ${quoted(one.values)}`),
+      );
+    }
     if (note.risks.length > 0) lines.push("", "## Risks", ...note.risks.map((r) => `- ${r}`));
     // What the team said it could not do, in its own words from before the plan was approved. It stands here
     // whatever the release note says, so that no reader takes work that passed its checks for all that was asked.
