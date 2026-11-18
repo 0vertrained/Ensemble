@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatEvent } from "../src/data.js";
-import { STARTERS, asksOf, linkTarget, proposalsOf, refusedUses, whereWords } from "../src/know/talk.js";
+import { STARTERS, asksOf, linkTarget, proposalsOf, refusedUses, tidiesOf, whereWords } from "../src/know/talk.js";
 
 const at = (seq: number): { seq: number; at: string } => ({ seq, at: "2026-11-12T00:00:00Z" });
 const put = (seq: number, id: string, title: string): ChatEvent => ({ ...at(seq), type: "proposal.made", id, title, request: "Details.", source: "sample", sample: "todo" });
@@ -80,5 +80,31 @@ describe("the tools the aide asked the person about", () => {
       used(7, false),
     ];
     expect([...refusedUses(events)]).toEqual([3]);
+  });
+});
+
+describe("the skills put up to be taken away in a conversation", () => {
+  const at = (seq: number, body: object): ChatEvent => ({ seq, at: "2026-11-18T12:00:00.000Z", ...body }) as ChatEvent;
+  const first = at(1, { type: "tidy.proposed", id: "t1", remove: [{ name: "search-the-wiki", why: "Says what look-it-up says.", opened: 0 }, { name: "old-notes", why: "Never opened.", opened: 0 }] });
+
+  it("wait for the person, with why and how each skill had been used", () => {
+    expect([...tidiesOf([first]).values()]).toEqual([
+      { id: "t1", state: "open", remove: [{ name: "search-the-wiki", why: "Says what look-it-up says.", opened: 0 }, { name: "old-notes", why: "Never opened.", opened: 0 }] },
+    ]);
+    expect(tidiesOf([]).size).toBe(0);
+  });
+
+  it("read as answered once the person has answered, with what they took away", () => {
+    const answered = tidiesOf([first, at(2, { type: "tidy.applied", tidy: "t1", removed: ["search-the-wiki"], kept: ["old-notes"] })]);
+    expect(answered.get("t1")).toMatchObject({ state: "answered", removed: ["search-the-wiki"] });
+    // Kept all of them: answered, with nothing taken away.
+    expect(tidiesOf([first, at(2, { type: "tidy.applied", tidy: "t1", removed: [], kept: ["search-the-wiki", "old-notes"] })]).get("t1")).toMatchObject({ state: "answered", removed: [] });
+  });
+
+  it("keep one open at a time: a later list replaces one that was never answered, and not one that was", () => {
+    const second = at(3, { type: "tidy.proposed", id: "t2", remove: [{ name: "old-notes", why: "Still never opened.", opened: 0 }] });
+    expect([...tidiesOf([first, second]).values()].map((one) => `${one.id} ${one.state}`)).toEqual(["t1 replaced", "t2 open"]);
+    const answeredFirst = [first, at(2, { type: "tidy.applied", tidy: "t1", removed: [], kept: ["search-the-wiki", "old-notes"] }), second];
+    expect([...tidiesOf(answeredFirst).values()].map((one) => `${one.id} ${one.state}`)).toEqual(["t1 answered", "t2 open"]);
   });
 });

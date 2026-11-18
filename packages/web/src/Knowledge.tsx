@@ -7,9 +7,10 @@
  * reader below builds elements itself and never hands a string to the
  * browser as markup, so nothing written in a page or an answer can run.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   answerAideTool,
+  answerTidy,
   ApiError,
   getSkill,
   getWiki,
@@ -31,13 +32,14 @@ import {
   type ProposalView,
   type SearchStatus,
   type SkillEntry,
+  type TidyView,
   type WikiGraph,
   type WikiHit,
   type WikiOverview,
   type WikiPage,
 } from "./data.js";
 import { around, layout, neighbours, shortTitle } from "./know/graph.js";
-import { STARTERS, asksOf, linkTarget, proposalsOf, refusedUses, whereWords, type AskState } from "./know/talk.js";
+import { STARTERS, asksOf, linkTarget, proposalsOf, refusedUses, tidiesOf, whereWords, type AskState } from "./know/talk.js";
 import { AskFirst, Key, Panel, Tag, plural } from "./lcd/ui.js";
 import { Shell } from "./Shell.js";
 import { useApp } from "./store.js";
@@ -247,6 +249,106 @@ function AideAsk({ chat, ask, state }: { chat: string; ask: Extract<ChatEvent, {
   );
 }
 
+const TIDY_STATE: Record<TidyView["state"], string> = { open: "For you to decide", replaced: "Replaced", answered: "Answered" };
+/** How often a skill had been opened, in words. */
+const timesWords = (times: number): string => (times === 1 ? "once" : `${times} times`);
+const openedWords = (times: number): string => (times === 0 ? "never opened" : `opened ${timesWords(times)}`);
+
+/**
+ * Skills the aide thinks could come off its shelf. It cannot take one away: this is where the person does, and
+ * only the ones they tick. Nothing is ticked for them, and taking skills away asks first, since a skill that is
+ * removed is gone.
+ */
+function Tidy({ chat, tidy }: { chat: string; tidy: TidyView }): ReactNode {
+  const id = useId();
+  const [ticked, setTicked] = useState<string[]>([]);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const open = tidy.state === "open";
+  const answer = async (remove: string[]): Promise<void> => {
+    setBusy(true);
+    setError("");
+    try {
+      await answerTidy(chat, tidy.id, remove);
+      setAsking(false);
+    } catch (problem) {
+      setError(words(problem, "That did not go through. Try again."));
+    }
+    setBusy(false);
+  };
+  const removed = tidy.removed ?? [];
+  return (
+    <section className={`offer${open ? "" : " past"}`} aria-labelledby={`${id}-title`}>
+      <p className="offer-state">
+        <Tag dim={!open}>{TIDY_STATE[tidy.state]}</Tag>
+        <span className="lbl">{tidy.state === "replaced" ? "the aide put up another list after this one" : "the aide cannot remove a skill"}</span>
+      </p>
+      <h2 className="offer-title" id={`${id}-title`}>
+        The aide thinks {tidy.remove.length === 1 ? "a skill" : `${tidy.remove.length} skills`} could come off its shelf
+      </h2>
+      <ul className="tidy" aria-label="The skills it put up">
+        {tidy.remove.map((one) => (
+          <li key={one.name}>
+            {open ? (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={ticked.includes(one.name)}
+                  disabled={busy}
+                  onChange={(event) => {
+                    setError("");
+                    setTicked((now) => (event.target.checked ? [...now, one.name] : now.filter((name) => name !== one.name)));
+                  }}
+                />
+                <span className="path">{one.name}</span>
+              </label>
+            ) : (
+              <span className="path">{one.name}</span>
+            )}
+            <span className="lbl">
+              {tidy.state === "answered" ? (removed.includes(one.name) ? "you took it away" : "you kept it") : openedWords(one.opened)}
+            </span>
+            <p>{one.why}</p>
+          </li>
+        ))}
+      </ul>
+      {open && (
+        <>
+          <div className="keys">
+            <AskFirst
+              asking={asking}
+              onAsking={(wants) => {
+                if (wants && ticked.length === 0) return setError("Tick the skills to take away first. Or keep them all.");
+                setError("");
+                setAsking(wants);
+              }}
+              onYes={() => void answer(ticked)}
+              ask="Take the ticked ones away"
+              yes={busy ? "Taking them away" : `Yes, remove ${plural(ticked.length, "skill")} for good`}
+              keep="Not yet"
+              busy={busy}
+            />
+            {!asking && (
+              <Key type="button" className="btn" onClick={() => void answer([])} busy={busy}>
+                Keep them all
+              </Key>
+            )}
+          </div>
+          <p className="hint">
+            Read a skill on the <a href="#skills">Skills</a> screen before you decide. One that is taken away is gone. The ones you do not tick stay.
+          </p>
+        </>
+      )}
+      {error && (
+        <p className="err" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
 const OFFER_STATE: Record<ProposalView["state"], string> = { open: "Run put up", replaced: "Replaced", started: "Started" };
 
 /**
@@ -381,6 +483,7 @@ export function Chat({ id }: { id: string | undefined }): ReactNode {
   const shown = chat.events.filter((event) => event.type !== "chat.started" && event.type !== "model.responded");
   const offers = useMemo(() => proposalsOf(chat.events), [chat.events]);
   const asks = useMemo(() => asksOf(chat.events, chat.busy), [chat.events, chat.busy]);
+  const tidies = useMemo(() => tidiesOf(chat.events), [chat.events]);
   const unasked = useMemo(() => refusedUses(chat.events), [chat.events]);
   const waitsForYou = [...asks.values()].includes("waiting");
   const nothingSaid = (current === undefined && chats !== null) || (current !== undefined && chat.loaded && shown.length === 0 && !chat.busy);
@@ -396,6 +499,74 @@ export function Chat({ id }: { id: string | undefined }): ReactNode {
   // A reply that begins as JSON is the aide asking for a tool, not something to read.
   const working = chat.busy && (chat.draft === "" || /^\s*(\{|```)/.test(chat.draft));
   const canTalk = state?.canRunModels !== false;
+
+  /** One thing in the conversation, as it is drawn. */
+  const lineOf = (event: ChatEvent): ReactNode => {
+    switch (event.type) {
+    case "chat.said":
+      return (
+        <div className="talk-you" key={event.seq}>
+          <span className="talk-who">{event.via === "discord" ? "You, on Discord" : "You"}</span>
+          <p>{event.text}</p>
+        </div>
+      );
+    case "proposal.made": {
+      const proposal = offers.get(event.id);
+      return proposal === undefined || current === undefined ? null : <Offer key={event.seq} chat={current} proposal={proposal} />;
+    }
+    case "proposal.started":
+      return (
+        <p className="talk-tool" key={event.seq}>
+          <span aria-hidden="true">+ </span>you started the run <a href={`#run-${event.run}`}>{event.title}</a>
+          {event.changed === true ? ", after changing it" : ""}
+          {event.via === "discord" ? ", from Discord" : ""}
+        </p>
+      );
+    case "tool.asked":
+      return current === undefined ? null : <AideAsk key={event.seq} chat={current} ask={event} state={asks.get(event.ask) ?? "dropped"} />;
+    case "chat.tool":
+      // A run that was put up is shown as itself. Only one that could not be put up is a line here.
+      if ((event.tool === "run_propose" || event.tool === "skills_tidy") && event.ok) return null;
+      // A tool the person did not allow was not used, and did not fail. Its card says so.
+      if (unasked.has(event.seq)) return null;
+      return (
+        <p className="talk-tool" key={event.seq}>
+          <span aria-hidden="true">{event.ok ? "> " : "x "}</span>
+          {TOOL_WORDS[event.tool] ?? `used ${event.tool}`}{" "}
+          {event.wrote?.kind === "wiki" ? <a href={`#wiki-${event.wrote.name}`}>{event.target}</a> : event.wrote?.kind === "skill" ? <a href="#skills">{event.target}</a> : event.target}
+          {event.ok ? "" : " (that did not work)"}
+        </p>
+      );
+    case "chat.answered":
+      return (
+        <div className="talk-aide" key={event.seq}>
+          <span className="talk-who">Aide</span>
+          <Markdown text={event.text} level={2} />
+        </div>
+      );
+    case "skill.written":
+      return (
+        <p className="talk-tool" key={event.seq}>
+          <span aria-hidden="true">+ </span>wrote down how it did that, as the skill <a href="#skills">{event.name}</a>: {event.description}
+        </p>
+      );
+    case "tidy.proposed": {
+      const tidy = tidies.get(event.id);
+      return current === undefined || tidy === undefined ? null : <Tidy key={event.seq} chat={current} tidy={tidy} />;
+    }
+    case "chat.failed":
+      return (
+        <p className="err" key={event.seq}>
+          {event.reason === "stopped by you" ? "Stopped by you." : `The aide could not answer: ${event.reason}`}
+        </p>
+      );
+      default:
+        return null;
+    }
+  };
+  // What the aide is shown in place of the start of a long conversation, for the person to read too. A later
+  // summary takes in the earlier one, so only the last is shown.
+  const summed = chat.events.findLast((event): event is Extract<ChatEvent, { type: "chat.summed" }> => event.type === "chat.summed");
 
   return (
     <Shell skip="Skip to the conversation" deviceOnPhone="none">
@@ -424,63 +595,20 @@ export function Chat({ id }: { id: string | undefined }): ReactNode {
         <div className="talk" role="log" aria-label="The conversation" aria-live="polite">
           {nothingSaid && <p className="prose sm">Nothing has been said yet. Bring an idea to think through, ask about a run, or tell it something to keep.</p>}
           {shown.map((event) => {
-            switch (event.type) {
-              case "chat.said":
-                return (
-                  <div className="talk-you" key={event.seq}>
-                    <span className="talk-who">{event.via === "discord" ? "You, on Discord" : "You"}</span>
-                    <p>{event.text}</p>
-                  </div>
-                );
-              case "proposal.made": {
-                const proposal = offers.get(event.id);
-                return proposal === undefined || current === undefined ? null : <Offer key={event.seq} chat={current} proposal={proposal} />;
-              }
-              case "proposal.started":
-                return (
-                  <p className="talk-tool" key={event.seq}>
-                    <span aria-hidden="true">+ </span>you started the run <a href={`#run-${event.run}`}>{event.title}</a>
-                    {event.changed === true ? ", after changing it" : ""}
-                    {event.via === "discord" ? ", from Discord" : ""}
-                  </p>
-                );
-              case "tool.asked":
-                return current === undefined ? null : <AideAsk key={event.seq} chat={current} ask={event} state={asks.get(event.ask) ?? "dropped"} />;
-              case "chat.tool":
-                // A run that was put up is shown as itself. Only one that could not be put up is a line here.
-                if (event.tool === "run_propose" && event.ok) return null;
-                // A tool the person did not allow was not used, and did not fail. Its card says so.
-                if (unasked.has(event.seq)) return null;
-                return (
-                  <p className="talk-tool" key={event.seq}>
-                    <span aria-hidden="true">{event.ok ? "> " : "x "}</span>
-                    {TOOL_WORDS[event.tool] ?? `used ${event.tool}`}{" "}
-                    {event.wrote?.kind === "wiki" ? <a href={`#wiki-${event.wrote.name}`}>{event.target}</a> : event.wrote?.kind === "skill" ? <a href="#skills">{event.target}</a> : event.target}
-                    {event.ok ? "" : " (that did not work)"}
-                  </p>
-                );
-              case "chat.answered":
-                return (
-                  <div className="talk-aide" key={event.seq}>
-                    <span className="talk-who">Aide</span>
-                    <Markdown text={event.text} level={2} />
-                  </div>
-                );
-              case "skill.written":
-                return (
-                  <p className="talk-tool" key={event.seq}>
-                    <span aria-hidden="true">+ </span>wrote down how it did that, as the skill <a href="#skills">{event.name}</a>: {event.description}
-                  </p>
-                );
-              case "chat.failed":
-                return (
-                  <p className="err" key={event.seq}>
-                    {event.reason === "stopped by you" ? "Stopped by you." : `The aide could not answer: ${event.reason}`}
-                  </p>
-                );
-              default:
-                return null;
-            }
+            const line = lineOf(event);
+            // The fold stands where the summary ends: after the last thing said that it covers.
+            return summed !== undefined && event.seq === summed.upTo ? (
+              <Fragment key={event.seq}>
+                {line}
+                <details className="summed">
+                  <summary>The conversation up to here was summed up, so the aide keeps the thread</summary>
+                  <p>This is what the aide is shown in place of everything above this line. It is all still here for you.</p>
+                  <p className="summed-text">{summed.text}</p>
+                </details>
+              </Fragment>
+            ) : (
+              line
+            );
           })}
           {chat.busy && (
             <div className="talk-aide" aria-hidden={working}>
@@ -1120,6 +1248,13 @@ export function SkillsView(): ReactNode {
       </Panel>
       {(skills ?? []).map((skill) => (
         <Panel key={skill.name} title={skill.name} by={skill.description} side={<Tag dim={skill.by === "you"}>{skill.by === "you" ? "By you" : "By the aide"}</Tag>} fold open={false}>
+          {skill.opened !== undefined && (
+            <p className="hint">
+              {skill.opened === 0
+                ? `The aide has not opened it since it was written on ${day(skill.updated)}.`
+                : `The aide has opened it ${timesWords(skill.opened)}${skill.lastOpened === undefined ? "" : `, last on ${day(skill.lastOpened)}`}.`}
+            </p>
+          )}
           <SkillBody name={skill.name} />
           <div className="keys" style={{ marginTop: 15 }}>
             <AskFirst

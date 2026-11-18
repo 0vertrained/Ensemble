@@ -1282,6 +1282,19 @@ export class Terminal {
           flow.end();
           this.say(this.paint.dim(`  wrote down a skill: ${oneLine(event.name)}`));
           break;
+        case "chat.summed":
+          quiet();
+          flow.end();
+          this.say(this.paint.dim("  (the start of this conversation was summed up for the aide, so it keeps the thread)"));
+          break;
+        case "tidy.proposed":
+          quiet();
+          flow.end();
+          this.say();
+          this.say(`${this.paint.invert(" SKILLS ")} ${this.paint.bold(`The aide thinks ${event.remove.length === 1 ? "a skill" : `${event.remove.length} skills`} could come off its shelf`)}`);
+          for (const one of event.remove) this.say(wrap(`${oneLine(one.name)} (${one.opened === 0 ? "never opened" : `opened ${one.opened === 1 ? "once" : `${one.opened} times`}`}): ${oneLine(one.why)}`, this.width, "         "));
+          this.say(this.paint.dim("         The aide cannot remove a skill. You decide, in the app."));
+          break;
         case "chat.failed":
           quiet();
           flow.end();

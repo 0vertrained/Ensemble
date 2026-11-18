@@ -596,7 +596,21 @@ export type ChatEvent = { seq: number; at: string } & (
   | { type: "skill.written"; name: string; description: string }
   | ({ type: "proposal.made" } & Proposal)
   | { type: "proposal.started"; proposal: string; run: string; title: string; changed?: true; via?: string }
+  /** The start of the conversation was summed up, so that the aide keeps the thread once it no longer fits. */
+  | { type: "chat.summed"; upTo: number; text: string }
+  /** Skills the aide thinks could come off its shelf, put up for you to look at. It removes none itself. */
+  | { type: "tidy.proposed"; id: string; remove: { name: string; why: string; opened: number }[] }
+  /** What you did with them. */
+  | { type: "tidy.applied"; tidy: string; removed: string[]; kept: string[] }
 );
+
+/** Skills put up for removal in a conversation, as the list stands now. */
+export interface TidyView {
+  id: string;
+  remove: { name: string; why: string; opened: number }[];
+  state: "open" | "answered" | "replaced";
+  removed?: string[];
+}
 
 export const listChats = async (): Promise<ChatSummary[]> => (await call<{ chats: ChatSummary[] }>("/api/chats")).chats;
 export const newChat = (): Promise<ChatSummary> => call<ChatSummary>("/api/chats", {});
@@ -607,6 +621,9 @@ export const getProposal = (chat: string, id: string): Promise<ProposalView> => 
 export const startProposal = (chat: string, id: string): Promise<RunSummary> => call<RunSummary>(`/api/chats/${chat}/proposals/${id}/start`, {});
 /** Your yes or no to a tool the aide is waiting to use. */
 export const answerAideTool = (chat: string, ask: string, allowed: boolean): Promise<unknown> => call(`/api/chats/${chat}/asks/${encodeURIComponent(ask)}`, { allowed });
+/** Answer skills the aide put up for removal: the ones named are taken away, and the rest stay. */
+export const answerTidy = (chat: string, tidy: string, remove: string[]): Promise<{ removed: string[]; kept: string[] }> =>
+  call<{ removed: string[]; kept: string[] }>(`/api/chats/${chat}/tidy/${encodeURIComponent(tidy)}`, { remove });
 
 export interface ChatStreamHandlers {
   onEvents: (events: ChatEvent[]) => void;
@@ -679,6 +696,9 @@ export interface SkillEntry {
   description: string;
   by: "you" | "agent";
   updated: string;
+  /** How many times the aide has opened it to follow it, and when it last did. Absent from an app older than this page. */
+  opened?: number;
+  lastOpened?: string;
 }
 
 export const listSkills = async (): Promise<SkillEntry[]> => (await call<{ skills: SkillEntry[] }>("/api/skills")).skills;

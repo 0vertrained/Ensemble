@@ -3,7 +3,22 @@
  * put up, as each stands, and where a link in its answer may lead. Kept apart
  * from the screen so that it can be checked without one.
  */
-import type { ChatEvent, Proposal, ProposalView } from "../data.js";
+import type { ChatEvent, Proposal, ProposalView, TidyView } from "../data.js";
+
+/** Every list of skills put up for removal in a conversation, by its name there, as each stands now. One is open at a time. */
+export function tidiesOf(events: readonly ChatEvent[]): Map<string, TidyView> {
+  const all = new Map<string, TidyView>();
+  for (const event of events) {
+    if (event.type === "tidy.proposed") {
+      for (const earlier of all.values()) if (earlier.state === "open") earlier.state = "replaced";
+      all.set(event.id, { id: event.id, remove: event.remove, state: "open" });
+    } else if (event.type === "tidy.applied") {
+      const found = all.get(event.tidy);
+      if (found !== undefined) Object.assign(found, { state: "answered", removed: event.removed });
+    }
+  }
+  return all;
+}
 
 /** Every run put up in a conversation, by its name there, as each stands now. One is open at a time. */
 export function proposalsOf(events: readonly ChatEvent[]): Map<string, ProposalView> {
