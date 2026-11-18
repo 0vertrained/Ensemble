@@ -243,6 +243,8 @@ interface ServerState {
   version: { commit: string | null; since: string };
   models: { chosen: { strong?: string; fast?: string; aide?: string } };
   notify: { on: boolean; to?: "ntfy" | "discord" } | null;
+  /** The bot on Discord. Absent from an app older than this terminal. */
+  discord?: { on: boolean; owner: string | null; line: string } | null;
 }
 
 interface Session {
@@ -1181,6 +1183,10 @@ export class Terminal {
     this.say(`${this.paint.bold("Today")}    ${state.usage.tokens.toLocaleString("en-US")} tokens${state.usage.limit > 0 ? ` of ${state.usage.limit.toLocaleString("en-US")}` : ", no token limit"}${state.spend?.todayUsd === undefined ? "" : `, $${state.spend.todayUsd.toFixed(2)}${state.spend.limitUsd > 0 ? ` of $${state.spend.limitUsd.toFixed(2)}` : ""}`}`);
     this.say(`${this.paint.bold("Sandbox")}  ${wrap(oneLine(state.sandbox.detail), this.width - 9).replaceAll("\n", `\n${" ".repeat(9)}`)}`);
     this.say(`${this.paint.bold("Phone")}    ${state.notify === null ? "this server sends no messages" : state.notify.on ? `messages are on${state.notify.to === "discord" ? ", to a Discord channel" : state.notify.to === "ntfy" ? ", to the ntfy app" : ""}` : "messages are off; turn them on in the app's Settings"}`);
+    const bot = state.discord;
+    if (bot !== undefined && bot !== null && bot.on) {
+      this.say(`${this.paint.bold("Discord")}  the bot is on, ${bot.line === "connected" ? "its line is up" : bot.line === "stopped" ? "its line is down" : "its line is being opened"}, and it answers ${bot.owner === null ? "nobody yet" : oneLine(bot.owner)}`);
+    }
     this.say(`${this.paint.bold("Version")}  ${state.version.commit ?? "unknown"}, running since ${ago(state.version.since, (this.options.now ?? (() => new Date()))())}`);
   }
 

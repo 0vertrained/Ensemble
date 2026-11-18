@@ -72,6 +72,25 @@ export interface ServerState {
   notify: NotifyView | null;
   /** Whether a finished run can be opened as a draft pull request on a fork of yours. Null where the app opens none. */
   github?: GithubView | null;
+  /** The bot on Discord you talk to. Null where the app has none. */
+  discord?: DiscordView | null;
+}
+
+/** The bot as a page may know it. Its token never is here: only whether one is saved. */
+export interface DiscordView {
+  on: boolean;
+  token: boolean;
+  /** What Discord calls the bot. */
+  bot: string | null;
+  /** The one account it answers. */
+  owner: string | null;
+  /** The code to send the bot, while it waits to learn whom it answers. */
+  code: { text: string; until: string } | null;
+  line: "off" | "connecting" | "connected" | "stopped";
+  /** Why the line is down, when it is down for good. */
+  why?: string;
+  /** How the last message to you fared, since the app started. */
+  last: { at: string; ok: boolean; error?: string } | null;
 }
 
 /**
@@ -447,6 +466,8 @@ export const saveNotify = (notify: {
  */
 export const saveGithub = (github: { on?: boolean; token?: string; removeToken?: boolean; repos?: string[] }): Promise<ServerState & { checked?: RepoCheck[] }> =>
   call<ServerState & { checked?: RepoCheck[] }>("/api/settings/github", github);
+/** Change the bot on Discord: its token, whether it is on, and whom it answers. Anything left out stays as it was. */
+export const saveDiscord = (discord: { on?: boolean; token?: string; removeToken?: boolean; pair?: boolean; unpair?: boolean }): Promise<ServerState> => call<ServerState>("/api/settings/discord", discord);
 /** Whether a pull request can be opened for a finished run. Asking changes nothing, here or on GitHub. */
 export const getOffer = (id: string): Promise<OfferStanding> => call<OfferStanding>(`/api/runs/${id}/pull-request`);
 /** Push a finished run's branch to its fork and open a draft pull request there. */
