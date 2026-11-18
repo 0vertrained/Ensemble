@@ -201,6 +201,10 @@ describe("what the terminal prints", () => {
       text: "A draft pull request was opened on rami/app, number 7: https://github.com/rami/app/pull/7",
       loud: true,
     });
+    // An answer says where it was given, when that was not the app itself.
+    expect(eventLine(event({ type: "approval.resolved", gate: "plan", approved: true, by: "you" }))?.text).toBe("  The plan was approved by you.");
+    expect(eventLine(event({ type: "approval.resolved", gate: "plan", approved: false, by: "you", note: "Split it.", via: "discord" }))?.text).toBe("  The plan was sent back by you, from Discord.");
+    expect(eventLine(event({ type: "tool.answered", ask: "a1", allowed: true, by: "you", via: "discord" }))?.text).toBe("  Allowed by you, from Discord.");
     expect(eventLine(event({ type: "gate.evaluated", gate: "plan_approval", passed: true, detail: "ok" }))?.text).toBe("  plan approval: passed");
     expect(eventLine(event({ type: "approval.requested", gate: "plan" }))).toEqual({ text: "The plan is ready, and waits for you. /plan reads it.", loud: true });
     expect(eventLine(event({ type: "run.finished", status: "failed", reason: "budget exhausted" }))).toEqual({ text: "Stopped: budget exhausted", loud: true });

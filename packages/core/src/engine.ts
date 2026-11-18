@@ -145,6 +145,8 @@ export interface ApprovalDecision {
   approved: boolean;
   by: string;
   note?: string;
+  /** Where a person gave the answer, when that was not the app itself. */
+  via?: string;
 }
 
 export type ApprovalHandler = (request: PlanApprovalRequest) => Promise<ApprovalDecision>;
@@ -1015,6 +1017,7 @@ class TeamRun {
       approved: decision.approved,
       by: decision.by,
       ...(decision.note === undefined ? {} : { note: decision.note }),
+      ...(decision.via === undefined ? {} : { via: decision.via }),
     });
     this.emit({
       type: "gate.evaluated",

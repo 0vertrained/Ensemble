@@ -107,6 +107,8 @@ export interface PermitRequest {
 export interface PermitDecision {
   allowed: boolean;
   by: string;
+  /** Where a person gave the answer, when that was not the app itself. */
+  via?: string;
 }
 
 export type PermitHandler = (request: PermitRequest) => Promise<PermitDecision>;
@@ -622,7 +624,7 @@ export class AgentRunner {
     // A person may take as long as they like. The run being stopped is the one thing that ends the wait for them.
     const decision = await Promise.race([this.deps.permit({ ask, ...who, ...question }), this.whenStopped().then((): undefined => undefined)]);
     if (decision === undefined) return `${question.tool} was not run: the run was stopped before the owner answered.`;
-    this.deps.recorder.emit({ type: "tool.answered", ask, allowed: decision.allowed, by: decision.by });
+    this.deps.recorder.emit({ type: "tool.answered", ask, allowed: decision.allowed, by: decision.by, ...(decision.via === undefined ? {} : { via: decision.via }) });
     return decision.allowed ? undefined : `${question.tool} was not run: the owner said no. Do not ask for it again in this turn. Go on without it, and say in your answer what you could not do.`;
   }
 }

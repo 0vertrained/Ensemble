@@ -563,17 +563,18 @@ export interface ProposalView extends Proposal {
 
 export type ChatEvent = { seq: number; at: string } & (
   | { type: "chat.started" }
-  | { type: "chat.said"; text: string }
+  /** What you said. `via` is where you said it when that was not the app itself, such as "discord". */
+  | { type: "chat.said"; text: string; via?: string }
   | { type: "chat.tool"; tool: string; target: string; ok: boolean; wrote?: { kind: "wiki" | "skill"; name: string } }
   /** The aide wants to use a tool that changes something outside the app, and waits for your yes or no. */
   | { type: "tool.asked"; ask: string; server: string; tool: string; arguments: string }
-  | { type: "tool.answered"; ask: string; allowed: boolean; by: "you" | "nobody" }
+  | { type: "tool.answered"; ask: string; allowed: boolean; by: "you" | "nobody"; via?: string }
   | { type: "model.responded"; model: string; inputTokens: number; outputTokens: number }
   | { type: "chat.answered"; text: string }
   | { type: "chat.failed"; reason: string }
   | { type: "skill.written"; name: string; description: string }
   | ({ type: "proposal.made" } & Proposal)
-  | { type: "proposal.started"; proposal: string; run: string; title: string; changed?: true }
+  | { type: "proposal.started"; proposal: string; run: string; title: string; changed?: true; via?: string }
 );
 
 export const listChats = async (): Promise<ChatSummary[]> => (await call<{ chats: ChatSummary[] }>("/api/chats")).chats;

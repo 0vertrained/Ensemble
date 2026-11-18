@@ -85,7 +85,9 @@ const clock = (iso: string | undefined): string =>
   iso === undefined ? "" : new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 /** A plan approved by a person says so. One let through by a flag or a script says that instead. */
-const approvedBy = (by: string | undefined): string => (by === undefined || by === "you" ? "Approved by you" : `Approved automatically (${by})`);
+/** Where an answer was given, when that was not the app itself. */
+const fromWhere = (via: string | undefined): string => (via === "discord" ? ", from Discord" : via === undefined ? "" : `, from ${via}`);
+const approvedBy = (by: string | undefined, via?: string): string => (by === undefined || by === "you" ? `Approved by you${fromWhere(via)}` : `Approved automatically (${by})`);
 const sentence = (text: string): string => {
   const trimmed = text.trim();
   return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}${/[.!?]$/.test(trimmed) ? "" : "."}`;
@@ -599,7 +601,7 @@ function Approval({ doc, runId, canAct, asking, setAsking }: ApprovalProps) {
   if (doc.approval.state === "signed") {
     return (
       <p className="prose" style={{ marginTop: 15 }}>
-        <Tag>{approvedBy(doc.approval.by)}</Tag> <span className="lbl">at {clock(doc.approval.at)}</span>
+        <Tag>{approvedBy(doc.approval.by, doc.approval.via)}</Tag> <span className="lbl">at {clock(doc.approval.at)}</span>
       </p>
     );
   }
@@ -607,7 +609,11 @@ function Approval({ doc, runId, canAct, asking, setAsking }: ApprovalProps) {
     return (
       <div style={{ marginTop: 15 }}>
         <p className="prose">
-          <Tag>Sent back by {doc.approval.by ?? "you"}</Tag> <span className="lbl">at {clock(doc.approval.at)}</span>
+          <Tag>
+            Sent back by {doc.approval.by ?? "you"}
+            {fromWhere(doc.approval.via)}
+          </Tag>{" "}
+          <span className="lbl">at {clock(doc.approval.at)}</span>
         </p>
         {doc.approval.note && <p className="quote">{doc.approval.note}</p>}
       </div>
@@ -1164,7 +1170,7 @@ export function RunView({ id }: { id: string }) {
       href: "#sec-plan",
       name: "Plan",
       state: waiting ? "gate" : doc.stages.planning,
-      says: waiting ? "Waiting for you" : doc.approval.state === "signed" ? approvedBy(doc.approval.by) : doc.approval.state === "declined" ? "Sent back" : STAGE_WORDS[doc.stages.planning],
+      says: waiting ? "Waiting for you" : doc.approval.state === "signed" ? approvedBy(doc.approval.by, doc.approval.via) : doc.approval.state === "declined" ? "Sent back" : STAGE_WORDS[doc.stages.planning],
     },
     {
       href: "#sec-changes",
@@ -1689,7 +1695,7 @@ export function RunView({ id }: { id: string }) {
                 <li key={answer.seq}>
                   <span className="lbl">{WHO[answer.ink]}</span>
                   asked to use <span className="path">{answer.tool}</span> on <span className="path">{answer.server}</span>.{" "}
-                  {answer.allowed ? "You allowed it." : answer.by === "you" ? "You said no, and it was not used." : "Nobody was there to ask, so it was not used."}
+                  {answer.allowed ? `You allowed it${fromWhere(answer.via)}.` : answer.by === "you" ? `You said no${fromWhere(answer.via)}, and it was not used.` : "Nobody was there to ask, so it was not used."}
                 </li>
               ))}
             </ul>

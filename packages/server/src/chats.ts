@@ -62,8 +62,8 @@ export interface ProposalView extends Proposal {
 
 export type ChatEventBody =
   | { type: "chat.started" }
-  /** What the person said. */
-  | { type: "chat.said"; text: string }
+  /** What the person said. `via` is where they said it when that was not the app itself, such as "discord". */
+  | { type: "chat.said"; text: string; via?: string }
   | { type: "chat.tool"; tool: string; target: string; ok: boolean; wrote?: { kind: "wiki" | "skill"; name: string } }
   /**
    * The aide asked for a tool that changes something outside the app, and waits for the person to say whether it
@@ -71,7 +71,7 @@ export type ChatEventBody =
    */
   | { type: "tool.asked"; ask: string; server: string; tool: string; arguments: string }
   /** The person's answer. "nobody" when the aide was stopped before they gave one. */
-  | { type: "tool.answered"; ask: string; allowed: boolean; by: "you" | "nobody" }
+  | { type: "tool.answered"; ask: string; allowed: boolean; by: "you" | "nobody"; via?: string }
   /** Shaped like a run's, so that what a conversation used is counted the same way. */
   | { type: "model.responded"; model: string; inputTokens: number; outputTokens: number }
   | { type: "chat.answered"; text: string }
@@ -81,7 +81,7 @@ export type ChatEventBody =
   /** The aide put up a run. It replaces the one it put up before, if that was not started. */
   | ({ type: "proposal.made" } & Proposal)
   /** The person started it. `changed` when they did so from the start form, where it can be changed first. */
-  | { type: "proposal.started"; proposal: string; run: string; title: string; changed?: true };
+  | { type: "proposal.started"; proposal: string; run: string; title: string; changed?: true; via?: string };
 
 export type ChatEvent = ChatEventBody & { seq: number; at: string };
 
@@ -122,7 +122,7 @@ interface Live {
   listeners: Set<(signal: ChatSignal) => void>;
   abort?: AbortController;
   /** The tools the aide is waiting to use until the person says they may, each with how to give the answer. */
-  asks: Map<string, (allowed: boolean) => void>;
+  asks: Map<string, (allowed: boolean, via?: string) => void>;
   /** The last line being written to the log, so that lines reach the file in the order they were made. */
   written: Promise<unknown>;
 }
@@ -545,7 +545,7 @@ export class ChatManager {
   }
 
   /** The person says something. The aide starts on its answer in the background; follow the stream to read it. */
-  async say(id: string, said: unknown): Promise<ChatSummary> {
+  async say(id: string, said: unknown, via?: string): Promise<ChatSummary> {
     const live = await this.open(id);
     const message = typeof said === "string" ? said.trim() : "";
     if (message === "") throw new RunError(400, "Write something to send.");
@@ -562,7 +562,7 @@ export class ChatManager {
     await this.options.runs.mayTalk();
     const abort = new AbortController();
     live.abort = abort;
-    await this.record(id, live, { type: "chat.said", text: message });
+    await this.record(id, live, { type: "chat.said", text: message, ...(via === undefined ? {} : { via }) });
     void this.answer(id, live, provider, abort).finally(() => {
       delete live.abort;
       this.tell(live, { type: "idle" });
@@ -637,13 +637,13 @@ export class ChatManager {
   private ask(id: string, live: Live, question: Parameters<AskPerson>[0], signal?: AbortSignal): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       const ask = randomBytes(4).toString("hex");
-      const settle = (allowed: boolean, by: "you" | "nobody"): void => {
+      const settle = (allowed: boolean, by: "you" | "nobody", via?: string): void => {
         if (!live.asks.delete(ask)) return;
         signal?.removeEventListener("abort", gone);
-        void this.record(id, live, { type: "tool.answered", ask, allowed, by }).then(() => resolve(allowed));
+        void this.record(id, live, { type: "tool.answered", ask, allowed, by, ...(via === undefined ? {} : { via }) }).then(() => resolve(allowed));
       };
       const gone = (): void => settle(false, "nobody");
-      live.asks.set(ask, (allowed) => settle(allowed, "you"));
+      live.asks.set(ask, (allowed, via) => settle(allowed, "you", via));
       void this.record(id, live, { type: "tool.asked", ask, server: question.server, tool: question.tool, arguments: question.arguments }).then(() => {
         if (signal?.aborted === true) gone();
         else signal?.addEventListener("abort", gone, { once: true });
@@ -652,12 +652,12 @@ export class ChatManager {
   }
 
   /** Say yes or no to a tool the aide is waiting to use. This is the person's to say, from their own page. */
-  async answerAsk(id: string, ask: string, allowed: unknown): Promise<void> {
+  async answerAsk(id: string, ask: string, allowed: unknown, via?: string): Promise<void> {
     const live = await this.open(id);
     if (typeof allowed !== "boolean") throw new RunError(400, "Say whether the tool may be used.");
     const settle = live.asks.get(ask);
     if (settle === undefined) throw new RunError(409, "Nothing is waiting for that answer any more.");
-    settle(allowed);
+    settle(allowed, via);
   }
 
   /** Put a run up in a conversation. It takes the place of the one put up before, unless that was started. */
@@ -680,7 +680,7 @@ export class ChatManager {
    * reaches it. The run is started the way the start form starts one, so the day's limits and everything else
    * that can refuse a run can refuse this one.
    */
-  async start(id: string, proposalId: string): Promise<RunSummary> {
+  async start(id: string, proposalId: string, via?: string): Promise<RunSummary> {
     const live = await this.open(id);
     const found = await this.proposal(id, proposalId);
     if (found.state === "started") throw new RunError(409, "This run has already been started.");
@@ -691,7 +691,7 @@ export class ChatManager {
     try {
       const { state: _state, run: _run, ...proposal } = found;
       const run = await this.options.runs.start(requestOf(proposal));
-      await this.record(id, live, { type: "proposal.started", proposal: proposalId, run: run.id, title: run.title });
+      await this.record(id, live, { type: "proposal.started", proposal: proposalId, run: run.id, title: run.title, ...(via === undefined ? {} : { via }) });
       return run;
     } finally {
       this.starting.delete(key);

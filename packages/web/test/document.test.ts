@@ -233,6 +233,20 @@ describe("a change the harness tried, in the case file", () => {
     expect(offered.commits).toHaveLength(2);
   });
 
+  it("keeps where the plan's answer and a tool's answer were given, when that was not the app", () => {
+    const answered = buildDocument([
+      ...story.slice(0, 2),
+      at(3, { type: "approval.requested", gate: "plan" }),
+      at(4, { type: "approval.resolved", gate: "plan", approved: true, by: "you", via: "discord" }),
+      at(5, { type: "tool.asked", ask: "a1", role: "developer", agent: "developer-1", server: "notes", tool: "create_note", arguments: "{}" }),
+      at(6, { type: "tool.answered", ask: "a1", allowed: false, by: "you", via: "discord" }),
+    ]);
+    expect(answered.approval).toMatchObject({ state: "signed", by: "you", via: "discord" });
+    expect(answered.answers).toMatchObject([{ tool: "create_note", allowed: false, by: "you", via: "discord" }]);
+    // Given in the app, there is nothing to say about where.
+    expect(buildDocument([...story.slice(0, 2), at(3, { type: "approval.resolved", gate: "plan", approved: true, by: "you" })]).approval).not.toHaveProperty("via");
+  });
+
   it("says that the reviewer sent a draft back when it was the reviewer", () => {
     const reviewed = [...story.slice(0, 4), at(5, { type: "gate.evaluated", gate: "review", subject: "T-1", passed: false, detail: "1 finding(s)" })];
     expect(buildDocument(reviewed).tasks[0]?.drafts[0]).toMatchObject({ verdict: "sent_back", sentBackBy: "reviewer" });

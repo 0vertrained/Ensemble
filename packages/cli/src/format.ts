@@ -27,7 +27,7 @@ export function describe(event: RunEvent): string | null {
     case "tool.asked":
       return `  WAITING for your answer: ${event.agent} wants to use ${event.server}.${event.tool}`;
     case "tool.answered":
-      return `  ${event.allowed ? "ALLOWED" : "NOT ALLOWED"} by ${event.by}`;
+      return `  ${event.allowed ? "ALLOWED" : "NOT ALLOWED"} by ${event.by}${event.via === undefined ? "" : ` (${event.via})`}`;
     case "task.assigned":
       return `  ${event.taskId} assigned to ${event.agent}`;
     case "gate.evaluated":
@@ -47,7 +47,7 @@ export function describe(event: RunEvent): string | null {
     case "approval.requested":
       return `  WAITING for your approval of the ${event.gate}${(event.cannotDo ?? 0) > 0 ? `. The team says it cannot do ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for` : ""}`;
     case "approval.resolved":
-      return `  ${event.approved ? "APPROVED" : "DECLINED"} by ${event.by}`;
+      return `  ${event.approved ? "APPROVED" : "DECLINED"} by ${event.by}${event.via === undefined ? "" : ` (${event.via})`}`;
     case "run.finished":
       return `DONE   ${event.status}${event.reason === undefined ? "" : `: ${event.reason}`}${(event.cannotDo ?? 0) > 0 ? `, with ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for not done` : ""}`;
     default:

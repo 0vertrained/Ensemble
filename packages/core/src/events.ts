@@ -119,8 +119,11 @@ export type EventBody =
    * says whether it may. `arguments` is exactly what would be sent to the tool.
    */
   | { type: "tool.asked"; ask: string; role: RoleId; agent: string; server: string; tool: string; arguments: string }
-  /** The owner's answer. `by` is who gave it; a call nobody could be asked about is answered by the harness. */
-  | { type: "tool.answered"; ask: string; allowed: boolean; by: string }
+  /**
+   * The owner's answer. `by` is who gave it; a call nobody could be asked about is answered by the harness.
+   * `via` is where a person gave it when that was not the app itself, such as "discord".
+   */
+  | { type: "tool.answered"; ask: string; allowed: boolean; by: string; via?: string }
   | { type: "artifact.accepted"; role: RoleId; agent: string; kind: ArtifactKind; subject?: string; artifact: unknown }
   | { type: "task.assigned"; taskId: string; agent: string }
   | { type: "task.completed"; taskId: string; agent: string }
@@ -189,7 +192,8 @@ export type EventBody =
   | { type: "wiki.consulted"; pages: { slug: string; title: string; by?: "words" | "meaning" | "both" }[]; of: number; meaning?: boolean }
   /** The plan waits for the owner. `cannotDo` is how many things the request asks for that the team said it has no way to do, when there are any. */
   | { type: "approval.requested"; gate: "plan"; cannotDo?: number }
-  | { type: "approval.resolved"; gate: "plan"; approved: boolean; by: string; note?: string }
+  /** The owner's answer to the plan. `via` is where they gave it when that was not the app itself, such as "discord". */
+  | { type: "approval.resolved"; gate: "plan"; approved: boolean; by: string; note?: string; via?: string }
   /**
    * A run that had stopped goes on from where its log ends. Everything before this event is kept: no answer the
    * log already holds is asked for again. `by` is who picked it up: a person, or the app when it started and

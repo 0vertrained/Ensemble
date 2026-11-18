@@ -1042,7 +1042,7 @@ export class RunManager {
   }
 
   /** Sign or decline the plan a run is waiting on. */
-  approve(id: string, decision: { approved: boolean; note?: string }): void {
+  approve(id: string, decision: { approved: boolean; note?: string }, via?: string): void {
     this.dir(id);
     const run = this.active.get(id);
     if (run?.decide === undefined) throw new RunError(409, "This run is not waiting for an answer to its plan.");
@@ -1050,21 +1050,22 @@ export class RunManager {
     if (!decision.approved && note === "") throw new RunError(400, "Say what should change, so the team knows why the plan was declined.");
     const decide = run.decide;
     delete run.decide;
-    decide({ approved: decision.approved, by: "you", ...(note === "" ? {} : { note }) });
+    // It is the owner's answer wherever they gave it. Where that was not the app itself, the log says where.
+    decide({ approved: decision.approved, by: "you", ...(note === "" ? {} : { note }), ...(via === undefined ? {} : { via }) });
   }
 
   /**
    * Say yes or no to a tool an agent of a run is waiting to use. The run writes the answer to its own log, and
    * on a yes it sends the tool what the person was shown.
    */
-  answer(id: string, ask: string, allowed: unknown): void {
+  answer(id: string, ask: string, allowed: unknown, via?: string): void {
     this.dir(id);
     if (typeof allowed !== "boolean") throw new RunError(400, "Say whether the tool may be used.");
     const run = this.active.get(id);
     const settle = run?.asks.get(ask);
     if (run === undefined || settle === undefined) throw new RunError(409, "Nothing is waiting for that answer any more.");
     run.asks.delete(ask);
-    settle({ allowed, by: "you" });
+    settle({ allowed, by: "you", ...(via === undefined ? {} : { via }) });
   }
 
   /**

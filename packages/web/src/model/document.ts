@@ -154,7 +154,8 @@ export interface RunDocument {
   prd?: Prd;
   architecture?: Architecture;
   design?: DesignSpec;
-  approval: { state: "none" | "waiting" | "signed" | "declined"; by?: string; note?: string; at?: string };
+  /** The plan's answer. `via` is where it was given when that was not the app itself, such as "discord". */
+  approval: { state: "none" | "waiting" | "signed" | "declined"; by?: string; note?: string; at?: string; via?: string };
   tasks: TaskView[];
   suite?: { files: { path: string; content: string }[]; covers: { criterion: string; test: string }[]; version: number };
   testRuns: TestRun[];
@@ -172,7 +173,7 @@ export interface RunDocument {
   /** Tools an agent is waiting to use until the person says it may, oldest first. `arguments` is exactly what would be sent. */
   asks: ToolAsk[];
   /** Every answer such a question was given: whose tool it was, and whether it was allowed. */
-  answers: { seq: number; agent: string; ink: Ink; server: string; tool: string; allowed: boolean; by: string }[];
+  answers: { seq: number; agent: string; ink: Ink; server: string; tool: string; allowed: boolean; by: string; via?: string }[];
   members: Member[];
   /** Calls a model has not answered yet. */
   writing: { agent: string; ink: Ink; kind: string; subject?: string }[];
@@ -314,7 +315,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
       case "tool.answered": {
         const asked = doc.asks.find((ask) => ask.id === event.ask);
         doc.asks = doc.asks.filter((ask) => ask.id !== event.ask);
-        if (asked !== undefined) doc.answers.push({ seq: event.seq, agent: asked.agent, ink: asked.ink, server: asked.server, tool: asked.tool, allowed: event.allowed, by: event.by });
+        if (asked !== undefined) doc.answers.push({ seq: event.seq, agent: asked.agent, ink: asked.ink, server: asked.server, tool: asked.tool, allowed: event.allowed, by: event.by, ...(event.via === undefined ? {} : { via: event.via }) });
         break;
       }
       case "artifact.accepted": {
@@ -441,6 +442,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
           by: event.by,
           at: event.at,
           ...(event.note === undefined ? {} : { note: event.note }),
+          ...(event.via === undefined ? {} : { via: event.via }),
         };
         doc.status = "running";
         break;

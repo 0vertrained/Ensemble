@@ -471,7 +471,7 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     case "tool.asked":
       return { text: `${event.agent} asks to use ${oneLine(event.tool)} on ${oneLine(event.server)}, and waits for your answer. /asks shows what would be sent.`, loud: true };
     case "tool.answered":
-      return { text: `  ${event.allowed ? "Allowed" : "Not allowed"} by ${oneLine(event.by)}.` };
+      return { text: `  ${event.allowed ? "Allowed" : "Not allowed"} by ${oneLine(event.by)}${fromWhere(event.via)}.` };
     case "task.assigned":
       return { text: `  ${event.taskId} goes to ${event.agent}` };
     case "task.completed":
@@ -501,7 +501,7 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     case "approval.requested":
       return { text: `The plan is ready, and waits for you.${(event.cannotDo ?? 0) > 0 ? " The team says it cannot do part of what was asked." : ""} /plan reads it.`, loud: true };
     case "approval.resolved":
-      return { text: `  The plan was ${event.approved ? "approved" : "sent back"} by ${oneLine(event.by)}.` };
+      return { text: `  The plan was ${event.approved ? "approved" : "sent back"} by ${oneLine(event.by)}${fromWhere(event.via)}.` };
     case "operator.paused":
     case "operator.resumed":
     case "operator.boosted":
@@ -567,6 +567,9 @@ export function readRun(events: readonly RunEvent[]): {
   const last = events.at(-1);
   return { title, body, ...(plan === undefined ? {} : { plan }), planWaits, asks: [...asks.values()], cannotDo, ...(last === undefined ? {} : { last }) };
 }
+
+/** Where a person gave an answer, when that was not the app itself. */
+const fromWhere = (via: string | undefined): string => (via === undefined ? "" : `, from ${via === "discord" ? "Discord" : oneLine(via)}`);
 
 /** What would be sent to a tool, set out to be read: JSON as lines, and anything else as it is. */
 function shown(sent: string): string {

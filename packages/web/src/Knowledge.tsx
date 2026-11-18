@@ -428,7 +428,7 @@ export function Chat({ id }: { id: string | undefined }): ReactNode {
               case "chat.said":
                 return (
                   <div className="talk-you" key={event.seq}>
-                    <span className="talk-who">You</span>
+                    <span className="talk-who">{event.via === "discord" ? "You, on Discord" : "You"}</span>
                     <p>{event.text}</p>
                   </div>
                 );
@@ -441,6 +441,7 @@ export function Chat({ id }: { id: string | undefined }): ReactNode {
                   <p className="talk-tool" key={event.seq}>
                     <span aria-hidden="true">+ </span>you started the run <a href={`#run-${event.run}`}>{event.title}</a>
                     {event.changed === true ? ", after changing it" : ""}
+                    {event.via === "discord" ? ", from Discord" : ""}
                   </p>
                 );
               case "tool.asked":

@@ -193,6 +193,7 @@ export interface RecordedDecision {
   approved: boolean;
   by: string;
   note?: string;
+  via?: string;
 }
 
 const keyOf = (kind: string, subject: string | undefined): string => `${kind}\u0000${subject ?? ""}`;
@@ -290,7 +291,7 @@ export class Replay {
           this.assigned.set(event.taskId, event.agent);
           break;
         case "approval.resolved":
-          this.decisions.push({ approved: event.approved, by: event.by, ...(event.note === undefined ? {} : { note: event.note }) });
+          this.decisions.push({ approved: event.approved, by: event.by, ...(event.note === undefined ? {} : { note: event.note }), ...(event.via === undefined ? {} : { via: event.via }) });
           break;
         case "command.ran":
           this.commands.push({
