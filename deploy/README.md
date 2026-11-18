@@ -125,19 +125,29 @@ To try both with a real model without touching this server: on GitHub, open the 
 
 Both are off until you set them up. Do the message first: a run that starts by itself has nobody watching when its plan is ready.
 
-**A message to your phone.** Messages travel through [ntfy](https://ntfy.sh), a free service, and from there through Apple's or Google's own notifications.
+**A message to your phone.** A message goes to one of two places, and from there through Apple's or Google's own notifications: a channel of yours on Discord, or the [ntfy](https://ntfy.sh) app. Choose the one you would rather have on your phone. For either, open the app at its Tailscale address, `http://ensemble:4317`, on the phone or on a computer. Use that address and not `localhost`: a message links back to the address the page was opened at.
+
+To a Discord channel:
+
+1. In Discord, choose a channel that only you read. A small server of your own, made for this, is the simplest: anyone who can read the channel reads these messages.
+2. Open that server's settings, go to **Integrations**, and make a new webhook. Choose the channel it posts to, and copy the webhook's URL.
+3. In the app, in **Settings**, under **Messages to your phone**, choose **A Discord channel**, paste the address, and press **Turn messages on**. One message is sent to try it. It is in the channel at once, and **Send a test** sends another.
+4. If the message is in the channel and your phone stayed quiet, set that channel's notifications in Discord to all messages. These messages mention nobody, so a channel set to mentions only stays silent.
+
+To the ntfy app:
 
 1. On your phone, install the **ntfy** app from the App Store or Google Play.
-2. Open the app at its Tailscale address, `http://ensemble:4317`, on the phone or on a computer. Use that address and not `localhost`: a message links back to the address the page was opened at.
-3. In **Settings**, under **Messages to your phone**, press **Turn messages on**. The app makes up a topic name, sends one message to try it, and shows the name.
-4. In the ntfy app, add a subscription and enter that name. The message from step 3 is there, and **Send a test** sends another.
+2. In **Settings**, under **Messages to your phone**, leave **The ntfy app** chosen and press **Turn messages on**. The app makes up a topic name, sends one message to try it, and shows the name.
+3. In the ntfy app, add a subscription and enter that name. The message from step 2 is there, and **Send a test** sends another.
 
 What to know:
 
 - **What a message holds.** Which run it is about, why it needs you, and a link to it. Never code, a plan or what an agent wrote. Untick **Name the run** to leave the run's title out too.
-- **The topic's name is the lock.** Anyone who has it can read these messages and send you one. Do not post it anywhere. **New topic name** makes another and cuts the old one off; follow the new one on the phone afterwards.
+- **Nothing is answered from a message.** It tells you, and that is all. A plan is approved in the app, which the message links to.
+- **On Discord, the webhook's address is the lock.** Anyone who has it can post to the channel. It is kept on this server and never shown again. **Forget the saved address** makes this server forget it; to cut the address off for good, delete the webhook in Discord.
+- **On ntfy, the topic's name is the lock.** Anyone who has it can read these messages and send you one. Do not post it anywhere. **New topic name** makes another and cuts the old one off; follow the new one on the phone afterwards.
 - **The link opens only on your network.** It is the app's Tailscale address, so tapping a message works while Tailscale is on.
-- **A server of your own.** Under **Where they go** you can name a ntfy server you run, with its access token. The token is kept on this server and never shown again. It has to be reachable from the internet: the firewall here does not let this server open connections to other devices on your Tailscale network. For an iPhone, ntfy's own guide says such a server has to set `upstream-base-url` to `https://ntfy.sh`, or the phone is not notified.
+- **A ntfy server of your own.** Under **A ntfy server of your own** you can name a server you run, with its access token. The token is kept on this server and never shown again. It has to be reachable from the internet: the firewall here does not let this server open connections to other devices on your Tailscale network. For an iPhone, ntfy's own guide says such a server has to set `upstream-base-url` to `https://ntfy.sh`, or the phone is not notified.
 
 **A standing order.** **Standing orders**, on the first screen, holds requests that start without your press.
 
