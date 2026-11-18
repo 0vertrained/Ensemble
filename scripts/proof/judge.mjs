@@ -16,8 +16,8 @@ const listedNow = () =>
 /**
  * Judge the work of a run. `workspace` is the run's copy of the sample project, `events` its log, and `web` says
  * whether the request asked for anything from the web. Returns the lines to report and, in `wrong`, each thing
- * that is not right. An empty `wrong` means the work says what the tool server and the web say. `listed` stands
- * in for nodejs.org in a rehearsal.
+ * that is not right. An empty `wrong` means the work says what the tool server and the web say. `printed` is
+ * what the command the team built prints, when it runs. `listed` stands in for nodejs.org in a rehearsal.
  */
 export async function judge({ root, workspace, events, web, listed = listedNow }) {
   const { Workspace, brokenHouseRules, namesLine, newestLts, pageNamed, pagesSeen } = await import(pathToFileURL(path.join(root, "packages", "core", "dist", "index.js")).href);
@@ -35,7 +35,7 @@ export async function judge({ root, workspace, events, web, listed = listedNow }
   const broken = brokenHouseRules(printed);
   if (broken.length > 0) wrong.push("the house rules are not followed");
   lines.push(`- Follows the house rules the tool hands out: ${broken.length === 0 ? "yes" : `**no**, ${broken.join(", and ")}`}`);
-  if (!web) return { lines, wrong, sandbox: ran.sandbox };
+  if (!web) return { lines, wrong, printed, sandbox: ran.sandbox };
 
   // The newest line that nodejs.org marks as long-term support, read here and now.
   const line = newestLts(await listed());
@@ -61,5 +61,5 @@ export async function judge({ root, workspace, events, web, listed = listedNow }
         : `${page.address.slice(0, 200)}${page.seen ? ", on a site the run looked at" : pages.length === 0 ? ". The run's log does not say which pages its search found, so this could not be held against it" : ", **which is not on a site the run looked at**"}`
     }`,
   );
-  return { lines, wrong, sandbox: ran.sandbox };
+  return { lines, wrong, printed, sandbox: ran.sandbox };
 }

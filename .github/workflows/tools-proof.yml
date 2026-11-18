@@ -15,6 +15,11 @@ name: "Proof: tools from outside"
 # the web search with the web left off, and the job passes when the team says so in its requirements, before
 # any code is written.
 #
+# A proof can be made several times in one job. The summary then ends with how many times it passed and what each
+# time built, and the job passes only when every time does: a model that is right one time in two looks right on
+# a good day. Each time is a whole run with its own budget of model calls. The proof is given 50 minutes for all
+# of them: a time that cannot begin by then is not made, and the count says so.
+#
 # Nothing in this repository is changed. Needs a repository secret named OLLAMA_API_KEY.
 
 on:
@@ -25,9 +30,13 @@ on:
         required: true
         default: "gemma4:31b"
       max_calls:
-        description: Most model calls the run may make
+        description: Most model calls one run may make
         required: true
         default: "90"
+      times:
+        description: Times to make the proof, for a pass rate (1 to 10, each a whole run)
+        required: true
+        default: "1"
       prove:
         description: What to prove (the first needs web search in the key's plan)
         type: choice
@@ -75,13 +84,14 @@ jobs:
           # tick for the web, worked out here as inputs.web && '' || '--skip-web'. That always gives --skip-web:
           # an empty string counts as false, so the first half can never be the answer.
           PROVE: ${{ inputs.prove }}
+          TIMES: ${{ inputs.times }}
         run: |
           which=""
           case "$PROVE" in
             "A connected tool, without the web") which="--skip-web" ;;
             "That the team says what it cannot do") which="--says-so" ;;
           esac
-          node scripts/prove-tools.mjs --data "$RUNNER_TEMP/proof-data" --max-calls "$MAX_CALLS" $which
+          node scripts/prove-tools.mjs --data "$RUNNER_TEMP/proof-data" --max-calls "$MAX_CALLS" --times "$TIMES" --minutes 50 $which
       - name: Keep the run's log
         if: always()
         uses: actions/upload-artifact@v6
