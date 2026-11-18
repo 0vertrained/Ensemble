@@ -33,3 +33,4 @@ export * from "./calls.js";
 export * from "./evals/reviewer-cases.js";
 export * from "./evals/reviewer-check.js";
 export * from "./evals/benchmark.js";
+export * from "./evals/tools-proof.js";
