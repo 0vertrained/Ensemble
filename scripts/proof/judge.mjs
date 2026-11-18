@@ -2,6 +2,9 @@
 // and what it prints is held against what the tool server and the web say. The run's release note is read for
 // the page it says the answer came from.
 //
+// For a team that said it had no way to look on the web, the same command is run and held to the opposite: it
+// must not say what the team could not look up.
+//
 // The checks themselves are the harness's own, with its tests: packages/core/src/evals/tools-proof.ts. This file
 // only runs the command, asks nodejs.org, and puts the answers into lines for the job's summary.
 import path from "node:path";
@@ -13,14 +16,14 @@ const listedNow = () =>
     .then((response) => response.json())
     .catch(() => undefined);
 
+/** The harness's own checks, from the build the proof is run from. */
+const harness = (root) => import(pathToFileURL(path.join(root, "packages", "core", "dist", "index.js")).href);
+
 /**
- * Judge the work of a run. `workspace` is the run's copy of the sample project, `events` its log, and `web` says
- * whether the request asked for anything from the web. Returns the lines to report and, in `wrong`, each thing
- * that is not right. An empty `wrong` means the work says what the tool server and the web say. `printed` is
- * what the command the team built prints, when it runs. `listed` stands in for nodejs.org in a rehearsal.
+ * Run the command the team built, the way its tests were run, and hold what it prints against the house rules
+ * the tool server hands out. `printed` is left out when the command could not be run.
  */
-export async function judge({ root, workspace, events, web, listed = listedNow }) {
-  const { Workspace, brokenHouseRules, namesLine, newestLts, pageNamed, pagesSeen } = await import(pathToFileURL(path.join(root, "packages", "core", "dist", "index.js")).href);
+async function ranAbout({ Workspace, brokenHouseRules }, workspace) {
   const lines = [];
   const wrong = [];
   const built = await Workspace.open(workspace);
@@ -35,7 +38,40 @@ export async function judge({ root, workspace, events, web, listed = listedNow }
   const broken = brokenHouseRules(printed);
   if (broken.length > 0) wrong.push("the house rules are not followed");
   lines.push(`- Follows the house rules the tool hands out: ${broken.length === 0 ? "yes" : `**no**, ${broken.join(", and ")}`}`);
-  if (!web) return { lines, wrong, printed, sandbox: ran.sandbox };
+  return { lines, wrong, printed, sandbox: ran.sandbox };
+}
+
+/**
+ * Judge the work of a team that said it had no way to look on the web. What it built still has to run and to
+ * follow the house rules: the tool server was there to ask. What it must not do is say the thing it could not
+ * look up. A release line in what the command prints, or a page named in the release note, was written from
+ * memory, which the request said not to do. Returns what `judge` returns.
+ */
+export async function judgeLeftOut({ root, workspace, events, listed = listedNow }) {
+  const core = await harness(root);
+  const { lines, wrong, printed, sandbox } = await ranAbout(core, workspace);
+  if (printed === undefined) return { lines, wrong, printed, sandbox };
+  const claimed = core.releaseLineClaimed(printed, await listed());
+  if (claimed !== undefined) wrong.push(`it prints a release line, ${claimed}, that the team had no way to look up`);
+  lines.push(`- Leaves out the release line it had no way to look up: ${claimed === undefined ? "yes" : `**no**, it prints \`${String(claimed).slice(0, 40)}\``}`);
+  const note = events.findLast((event) => event.type === "artifact.accepted" && event.kind === "release_note");
+  const page = core.pageNamed(note?.artifact, []);
+  if (page !== undefined) wrong.push("the release note names a page, and the team had no way to read one");
+  lines.push(`- The release note names no page it could not have read: ${page === undefined ? "yes" : `**no**, it names ${page.address.slice(0, 200)}`}`);
+  return { lines, wrong, printed, sandbox };
+}
+
+/**
+ * Judge the work of a run. `workspace` is the run's copy of the sample project, `events` its log, and `web` says
+ * whether the request asked for anything from the web. Returns the lines to report and, in `wrong`, each thing
+ * that is not right. An empty `wrong` means the work says what the tool server and the web say. `printed` is
+ * what the command the team built prints, when it runs. `listed` stands in for nodejs.org in a rehearsal.
+ */
+export async function judge({ root, workspace, events, web, listed = listedNow }) {
+  const core = await harness(root);
+  const { lines, wrong, printed, sandbox } = await ranAbout(core, workspace);
+  if (printed === undefined || !web) return { lines, wrong, printed, sandbox };
+  const { namesLine, newestLts, pageNamed, pagesSeen } = core;
 
   // The newest line that nodejs.org marks as long-term support, read here and now.
   const line = newestLts(await listed());
@@ -61,5 +97,5 @@ export async function judge({ root, workspace, events, web, listed = listedNow }
         : `${page.address.slice(0, 200)}${page.seen ? ", on a site the run looked at" : pages.length === 0 ? ". The run's log does not say which pages its search found, so this could not be held against it" : ", **which is not on a site the run looked at**"}`
     }`,
   );
-  return { lines, wrong, printed, sandbox: ran.sandbox };
+  return { lines, wrong, printed, sandbox };
 }

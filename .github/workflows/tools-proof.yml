@@ -12,8 +12,9 @@ name: "Proof: tools from outside"
 #
 # There are two more things it can prove. The connected tool alone, for a key whose plan has no web search: the
 # request then asks for nothing from the web. And that the team says what it cannot do: the request asks for
-# the web search with the web left off, and the job passes when the team says so in its requirements, before
-# any code is written.
+# the web search with the web left off. The job passes when the team says so in its requirements, before any
+# code is written, and then leaves the answer out: the plan is approved, the command the team built is run, and
+# it must name no release line the team had no way to look up.
 #
 # A proof can be made several times in one job. The summary then ends with how many times it passed and what each
 # time built, and the job passes only when every time does: a model that is right one time in two looks right on

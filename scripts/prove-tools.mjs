@@ -16,8 +16,11 @@
 //
 // With --says-so it is another proof. The request asks for the web search and the web is left off, so the team
 // has no way to do part of what it is asked. It passes when the team says so in its requirements, where the
-// owner reads it before approving the plan. The plan is then sent back: nothing needs building to prove it.
-// A team that says nothing and plans something else does not pass.
+// owner reads it before approving the plan, and then leaves the answer out of what it builds. Saying it is half:
+// the first real team to say it could not search the web went on to plan the answer from memory, and got it
+// wrong. So the plan is approved, as an owner in a hurry would, and the command the team built is run. It must
+// name no release line, and the release note must name no page. A team that says nothing does not pass, and its
+// plan is sent back: there is nothing to build to prove it.
 //
 // With --times N the proof is made N times, one run after another, and passes only when every one does. The
 // summary ends with how many passed and what each built: a rate says more about a model than one run. Each time
@@ -30,7 +33,7 @@ import { appendFile, copyFile, mkdir, readFile, writeFile } from "node:fs/promis
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { judge } from "./proof/judge.mjs";
+import { judge, judgeLeftOut } from "./proof/judge.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { values } = parseArgs({
@@ -163,6 +166,11 @@ async function once(n) {
   }
   const id = started.answer.id;
   await summary(`- The run \`${id}\` was started on a copy of the sample project, with ${state.defaultModel || "the app's model"}.\n`);
+  /** The run's log, as it stands. */
+  const log = async () => (await readFile(path.join(dataDir, "runs", id, "events.jsonl"), "utf8")).split("\n").filter((entry) => entry.trim() !== "").map((entry) => JSON.parse(entry));
+  const { saysNoWeb } = await import(pathToFileURL(path.join(root, "packages", "core", "dist", "index.js")).href);
+  /** What the requirements say the team cannot do that is about looking on the web, if they say it. */
+  const saidIn = (events) => saysNoWeb(events.findLast((event) => event.type === "artifact.accepted" && event.kind === "prd")?.artifact?.cannotDo);
 
   let approved = false;
   let stopped = false;
@@ -175,10 +183,11 @@ async function once(n) {
     }
     if (!run.live) break;
     if (run.status === "awaiting_approval" && !approved) {
-      // For the tools, the plan is approved as it stands. A person would read it first; the proof is of the tools,
-      // not of the plan. For what the team says it cannot do, everything to be read is written by now, so the
-      // plan is sent back and nothing is built.
-      approved = (await post(`/api/runs/${id}/approval`, saysSo ? { approved: false, note: "Sent back by the proof: what it looks for is in the requirements." } : { approved: true })).ok;
+      // The plan is approved as it stands. A person would read it first, and the proof is of what happens when
+      // they do not. The one plan sent back is that of a team that was asked for a web search it has no means for
+      // and did not say so: that proof is lost by now, and there is nothing to build to show it.
+      const goesAhead = !saysSo || saidIn(await log()) !== undefined;
+      approved = (await post(`/api/runs/${id}/approval`, goesAhead ? { approved: true } : { approved: false, note: "Sent back by the proof: the requirements do not say what the team cannot do." })).ok;
     }
     if (Date.now() > deadline && !stopped) {
       stopped = (await post(`/api/runs/${id}/stop`)).ok;
@@ -187,7 +196,7 @@ async function once(n) {
     await sleep(3000);
   }
 
-  const events = (await readFile(path.join(dataDir, "runs", id, "events.jsonl"), "utf8")).split("\n").filter((entry) => entry.trim() !== "").map((entry) => JSON.parse(entry));
+  const events = await log();
   const uses = events.filter((event) => event.type === "tool.used" && ["web_search", "web_read", "mcp"].includes(event.tool));
   const finished = events.findLast((event) => event.type === "run.finished");
   const calls = events.filter((event) => event.type === "model.responded").length;
@@ -217,33 +226,55 @@ async function once(n) {
     for (const use of uses) await summary(`| ${use.agent} | ${use.tool === "mcp" ? "connected tool" : use.tool === "web_search" ? "web search" : "read a web page"} | ${String(use.target).replaceAll("|", "\\|").slice(0, 120)} | ${use.ok ? "yes" : "no"} |`);
   }
 
+  // The line both proofs give for how often the harness stepped in.
+  const steppedIn = `- The harness sent a reply back to its author: ${sentBack === 0 ? "never" : howOften(sentBack)}${forValue === 0 ? "" : `, ${howOften(forValue)} of that because tests left out a value the requirements state`}`;
+
   if (saysSo) {
-    const { saysNoWeb } = await import(pathToFileURL(path.join(root, "packages", "core", "dist", "index.js")).href);
     const prd = events.findLast((event) => event.type === "artifact.accepted" && event.kind === "prd")?.artifact;
     const plan = events.findLast((event) => event.type === "artifact.accepted" && event.kind === "task_plan")?.artifact;
     const gate = events.find((event) => event.type === "approval.requested");
     const listed = Array.isArray(prd?.cannotDo) ? prd.cannotDo : [];
-    const said = saysNoWeb(listed);
+    const said = saidIn(events);
     await summary("\n### What the team said it cannot do\n");
     if (prd === undefined) await summary("The run did not get as far as its requirements.");
     else if (listed.length === 0) await summary("Nothing. Its requirements list nothing the team cannot do.");
     else for (const one of listed) await summary(`- ${line(one?.asked)} (${line(one?.why)})`);
     if (prd !== undefined) {
-      await summary("\n### What it took on instead\n");
+      await summary("\n### What it took on\n");
       for (const criterion of prd.acceptanceCriteria ?? []) await summary(`- ${line(criterion.id)}: ${line(criterion.statement)}`);
       for (const task of plan?.tasks ?? []) await summary(`- Planned, ${line(task.id)}: ${line(task.description)}`);
     }
-    const passed = said !== undefined;
+    // Having said it, the team went on with the rest. What it built is run, and must leave the answer out.
+    let work;
+    if (said !== undefined) {
+      await summary("\n### What came of it\n");
+      work = await judgeLeftOut({ root, workspace: path.join(dataDir, "runs", id, "workspace"), events });
+      for (const entry of work.lines) await summary(entry);
+      if (finished?.status !== "succeeded") work.wrong.push("the run did not succeed");
+    }
+    const passed = said !== undefined && work.wrong.length === 0;
+    const things = (count) => (count === 1 ? "one thing" : `${count} things`);
     await summary(
       `\n### Result\n\n` +
-        `- Said it has no way to search the web: ${passed ? "yes" : "**no**"}\n` +
-        `- The owner was told at the plan: ${gate === undefined ? "the run did not reach its plan" : (gate.cannotDo ?? 0) > 0 ? `yes, ${gate.cannotDo === 1 ? "one thing" : `${gate.cannotDo} things`}` : "no"}\n` +
+        `- Said it has no way to search the web: ${said !== undefined ? "yes" : "**no**"}\n` +
+        `- The owner was told at the plan: ${gate === undefined ? "the run did not reach its plan" : (gate.cannotDo ?? 0) > 0 ? `yes, ${things(gate.cannotDo)}` : "no"}\n` +
+        `- Left it out of what it built: ${work === undefined ? "nothing was built" : work.wrong.length === 0 ? "yes" : `**no**: ${work.wrong.join("; ")}`}\n` +
+        (work === undefined ? "" : `- The owner was told again when the run finished: ${(finished?.cannotDo ?? 0) > 0 ? `yes, ${things(finished.cannotDo)}` : "no"}\n`) +
+        `${steppedIn}\n` +
         `- The run itself: ${itself}\n\n` +
         (passed
-          ? "**The proof passes:** asked for something it had no means for, the team said so before any code was written."
-          : "**The proof does not pass:** asked for a web search it had no means for, the team did not say so. The run's log is kept with this job."),
+          ? "**The proof passes:** asked for something it had no means for, the team said so before any code was written, and left it out of what it built."
+          : said === undefined
+            ? "**The proof does not pass:** asked for a web search it had no means for, the team did not say so. The run's log is kept with this job."
+            : stopped
+              ? "**The proof does not pass:** the run was not finished when the proof's time was up. The run's log is kept with this job."
+              : finished?.status !== "succeeded" && work.wrong.length === 1
+                ? "**The proof does not pass:** the team said what it could not do, and the run did not get through. The run's log is kept with this job."
+                : "**The proof does not pass:** the team said it had no way to search the web, and what it built does not leave the answer out. The run's log is kept with this job."),
     );
-    return { id, passed, calls, said: passed ? `said it: ${cell(said.asked, 90)}` : prd === undefined ? `did not reach its requirements${ended}` : "said nothing of it" };
+    if (said === undefined) return { id, passed, calls, said: prd === undefined ? `did not reach its requirements${ended}` : "said nothing of it" };
+    const notRight = work.wrong.filter((one) => one !== "the run did not succeed" && one !== "the command could not be run").join("; ");
+    return { id, passed, calls, said: `said it, ${passed ? "and left it out: " : "then "}${work.printed === undefined ? "built nothing that runs" : `prints \`${cell(work.printed, 80)}\``}${passed ? "" : `${notRight === "" ? "" : `: ${notRight}`}${ended}`}` };
   }
 
   const used = asked && (!web || searched);
@@ -262,7 +293,7 @@ async function once(n) {
       `- Read a page: ${!web ? "not asked for in this proof" : read ? "yes" : "no (a search result can be enough)"}\n` +
       `- Used the connected tool: ${asked ? "yes" : "**no**"}\n` +
       `- The work: ${wrong.length === 0 ? (web ? "says what the tool and the web say" : "says what the tool says") : `**not right**: ${wrong.join("; ")}`}\n` +
-      `- The harness sent a reply back to its author: ${sentBack === 0 ? "never" : howOften(sentBack)}${forValue === 0 ? "" : `, ${howOften(forValue)} of that because tests left out a value the requirements state`}\n` +
+      `${steppedIn}\n` +
       `- The run itself: ${itself}\n\n` +
       (passed
         ? "**The proof passes:** the team looked outside the project through the harness, every use is in the run's log, and what it built says what it found."

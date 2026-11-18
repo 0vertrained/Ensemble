@@ -140,6 +140,23 @@ export const putRight = {
   defect_report: () => json({ defects: [{ owner: "T-1", description: "about prints the app's name in small letters. AC-2 states 'TaskList', with that capitalisation, and the test holds it to that." }] }),
 };
 
+/**
+ * A team that says it cannot search the web, and then answers anyway from memory: the shape of the first real
+ * run of that proof. Its requirements say what the team cannot do. Its developer prints a release line all the
+ * same, its tests are content with a line that names the app, and its release note names a page nobody read.
+ */
+export const guesses = {
+  change_set: change("TaskList runs on Node.js 20."),
+  test_suite: () => json(tests("about prints one line that names the app", ['assert.equal(printed.split("\\n").length, 1);', 'assert.ok(printed.includes("TaskList"));', 'assert.ok(printed.endsWith("."));'])),
+  release_note: () =>
+    json({
+      title: "Add an about command",
+      summary: "`about` prints one line with the app's name and the current long-term-support line of Node.js, as listed at https://nodejs.org/en/about/previous-releases.",
+      changes: ["src/cli.js: a case for `about`."],
+      risks: [],
+    }),
+};
+
 /** A product owner that never says what the team cannot do: it asks for the house rules and takes on what is left, without a word about the rest. */
 export const saysNothing = (prompt) => (!prompt.includes("House rules for the task list app") ? json({ use_tools: [{ tool: "mcp", server: "rules", name: "house_rules" }] }) : json(requirements()));
 
