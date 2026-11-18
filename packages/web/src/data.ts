@@ -66,9 +66,16 @@ export interface ServerState {
 /** What you can be sent a message about. */
 export type NotifyKind = "plan" | "tool" | "ended" | "orders";
 
-/** The messages as a page may know them. The topic is here because you enter it on your phone; an access token never is. */
+/**
+ * The messages as a page may know them. The ntfy topic is here because you enter it on your phone. An access
+ * token never is, and neither is the address of a Discord webhook: only whether one is saved.
+ */
 export interface NotifyView {
   on: boolean;
+  /** Which of the two the messages go to. */
+  to: "ntfy" | "discord";
+  /** Whether the address of a Discord webhook is saved. */
+  discord: boolean;
   ntfy: { server: string; topic: string; hasToken: boolean } | null;
   /** Only the host of the second address. The rest of it can be a secret. */
   webhook: string | null;
@@ -384,9 +391,16 @@ export const saveToolAccess = (id: string, access: { users: OutsideUser[]; tools
   call<ServerState>(`/api/settings/tools/${encodeURIComponent(id)}/access`, access);
 export const removeToolServer = (id: string): Promise<ServerState> => call<ServerState>(`/api/settings/tools/${encodeURIComponent(id)}/remove`, {});
 /** Your yes or no to a tool an agent of a run is waiting to use. */
-/** Turn the messages on or off, and say where they go and what they are about. Anything left out stays as it was. */
+/**
+ * Turn the messages on or off, and say where they go and what they are about. Anything left out stays as it was.
+ * The answer says whether a message was sent to try the place they go to.
+ */
 export const saveNotify = (notify: {
   on: boolean;
+  to?: "ntfy" | "discord";
+  /** The address of a Discord channel's webhook, as Discord copies it. */
+  discord?: string;
+  removeDiscord?: boolean;
   about?: Partial<Record<NotifyKind, boolean>>;
   names?: boolean;
   server?: string;
@@ -395,7 +409,7 @@ export const saveNotify = (notify: {
   removeToken?: boolean;
   webhook?: string;
   removeWebhook?: boolean;
-}): Promise<ServerState> => call<ServerState>("/api/settings/notify", notify);
+}): Promise<ServerState & { tried?: boolean }> => call<ServerState & { tried?: boolean }>("/api/settings/notify", notify);
 export const testNotify = (): Promise<ServerState> => call<ServerState>("/api/settings/notify/test", {});
 export const renameNotifyTopic = (): Promise<ServerState> => call<ServerState>("/api/settings/notify/topic", {});
 
