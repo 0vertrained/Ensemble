@@ -656,6 +656,8 @@ function describeRequest(request: ToolRequest): string {
       return `web_search "${request.query}"`;
     case "web_read":
       return `web_read ${request.url}`;
+    case "run":
+      return `run \`${request.command}\``;
     case "mcp":
       return `${request.server}.${request.name} ${JSON.stringify(request.arguments ?? {}).slice(0, 200)}`;
   }

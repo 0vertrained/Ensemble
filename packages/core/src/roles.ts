@@ -24,7 +24,11 @@ export type RoleId =
  * the servers they added. Holding it hands a role nothing by itself. The owner chooses, for each of those, which
  * roles get it.
  */
-export type Capability = "repo.read" | "wiki.read" | "outside.use" | "workspace.write" | "tests.write" | "github.write";
+/**
+ * `commands.run` is the say-so to run a command at a desk: a copy of the project, shut in the sandbox. It is the
+ * developer's alone. QA is kept from the implementation, and a command could read it.
+ */
+export type Capability = "repo.read" | "wiki.read" | "outside.use" | "workspace.write" | "tests.write" | "github.write" | "commands.run";
 
 /** Routine roles run on the cheap model, judgment-heavy roles on the strong one. */
 export type ModelTier = "fast" | "strong";
@@ -93,7 +97,7 @@ export const ROLES: Record<RoleId, Role> = {
       "nothing else. Follow the architecture's contracts exactly. When you receive review findings or a " +
       "defect, fix the cause, not the symptom.",
     produces: ["change_set"],
-    capabilities: ["repo.read", "wiki.read", "outside.use", "workspace.write"],
+    capabilities: ["repo.read", "wiki.read", "outside.use", "workspace.write", "commands.run"],
     tier: "strong",
   },
   reviewer: {

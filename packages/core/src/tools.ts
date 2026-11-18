@@ -44,6 +44,8 @@ export const ToolRequest = z.discriminatedUnion("tool", [
   /** The web, where the owner has let the team use it: a search, and one page read as text. */
   z.object({ tool: z.literal("web_search"), query: z.string().min(2).max(300) }),
   z.object({ tool: z.literal("web_read"), url: z.string().min(4).max(2000) }),
+  /** A command, run at the agent's desk: a copy of the project, shut in the sandbox. */
+  z.object({ tool: z.literal("run"), command: z.string().min(1).max(2000) }),
   /** A tool on a server the owner has connected: which server, which of its tools, and what to give it. */
   z.object({ tool: z.literal("mcp"), server: z.string().min(1).max(40), name: z.string().min(1).max(120), arguments: z.record(z.string(), z.unknown()).optional() }),
 ]);
@@ -107,6 +109,8 @@ export function toolTarget(request: ToolRequest): string {
       return request.page;
     case "web_read":
       return request.url;
+    case "run":
+      return request.command;
     case "mcp":
       return `${request.server}.${request.name}`;
   }
@@ -445,6 +449,66 @@ export class WebLookup implements ToolBox {
         return { ok: true, output: `# ${page.title}\n${url}\n\n${body}` };
       }
       return fail(`${request.tool} is not a way of looking on the web`);
+    } catch (error) {
+      return fail(error instanceof Error ? error.message : String(error));
+    }
+  }
+}
+
+/** How much of what a command printed is handed back. The end is kept: that is where a failure says why. */
+const COMMAND_OUTPUT_CHARS = 8_000;
+
+/** Where an agent's commands run, and how long one may take. */
+export interface CommandToolsOptions {
+  /** The desk to run at. Asked for each time, so that a desk made after the last change is the one used. */
+  desk: () => Promise<Pick<Workspace, "run" | "isolated">>;
+  timeoutMs: number;
+}
+
+/**
+ * Running a command, for an agent that has a desk: a copy of the project that holds its own latest change.
+ *
+ * Until this, every command a run executed came from configuration, and a model chose none of them. A model's
+ * own command is a different thing, so it runs under two rules. It runs only shut in the sandbox, with no
+ * network: on a machine that has no sandbox it is refused, and the agent is told why. And it runs at a desk,
+ * never in the workspace, so nothing it writes reaches the project. A change still gets there one way, as a
+ * change set that a reviewer has read.
+ */
+export class CommandTools implements ToolBox {
+  readonly needs = ["commands.run"] as const;
+  readonly about = {
+    heading: "Running a command",
+    invite: "You can run a command at your desk before you answer.",
+    example: `{"use_tools": [{"tool": "run", "command": "node --test test/"}]}`,
+    where: "at what a command prints",
+    sample: `{"tool": "run", "command": "node --test test/"}`,
+  };
+
+  constructor(private readonly options: CommandToolsOptions) {}
+
+  handles(tool: ToolRequest["tool"]): boolean {
+    return tool === "run";
+  }
+
+  describe(): string {
+    return (
+      `- {"tool": "run", "command": "node --test test/"} runs a shell command at your desk and returns what it printed and its exit code. ` +
+      `Your desk is a copy of the project that holds your own latest change, shut in a sandbox with no network. ` +
+      `Use it to run the tests, to try the code, or to look around. What a command writes is thrown away with the desk: ` +
+      `to change a file, put it in your change.`
+    );
+  }
+
+  async run(request: ToolRequest): Promise<ToolResult> {
+    if (request.tool !== "run") return fail(`${request.tool} is not a command`);
+    try {
+      const desk = await this.options.desk();
+      // A model wrote this command. It runs shut in, or not at all.
+      if (!desk.isolated) return fail("Not run: a command from an agent runs only inside a sandbox, and this machine has none. Answer from the files.");
+      const result = await desk.run(request.command, this.options.timeoutMs);
+      const said = result.outputTail.trimEnd().slice(-COMMAND_OUTPUT_CHARS);
+      const how = result.stoppedFor === "disk" ? "stopped by the harness: the disk was nearly full" : result.timedOut ? `stopped after ${Math.round(this.options.timeoutMs / 1000)} seconds` : `exit code ${result.exitCode}`;
+      return { ok: result.exitCode === 0 && !result.timedOut, output: `${said === "" ? "(it printed nothing)" : said}\n[${how}]` };
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
     }

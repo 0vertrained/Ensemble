@@ -98,7 +98,7 @@ describe("an agent with repository tools", () => {
   });
 
   it("tells the agent when a request made no sense, without running anything", async () => {
-    const { runner, provider, call, used } = await harness([{ use_tools: [{ tool: "run", command: "rm -rf /" }] }, review]);
+    const { runner, provider, call, used } = await harness([{ use_tools: [{ tool: "shell", script: "rm -rf /" }] }, review]);
     expect(await runner.produce(call)).toEqual(review);
     expect(provider.requests[1]?.prompt).toContain("That request could not be run");
     expect(used().map((e) => [e.tool, e.ok])).toEqual([["invalid", false]]);
