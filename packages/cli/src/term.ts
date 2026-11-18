@@ -492,6 +492,8 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
       };
     case "commit.made":
       return { text: `  recorded as ${event.sha.slice(0, 7)} on ${oneLine(event.branch)}: ${clip(oneLine(event.message), 120)}` };
+    case "pull_request.opened":
+      return { text: `A ${event.draft ? "draft " : ""}pull request was opened on ${oneLine(event.repo)}, number ${event.number}: ${clip(oneLine(event.url), 160)}`, loud: true };
     case "command.ran":
       return { text: `  ran ${clip(oneLine(event.command), 60)}: ${event.exitCode === 0 ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}, ${(event.durationMs / 1000).toFixed(1)} s` };
     case "wiki.consulted":

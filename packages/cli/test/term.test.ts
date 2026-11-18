@@ -196,6 +196,11 @@ describe("what the terminal prints", () => {
     expect(eventLine(event({ type: "files.written", agent: "developer-1", paths: ["src/basket.js"], removed: ["src/cart.js"] }))?.text).toBe("  developer-1 wrote src/basket.js, and removed src/cart.js");
     expect(eventLine(event({ type: "files.written", agent: "developer-1", paths: [], removed: ["src/old.js"] }))?.text).toBe("  developer-1 removed src/old.js");
     expect(eventLine(event({ type: "commit.made", sha: "0a3e004f9ee950f788f2bfa57090a1a67e045805", message: "T-1: Add the about\u001b[31m command", branch: "ensemble/run-1", taskId: "T-1" }))?.text).toBe("  recorded as 0a3e004 on ensemble/run-1: T-1: Add the about command");
+    // What a person had done to a finished run is loud, and an address in it can do nothing to the screen.
+    expect(eventLine(event({ type: "pull_request.opened", repo: "rami/app", branch: "ensemble/run-1", number: 7, url: "https://github.com/rami/app/pull/7\u001b[2J", draft: true, by: "you" }))).toEqual({
+      text: "A draft pull request was opened on rami/app, number 7: https://github.com/rami/app/pull/7",
+      loud: true,
+    });
     expect(eventLine(event({ type: "gate.evaluated", gate: "plan_approval", passed: true, detail: "ok" }))?.text).toBe("  plan approval: passed");
     expect(eventLine(event({ type: "approval.requested", gate: "plan" }))).toEqual({ text: "The plan is ready, and waits for you. /plan reads it.", loud: true });
     expect(eventLine(event({ type: "run.finished", status: "failed", reason: "budget exhausted" }))).toEqual({ text: "Stopped: budget exhausted", loud: true });

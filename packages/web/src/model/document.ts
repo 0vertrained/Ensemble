@@ -162,6 +162,8 @@ export interface RunDocument {
   trials?: boolean;
   /** The commits the harness made for the run's landed work, oldest first. */
   commits: { seq: number; sha: string; message: string; branch: string; taskId?: string }[];
+  /** The pull request the owner had opened from the run's branch. */
+  pullRequest?: { repo: string; number: number; url: string; draft: boolean };
   triage: { seq: number; defects: { owner: string; description: string }[] }[];
   security?: { verdict: "pass" | "block"; findings: Finding[] };
   release?: { title: string; summary: string; changes: string[]; risks: string[] };
@@ -410,6 +412,9 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
       }
       case "commit.made":
         doc.commits.push({ seq: event.seq, sha: event.sha, message: event.message, branch: event.branch, ...(event.taskId === undefined ? {} : { taskId: event.taskId }) });
+        break;
+      case "pull_request.opened":
+        doc.pullRequest = { repo: event.repo, number: event.number, url: event.url, draft: event.draft };
         break;
       case "command.ran":
         doc.testRuns.push({

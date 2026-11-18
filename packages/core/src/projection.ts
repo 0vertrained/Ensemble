@@ -32,6 +32,8 @@ export interface RunView {
   /** The commits the harness made for the run, oldest first, and the branch they are on. */
   commits: { sha: string; message: string; taskId?: string }[];
   branch?: string;
+  /** The pull request the owner had opened from the run's branch, when they did. */
+  pullRequest?: { repo: string; number: number; url: string; draft: boolean };
   /** Times the run was picked up again after it had stopped. */
   resumed: number;
   /** Tools an agent has asked for that wait on the owner's yes or no, oldest first. */
@@ -145,6 +147,9 @@ export function projectRun(events: readonly RunEvent[]): RunView {
       case "commit.made":
         view.commits.push({ sha: event.sha, message: event.message, ...(event.taskId === undefined ? {} : { taskId: event.taskId }) });
         view.branch = event.branch;
+        break;
+      case "pull_request.opened":
+        view.pullRequest = { repo: event.repo, number: event.number, url: event.url, draft: event.draft };
         break;
       case "command.ran":
         view.testRuns.push({ passed: event.exitCode === 0 && !event.timedOut, durationMs: event.durationMs });

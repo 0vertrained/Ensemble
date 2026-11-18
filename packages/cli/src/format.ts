@@ -40,6 +40,8 @@ export function describe(event: RunEvent): string | null {
       return `  TRIED  ${event.taskId} at a desk: \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms (${event.before} before the change)`;
     case "commit.made":
       return `  COMMIT ${event.sha.slice(0, 7)} on ${event.branch}: ${event.message}`;
+    case "pull_request.opened":
+      return `PULL REQUEST ${event.repo}#${event.number}${event.draft ? " (draft)" : ""}: ${event.url}`;
     case "command.ran":
       return `  RAN \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.sandbox === undefined ? "" : event.sandbox === "none" ? " (not isolated)" : " (isolated)"}`;
     case "approval.requested":

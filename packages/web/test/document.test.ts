@@ -224,6 +224,15 @@ describe("a change the harness tried, in the case file", () => {
     ]);
   });
 
+  it("keeps the pull request the owner had opened, which comes after the run's end and leaves the run as it ended", () => {
+    const ended = [...story, at(13, { type: "run.finished", status: "succeeded" })];
+    expect(buildDocument(ended)).not.toHaveProperty("pullRequest");
+    const offered = buildDocument([...ended, at(14, { type: "pull_request.opened", repo: "rami/app", branch: "ensemble/r", number: 7, url: "https://github.com/rami/app/pull/7", draft: true, by: "you" })]);
+    expect(offered.pullRequest).toEqual({ repo: "rami/app", number: 7, url: "https://github.com/rami/app/pull/7", draft: true });
+    expect(offered.status).toBe("succeeded");
+    expect(offered.commits).toHaveLength(2);
+  });
+
   it("says that the reviewer sent a draft back when it was the reviewer", () => {
     const reviewed = [...story.slice(0, 4), at(5, { type: "gate.evaluated", gate: "review", subject: "T-1", passed: false, detail: "1 finding(s)" })];
     expect(buildDocument(reviewed).tasks[0]?.drafts[0]).toMatchObject({ verdict: "sent_back", sentBackBy: "reviewer" });
