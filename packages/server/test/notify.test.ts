@@ -10,7 +10,6 @@ const HOOK_ID = "123456789012345678";
 const HOOK_TOKEN = "abcDEFghiJKLmnoPQRstuVWXyz0123456789-_abcDEFghiJKLmnoPQRstuVWXyz01";
 const HOOK = `https://discord.com/api/webhooks/${HOOK_ID}/${HOOK_TOKEN}`;
 
-
 const closing: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => {
   await Promise.all(closing.splice(0).map((close) => close()));
@@ -33,7 +32,7 @@ interface Sent {
   body: Record<string, unknown>;
 }
 
-/** The app with a server that stands in for ntfy: it remembers what it was sent, and answers what a test says. */
+/** The app with a server that stands in for ntfy and for Discord: it remembers what it was sent, and answers what a test says. */
 async function boot(options: { answers?: () => Response | Error } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "ensemble-notify-test-"));
   const dataDir = path.join(root, "data");
@@ -78,7 +77,7 @@ describe("a message when something needs the owner", () => {
   it("is off at first, and is switched on only after one message has gone", async () => {
     let status = 403;
     const app = await boot({ answers: () => (status === 0 ? new TypeError("fetch failed") : new Response(JSON.stringify({ error: "forbidden", http: 403 }), { status })) });
-    expect(await app.state()).toEqual({ on: false, ntfy: null, webhook: null, about: { plan: true, tool: true, ended: true, orders: true }, names: true, link: "", last: null, standard: "https://ntfy.sh" });
+    expect(await app.state()).toEqual({ on: false, to: "ntfy", discord: false, ntfy: null, webhook: null, about: { plan: true, tool: true, ended: true, orders: true }, names: true, link: "", last: null, standard: "https://ntfy.sh" });
 
     // A server that turns the first message down: nothing is switched on, and its own word for why is passed on.
     const refused = await app.post("/api/settings/notify", { on: true }, { origin: app.url });
@@ -92,7 +91,10 @@ describe("a message when something needs the owner", () => {
     expect((await app.state()).ntfy).toBeNull();
 
     status = 200;
-    expect((await app.post("/api/settings/notify", { on: true }, { origin: app.url })).status).toBe(200);
+    const switched = await app.post("/api/settings/notify", { on: true }, { origin: app.url });
+    expect(switched.status).toBe(200);
+    // The answer says that a message was sent to try the place, so that a page can say so without guessing.
+    expect(((await switched.json()) as { tried: boolean }).tried).toBe(true);
     const view = await app.state();
     expect(view).toMatchObject({ on: true, ntfy: { server: "https://ntfy.sh", hasToken: false }, webhook: null, link: app.url, last: { ok: true } });
     // The app made the topic's name itself, and it is one nobody could guess.
@@ -106,7 +108,9 @@ describe("a message when something needs the owner", () => {
 
     // Saving again with nothing moved sends nothing. Turning it off keeps where it went.
     const before = app.sent.length;
-    expect((await app.post("/api/settings/notify", { on: true, about: { ended: false }, names: false })).status).toBe(200);
+    const again = await app.post("/api/settings/notify", { on: true, about: { ended: false }, names: false });
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as { tried: boolean }).tried).toBe(false);
     expect(app.sent).toHaveLength(before);
     expect(await app.state()).toMatchObject({ on: true, about: { plan: true, tool: true, ended: false, orders: true }, names: false });
     expect((await app.post("/api/settings/notify", { on: false })).status).toBe(200);
@@ -269,16 +273,22 @@ describe("a message when something needs the owner", () => {
   });
 
   it("reads what was kept, whatever a file edited by hand holds", () => {
-    expect(savedNotify(undefined)).toEqual({ on: false, about: { plan: true, tool: true, ended: true, orders: true }, names: true });
+    expect(savedNotify(undefined)).toEqual({ on: false, to: "ntfy", about: { plan: true, tool: true, ended: true, orders: true }, names: true });
     // On, with nowhere to send: it is off.
     expect(savedNotify({ on: true, ntfy: { server: "not an address", topic: "x" } }).on).toBe(false);
     expect(savedNotify({ on: true, ntfy: { server: "https://ntfy.sh/", topic: "bad topic" } })).toMatchObject({ on: false });
     expect(savedNotify({ on: true, ntfy: { server: "https://ntfy.sh/", topic: "a-topic", token: "" }, webhook: "ftp://x", link: "http://100.64.0.1:4317/path", about: { ended: false }, names: false })).toEqual({
       on: true,
+      to: "ntfy",
       ntfy: { server: "https://ntfy.sh", topic: "a-topic" },
       about: { plan: true, tool: true, ended: false, orders: true },
       names: false,
     });
+    // Discord is where they go only while there is a webhook to send to.
+    expect(savedNotify({ on: true, to: "discord", discord: `${HOOK}/` })).toMatchObject({ on: true, to: "discord", discord: HOOK });
+    // The address went missing from the file. The messages are off: they do not start going to ntfy by themselves.
+    expect(savedNotify({ on: true, to: "discord", discord: "https://example.com/hook", ntfy: { server: "https://ntfy.sh", topic: "a-topic-of-my-own" } })).toMatchObject({ on: false, to: "ntfy" });
+    expect(savedNotify({ on: true, to: "somewhere", discord: HOOK, ntfy: { server: "https://ntfy.sh", topic: "a-topic-of-my-own" } })).toMatchObject({ on: true, to: "ntfy", discord: HOOK });
   });
 
   it("writes a title so that Discord reads it as letters: it mentions nobody, formats nothing, and hides no link", () => {
@@ -341,5 +351,145 @@ describe("a message when something needs the owner", () => {
     ]) {
       expect(discordAddress(not), not).toBeUndefined();
     }
+  });
+
+  it("sends to a Discord channel when its webhook's address is pasted, and never shows the address again", async () => {
+    const app = await boot();
+    // Pasted as an older Discord app copies it, with a space either side. It is kept written the one standard way.
+    const set = await app.post("/api/settings/notify", { on: true, discord: `  ${HOOK.replace("discord.com", "discordapp.com")}/ ` }, { origin: app.url });
+    expect(set.status).toBe(200);
+    // No ntfy topic is made up for someone who chose Discord.
+    expect(await app.state()).toMatchObject({ on: true, to: "discord", discord: true, ntfy: null, link: app.url, last: { ok: true } });
+    // One message went first, to Discord alone: its title, what it says and the link back, a line each.
+    expect(app.sent).toEqual([
+      {
+        url: `${HOOK}?wait=true`,
+        token: undefined,
+        body: { username: "Ensemble", content: `Ensemble can reach you\nMessages like this one tell you when a run needs you.\n${app.url}/`, allowed_mentions: { parse: [] }, flags: 4 },
+      },
+    ]);
+    // Whoever has the address can post to the channel. No page is sent it, or any part of it.
+    const page = JSON.stringify(await app.get("/api/state"));
+    expect(page).not.toContain(HOOK_TOKEN);
+    expect(page).not.toContain(HOOK_ID);
+    expect(await readFile(path.join(app.dataDir, "settings.json"), "utf8")).toContain(HOOK);
+
+    // Saved again without the address, it is kept, and nothing is sent to try it.
+    expect((await app.post("/api/settings/notify", { on: true, about: { ended: false } })).status).toBe(200);
+    expect(app.sent).toHaveLength(1);
+    expect(await app.state()).toMatchObject({ on: true, to: "discord", discord: true });
+
+    // What a run needs goes to the channel, with the link to the run.
+    const run = (await (await app.post("/api/runs", { source: "demo" })).json()) as RunSummary;
+    await app.waits(run.id);
+    await app.notify.settled();
+    expect(app.sent).toHaveLength(2);
+    expect(app.sent[1]).toMatchObject({
+      url: `${HOOK}?wait=true`,
+      body: { content: `A plan is waiting for you\n"${demoRequest.title}": the team has a plan. No code is written until you approve it.\n${app.url}/#run-${run.id}` },
+    });
+    expect((await app.post("/api/settings/notify/test")).status).toBe(200);
+    expect(app.sent.at(-1)?.body["content"]).toBe(`Ensemble can reach you\nThis is a test. Messages like this one tell you when a run needs you.\n${app.url}/`);
+  });
+
+  it("turns down what is not a webhook's address, and a place for the messages that it does not know", async () => {
+    const app = await boot();
+    const tried = async (body: object): Promise<string> => app.error(await app.post("/api/settings/notify", body));
+    expect(await tried({ on: true, discord: "https://discord.com/channels/123456789012345678/123456789012345678" })).toBe(
+      "That is not the address of a Discord webhook. It starts with https://discord.com/api/webhooks/ and is what Discord copies when you copy a webhook's URL.",
+    );
+    expect(await tried({ on: true, to: "discord" })).toBe("Paste the address of a webhook from Discord, so the messages have a channel to go to.");
+    expect(await tried({ on: true, to: "telegram" })).toBe("Say where the messages go: Discord, or the ntfy app.");
+    // What is wrong with an address is said even while turning the messages off, and nothing is kept of it.
+    expect(await tried({ on: false, discord: "not an address" })).toContain("That is not the address of a Discord webhook.");
+    expect(app.sent).toHaveLength(0);
+    expect(await app.state()).toMatchObject({ on: false, to: "ntfy", discord: false, ntfy: null });
+  });
+
+  it("sends to one place at a time, and tries the new one first when the owner moves", async () => {
+    const app = await boot();
+    const hosts = (from: number): string[] => app.sent.slice(from).map((message) => new URL(message.url).host);
+    const kept = (): Promise<string> => readFile(path.join(app.dataDir, "settings.json"), "utf8");
+    expect((await app.post("/api/settings/notify", { on: true, discord: HOOK, webhook: "https://hooks.example.net/in" }, { origin: app.url })).status).toBe(200);
+    // The second address is sent its copy wherever the messages go.
+    expect(hosts(0)).toEqual(["discord.com", "hooks.example.net"]);
+
+    // Over to the ntfy app: a topic is made now, the first message goes there, and the webhook's address is kept.
+    expect((await app.post("/api/settings/notify", { on: true, to: "ntfy" })).status).toBe(200);
+    const moved = await app.state();
+    expect(moved).toMatchObject({ on: true, to: "ntfy", discord: true, ntfy: { server: "https://ntfy.sh" } });
+    expect(moved.ntfy?.topic).toMatch(/^ensemble-[A-Za-z0-9]{24}$/);
+    expect(hosts(2)).toEqual(["ntfy.sh", "hooks.example.net"]);
+    // From then on Discord hears nothing.
+    app.notify.tell({ kind: "ended", title: "A run finished", text: "The work is done." });
+    await app.notify.settled();
+    expect(hosts(4)).toEqual(["ntfy.sh", "hooks.example.net"]);
+
+    // And back, with the address that was kept: one press, and one message to try it.
+    expect((await app.post("/api/settings/notify", { on: true, to: "discord" })).status).toBe(200);
+    expect(hosts(6)).toEqual(["discord.com", "hooks.example.net"]);
+    app.notify.tell({ kind: "orders", title: "A standing order could not start", order: "Morning *check*", text: "Today's token limit is used up.", path: "#orders" });
+    await app.notify.settled();
+    expect(hosts(8)).toEqual(["discord.com", "hooks.example.net"]);
+    expect(app.sent[8]?.body["content"]).toBe(`A standing order could not start\n"Morning \\*check\\*": Today's token limit is used up.\n${app.url}/#orders`);
+    // The second address is sent the words as they are: what they mean to Discord is nothing to it.
+    expect(app.sent[9]?.body["text"]).toBe('"Morning *check*": Today\'s token limit is used up.');
+    // The topic is a thing of ntfy's. It is not changed while the messages go to Discord.
+    expect(await app.error(await app.post("/api/settings/notify/topic"))).toBe("The messages go to Discord, which has no topic. To move them, make a new webhook there and paste its address.");
+    expect((await app.state()).ntfy?.topic).toBe(moved.ntfy?.topic);
+
+    // A new address is tried before it is kept. The same one pasted again is not: nothing moved.
+    const other = `https://discord.com/api/webhooks/987654321098765432/${HOOK_TOKEN}`;
+    const replaced = await app.post("/api/settings/notify", { on: true, discord: other });
+    expect(((await replaced.json()) as { tried: boolean }).tried).toBe(true);
+    expect(app.sent.at(-2)?.url).toBe(`${other}?wait=true`);
+    expect(await kept()).not.toContain(HOOK_ID);
+    const same = app.sent.length;
+    expect(((await (await app.post("/api/settings/notify", { on: true, discord: other })).json()) as { tried: boolean }).tried).toBe(false);
+    expect(app.sent).toHaveLength(same);
+
+    // The address cannot be forgotten while it is where the messages go.
+    const before = app.sent.length;
+    expect(await app.error(await app.post("/api/settings/notify", { on: true, removeDiscord: true }))).toBe("The messages go to that Discord channel. Send them somewhere else first, or turn them off.");
+    // Sent to ntfy and forgotten in one go, or turned off and forgotten.
+    expect((await app.post("/api/settings/notify", { on: true, to: "ntfy", removeDiscord: true })).status).toBe(200);
+    expect(await app.state()).toMatchObject({ on: true, to: "ntfy", discord: false });
+    expect(hosts(before)).toEqual(["ntfy.sh", "hooks.example.net"]);
+    expect(await kept()).not.toContain("discord.com");
+    expect(await app.error(await app.post("/api/settings/notify", { on: true, to: "discord" }))).toBe("Paste the address of a webhook from Discord, so the messages have a channel to go to.");
+
+    expect((await app.post("/api/settings/notify", { on: true, discord: HOOK })).status).toBe(200);
+    expect((await app.post("/api/settings/notify", { on: false, removeDiscord: true })).status).toBe(200);
+    expect(await app.state()).toMatchObject({ on: false, to: "ntfy", discord: false });
+    expect(await kept()).not.toContain("discord.com");
+    // Turned off without that, where they went is kept, so that turning them on again is one press.
+    expect((await app.post("/api/settings/notify", { on: true, discord: HOOK })).status).toBe(200);
+    expect((await app.post("/api/settings/notify", { on: false })).status).toBe(200);
+    expect(await app.state()).toMatchObject({ on: false, to: "discord", discord: true });
+    const pressed = app.sent.length;
+    expect((await app.post("/api/settings/notify", { on: true })).status).toBe(200);
+    expect(hosts(pressed)).toEqual(["discord.com", "hooks.example.net"]);
+  });
+
+  it("says in plain words why Discord did not take a message, and switches nothing on", async () => {
+    let answer: () => Response | Error = () => new Response(JSON.stringify({ message: "Unknown Webhook", code: 10015 }), { status: 404 });
+    const app = await boot({ answers: () => answer() });
+    const tried = async (): Promise<string> => app.error(await app.post("/api/settings/notify", { on: true, discord: HOOK }));
+    expect(await tried()).toBe(
+      "The messages were not switched on. One was tried first, and it did not go: discord.com does not know that webhook (HTTP 404: Unknown Webhook): it may have been removed in Discord, so make a new one there and paste its address",
+    );
+    // Nothing was kept of an address that did not work.
+    expect(await app.state()).toMatchObject({ on: false, to: "ntfy", discord: false, last: { ok: false } });
+    answer = () => new Response(JSON.stringify({ message: "Invalid Webhook Token", code: 50027 }), { status: 401 });
+    expect(await tried()).toContain("discord.com does not know that webhook (HTTP 401: Invalid Webhook Token)");
+    answer = () => new Response(JSON.stringify({ message: "You are being rate limited.", retry_after: 0.4, global: false }), { status: 429 });
+    expect(await tried()).toContain("it did not go: discord.com has had too many messages for now (HTTP 429: You are being rate limited.)");
+    answer = () => new Response("<html>Access denied</html>", { status: 403 });
+    expect(await tried()).toContain("it did not go: discord.com turned it down (HTTP 403)");
+    answer = () => new TypeError("fetch failed");
+    expect(await tried()).toContain("it did not go: discord.com could not be reached");
+    expect((await app.state()).on).toBe(false);
+    // What went wrong never holds the address.
+    expect(JSON.stringify(await app.get("/api/state"))).not.toContain(HOOK_TOKEN);
   });
 });

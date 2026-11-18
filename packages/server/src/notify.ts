@@ -6,10 +6,15 @@
  * This sends a short message to the owner's phone when it does, and, if they want it, when a run ends or a
  * standing order could not start.
  *
- * Messages go out through ntfy: a small service that carries a message to whoever follows a topic. The topic's
- * name is all that keeps the messages to the owner, so the app makes one that cannot be guessed, and a message
- * says only which run it is about and why. Nothing of the code, the plan or what an agent wrote is ever sent. A
- * second address of the owner's own can be given, and is sent the same few words.
+ * Messages go to one of two places, whichever the owner chooses. A channel of theirs on Discord, through the
+ * channel's webhook: an address that anyone who holds it can post to. Or ntfy, a small service that carries a
+ * message to whoever follows a topic, where the topic's name is all that keeps the messages to the owner, so the
+ * app makes one that cannot be guessed. Either way someone else's service carries the message, so it says only
+ * which run it is about and why. Nothing of the code, the plan or what an agent wrote is ever sent. A second
+ * address of the owner's own can be given, and is sent the same few words.
+ *
+ * A run's title can come from an issue, so in a Discord message it is written so that Discord reads it as
+ * letters and nothing else: it cannot mention anyone, format itself, or pass a link off under other words.
  *
  * Everything here is off until the owner turns it on, and turning it on sends one message first: where that
  * cannot be delivered, nothing is switched on.
@@ -27,6 +32,10 @@ export type NotifyKind = (typeof NOTIFY_KINDS)[number];
 
 export interface SavedNotify {
   on: boolean;
+  /** Which of the two the messages go to. */
+  to: "ntfy" | "discord";
+  /** The webhook of a Discord channel. Whoever has this address can post to the channel, so it is never sent to a page. */
+  discord?: string;
   /** Where ntfy messages go. The token, when the server asks for one, is kept here and never sent to a page. */
   ntfy?: { server: string; topic: string; token?: string };
   /** A second address that is sent the same message as JSON. It can hold a secret, so it is never sent to a page. */
@@ -41,6 +50,9 @@ export interface SavedNotify {
 /** What a page may know. The topic is in it, because the owner has to enter it on their phone; a token never is. */
 export interface NotifyView {
   on: boolean;
+  to: "ntfy" | "discord";
+  /** Whether a Discord webhook is saved. The address itself is not shown again. */
+  discord: boolean;
   ntfy: { server: string; topic: string; hasToken: boolean } | null;
   /** Only the host of the second address: the rest of it can be a secret. */
   webhook: string | null;
@@ -201,9 +213,14 @@ export function savedNotify(kept: unknown): SavedNotify {
   const webhook = address(text(raw["webhook"]));
   const link = origin(raw["link"]);
   const whole = server !== undefined && TOPIC.test(topic);
+  const discord = discordAddress(text(raw["discord"]));
+  const chose = raw["to"] === "discord" ? "discord" : "ntfy";
   return {
-    // Without somewhere to send, it is off whatever the file says.
-    on: raw["on"] === true && whole,
+    // Without somewhere to send, it is off whatever the file says. That holds for the place the owner chose:
+    // messages never start going to the other one because a line of the file went missing.
+    on: raw["on"] === true && (chose === "discord" ? discord !== undefined : whole),
+    to: chose === "discord" && discord !== undefined ? "discord" : "ntfy",
+    ...(discord === undefined ? {} : { discord }),
     ...(whole ? { ntfy: { server, topic, ...(text(ntfy?.["token"]) === "" ? {} : { token: text(ntfy?.["token"]) }) } } : {}),
     ...(webhook === undefined ? {} : { webhook }),
     about: Object.fromEntries(NOTIFY_KINDS.map((kind) => [kind, about[kind] !== false])) as Record<NotifyKind, boolean>,
@@ -285,6 +302,8 @@ export class Notifier {
     const saved = this.options.store.notify;
     return {
       on: saved.on,
+      to: saved.to,
+      discord: saved.discord !== undefined,
       ntfy: saved.ntfy === undefined ? null : { server: saved.ntfy.server, topic: saved.ntfy.topic, hasToken: saved.ntfy.token !== undefined },
       webhook: saved.webhook === undefined ? null : new URL(saved.webhook).host,
       about: saved.about,
@@ -299,9 +318,10 @@ export class Notifier {
    * Turn the messages on or off, and say where they go and what they are about. Anything left out stays as it
    * was. Turned on, or pointed somewhere new, one message is sent first: where that does not arrive at the
    * server, nothing changes. `from.origin` is the address the owner's page was served from, which a message
-   * links back to.
+   * links back to. The answer says whether a message was sent to try the place, so that a page can say so
+   * without guessing.
    */
-  async set(given: unknown, from: { origin?: string } = {}): Promise<void> {
+  async set(given: unknown, from: { origin?: string } = {}): Promise<{ tried: boolean }> {
     const body = typeof given === "object" && given !== null ? (given as Record<string, unknown>) : {};
     const was = this.options.store.notify;
     if (typeof body["on"] !== "boolean") throw new RunError(400, "Say whether the messages are on or off.");
@@ -319,29 +339,23 @@ export class Notifier {
     const names = typeof body["names"] === "boolean" ? body["names"] : was.names;
     const link = origin(from.origin) ?? was.link;
 
+    if (body["to"] !== undefined && body["to"] !== "ntfy" && body["to"] !== "discord") throw new RunError(400, "Say where the messages go: Discord, or the ntfy app.");
+    const typedDiscord = text(body["discord"]).trim();
+    const pasted = typedDiscord === "" ? undefined : discordAddress(typedDiscord);
+    if (typedDiscord !== "" && pasted === undefined) {
+      throw new RunError(400, "That is not the address of a Discord webhook. It starts with https://discord.com/api/webhooks/ and is what Discord copies when you copy a webhook's URL.");
+    }
+    // Pasting a webhook's address says where the messages go, unless the same request says otherwise.
+    const to: "ntfy" | "discord" = body["to"] === "ntfy" || body["to"] === "discord" ? body["to"] : pasted !== undefined ? "discord" : was.to;
+    const forget = body["removeDiscord"] === true;
+
     if (!body["on"]) {
       // Where the messages went is kept, so that turning them on again is one press.
+      const { discord: _held, ...rest } = was;
       await this.options.store.update((saved) => {
-        saved.notify = { ...was, on: false, about, names, ...(link === undefined ? {} : { link }) };
+        saved.notify = { ...(forget ? { ...rest, to: "ntfy" as const } : was), on: false, about, names, ...(link === undefined ? {} : { link }) };
       });
-      return;
-    }
-
-    const typedServer = text(body["server"]).trim();
-    const server = typedServer === "" ? (was.ntfy?.server ?? NTFY_STANDARD) : serverAddress(typedServer);
-    if (server === undefined) throw new RunError(400, `Give the ntfy server's address in full, such as ${NTFY_STANDARD}.`);
-    const sameServer = was.ntfy?.server === server;
-
-    const typedToken = text(body["token"]).trim();
-    if (typedToken.length > 500 || /\s/.test(typedToken)) throw new RunError(400, "That does not look like an access token: it has spaces in it, or it is far too long.");
-    // A token belongs to the server it was made on. It is not carried to another one.
-    const token = body["removeToken"] === true ? undefined : typedToken || (sameServer ? was.ntfy?.token : undefined);
-
-    const typedTopic = text(body["topic"]).trim();
-    if (typedTopic !== "" && !TOPIC.test(typedTopic)) throw new RunError(400, "A topic's name is letters, digits, dashes and underscores, 64 at most.");
-    const topic = typedTopic || (sameServer ? was.ntfy?.topic : undefined) || newTopic();
-    if (token === undefined && topic.length < TOPIC_LEAST) {
-      throw new RunError(400, `Without an access token, anyone who comes across the topic's name can read these messages. Use a name of ${TOPIC_LEAST} characters or more, or leave it empty and the app makes one.`);
+      return { tried: false };
     }
 
     const typedHook = text(body["webhook"]).trim();
@@ -349,15 +363,45 @@ export class Notifier {
     if (typedHook !== "" && hook === undefined) throw new RunError(400, "Give the second address in full, such as https://example.com/hooks/ensemble.");
     const webhook = body["removeWebhook"] === true ? undefined : (hook ?? was.webhook);
 
+    if (to === "discord" && forget) throw new RunError(400, "The messages go to that Discord channel. Send them somewhere else first, or turn them off.");
+    const discord = forget ? undefined : (pasted ?? was.discord);
+    if (to === "discord" && discord === undefined) throw new RunError(400, "Paste the address of a webhook from Discord, so the messages have a channel to go to.");
+
+    // What is kept for ntfy is left as it is unless ntfy is where the messages go: no topic is made up for
+    // someone who chose Discord.
+    let ntfy = was.ntfy;
+    if (to === "ntfy") {
+      const typedServer = text(body["server"]).trim();
+      const server = typedServer === "" ? (was.ntfy?.server ?? NTFY_STANDARD) : serverAddress(typedServer);
+      if (server === undefined) throw new RunError(400, `Give the ntfy server's address in full, such as ${NTFY_STANDARD}.`);
+      const sameServer = was.ntfy?.server === server;
+
+      const typedToken = text(body["token"]).trim();
+      if (typedToken.length > 500 || /\s/.test(typedToken)) throw new RunError(400, "That does not look like an access token: it has spaces in it, or it is far too long.");
+      // A token belongs to the server it was made on. It is not carried to another one.
+      const token = body["removeToken"] === true ? undefined : typedToken || (sameServer ? was.ntfy?.token : undefined);
+
+      const typedTopic = text(body["topic"]).trim();
+      if (typedTopic !== "" && !TOPIC.test(typedTopic)) throw new RunError(400, "A topic's name is letters, digits, dashes and underscores, 64 at most.");
+      const topic = typedTopic || (sameServer ? was.ntfy?.topic : undefined) || newTopic();
+      if (token === undefined && topic.length < TOPIC_LEAST) {
+        throw new RunError(400, `Without an access token, anyone who comes across the topic's name can read these messages. Use a name of ${TOPIC_LEAST} characters or more, or leave it empty and the app makes one.`);
+      }
+      ntfy = { server, topic, ...(token === undefined ? {} : { token }) };
+    }
+
     const next: SavedNotify = {
       on: true,
-      ntfy: { server, topic, ...(token === undefined ? {} : { token }) },
+      to,
+      ...(discord === undefined ? {} : { discord }),
+      ...(ntfy === undefined ? {} : { ntfy }),
       ...(webhook === undefined ? {} : { webhook }),
       about,
       names,
       ...(link === undefined ? {} : { link }),
     };
-    const moved = !was.on || was.ntfy?.server !== server || was.ntfy.topic !== topic || was.ntfy.token !== token || was.webhook !== webhook;
+    const sameNtfy = was.ntfy?.server === ntfy?.server && was.ntfy?.topic === ntfy?.topic && was.ntfy?.token === ntfy?.token;
+    const moved = !was.on || was.to !== to || (to === "discord" ? was.discord !== discord : !sameNtfy) || was.webhook !== webhook;
     if (moved) {
       const problem = await this.deliver(next, { kind: "test", title: "Ensemble can reach you", text: "Messages like this one tell you when a run needs you." });
       if (problem !== undefined) throw new RunError(502, `The messages were not switched on. One was tried first, and it did not go: ${problem}`);
@@ -365,11 +409,13 @@ export class Notifier {
     await this.options.store.update((saved) => {
       saved.notify = next;
     });
+    return { tried: moved };
   }
 
   /** Move to a topic with a new name. Whoever followed the old one hears nothing more. */
   async rename(): Promise<void> {
     const was = this.options.store.notify;
+    if (was.to === "discord") throw new RunError(409, "The messages go to Discord, which has no topic. To move them, make a new webhook there and paste its address.");
     if (was.ntfy === undefined) throw new RunError(409, "The messages have not been set up yet.");
     const next: SavedNotify = { ...was, ntfy: { ...was.ntfy, topic: newTopic() } };
     if (was.on) {
@@ -426,26 +472,32 @@ export class Notifier {
   private async deliver(saved: SavedNotify, message: Outgoing): Promise<string | undefined> {
     const link = saved.link === undefined ? undefined : `${saved.link}/${message.path ?? ""}`;
     const problems: string[] = [];
-    if (saved.ntfy !== undefined) {
+    if (saved.to === "discord" && saved.discord !== undefined) {
+      // Asked to wait, Discord answers once the message is in the channel, and not merely once it has the request.
+      const hook = new URL(saved.discord);
+      hook.searchParams.set("wait", "true");
+      const failed = await this.post(hook.toString(), discordMessage(message, link));
+      if (failed !== undefined) problems.push(`discord.com ${trouble("discord", failed)}`);
+    } else if (saved.to === "ntfy" && saved.ntfy !== undefined) {
       const { server, topic, token } = saved.ntfy;
-      const sent = await this.post(
+      const failed = await this.post(
         `${server}/`,
         { topic, title: message.title, message: message.text, priority: message.urgent === true ? 4 : 3, ...(link === undefined ? {} : { click: link }) },
         token,
       );
-      if (sent !== undefined) problems.push(`${new URL(server).host} ${sent}`);
+      if (failed !== undefined) problems.push(`${new URL(server).host} ${trouble("ntfy", failed)}`);
     }
     if (saved.webhook !== undefined) {
-      const sent = await this.post(saved.webhook, { kind: message.kind, title: message.title, text: message.text, ...(link === undefined ? {} : { link }) });
-      if (sent !== undefined) problems.push(`${new URL(saved.webhook).host} ${sent}`);
+      const failed = await this.post(saved.webhook, { kind: message.kind, title: message.title, text: message.text, ...(link === undefined ? {} : { link }) });
+      if (failed !== undefined) problems.push(`${new URL(saved.webhook).host} ${trouble("other", failed)}`);
     }
     const problem = problems.length === 0 ? undefined : problems.join("; ");
     this.last = { at: this.now(), ok: problem === undefined, ...(problem === undefined ? {} : { error: problem }) };
     return problem;
   }
 
-  /** Post JSON to an address. Returns what went wrong, in words that hold nothing of the address but its answer. */
-  private async post(url: string, body: unknown, token?: string): Promise<string | undefined> {
+  /** Post JSON to an address. Returns how it failed, holding nothing of the address but its answer, or undefined when it went. */
+  private async post(url: string, body: unknown, token?: string): Promise<Failed | undefined> {
     try {
       const response = await this.fetchImpl(url, {
         method: "POST",
@@ -457,20 +509,38 @@ export class Notifier {
         await response.arrayBuffer().catch(() => undefined);
         return undefined;
       }
-      // A server that turns a message down usually says why, as JSON with an "error" in it.
-      const said = await response.text().catch(() => "");
-      let why = "";
+      // A server that turns a message down usually says why, as JSON: ntfy under "error", Discord under "message".
+      const answered = await response.text().catch(() => "");
+      let said = "";
       try {
-        const parsed: unknown = JSON.parse(said);
-        if (typeof parsed === "object" && parsed !== null && typeof (parsed as { error?: unknown }).error === "string") why = (parsed as { error: string }).error;
+        const parsed: unknown = JSON.parse(answered);
+        const words = typeof parsed === "object" && parsed !== null ? ((parsed as { error?: unknown }).error ?? (parsed as { message?: unknown }).message) : undefined;
+        if (typeof words === "string") said = words;
       } catch {
         // Not JSON: the status says enough.
       }
-      const meaning = response.status === 401 || response.status === 403 ? "would not take it: it asks for an access token, or the one it was given is not allowed this topic" : response.status === 429 ? "has had too many messages for now" : "turned it down";
-      return `${meaning} (HTTP ${response.status}${why === "" ? "" : `: ${clip(why, 120)}`})`;
+      return { how: "refused", status: response.status, said };
     } catch (error) {
       const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
-      return timedOut ? "did not answer in time" : "could not be reached";
+      return { how: timedOut ? "slow" : "unreachable", status: 0, said: "" };
     }
   }
+}
+
+/** How a message failed to go. */
+interface Failed {
+  how: "refused" | "slow" | "unreachable";
+  status: number;
+  said: string;
+}
+
+/** A failure in words, for the place the message was going to. */
+function trouble(where: "ntfy" | "discord" | "other", failed: Failed): string {
+  if (failed.how === "slow") return "did not answer in time";
+  if (failed.how === "unreachable") return "could not be reached";
+  const answer = `(HTTP ${failed.status}${failed.said === "" ? "" : `: ${clip(failed.said, 120)}`})`;
+  if (failed.status === 429) return `has had too many messages for now ${answer}`;
+  if (where === "ntfy" && (failed.status === 401 || failed.status === 403)) return `would not take it: it asks for an access token, or the one it was given is not allowed this topic ${answer}`;
+  if (where === "discord" && (failed.status === 401 || failed.status === 404)) return `does not know that webhook ${answer}: it may have been removed in Discord, so make a new one there and paste its address`;
+  return `turned it down ${answer}`;
 }

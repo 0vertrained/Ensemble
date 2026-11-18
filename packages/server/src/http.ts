@@ -372,8 +372,11 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       if (notify === undefined) throw new RunError(409, "This server has nobody to send a message to.");
       // A message links back to the app at the address this page was served from. A browser says what that is
       // with every change it asks for, and it was checked above against the names this server answers to.
-      if (parts[2] === undefined) await notify.set(await readJson<unknown>(req), { origin: req.headers.origin ?? `http://${req.headers.host ?? ""}` });
-      else if (parts[2] === "test" && parts[3] === undefined) await notify.test();
+      if (parts[2] === undefined) {
+        const done = await notify.set(await readJson<unknown>(req), { origin: req.headers.origin ?? `http://${req.headers.host ?? ""}` });
+        // Whether a message was sent to try the place goes back with the answer, and is no part of what is kept.
+        return send(res, 200, { ...((await state()) as Record<string, unknown>), tried: done.tried });
+      } else if (parts[2] === "test" && parts[3] === undefined) await notify.test();
       else if (parts[2] === "topic" && parts[3] === undefined) await notify.rename();
       else throw new RunError(404, "There is nothing at that address.");
       return send(res, 200, await state());
