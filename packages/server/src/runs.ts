@@ -8,11 +8,12 @@
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdir, readFile, readdir, realpath, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AccountReading } from "./account.js";
 import {
   DEFAULT_CONFIG,
+  GitLedger,
   JsonlEventStore,
   Recorder,
   ScriptedProvider,
@@ -796,12 +797,14 @@ export class RunManager {
     if (from !== undefined) await copyProject(from, workspace.root);
     if (request.source === "github") {
       try {
-        await this.clone(repo, workspace.root);
+        await this.clone(repo, workspace.root, this.ledgerDir(meta.id));
       } catch (error) {
         await rm(this.dir(meta.id), { recursive: true, force: true });
         throw error;
       }
     }
+    // Before anything is installed, so that what installing fetches is never taken for the project.
+    const ledger = await this.ledger(meta.id, workspace);
 
     const wired = this.wire(meta.id, run, title);
     const config = this.configFor(kept, run.allowance);
@@ -824,6 +827,7 @@ export class RunManager {
       await runTeam({
         request: { title, body },
         workspace,
+        ...(ledger === undefined ? {} : { ledger }),
         provider,
         config,
         ...wired.wiring,
@@ -870,11 +874,13 @@ export class RunManager {
       run.allowance = demo ? 0 : resumeTerms(events, { budget: given.budget, reviewRounds: given.limits.reviewRounds, testRounds: given.limits.testRounds }, tokensLeft).limits.maxTokens;
       const before = new Map(JSON.parse(await readFile(path.join(this.dir(id), "before.json"), "utf8")) as [string, string][]);
       const workspace = await Workspace.open(path.join(this.dir(id), "workspace"), { sandbox });
+      const ledger = await this.ledger(id, workspace);
       const wired = this.wire(id, run, started.request.title);
       this.go(id, run, wired, () =>
         runTeam({
           request: started.request,
           workspace,
+          ...(ledger === undefined ? {} : { ledger }),
           provider,
           config,
           ...wired.wiring,
@@ -927,10 +933,12 @@ export class RunManager {
   }
 
   /**
-   * Fetch a public repository into `dest`, with no credentials and no prompt, and drop its history. What lands
-   * in the workspace is a plain copy: there is nothing in it that could push anywhere.
+   * Fetch a public repository into `dest`, with no credentials and no prompt. What lands in the workspace is a
+   * plain copy: there is nothing in it that could push anywhere. Its history is dropped, or, for a run, moved
+   * out to `keep`, beside the workspace, where it becomes the run's ledger: the commit the project stood at is
+   * then the one the run's own commits build on, so its branch can be offered back to where the project came from.
    */
-  private async clone(repo: string, dest: string): Promise<void> {
+  private async clone(repo: string, dest: string, keep?: string): Promise<void> {
     const url = (this.options.cloneUrl ?? ((r: string) => `https://github.com/${r}.git`))(repo);
     await new Promise<void>((resolve, reject) => {
       execFile(
@@ -940,7 +948,23 @@ export class RunManager {
         (error) => (error ? reject(new RunError(400, `github.com/${repo} could not be fetched. Check the name, and that the repository is public.`)) : resolve()),
       );
     });
-    await rm(path.join(dest, ".git"), { recursive: true, force: true });
+    if (keep === undefined) {
+      await rm(path.join(dest, ".git"), { recursive: true, force: true });
+      return;
+    }
+    await rm(keep, { recursive: true, force: true });
+    // If it cannot be moved it is dropped, and the ledger starts from the project as it is.
+    await rename(path.join(dest, ".git"), keep).catch(() => rm(path.join(dest, ".git"), { recursive: true, force: true }));
+  }
+
+  /** Where a run's ledger is kept: beside its workspace, never in it. */
+  private ledgerDir(id: string): string {
+    return path.join(this.dir(id), "ledger.git");
+  }
+
+  /** The run's ledger, made if it is not there. Undefined where git will not work, and the run goes on without commits. */
+  private ledger(id: string, workspace: Workspace): Promise<GitLedger | undefined> {
+    return GitLedger.open(this.ledgerDir(id), workspace.root, { branch: `ensemble/${id}` });
   }
 
   /** Sign or decline the plan a run is waiting on. */
