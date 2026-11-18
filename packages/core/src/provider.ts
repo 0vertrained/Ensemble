@@ -9,8 +9,11 @@ import type { RunEvent } from "./events.js";
 import { repliesUsed } from "./resume.js";
 import type { RoleId } from "./roles.js";
 
-/** What a call is for: one of the team's artifacts, a reply in a conversation, or a skill being written down. */
-export type CallKind = ArtifactKind | "chat" | "skill";
+/**
+ * What a call is for: one of the team's artifacts, a reply in a conversation, a skill being written down, the
+ * start of a long conversation being summed up, or the shelf of skills being looked over.
+ */
+export type CallKind = ArtifactKind | "chat" | "skill" | "summary" | "tidy";
 
 export interface ModelRequest {
   /** The team role making the call, or the aide a person talks with. */
