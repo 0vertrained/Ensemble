@@ -35,7 +35,7 @@ import { MemoryEventStore, Recorder, type EndCause, type EventBody, type EventSt
 import { computeWaves, planProblems } from "./plan.js";
 import type { ModelProvider } from "./provider.js";
 import { Replay, resumeTerms, type ResumeOptions, type ResumeTerms } from "./resume.js";
-import { can, teamOf, type Capability, type ModelTier, type RoleId, type TeamMember } from "./roles.js";
+import { can, ROLES, teamOf, type Capability, type ModelTier, type RoleId, type TeamMember } from "./roles.js";
 import { RepoTools, Toolkit, WikiLookup, type ToolBox } from "./tools.js";
 import type { Wiki } from "./wiki.js";
 import { isSensitivePath, type CommandResult, type Workspace } from "./workspace.js";
@@ -221,6 +221,8 @@ const WIKI_LOOK =
 
 /** Most paths shown in the repository listing every role receives. Larger repositories are explored with tools. */
 const REPO_LISTING_LIMIT = 300;
+/** Every seat a run can have, in the order the work passes through them. */
+const SEATS: readonly RoleId[] = ["product_owner", "architect", "designer", "tech_lead", "developer", "reviewer", "qa", "security", "release"];
 
 export function runTeam(options: RunOptions): Promise<RunResult> {
   return new TeamRun(options).execute();
@@ -418,7 +420,9 @@ class TeamRun {
       }
     }
     this.over = true;
-    this.recorder.emit({ type: "run.finished", status, ...(reason === undefined ? {} : { reason }), ...(cause === undefined ? {} : { cause }) });
+    // Work that got through every check is still not all that was asked when the team said it could not do part of it.
+    const cannotDo = status === "succeeded" ? (this.prd?.cannotDo.length ?? 0) : 0;
+    this.recorder.emit({ type: "run.finished", status, ...(reason === undefined ? {} : { reason }), ...(cause === undefined ? {} : { cause }), ...(cannotDo > 0 ? { cannotDo } : {}) });
 
     const result: RunResult = {
       runId: this.recorder.runId,
@@ -594,9 +598,30 @@ class TeamRun {
    * project. The product owner and the tech lead are not given the repository.
    */
   private kit(role: RoleId, repo?: ToolBox): { tools?: ToolBox } {
-    if (!this.outside.has(role)) this.outside.set(role, this.options.outside?.(role) ?? []);
-    const boxes = [repo, this.wikiTools, ...(this.outside.get(role) ?? [])].filter((box): box is ToolBox => box !== undefined);
+    const boxes = [repo, this.wikiTools, ...this.outsideFor(role)].filter((box): box is ToolBox => box !== undefined);
     return boxes.length === 0 ? {} : { tools: boxes.length === 1 ? (boxes[0] as ToolBox) : new Toolkit(boxes) };
+  }
+
+  /**
+   * What the owner has connected from outside the project and given to a role. Asked for once for each role.
+   * The product owner is told who has web search, which asks for every seat when the requirements are written.
+   * So what each role has then is what it has for this stretch of the run: the web switched on while a plan
+   * waits does not reach a team whose requirements were written without it. Sending the plan back and starting
+   * again does.
+   */
+  private outsideFor(role: RoleId): readonly ToolBox[] {
+    if (!this.outside.has(role)) this.outside.set(role, this.options.outside?.(role) ?? []);
+    return this.outside.get(role) ?? [];
+  }
+
+  /**
+   * Who on the team can search the web, in a sentence. The product owner is told, because it decides what the
+   * team can be asked to look up: without it, a request to search the web reads the same to a team that can
+   * and to one that cannot.
+   */
+  private webNote(): string {
+    const who = SEATS.filter((role) => this.outsideFor(role).some((box) => box.handles?.("web_search") === true)).map((role) => ROLES[role].title.toLowerCase());
+    return who.length === 0 ? "Nobody on this team has web search or a way to read web pages." : `On this team, web search is given to: ${who.join(", ")}.`;
   }
 
   private async stage(stage: StageName, work: () => Promise<void>): Promise<void> {
@@ -687,7 +712,14 @@ class TeamRun {
         "criteria about file names or locations, tooling, dependencies, or about tests existing or passing: put " +
         "technical limits from the request in constraints, and leave testing to the team's process. " +
         "Set hasUserInterface to true only when the work adds or changes something a person looks at on a " +
-        "screen, such as a web page or an app view. A command line tool, a library or an API has no user interface." +
+        "screen, such as a web page or an app view. A command line tool, a library or an API has no user interface. " +
+        // A request can ask for what the team has no means for. Said here, the owner reads it before the plan is
+        // approved. Left unsaid, the team builds something else and every check passes.
+        "The request may ask for something this team has no way to do: to look something up on the web when nobody " +
+        "here can, or to use an account, a file or a service that is not in the repository. List each such thing in " +
+        "cannotDo, in the request's own words, and say why. Put nothing easier in its place, and write no goal or " +
+        "acceptance criterion that passes it off as done. Leave cannotDo empty when the team can do everything " +
+        `asked. ${this.webNote()}` +
         this.wikiNote(),
       context: [this.requestSection(), await this.repoSection(), ...this.wikiPages, ...this.wikiIndex],
       ...this.kit("product_owner"),
@@ -754,7 +786,7 @@ class TeamRun {
     });
 
     if (!this.config.requirePlanApproval) return;
-    this.emit({ type: "approval.requested", gate: "plan" });
+    this.emit({ type: "approval.requested", gate: "plan", ...(prd.cannotDo.length > 0 ? { cannotDo: prd.cannotDo.length } : {}) });
     // A person may take as long as they like, and the run may be stopped while it waits. Stopping is not an
     // answer: the plan stays unanswered, so a run that is continued asks for it again.
     const decision =
@@ -1190,7 +1222,9 @@ class TeamRun {
       role: "release",
       agent: "release",
       kind: "release_note",
-      instructions: "Write the pull request title and description for this change.",
+      instructions:
+        "Write the pull request title and description for this change. If the requirements list anything under " +
+        "cannotDo, say in the summary that it was asked for and not done.",
       context: [
         { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
         { title: "Approved changes", body: json(changes) },
@@ -1213,6 +1247,10 @@ class TeamRun {
       ...this.must(this.suite).covers.map((c) => `- ${c.criterion}: ${c.test}`),
     ];
     if (note.risks.length > 0) lines.push("", "## Risks", ...note.risks.map((r) => `- ${r}`));
+    // What the team said it could not do, in its own words from before the plan was approved. It stands here
+    // whatever the release note says, so that no reader takes work that passed its checks for all that was asked.
+    const cannotDo = this.must(this.prd).cannotDo;
+    if (cannotDo.length > 0) lines.push("", "## Asked for and not done", ...cannotDo.map((one) => `- ${one.asked} (${one.why})`));
     lines.push(
       "",
       "## Run",

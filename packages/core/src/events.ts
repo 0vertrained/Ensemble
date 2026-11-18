@@ -151,7 +151,8 @@ export type EventBody =
    * whether the search could go by meaning as well as by words.
    */
   | { type: "wiki.consulted"; pages: { slug: string; title: string; by?: "words" | "meaning" | "both" }[]; of: number; meaning?: boolean }
-  | { type: "approval.requested"; gate: "plan" }
+  /** The plan waits for the owner. `cannotDo` is how many things the request asks for that the team said it has no way to do, when there are any. */
+  | { type: "approval.requested"; gate: "plan"; cannotDo?: number }
   | { type: "approval.resolved"; gate: "plan"; approved: boolean; by: string; note?: string }
   /**
    * A run that had stopped goes on from where its log ends. Everything before this event is kept: no answer the
@@ -169,7 +170,8 @@ export type EventBody =
       again?: { kind: ArtifactKind; subject?: string };
     }
   /** `cause` is absent from logs written before it was recorded; `endCause` works it out from the reason. */
-  | { type: "run.finished"; status: RunStatus; reason?: string; cause?: EndCause };
+  /** `cannotDo` is there when the run finished its work and the team had said it could not do that many things the request asked for. */
+  | { type: "run.finished"; status: RunStatus; reason?: string; cause?: EndCause; cannotDo?: number };
 
 export type RunEvent = EventBody & { seq: number; runId: string; at: string };
 

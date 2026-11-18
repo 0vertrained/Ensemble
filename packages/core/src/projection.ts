@@ -29,6 +29,8 @@ export interface RunView {
   resumed: number;
   /** Tools an agent has asked for that wait on the owner's yes or no, oldest first. */
   asks: ToolAsk[];
+  /** How many things the request asks for that the team said it has no way to do. They are in the requirements, with the reasons. */
+  cannotDo: number;
 }
 
 /** A use of a tool that waits for the owner: who wants it, which tool, and exactly what would be sent. */
@@ -60,6 +62,7 @@ export function projectRun(events: readonly RunEvent[]): RunView {
     filesWritten: [],
     resumed: 0,
     asks: [],
+    cannotDo: 0,
   };
   const files = new Set<string>();
   let waiting = false;
@@ -119,6 +122,13 @@ export function projectRun(events: readonly RunEvent[]): RunView {
         break;
       case "command.ran":
         view.testRuns.push({ passed: event.exitCode === 0 && !event.timedOut, durationMs: event.durationMs });
+        break;
+      case "artifact.accepted":
+        // Read from the requirements themselves, so that it is known whether or not the run stops at a plan gate.
+        if (event.kind === "prd") {
+          const said = (event.artifact as { cannotDo?: unknown } | null)?.cannotDo;
+          view.cannotDo = Array.isArray(said) ? said.length : 0;
+        }
         break;
       case "approval.requested":
         waiting = true;

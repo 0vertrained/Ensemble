@@ -11,6 +11,7 @@ const prd: Prd = {
     { id: "AC-1", statement: "a" },
     { id: "AC-2", statement: "b" },
   ],
+  cannotDo: [],
   hasUserInterface: false,
 };
 

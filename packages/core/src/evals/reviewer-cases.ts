@@ -53,6 +53,7 @@ function makeCase(input: CaseInput): ReviewerCase {
         nonGoals: [],
         constraints: ["Plain ES module, no dependencies"],
         acceptanceCriteria,
+        cannotDo: [],
         hasUserInterface: false,
       },
       architecture: {

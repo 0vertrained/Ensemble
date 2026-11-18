@@ -37,6 +37,16 @@ export const Prd = z.object({
   acceptanceCriteria: z
     .array(z.object({ id: CriterionId, statement: Text }))
     .min(1, "at least one testable acceptance criterion is required"),
+  /**
+   * What the request asks for that this team has no way to do, each with the reason. Not the same as nonGoals,
+   * which the team chose to leave out: these were asked for. The owner is shown them before the plan is
+   * approved, so that nothing asked for is dropped without a word, or swapped for something easier.
+   */
+  cannotDo: z
+    .array(z.object({ asked: Text.describe("The thing the request asks for, in the request's own words"), why: Text.describe("Why this team has no way to do it") }))
+    .max(12)
+    .default([])
+    .describe("Each thing the request asks for that this team has no way to do. Empty when the team can do everything asked"),
   hasUserInterface: z.boolean(),
 });
 export type Prd = z.infer<typeof Prd>;
