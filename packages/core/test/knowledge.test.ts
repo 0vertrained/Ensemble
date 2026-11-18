@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -208,5 +208,43 @@ describe("a conversation with the aide", () => {
     expect(provider.requests[0]).toMatchObject({ kind: "skill", role: "aide" });
     expect(provider.requests[0]?.prompt).toContain("1. run_read 12\n2. wiki_write Run 12");
     expect(provider.requests[0]?.prompt).toContain("- other: something else");
+  });
+});
+
+describe("a skill's use", () => {
+  it("is counted each time an agent opens it, beside the skill and not in it", async () => {
+    let now = new Date("2026-11-01T10:00:00Z");
+    const dir = await mkdtemp(path.join(tmpdir(), "ensemble-skill-use-"));
+    const skills = await Skills.open(dir, { now: () => now });
+    await skills.write({ name: "Look it up", description: "Find what the wiki holds.", body: "1. wiki_search" }, "agent");
+    await skills.write({ name: "Write it down", description: "Keep a decision.", body: "1. wiki_write" }, "you");
+    const before = await readFile(path.join(dir, "look-it-up", "SKILL.md"), "utf8");
+    expect(await skills.list()).toMatchObject([{ name: "look-it-up", opened: 0 }, { name: "write-it-down", opened: 0 }]);
+    expect((await skills.list())[0]).not.toHaveProperty("lastOpened");
+
+    const [read] = skillTools(skills);
+    expect((await read?.run({ name: "look-it-up" }))?.ok).toBe(true);
+    now = new Date("2026-11-03T09:30:00Z");
+    expect((await read?.run({ name: "Look It Up" }))?.ok).toBe(true);
+    // A skill that is not there is not counted.
+    expect((await read?.run({ name: "nothing-here" }))?.ok).toBe(false);
+    expect(await skills.list()).toMatchObject([
+      { name: "look-it-up", opened: 2, lastOpened: "2026-11-03T09:30:00.000Z" },
+      { name: "write-it-down", opened: 0 },
+    ]);
+    expect(await skills.read("look-it-up")).toMatchObject({ opened: 2, lastOpened: "2026-11-03T09:30:00.000Z" });
+    // Opening a skill leaves the skill as it was written, and the count is no skill.
+    expect(await readFile(path.join(dir, "look-it-up", "SKILL.md"), "utf8")).toBe(before);
+    expect(await skills.index()).toBe("- look-it-up: Find what the wiki holds.\n- write-it-down: Keep a decision.");
+
+    // Taken away, what is known of its use goes with it: a new skill of the same name starts from nothing.
+    expect(await skills.remove("look-it-up")).toBe(true);
+    await skills.write({ name: "Look it up", description: "Find what the wiki holds.", body: "1. wiki_search" }, "agent");
+    expect((await skills.list())[0]).toMatchObject({ name: "look-it-up", opened: 0 });
+    // A count that cannot be read is no count, and nothing breaks.
+    await writeFile(path.join(dir, "usage.json"), "{ not json");
+    expect((await skills.list()).map((skill) => skill.opened)).toEqual([0, 0]);
+    await skills.opened("look-it-up");
+    expect((await skills.list())[0]).toMatchObject({ opened: 1 });
   });
 });

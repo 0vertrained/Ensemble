@@ -280,7 +280,10 @@ export function skillTools(skills: Skills): ChatTool[] {
       target: (args) => text(args["name"]),
       run: async (args) => {
         const skill = await skills.read(text(args["name"]));
-        return skill === undefined ? { ok: false, output: `There is no skill called "${text(args["name"])}".` } : { ok: true, output: `# ${skill.name}\n${skill.description}\n\n${skill.body}` };
+        if (skill === undefined) return { ok: false, output: `There is no skill called "${text(args["name"])}".` };
+        // How often a skill is opened is what later says whether it is still earning its place on the shelf.
+        await skills.opened(skill.name).catch(() => undefined);
+        return { ok: true, output: `# ${skill.name}\n${skill.description}\n\n${skill.body}` };
       },
     },
     {

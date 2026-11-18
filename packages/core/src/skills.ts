@@ -23,6 +23,9 @@ export interface SkillEntry {
   description: string;
   by: "you" | "agent";
   updated: string;
+  /** How many times an agent has opened it to follow it, and when it last did. */
+  opened: number;
+  lastOpened?: string;
 }
 
 export interface Skill extends SkillEntry {
@@ -45,9 +48,13 @@ function parse(name: string, text: string): Skill {
     description: fields.get("description") ?? "",
     by: fields.get("by") === "you" ? "you" : "agent",
     updated: fields.get("updated") ?? "",
+    opened: 0,
     body: head === null ? text : text.slice(head[0].length),
   };
 }
+
+/** How often each skill has been opened. Kept beside the skills, so that opening one never rewrites it. */
+type Usage = Record<string, { opened: number; last: string }>;
 
 export class Skills {
   private queue: Promise<unknown> = Promise.resolve();
@@ -67,21 +74,60 @@ export class Skills {
     return path.join(this.dir, name, "SKILL.md");
   }
 
+  private async usage(): Promise<Usage> {
+    try {
+      const kept = JSON.parse(await readFile(path.join(this.dir, "usage.json"), "utf8")) as unknown;
+      const usage: Usage = {};
+      for (const [name, value] of Object.entries(typeof kept === "object" && kept !== null ? kept : {})) {
+        const one = value as { opened?: unknown; last?: unknown } | null;
+        if (typeof one?.opened === "number" && typeof one.last === "string") usage[name] = { opened: Math.max(0, Math.floor(one.opened)), last: one.last };
+      }
+      return usage;
+    } catch {
+      return {};
+    }
+  }
+
+  private async keepUsage(usage: Usage): Promise<void> {
+    const file = path.join(this.dir, "usage.json");
+    await writeFile(`${file}.tmp`, JSON.stringify(usage, null, 2) + "\n", "utf8");
+    await rename(`${file}.tmp`, file);
+  }
+
+  private withUsage<T extends Skill>(skill: T, usage: Usage): T {
+    const used = usage[skill.name];
+    return used === undefined ? skill : { ...skill, opened: used.opened, lastOpened: used.last };
+  }
+
   async read(name: string): Promise<Skill | undefined> {
     const slug = slugOf(name).slice(0, SKILL_LIMITS.name);
     if (slug === "") return undefined;
     const text = await readFile(this.file(slug), "utf8").catch(() => null);
-    return text === null ? undefined : parse(slug, text);
+    return text === null ? undefined : this.withUsage(parse(slug, text), await this.usage());
   }
 
   async list(): Promise<SkillEntry[]> {
     const skills: SkillEntry[] = [];
+    const usage = await this.usage();
     for (const entry of (await readdir(this.dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
       if (!entry.isDirectory() || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(entry.name)) continue;
-      const skill = await this.read(entry.name);
-      if (skill !== undefined) skills.push({ name: skill.name, description: skill.description, by: skill.by, updated: skill.updated });
+      const text = await readFile(this.file(entry.name), "utf8").catch(() => null);
+      if (text === null) continue;
+      const { body: _body, ...skill } = this.withUsage(parse(entry.name, text), usage);
+      skills.push(skill);
     }
     return skills;
+  }
+
+  /** Note that an agent opened a skill to follow it. A skill that is never opened is one the shelf may not need. */
+  opened(name: string): Promise<void> {
+    const turn = this.queue.then(async () => {
+      const usage = await this.usage();
+      usage[name] = { opened: (usage[name]?.opened ?? 0) + 1, last: this.now().toISOString() };
+      await this.keepUsage(usage);
+    });
+    this.queue = turn.catch(() => undefined);
+    return turn;
   }
 
   /** Write a skill, new or in place of the one with the same name. */
@@ -110,6 +156,15 @@ export class Skills {
     const skill = await this.read(name);
     if (skill === undefined) return false;
     await rm(path.dirname(this.file(skill.name)), { recursive: true, force: true });
+    // What is known of how it was used goes with it, so a new skill of the same name starts from nothing.
+    const turn = this.queue.then(async () => {
+      const usage = await this.usage();
+      if (usage[skill.name] === undefined) return;
+      delete usage[skill.name];
+      await this.keepUsage(usage);
+    });
+    this.queue = turn.catch(() => undefined);
+    await turn.catch(() => undefined);
     return true;
   }
 
