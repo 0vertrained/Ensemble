@@ -5,7 +5,6 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import {
-  ANTHROPIC_URL,
   JsonlEventStore,
   OLLAMA_CLOUD_URL,
   OllamaProvider,
@@ -34,11 +33,10 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
-import { ChatManager, DiscordBot, ModelAccess, Notifier, Offering, OutsideAccess, Owner, RunManager, SettingsStore, StandingOrders, WikiEmbedding, readCommit, startUiServer, type SavedService } from "@ensemble/server";
+import { ChatManager, DiscordBot, Notifier, Offering, OutsideAccess, Owner, RunManager, StandingOrders, WikiEmbedding, readCommit, startUiServer } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
-import { runTerminal } from "./term.js";
-
-const DEFAULT_MODEL = "gemma4:31b";
+import { DEFAULT_MODEL, DEFAULT_SERVER, accessFor, defaultDataDir, doctor } from "./setup.js";
+import { runTerminal, serverAddress } from "./term.js";
 
 const USAGE = `ensemble <command>
 
@@ -101,6 +99,15 @@ const USAGE = `ensemble <command>
         owner's password: the first person to open it chooses one.
         ENSEMBLE_SIGN_IN=on asks for it here too.
 
+  doctor [--data <path>] [--server <address>] [--offline] [--json]
+        Check that this computer has what the app needs, and say what to do
+        about anything it lacks: Node, git, the sandbox, the app's own files,
+        where it keeps what it knows, the model service, and whether the app
+        is running (at http://localhost:4317 unless --server or
+        ENSEMBLE_SERVER says where). It changes nothing and spends nothing.
+        --offline leaves the model service unasked, and --json says it all
+        as data. It leaves with 1 when something has to be fixed.
+
   term [--server <address>] [command]
         Use the app from a terminal: talk to the aide, start a run it put up,
         read a plan and approve it, answer a tool that waits, watch a run.
@@ -124,6 +131,18 @@ const USAGE = `ensemble <command>
   replay <events.jsonl>
         Print the timeline and summary of a recorded run.
 `;
+
+/** The folder the app's own files are in. */
+const ROOT = path.resolve(import.meta.dirname, "../../..");
+
+/** Where the app answers: what was typed, or what the environment names, or the usual place. */
+function whereTheAppIs(typed: string | undefined): string {
+  const given = typed ?? process.env["ENSEMBLE_SERVER"] ?? "";
+  if (given.trim() === "") return DEFAULT_SERVER;
+  const address = serverAddress(given);
+  if (address === undefined) throw new Error(`${given} is not an address the app could answer at. Give it like http://localhost:4317`);
+  return address;
+}
 
 let verbose = false;
 
@@ -227,7 +246,8 @@ function describeModels(settings: ModelSettings): string {
 }
 
 function ollama(): { provider: OllamaProvider; baseUrl: string } {
-  const baseUrl = process.env["OLLAMA_HOST"] ?? OLLAMA_CLOUD_URL;
+  // A name that is set and empty names no server: it is the same as no name.
+  const baseUrl = process.env["OLLAMA_HOST"]?.trim() || OLLAMA_CLOUD_URL;
   const apiKey = process.env["OLLAMA_API_KEY"];
   return { provider: new OllamaProvider({ baseUrl, ...(apiKey ? { apiKey } : {}) }), baseUrl };
 }
@@ -420,31 +440,13 @@ async function ui(argv: string[]): Promise<number> {
   const allowHosts = [...(process.env["ENSEMBLE_ALLOW_HOSTS"] ?? "").split(","), ...(values["allow-host"] ?? [])]
     .map((host) => host.trim())
     .filter((host) => host !== "");
-  const root = path.resolve(import.meta.dirname, "../../..");
+  const root = ROOT;
   const env = process.env;
   const defaultModel = env["ENSEMBLE_MODEL"] ?? DEFAULT_MODEL;
-  const dataDir = path.resolve(values.data ?? path.join(homedir(), ".ensemble"));
-  const dailyTokens = env["ENSEMBLE_DAILY_TOKENS"]?.trim() ? Number(env["ENSEMBLE_DAILY_TOKENS"]) : undefined;
-  if (dailyTokens !== undefined && (!Number.isInteger(dailyTokens) || dailyTokens < 0)) throw new Error("ENSEMBLE_DAILY_TOKENS must be a whole number of tokens; 0 means no limit");
-  const dailyUsd = env["ENSEMBLE_DAILY_USD"]?.trim() ? Number(env["ENSEMBLE_DAILY_USD"]) : undefined;
-  if (dailyUsd !== undefined && (!Number.isFinite(dailyUsd) || dailyUsd < 0)) throw new Error("ENSEMBLE_DAILY_USD must be an amount in dollars; 0 means no limit");
-  // A key in the environment sets a service up without the app: the same names other tools read.
-  const envServices: SavedService[] = [
-    ...(env["ANTHROPIC_API_KEY"]?.trim() ? [{ id: "anthropic", kind: "anthropic" as const, name: "Anthropic", baseUrl: env["ANTHROPIC_BASE_URL"]?.trim() || ANTHROPIC_URL, apiKey: env["ANTHROPIC_API_KEY"].trim() }] : []),
-    ...(env["OPENAI_API_KEY"]?.trim() ? [{ id: "openai", kind: "openai" as const, name: "OpenAI", baseUrl: env["OPENAI_BASE_URL"]?.trim() || "https://api.openai.com/v1", apiKey: env["OPENAI_API_KEY"].trim() }] : []),
-    ...(env["OPENROUTER_API_KEY"]?.trim() ? [{ id: "openrouter", kind: "openai" as const, name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", apiKey: env["OPENROUTER_API_KEY"].trim() }] : []),
-  ];
-  const store = await SettingsStore.open(dataDir);
-  const access = new ModelAccess({
-    store,
-    envServices,
-    ...(env["OLLAMA_API_KEY"] ? { envKey: env["OLLAMA_API_KEY"] } : {}),
-    ...(env["OLLAMA_HOST"] !== undefined ? { host: env["OLLAMA_HOST"] } : {}),
-    ...(dailyTokens === undefined ? {} : { envDailyTokens: dailyTokens }),
-    ...(dailyUsd === undefined ? {} : { envDailyUsd: dailyUsd }),
-    ...(env["ENSEMBLE_EMBED_MODEL"] !== undefined ? { envEmbedModel: env["ENSEMBLE_EMBED_MODEL"].trim() } : {}),
-    ...(env["ENSEMBLE_EMBED_HOST"]?.trim() ? { embedHost: env["ENSEMBLE_EMBED_HOST"].trim() } : {}),
-  });
+  const dataDir = path.resolve(values.data ?? defaultDataDir());
+  // The key and the limits come from what is kept and from the environment, the same way for the app, the
+  // check-up and the setup.
+  const { store, access } = await accessFor(dataDir, env);
   // What the app knows beyond its runs: the wiki, the skills, and the conversations that write to both. The wiki
   // is searched by meaning where the model service makes embeddings, and by words either way.
   const embedding = new WikiEmbedding({ access, dataDir });
@@ -599,13 +601,30 @@ try {
       break;
     case "reset-password": {
       const { values } = parseArgs({ args: rest, options: { data: { type: "string" } } });
-      const had = await Owner.reset(path.resolve(values.data ?? path.join(homedir(), ".ensemble")));
+      const had = await Owner.reset(path.resolve(values.data ?? defaultDataDir()));
       console.log(had ? "The password is forgotten and every browser is signed out. Start the app; the next person to open it chooses a new password." : "No password was set there.");
       break;
     }
     case "ui":
       process.exitCode = await ui(rest);
       break;
+    case "doctor": {
+      const { values } = parseArgs({ args: rest, options: { data: { type: "string" }, server: { type: "string" }, offline: { type: "boolean" }, json: { type: "boolean" } } });
+      process.exitCode = await doctor(
+        {
+          dataDir: path.resolve(values.data ?? defaultDataDir()),
+          env: process.env,
+          root: ROOT,
+          server: whereTheAppIs(values.server),
+          online: values.offline !== true,
+          json: values.json === true,
+          // Folded to the screen for a person, and left whole for a program that reads it.
+          ...(process.stdout.isTTY && typeof process.stdout.columns === "number" && process.stdout.columns > 0 ? { width: process.stdout.columns } : {}),
+        },
+        (text) => void process.stdout.write(text),
+      );
+      break;
+    }
     case "term":
       // Leaves by its own code: a line editor that is still listening would keep the process here.
       process.exit(await runTerminal(rest));
