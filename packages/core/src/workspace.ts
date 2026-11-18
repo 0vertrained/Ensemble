@@ -6,7 +6,8 @@
  * code.
  */
 import { spawn } from "node:child_process";
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, statfs, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, statfs, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isSafeRelativePath, type FileWrite } from "./artifacts.js";
@@ -84,6 +85,37 @@ export class Workspace {
   static async open(dir: string, options: WorkspaceOptions = {}): Promise<Workspace> {
     await mkdir(dir, { recursive: true });
     return new Workspace(await realpath(dir), options.sandbox ?? (await defaultSandbox()), options.diskFloorBytes ?? DISK_FLOOR_BYTES, options.diskCheckMs ?? 1000);
+  }
+
+  /** True when commands here are shut in a sandbox. On a machine without one they run directly. */
+  get isolated(): boolean {
+    return this.sandbox.status.kind !== "none";
+  }
+
+  /**
+   * A copy of this workspace in a folder of its own, with the same sandbox and the same limits: a desk to try
+   * something at without touching the workspace. Everything is copied, what a project installed included, so a
+   * command that runs here runs there. Links are kept as links. Where the disk can share the data between the
+   * two, it does, and the copy costs almost nothing until something in it is changed.
+   */
+  async copyTo(dir: string): Promise<Workspace> {
+    await mkdir(dir, { recursive: true });
+    const dest = await realpath(dir);
+    await cp(this.root, dest, {
+      recursive: true,
+      verbatimSymlinks: true,
+      mode: constants.COPYFILE_FICLONE,
+      // The harness's own folder is not part of the project.
+      filter: (from) => path.relative(this.root, from).split(path.sep)[0] !== ".ensemble",
+    });
+    return new Workspace(dest, this.sandbox, this.diskFloorBytes, this.diskCheckMs);
+  }
+
+  /** Remove the scratch home this workspace gave its commands. The workspace's own folder is left alone. */
+  async dispose(): Promise<void> {
+    const home = this.home;
+    this.home = undefined;
+    if (home !== undefined) await rm(home, { recursive: true, force: true });
   }
 
   /** The least free space on the disks a command can write to: the workspace's and the scratch home's. */
