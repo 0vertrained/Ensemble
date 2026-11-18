@@ -79,6 +79,8 @@ export interface Prd {
   nonGoals: string[];
   constraints?: string[];
   acceptanceCriteria: { id: string; statement: string }[];
+  /** What the request asks for that the team said it has no way to do, each with the reason. Absent from requirements written before there was a place for it. */
+  cannotDo?: { asked: string; why: string }[];
 }
 export interface Architecture {
   approach: string;
@@ -415,14 +417,30 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
   return doc;
 }
 
+/**
+ * What the request asks for that the team said it has no way to do. A model wrote the requirements and a log can
+ * hold anything, so only what has the shape is kept.
+ */
+export function cannotDo(doc: RunDocument): { asked: string; why: string }[] {
+  const said: unknown = doc.prd?.cannotDo;
+  if (!Array.isArray(said)) return [];
+  return said.flatMap((one: unknown) => {
+    if (typeof one !== "object" || one === null) return [];
+    const { asked, why } = one as { asked?: unknown; why?: unknown };
+    return typeof asked === "string" && asked.trim() !== "" ? [{ asked, why: typeof why === "string" ? why : "" }] : [];
+  });
+}
+
 /** One line on where the run stands, for the header and for screen readers. */
 export function statusLine(doc: RunDocument): string {
-  if (doc.status === "succeeded") return "Finished. Every check passed.";
+  const short = cannotDo(doc).length > 0;
+  // Work that passed every check is not all that was asked when the team said it could not do part of it.
+  if (doc.status === "succeeded") return short ? "Finished. Every check passed, and part of what you asked was not done." : "Finished. Every check passed.";
   if (doc.status === "rejected") return "Stopped. The plan was sent back.";
   // A reason that already says who stopped the run does not need to be told it stopped.
   if (doc.status === "failed" && /^stopped\b/i.test(doc.reason ?? "")) return sentence(doc.reason ?? "");
   if (doc.status === "failed" || doc.status === "escalated") return `Stopped. ${sentence(doc.reason ?? "The run did not finish.")}`;
-  if (doc.status === "awaiting_approval") return "Waiting for you to approve the plan.";
+  if (doc.status === "awaiting_approval") return short ? "Waiting for you to approve the plan. The team says it cannot do part of what you asked." : "Waiting for you to approve the plan.";
   // Someone waiting on the person comes before whoever is still at work: it is the one thing here that needs them.
   const ask = doc.asks[0];
   if (ask) return `Waiting for you: ${NAMES[ask.ink][1].replace(/^The /, "the ")} wants to use the tool ${ask.tool}${doc.asks.length > 1 ? `, and ${doc.asks.length - 1} more ${doc.asks.length === 2 ? "tool waits" : "tools wait"}` : ""}.`;

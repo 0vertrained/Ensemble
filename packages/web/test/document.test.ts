@@ -3,7 +3,7 @@ import { ScriptedProvider, Workspace, demoConfig, demoRequest, demoScript, runTe
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { buildDocument, inkOf, statusLine } from "../src/model/document.js";
+import { buildDocument, cannotDo, inkOf, statusLine } from "../src/model/document.js";
 
 async function demoEvents(): Promise<RunEvent[]> {
   const workspace = await Workspace.open(await mkdtemp(path.join(tmpdir(), "ensemble-doc-")));
@@ -26,6 +26,23 @@ describe("the case file built from a run's events", () => {
     expect(buildDocument(byItself).by).toBe("Morning check");
     // A log from somewhere else can hold anything here. Only a name is taken.
     for (const odd of ["", 7, null]) expect(buildDocument(events.map((event) => (event.type === "run.started" ? ({ ...event, by: odd } as unknown as RunEvent) : event)))).not.toHaveProperty("by");
+  });
+
+  it("says what the team said it cannot do, where the plan waits and where the work is finished", () => {
+    // The scripted team can do all it is asked: nothing more is said.
+    expect(cannotDo(buildDocument(events))).toEqual([]);
+    const saying = (said: unknown): RunEvent[] => events.map((event) => (event.type === "artifact.accepted" && event.kind === "prd" ? { ...event, artifact: { ...(event.artifact as object), cannotDo: said } } : event));
+    const short = saying([{ asked: "Search the web for the newest line", why: "Nobody on this team has web search." }]);
+    const done = buildDocument(short);
+    expect(cannotDo(done)).toEqual([{ asked: "Search the web for the newest line", why: "Nobody on this team has web search." }]);
+    // Every check passed, and that is still not all that was asked.
+    expect(statusLine(done)).toBe("Finished. Every check passed, and part of what you asked was not done.");
+    const waiting = buildDocument(short.slice(0, short.findIndex((event) => event.type === "approval.requested") + 1));
+    expect(statusLine(waiting)).toBe("Waiting for you to approve the plan. The team says it cannot do part of what you asked.");
+    // A model wrote the requirements, and a log can hold anything. Only what has the shape is kept.
+    expect(cannotDo(buildDocument(saying([{ asked: "Post it to the chat" }, { why: "no reason for nothing" }, { asked: "  " }, "all of it", null, 7])))).toEqual([{ asked: "Post it to the chat", why: "" }]);
+    for (const odd of ["all of it", { asked: "x" }, null, 7]) expect(cannotDo(buildDocument(saying(odd)))).toEqual([]);
+    expect(statusLine(buildDocument(saying("all of it")))).toBe("Finished. Every check passed.");
   });
 
   it("shows the finished run", () => {

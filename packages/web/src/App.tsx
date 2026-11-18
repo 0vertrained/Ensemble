@@ -52,7 +52,7 @@ const when = (iso: string): string =>
   new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** How a run stands, as the label at the start of its row. Only one that is waiting on a person blinks. */
-function RunTag({ status, asks = 0 }: { status: RunSummary["status"]; asks?: number | undefined }): ReactNode {
+function RunTag({ status, asks = 0, cannotDo = 0 }: { status: RunSummary["status"]; asks?: number | undefined; cannotDo?: number | undefined }): ReactNode {
   // An agent waiting for a yes or a no about a tool needs a person as much as a plan does.
   if (status === "running" && asks > 0) return <Tag alarm>Needs you</Tag>;
   switch (status) {
@@ -66,7 +66,8 @@ function RunTag({ status, asks = 0 }: { status: RunSummary["status"]; asks?: num
         </Tag>
       );
     case "succeeded":
-      return <Tag dim>Done</Tag>;
+      // Every check passed, and the team had said it could not do part of what was asked. Not dimmed: it is worth a look.
+      return cannotDo > 0 ? <Tag>Done in part</Tag> : <Tag dim>Done</Tag>;
     case "failed":
       return <Tag>! Stopped</Tag>;
     case "escalated":
@@ -225,7 +226,7 @@ function Home() {
               <li key={run.id}>
                 <a className="run-row" href={`#run-${run.id}`}>
                   <span>
-                    <RunTag status={run.status} asks={run.live ? run.asks : 0} />
+                    <RunTag status={run.status} asks={run.live ? run.asks : 0} cannotDo={run.cannotDo} />
                   </span>
                   <span className="run-title">{run.title}</span>
                   <span className="run-when">{when(run.startedAt)}</span>

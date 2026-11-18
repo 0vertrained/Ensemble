@@ -31,6 +31,8 @@ export interface RunSummary {
   asks?: number;
   /** The standing order that started the run. Absent when a person did. */
   by?: string;
+  /** How many things the request asks for that the team said it has no way to do. Absent from an app older than this page. */
+  cannotDo?: number;
 }
 
 export interface ServerState {

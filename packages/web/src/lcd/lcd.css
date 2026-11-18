@@ -413,6 +413,11 @@
 .app .task-title { margin: 0; font-size: 26px; line-height: 27px; font-weight: 400; overflow-wrap: anywhere; }
 .app .review { margin: 12px 0 0; padding: 9px 12px; border: 3px solid var(--ghost); }
 .app .review-head { margin: 0 0 6px; font-size: 20px; line-height: 24px; text-transform: uppercase; }
+/* What the team says it cannot do: the notice, then each thing in the team's own words. */
+.app .cannot { margin: 12px 0; }
+.app .cannot > .notice { margin-top: 0; }
+.app .cannot > .lines { margin: 9px 0 0 12px; }
+.app .sign-in > .cannot:first-child { margin-top: 0; }
 .app .sign { margin-top: 15px; border: 3px solid var(--al); }
 .app .sign-call { margin: 0; padding: 3px 12px; font-size: 30px; line-height: 30px; text-transform: uppercase; }
 .app .sign-in { padding: 12px 15px 15px; }

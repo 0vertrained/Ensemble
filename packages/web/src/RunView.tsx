@@ -7,6 +7,7 @@ import { ApiError, answerTool, continueRun, decide, getChanges, isStatic, newCha
 import { stopChoices } from "./model/stopped.js";
 import { Key, Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
 import {
+  cannotDo,
   kindWords,
   statusLine,
   type Draft,
@@ -328,6 +329,44 @@ interface ApprovalProps {
   setAsking: (asking: boolean) => void;
 }
 
+/**
+ * What the request asks for that the team said it has no way to do, in the team's own words. It is shown where
+ * the owner decides, which is at the plan, and where they read what came of the run, so that work that passed
+ * every check is never taken for all that was asked.
+ */
+function CannotDo({ doc, at }: { doc: RunDocument; at: "requirements" | "plan" | "end" }): ReactNode {
+  const items = cannotDo(doc);
+  if (items.length === 0) return null;
+  const one = items.length === 1;
+  const says =
+    at === "plan"
+      ? `The team says it cannot do ${one ? "one thing" : `${items.length} things`} you asked for. Approving goes ahead without ${one ? "it" : "them"}.`
+      : at === "end"
+        ? `${one ? "One thing" : `${items.length} things`} you asked for ${one ? "was" : "were"} not done. The team said so before the plan was approved.`
+        : `The team says it has no way to do ${one ? "one thing" : `${items.length} things`} you asked for.`;
+  return (
+    <div className="cannot">
+      <p className="notice">{says}</p>
+      <ul className="lines" aria-label="What the team says it cannot do">
+        {items.map((item, i) => (
+          <li key={i} className="hang">
+            <span aria-hidden="true">-</span>
+            <span>
+              {item.asked}
+              {item.why.trim() !== "" && (
+                <>
+                  <br />
+                  <span className="prose sm">{item.why}</span>
+                </>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function Approval({ doc, runId, canAct, asking, setAsking }: ApprovalProps) {
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
@@ -384,6 +423,7 @@ function Approval({ doc, runId, canAct, asking, setAsking }: ApprovalProps) {
     <div className="sign arrive" role="group" aria-label="Your answer to the plan">
       <p className="sign-call alarm">The plan needs you</p>
       <div className="sign-in">
+        <CannotDo doc={doc} at="plan" />
         <p className="prose">
           Nothing is written until you approve. Approving lets the developers start on the tasks above. Sending the plan back ends this run and
           changes nothing.
@@ -1043,6 +1083,7 @@ export function RunView({ id }: { id: string }) {
                     {prd.constraints?.join(" ")}
                   </p>
                 )}
+                <CannotDo doc={doc} at="requirements" />
               </div>
             )}
             {wPrd && <Writing ink="po" live={run.liveText.get(wPrd.agent)} what="the requirements" />}
@@ -1362,6 +1403,7 @@ export function RunView({ id }: { id: string }) {
                 </span>
               </div>
             )}
+            {doc.status === "succeeded" && <CannotDo doc={doc} at="end" />}
             {!run.live && atEnd && <FinalChanges runId={id} when={doc.seq} />}
           </>
         ) : undefined}
