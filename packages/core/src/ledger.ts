@@ -13,6 +13,7 @@
 import { execFile } from "node:child_process";
 import { access, mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { inert } from "./inert.js";
 
 export interface Ledger {
   /** The branch the work is recorded on. */
@@ -85,7 +86,8 @@ export class GitLedger implements Ledger {
       () => true,
     );
     if (!staged) return undefined;
-    await this.git(["commit", "--quiet", "-m", message]);
+    // The message is the team's words, and a branch may be sent to where words like @name are a call on someone.
+    await this.git(["commit", "--quiet", "-m", inert(message)]);
     return (await this.git(["rev-parse", "HEAD"])).trim();
   }
 

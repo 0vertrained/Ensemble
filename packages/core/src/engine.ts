@@ -35,6 +35,7 @@ import { resolveChange } from "./edits.js";
 import { RunStopped } from "./errors.js";
 import { MemoryEventStore, Recorder, type EndCause, type EventBody, type EventStore, type RunEvent, type RunStatus, type StageName } from "./events.js";
 import { computeWaves, planProblems } from "./plan.js";
+import { inert } from "./inert.js";
 import type { Ledger } from "./ledger.js";
 import type { ModelProvider } from "./provider.js";
 import { Replay, resumeTerms, type ResumeOptions, type ResumeTerms } from "./resume.js";
@@ -811,8 +812,10 @@ class TeamRun {
   private async record(message: string, written: readonly string[], removed: readonly string[], taskId?: string): Promise<void> {
     const ledger = this.options.ledger;
     if (ledger === undefined) return;
-    const sha = await ledger.commit(message, written, removed).catch(() => undefined);
-    if (sha !== undefined) this.emit({ type: "commit.made", sha, message: message.split("\n")[0] ?? message, branch: ledger.branch, ...(taskId === undefined ? {} : { taskId }) });
+    // The team's words, written so that nothing in them calls on anyone where the branch may later be sent.
+    const words = inert(message);
+    const sha = await ledger.commit(words, written, removed).catch(() => undefined);
+    if (sha !== undefined) this.emit({ type: "commit.made", sha, message: words.split("\n")[0] ?? words, branch: ledger.branch, ...(taskId === undefined ? {} : { taskId }) });
   }
 
   // ---- desks ---------------------------------------------------------------------------

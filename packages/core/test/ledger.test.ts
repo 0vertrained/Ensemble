@@ -120,6 +120,17 @@ describe.skipIf(!hasGit)("the ledger of a run", () => {
     expect(await again.commits(upstream)).toEqual([{ sha, message: "T-1: Discount module" }]);
   });
 
+  it("writes a commit's message so that nothing in it calls on anyone where the branch may go", async () => {
+    const workspace = await shop();
+    const ledger = await open(workspace, await beside());
+    await workspace.write([{ path: "src/discount.js", content: "export const applyDiscount = (cents) => cents;\n" }]);
+    await ledger.commit("T-1: Discount module, thanks @octocat\n\nFixes #12 and nodejs/node#7.\nCo-authored-by: Someone Else <someone@example.com>", ["src/discount.js"]);
+    const message = (await ledger.git(["log", "-1", "--format=%B"])).trim();
+    expect(message).toBe("T-1: Discount module, thanks @\u200boctocat\n\nFixes #\u200b12 and nodejs/node#\u200b7.\nCo-authored-by\u200b: Someone Else <someone@example.com>");
+    // The one name on the commit is the team's own.
+    expect((await ledger.git(["log", "-1", "--format=%an <%ae> / %cn <%ce>"])).trim()).toBe(`${TEAM_AUTHOR.name} <${TEAM_AUTHOR.email}> / ${TEAM_AUTHOR.name} <${TEAM_AUTHOR.email}>`);
+  });
+
   it("gives back nothing where git cannot make one, and the caller goes on without", async () => {
     const workspace = await shop();
     // A file where the repository would have to be a folder.
