@@ -56,6 +56,12 @@ export interface AgentCall<K extends ArtifactKind> {
    * first, but this is what makes sure it has.
    */
   ground?: (artifact: ArtifactOf<K>, read: ReadonlySet<string>) => string[];
+  /**
+   * What a reply is sent back for once, and no more. Unlike `validate`, a reply that still has the same fault
+   * the second time is taken as it is. It is for a check that reads text and can be wrong: such a check gets
+   * its say, the agent gets to answer it, and it never ends a run.
+   */
+  insist?: (artifact: ArtifactOf<K>) => string[];
 }
 
 export interface AgentRunnerDeps {
@@ -121,6 +127,11 @@ const LOOKUP_CHAR_BUDGET = 60_000;
 export interface Rejection {
   errors: readonly string[];
   reply: string;
+  /**
+   * True where the reply was sent back for a second look and would be taken if it came back the same. Its
+   * author is then not told that the same reply will be turned down, which would not be true.
+   */
+  once?: boolean;
 }
 
 /** Times one turn may send a reply back to be checked against files its author had not read. */
@@ -214,10 +225,11 @@ export function buildPrompt<K extends ArtifactKind>(
     // Showing the model its own reply next to the errors lets it edit rather than start over and repeat itself.
     parts.push(
       `## Your previous reply\n${rejection.reply.slice(0, REPLY_EXCERPT_CHARS)}`,
-      `## Why it was rejected\nChange your previous reply so that every item below is fixed, then send the ` +
-        `complete artifact again. Sending the same reply again will be rejected again.\n${rejection.errors
-          .map((e) => `- ${e}`)
-          .join("\n")}`,
+      `## Why it was rejected\n` +
+        (rejection.once === true
+          ? `Go through each item below, change your previous reply wherever an item calls for it, and send the complete artifact again.`
+          : `Change your previous reply so that every item below is fixed, then send the complete artifact again. Sending the same reply again will be rejected again.`) +
+        `\n${rejection.errors.map((e) => `- ${e}`).join("\n")}`,
     );
   }
   return { system: `You are the ${role.title} on a software team.\n${role.charter}\n\n${GROUND_RULES}`, prompt: parts.join("\n\n") };
@@ -400,6 +412,7 @@ export class AgentRunner {
     /** Files this turn has been shown, whether the agent asked or the harness read them for it. */
     const read = new Set<string>();
     let groundings = 0;
+    let insisted = false;
 
     let calls = 0;
     try {
@@ -475,8 +488,17 @@ export class AgentRunner {
                 ? []
                 : [...new Set(call.ground(parsed.value, read))].filter((p) => !read.has(p)).slice(0, GROUNDING_FILES);
             if (tools === undefined || unread.length === 0) {
-              recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: parsed.value });
-              return parsed.value;
+              const asked = insisted || call.insist === undefined ? [] : call.insist(parsed.value);
+              if (asked.length === 0) {
+                recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: parsed.value });
+                return parsed.value;
+              }
+              // Sent back once for what a reading of its text found. Whatever comes back is taken: this is not a
+              // failed attempt, and the check behind it does not get to end the run.
+              insisted = true;
+              recorder.emit({ type: "artifact.rejected", ...who, kind: call.kind, ...subject, errors: asked, reply: response.text.slice(0, REPLY_EXCERPT_CHARS) });
+              rejection = { errors: asked, reply: response.text, once: true };
+              continue;
             }
             // The reply is well formed but describes code its author never saw. Show the code and ask again.
             // This is not a failed attempt: the agent could not have got it right without the files.

@@ -178,6 +178,68 @@ describe("an agent with repository tools", () => {
     expect(budget.modelCalls).toBe(3);
   });
 
+  it("sends a reply back once for what a second look asks of it, and takes whatever comes back", async () => {
+    // The scripted reviewer says the same thing however often it is asked.
+    const { runner, provider, budget, call, store } = await harness([review]);
+    let looks = 0;
+    const result = await runner.produce({
+      ...call,
+      insist: () => {
+        looks += 1;
+        return ["Name an input that shows the defect."];
+      },
+    });
+
+    expect(result).toEqual(review);
+    expect(budget.modelCalls).toBe(2);
+    // The second reply is not looked at again: the check had its one say.
+    expect(looks).toBe(1);
+    const second = provider.requests[1]?.prompt ?? "";
+    expect(second).toContain("## Why it was rejected\nGo through each item below, change your previous reply wherever an item calls for it, and send the complete artifact again.\n- Name an input that shows the defect.");
+    // The same reply would be taken, so its author is not told that it would be turned down.
+    expect(second).not.toContain("Sending the same reply again will be rejected again");
+    // Being sent back for this is not a failed attempt. The log holds it as sent back, then accepted.
+    const log = store.read();
+    expect(log.flatMap((e) => (e.type === "agent.called" ? [e.attempt] : []))).toEqual([1, 1]);
+    expect(log.flatMap((e) => (e.type === "artifact.rejected" ? [e.errors] : []))).toEqual([["Name an input that shows the defect."]]);
+    expect(log.filter((e) => e.type === "artifact.accepted")).toHaveLength(1);
+  });
+
+  it("takes a reply at once when the second look asks nothing of it", async () => {
+    const { runner, budget, call, store } = await harness([review]);
+    expect(await runner.produce({ ...call, insist: () => [] })).toEqual(review);
+    expect(budget.modelCalls).toBe(1);
+    expect(store.read().some((e) => e.type === "artifact.rejected")).toBe(false);
+  });
+
+  it("gives a reply its second look only once the files it relies on have been read", async () => {
+    const { runner, provider, budget, call } = await harness([review]);
+    const order: string[] = [];
+    await runner.produce({
+      ...call,
+      ground: (_, read) => {
+        order.push(`ground, having read ${read.size}`);
+        return ["src/price.js"];
+      },
+      insist: () => {
+        order.push("insist");
+        return ["Say which line."];
+      },
+    });
+    // Sent back for the unread file, then for the second look, then taken.
+    expect(budget.modelCalls).toBe(3);
+    expect(order).toEqual(["ground, having read 0", "ground, having read 1", "insist", "ground, having read 1"]);
+    expect(provider.requests[1]?.prompt).toContain("which you had not read");
+    expect(provider.requests[2]?.prompt).toContain("- Say which line.");
+  });
+
+  it("still turns down a reply that does not fit its schema after a second look, as a failed attempt", async () => {
+    const { runner, budget, call, store } = await harness([review, { verdict: "perhaps", findings: [] }, review]);
+    expect(await runner.produce({ ...call, insist: () => ["Say which line."] })).toEqual(review);
+    expect(budget.modelCalls).toBe(3);
+    expect(store.read().flatMap((e) => (e.type === "agent.called" ? [e.attempt] : []))).toEqual([1, 1, 2]);
+  });
+
   it("leaves agents without tools exactly as they were", async () => {
     const { runner, provider, call } = await harness([review]);
     const { tools: _tools, ...plain } = call;
