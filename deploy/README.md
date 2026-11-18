@@ -10,6 +10,8 @@ This puts the app on a small rented server that only your own devices can reach.
 
 `setup.sh` does all of it on the server's first boot. You paste four lines when you create the server and never open a terminal.
 
+To run the app on your own computer instead, see **Install** in the [main README](../README.md): one script builds it there and asks what it has to be told.
+
 ## What you need first
 
 | What | Where | Notes |
@@ -295,6 +297,16 @@ Two things can switch it on:
 Open the droplet's **Recovery Console**, sign in as `root` with the password from step 5, and read `/var/log/ensemble-setup.log`. The last line that starts with `==` is the step it reached. If that file is not there, the script never started: the GitHub token was wrong or left as the placeholder, and the server is a plain one with its login open to the internet. Destroy the droplet and create it again.
 
 If the app opens but says no run can start, the sandbox could not be made to work on the server, and the app is refusing to run the team's commands without it. Step `6/8` in the same log says what it tried and what bubblewrap answered. Setup tries, in order: bubblewrap as installed, Ubuntu's own permission profile for it, a plainer profile, and last, lifting Ubuntu's restriction on namespaces for the whole server. If none works it puts that restriction back.
+
+If the app opens and something in it is still not right, its own check-up says what the server has and what it lacks. In the same console, as `root`:
+
+```bash
+runuser -u ensemble -- setpriv --no-new-privs env -i PATH=/usr/bin:/bin HOME=/var/lib/ensemble ENSEMBLE_SANDBOX=required \
+  /usr/bin/node /opt/ensemble/packages/cli/dist/main.js doctor --data /var/lib/ensemble/data \
+  --server "http://$(sed -n 's/^ENSEMBLE_LISTEN=//p' /etc/ensemble/env):4317"
+```
+
+It runs as the app's own account, the way the app does, and marks each thing `ok`, `note` or `FIX`: Node, git, the sandbox, the file the settings are kept in, whether the model service answers the key that is saved, and whether the app answers at its address. It changes nothing and prints no key. This command has not been run on a server yet: it was tried on the machine the app is developed on.
 
 ## How this setup was checked
 

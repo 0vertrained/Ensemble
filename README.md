@@ -8,11 +8,41 @@ It is not only a factory. Beside the team there is an **aide** you can talk to: 
 
 It can look beyond the project when you let it. The aide and the roles that plan and build can search the **web**, and use the tools of any **MCP server** you connect. You say who gets what, and a tool that changes anything waits for your press.
 
-> Status: milestone 1 in progress. The orchestrator kernel is complete and tested end to end with a scripted model, runs with a real model through Ollama, and can now work inside a repository that already has code. It has a web app, and on Linux the commands a run executes are shut in a sandbox. The web and connected tool servers are built and tested with scripted replies, and wait for their first run with a real model. GitHub comes next (see Roadmap).
+> Status: milestone 1 in progress. The orchestrator kernel is complete and tested end to end with a scripted model, runs with a real model through Ollama, and can now work inside a repository that already has code. It has a web app, and on Linux the commands a run executes are shut in a sandbox. One script installs it. The web and connected tool servers, the draft pull request, the bot on Discord and the aide's memory are built and tested with scripted replies and stand-ins, and wait for their first run with a real model and against the services themselves (see Known limits).
+
+## Install
+
+Needs Node 22 or newer and git, on Linux or macOS. On Windows, use WSL.
+
+```sh
+gh repo clone 0vertrained/Ensemble
+cd Ensemble
+./install.sh
+```
+
+`install.sh` builds the app where you cloned it, puts an `ensemble` command in `~/.local/bin`, and then asks the few things the app has to be told. It does not use `sudo`, and it writes nowhere but that folder, the command, and the app's own data folder, `~/.ensemble`.
+
+- **It asks three things.** Which model service and its key, which model, and the most tokens all runs may use in a day. The services it offers are Ollama Cloud, a model server on your own machine or network that speaks the OpenAI API (Ollama, LM Studio), Anthropic and OpenRouter. Or none: the demo runs without one.
+- **A key is not shown as you type it.** It is put to its own service before it is kept, a key the service turns down is not kept, and it is saved in a file only your account can read. It is never printed.
+- **Then it says what the machine has.** Node, git, the sandbox, where the app keeps what it knows, and whether the model service answered.
+
+Start the app with `ensemble ui` and open `http://localhost:4317`. Everything the setup asked can be changed in the app's **Settings**, and that is where a GitHub token and a Discord bot token go: the setup asks for neither.
+
+```sh
+ensemble doctor     # check this machine again, any time; it changes nothing
+ensemble setup      # ask again, with the app stopped
+ensemble demo       # the scripted team, end to end, with no key
+```
+
+`ensemble doctor` marks each thing it looks at `ok`, `note` or `FIX`, says what to do about each, and leaves with 1 when something has to be fixed. `--offline` leaves the model service unasked, `--json` says it all as data, and `--server` says where the app is when it is not at `http://localhost:4317`.
+
+To take up a newer version, fetch it and run `./install.sh` again. It rebuilds, and asks nothing that is already set up.
+
+To put the app on a small server of its own instead, see [deploy/README.md](deploy/README.md).
 
 ## Try it
 
-Requires Node 22 or newer. No API key needed.
+Requires Node 22 or newer. No API key needed. This and the next section run the app straight from the folder, without installing it.
 
 ```sh
 npm install
@@ -336,7 +366,8 @@ The team works to a fixed process. The aide does not: it is one agent in a loop,
 packages/core   the orchestrator: artifacts, roles, engine, event log, workspace
 packages/server the local server behind the app: runs, live stream, approvals
 packages/web    the app: the team's room and everything a run wrote, live or replayed
-packages/cli    the ui, term, run, bench, check-reviewer, models, sandbox, demo and replay commands
+packages/cli    the ui, setup, doctor, term, run, bench, check-reviewer, models, sandbox, demo and replay commands
+install.sh      builds the app on a computer, adds the ensemble command, and runs the setup
 examples        a small existing project for the team to work on
 benchmarks      tasks with hidden checks and reference solutions
 ```
@@ -389,6 +420,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | `web/src/NotifySettings.tsx` | The Settings panel for messages to the owner's phone |
 | `web/src/TerminalSettings.tsx` | The Settings panel with the two lines that fetch the terminal app and run it |
 | `cli/src/term.ts` | The terminal app: one file that stands alone, a client of the running app |
+| `cli/src/setup.ts` | The check-up, which looks at a machine and changes nothing, and the setup, which asks for a model service, a model and a day's limit |
 | `core/src/coverage.ts` | What a test suite is held to in code: the values the requirements put in quotes, and which of them no test has written out |
 | `scripts/prove-tools.mjs` | The two proofs with a real model: that the team searches the web and uses a connected tool and builds to what it finds, and that it says what it cannot do and leaves it out of what it builds. Either can be made several times, for a count |
 | `core/src/evals/tools-proof.ts` | What the proofs hold a run against: the house rules, the newest long-term-support line of Node.js, the page a release note names, and whether the team said it has no web |
@@ -412,10 +444,14 @@ benchmarks      tasks with hidden checks and reference solutions
 | M2 (started) | A labelled issue starts a run (done); a finished run opened as a draft pull request on a fork, on a press (done, and not yet tried against GitHub itself); a GitHub App in place of a token |
 | M3 (started) | Web UI: live run view, approving a plan and sending it back, replay, new-run form (done); every screen on one segment display, the phone monitor and Overclock (done); key and daily limit in Settings, owner password on a server (done); benchmark results, team settings, accounts for more than one person |
 | M4 (started) | Evals: reviewer check and team benchmark with hidden checks (done); more and larger tasks, team versus single agent, role ablations |
-| M5 | Hardening, deployment, write-up |
+| M5 (started) | One script that installs it on a computer, a setup that asks what the app has to be told, and a check-up (done); a private server that sets itself up and keeps itself up to date (done); starting at login, an installer for Windows, hardening, write-up |
 
 ## Known limits
 
+- `install.sh`, the setup and the check-up have been tried on Linux: in a clean copy of the project, through a pseudo-terminal, against stand-ins for the model services. They have not been tried on a Mac, in WSL, or with a real key. The script is plain POSIX shell and was also read by bash in its POSIX mode.
+- The setup is for a machine where the app is not running. A running app reads its settings when it starts and writes them all back when one changes, so the setup stops when it finds the app at its usual address and sends you to **Settings**. An app on another port is not found unless `--server` says where it is.
+- The command `install.sh` adds starts whatever `node` is first on your `PATH` at the time. Nothing starts the app at login: `ensemble ui` is run by hand, or the server setup is used.
+- The check-up counts a model service as answering when it lists its models. A service that works and has no list to show is marked `FIX`.
 - Without a sandbox (Windows outside WSL, Linux without bubblewrap) commands run on the host with a stripped environment: do not point it at code or models you do not trust there. The app says when that is so. Running inside WSL has not been tried.
 - The sandbox rests on the system's kernel: it is not a virtual machine.
 - A cap on memory comes from the system the app runs under. The server setup sets one for the app and everything it runs. Started by hand on Linux there is only the mark that makes a run's command the first to be ended; on macOS there is nothing.
