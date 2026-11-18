@@ -296,6 +296,10 @@
 .app .seal > .more { grid-column: 1 / -1; }
 /* A list under a seal runs the seal's whole width, and breaks a long name instead of pushing the page wide. */
 .app .seal > .lines { grid-column: 1 / -1; min-width: 0; margin: 6px 0 0; overflow-wrap: anywhere; }
+.app .seal > p.lines:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+/* A finished run's work, offered back to where the project came from. */
+.app .pull { max-width: 96ch; margin-top: 15px; }
+.app .pull > .sub { margin-top: 0; }
 .app .legend { max-width: 78ch; margin: 18px 0 0; font-size: 20px; line-height: 24px; color: var(--mid); }
 
 /* An end that was not a good one, and lines that want reading. */

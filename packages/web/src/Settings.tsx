@@ -4,6 +4,7 @@ import { searchWords } from "./Knowledge.js";
 import { setDay, useDisplay } from "./lcd/display.js";
 import { Key, Meter, Panel } from "./lcd/ui.js";
 import { ModelChoosing, ModelServices } from "./ModelSettings.js";
+import { PullRequests } from "./GithubSettings.js";
 import { Notifications } from "./NotifySettings.js";
 import { ToolServers, WebAccess } from "./OutsideSettings.js";
 import { TerminalAccess } from "./TerminalSettings.js";
@@ -310,6 +311,7 @@ export function Settings() {
           <WebAccess state={state} onState={setState} />
           <ToolServers state={state} onState={setState} />
           <Notifications state={state} onState={setState} />
+          <PullRequests state={state} onState={setState} />
           <TerminalAccess />
 
           <Panel title="Daily limits">

@@ -3,9 +3,27 @@
  * with a deck under it that plays the run back.
  */
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { ApiError, answerTool, continueRun, decide, getChanges, isStatic, newChat, sayToAide, startAgain, stopRun, type EndCause, type FileChange, type RunSummary } from "./data.js";
+import {
+  ApiError,
+  answerTool,
+  continueRun,
+  decide,
+  getChanges,
+  getOffer,
+  isStatic,
+  newChat,
+  openPullRequest,
+  sayToAide,
+  startAgain,
+  stopRun,
+  type EndCause,
+  type FileChange,
+  type GithubView,
+  type OfferStanding,
+  type RunSummary,
+} from "./data.js";
 import { stopChoices } from "./model/stopped.js";
-import { Key, Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
+import { AskFirst, Key, Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
 import {
   cannotDo,
   kindWords,
@@ -387,6 +405,136 @@ function Commits({ doc }: { doc: RunDocument }): ReactNode {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+interface OfferProps {
+  runId: string;
+  doc: RunDocument;
+  /** The run as the server lists it. Absent on a page with no server. */
+  summary: RunSummary | undefined;
+  /** Whether pull requests are on, and where. Null where the app opens none. */
+  github: GithubView | null;
+  /** The run is over and the page shows its end, so its work can be offered. */
+  canAct: boolean;
+  /** The page shows the run's end and not an earlier moment of it. */
+  atEnd: boolean;
+  onOpened: () => void;
+}
+
+/**
+ * A finished run's work, offered back to where its project came from. One key pushes the run's branch to the
+ * fork and opens a draft pull request, and it asks first: this is the one thing the app does outside its own
+ * folders, and it cannot be taken back from here. Until then the page says whether it can be done, and why not
+ * when it cannot, in the server's words.
+ */
+function Offer({ runId, doc, summary, github, canAct, atEnd, onOpened }: OfferProps): ReactNode {
+  const [standing, setStanding] = useState<OfferStanding | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  /** What the press just had opened, shown before the run's log has been read again. */
+  const [result, setResult] = useState<RunSummary["pullRequest"]>(undefined);
+  const link = useRef<HTMLAnchorElement>(null);
+  const said = useRef<HTMLParagraphElement>(null);
+  const opened = atEnd ? (doc.pullRequest ?? result ?? summary?.pullRequest) : doc.pullRequest;
+  const repo = summary?.repo;
+  const asks = canAct && opened === undefined && repo !== undefined && github !== null;
+  const settings = github === null ? "" : `${github.on}|${github.repos.join(",")}`;
+  useEffect(() => {
+    if (!asks) return;
+    let current = true;
+    void getOffer(runId).then(
+      (found) => current && setStanding(found),
+      () => current && setStanding(null),
+    );
+    return () => {
+      current = false;
+    };
+  }, [runId, asks, settings]);
+  // The key that was pressed is gone once the draft is open. Focus goes to what took its place.
+  useEffect(() => {
+    if (result !== undefined) (link.current ?? said.current)?.focus({ preventScroll: true });
+  }, [result]);
+
+  if (opened !== undefined) {
+    // Only an address on GitHub is made a link. The log is read as it is, whoever wrote in it.
+    const safe = /^https:\/\/github\.com\/[^\s]+$/.test(opened.url);
+    return (
+      <div className="seal arrive">
+        <span className="ic ink" aria-hidden="true" style={{ backgroundPosition: "-144px 0" }} />
+        <span className="seal-big">{opened.draft ? "Draft pull request opened" : "Pull request opened"}</span>
+        <span className="seal-small">
+          number {opened.number} on <span className="path">{opened.repo}</span>, when you pressed for it. Nothing is merged.
+        </span>
+        <p className="lines" ref={said} tabIndex={-1}>
+          {safe ? (
+            <a href={opened.url} rel="noreferrer" ref={link}>
+              Open it on GitHub
+            </a>
+          ) : (
+            <span className="path">{opened.url}</span>
+          )}
+        </p>
+      </div>
+    );
+  }
+  if (!asks || standing === null) return null;
+  if (!standing.can) {
+    return (
+      <p className="hint" style={{ marginTop: 12 }}>
+        <Labelled name="Pull request">
+          {standing.why} {github !== null && (!github.on || !github.repos.some((kept) => kept.toLowerCase() === repo.toLowerCase())) && <a href="#settings">Open Settings</a>}
+        </Labelled>
+      </p>
+    );
+  }
+  const open = async (): Promise<void> => {
+    setError("");
+    setBusy(true);
+    try {
+      const after = await openPullRequest(runId);
+      setAsking(false);
+      setResult(after.pullRequest);
+      onOpened();
+    } catch (problem) {
+      // The key that was pressed keeps the focus, and what went wrong is said aloud from where it is written.
+      setError(problem instanceof ApiError ? problem.message : "That did not go through. Try again.");
+    }
+    setBusy(false);
+  };
+  return (
+    <div className="pull">
+      <h3 className="sub">A draft pull request</h3>
+      <p className="prose">
+        This run's {plural(standing.commits, "commit")} can be opened as a draft pull request on <span className="path">{standing.repo}</span>, the fork it worked on.
+      </p>
+      <div className="keys">
+        <AskFirst
+          asking={asking}
+          onAsking={(open) => {
+            setError("");
+            setAsking(open);
+          }}
+          onYes={() => void open()}
+          ask="Open a draft pull request"
+          yes={busy ? "Pushing and opening it" : "Yes, push and open it"}
+          keep="Not now"
+          busy={busy}
+        />
+      </div>
+      {asking && (
+        <p className="hint">
+          This pushes the branch <span className="path">{standing.branch}</span> to github.com/{standing.repo}, where everyone who can see that repository can read it,
+          and opens a draft pull request there. Nothing is merged. It cannot be taken back from here: closing the draft and deleting the branch are done on GitHub.
+        </p>
+      )}
+      {error && (
+        <p className="err" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
@@ -1476,6 +1624,21 @@ export function RunView({ id }: { id: string }) {
             )}
             {doc.status === "succeeded" && <CannotDo doc={doc} at="end" />}
             <Commits doc={doc} />
+            {doc.status === "succeeded" && (
+              <Offer
+                runId={id}
+                doc={doc}
+                summary={isStatic ? undefined : summary}
+                github={state?.github ?? null}
+                canAct={!run.live && atEnd && !isStatic}
+                atEnd={atEnd}
+                onOpened={() => {
+                  // The run's log has one more line now, and so has the list of runs.
+                  run.reopen();
+                  refresh();
+                }}
+              />
+            )}
             {!run.live && atEnd && <FinalChanges runId={id} when={doc.seq} />}
           </>
         ) : undefined}

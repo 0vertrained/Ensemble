@@ -33,6 +33,13 @@ export interface RunSummary {
   by?: string;
   /** How many things the request asks for that the team said it has no way to do. Absent from an app older than this page. */
   cannotDo?: number;
+  /** The repository on GitHub the run's project was fetched from. Absent when it came from anywhere else. */
+  repo?: string;
+  /** How many commits the harness recorded for the run, and the branch they are on. */
+  commits?: number;
+  branch?: string;
+  /** The pull request you had opened from the run's branch. */
+  pullRequest?: { repo: string; number: number; url: string; draft: boolean };
 }
 
 export interface ServerState {
@@ -63,7 +70,29 @@ export interface ServerState {
   outside: OutsideView | null;
   /** Whether you are sent a message when something needs you, and where it goes. Null where the app sends none. */
   notify: NotifyView | null;
+  /** Whether a finished run can be opened as a draft pull request on a fork of yours. Null where the app opens none. */
+  github?: GithubView | null;
 }
+
+/**
+ * Pull requests as a page may know them: whether they are on, and which repositories they may be opened on.
+ * The token never is here: only whether one is saved.
+ */
+export interface GithubView {
+  on: boolean;
+  token: boolean;
+  repos: string[];
+}
+
+/** What GitHub said about one repository when the settings were saved. */
+export interface RepoCheck {
+  repo: string;
+  ok: boolean;
+  said: string;
+}
+
+/** Whether a pull request can be opened for a run as things stand, and why not when it cannot. */
+export type OfferStanding = { can: true; repo: string; branch: string; commits: number } | { can: false; why: string };
 
 /** What you can be sent a message about. */
 export type NotifyKind = "plan" | "tool" | "ended" | "orders";
@@ -412,6 +441,16 @@ export const saveNotify = (notify: {
   webhook?: string;
   removeWebhook?: boolean;
 }): Promise<ServerState & { tried?: boolean }> => call<ServerState & { tried?: boolean }>("/api/settings/notify", notify);
+/**
+ * Turn pull requests on or off, and say with which token and on which repositories. Anything left out stays as
+ * it was. The answer carries what GitHub said about each repository.
+ */
+export const saveGithub = (github: { on?: boolean; token?: string; removeToken?: boolean; repos?: string[] }): Promise<ServerState & { checked?: RepoCheck[] }> =>
+  call<ServerState & { checked?: RepoCheck[] }>("/api/settings/github", github);
+/** Whether a pull request can be opened for a finished run. Asking changes nothing, here or on GitHub. */
+export const getOffer = (id: string): Promise<OfferStanding> => call<OfferStanding>(`/api/runs/${id}/pull-request`);
+/** Push a finished run's branch to its fork and open a draft pull request there. */
+export const openPullRequest = (id: string): Promise<RunSummary> => call<RunSummary>(`/api/runs/${id}/pull-request`, {});
 export const testNotify = (): Promise<ServerState> => call<ServerState>("/api/settings/notify/test", {});
 export const renameNotifyTopic = (): Promise<ServerState> => call<ServerState>("/api/settings/notify/topic", {});
 
