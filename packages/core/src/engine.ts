@@ -27,7 +27,7 @@ import type {
   TestSuite,
 } from "./artifacts.js";
 import { BudgetTracker, type BudgetLimits, type ModelPrice } from "./budget.js";
-import { json, renderFiles, reviewCall, specSections, type Spec } from "./calls.js";
+import { json, LEFT_OUT, renderFiles, requirementSections, reviewCall, specSections, type Spec } from "./calls.js";
 import { quoted, unheldValues, unprovenValues } from "./coverage.js";
 import { renderChange } from "./diff.js";
 import { resolveChange } from "./edits.js";
@@ -767,7 +767,7 @@ class TeamRun {
             `really is, with the names and signatures it already has, plus what this change adds to it. Reuse ` +
             `what is there and follow its structure; do not invent functions the code does not have.`) +
         this.wikiNote(),
-      context: [{ title: "Requirements (PRD)", body: json(this.must(this.prd)) }, await this.repoSection(), ...this.wikiPages, ...this.wikiIndex],
+      context: [...requirementSections(this.must(this.prd)), await this.repoSection(), ...this.wikiPages, ...this.wikiIndex],
       ...this.kit("architect", this.tools),
       // A contract for a file the architect never opened is a guess, and QA writes its tests from contracts.
       ground: (a) => {
@@ -785,10 +785,7 @@ class TeamRun {
       agent: "designer",
       kind: "design_spec",
       instructions: "Specify the user interface this change needs.",
-      context: [
-        { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
-        { title: "Architecture", body: json(this.must(this.architecture)) },
-      ],
+      context: [...requirementSections(this.must(this.prd)), { title: "Architecture", body: json(this.must(this.architecture)) }],
     });
   }
 
@@ -1230,7 +1227,7 @@ class TeamRun {
           ? " Files that already existed are shown as a diff: lines starting with - were removed and lines starting with + were added."
           : ""),
       context: [
-        { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
+        ...requirementSections(this.must(this.prd)),
         { title: "The combined change", body: renderChange(files, existing), untrusted: true },
       ],
     });
@@ -1257,11 +1254,11 @@ class TeamRun {
         "what it asks of the description itself, such as naming where a fact was read: nothing else in the run " +
         "is shown the request for that. Where the work rests on something the team looked up on the web, say " +
         "which page it came from. Take the address from the list of what was looked up, and name no page that " +
-        "is neither on that list nor in the request. If the requirements list anything under cannotDo, say in " +
-        "the summary that it was asked for and not done.",
+        `is neither on that list nor in the request. Where there is a section "${LEFT_OUT}", say in the ` +
+        "summary what was asked for and not done.",
       context: [
         this.requestSection(),
-        { title: "Requirements (PRD)", body: json(this.must(this.prd)) },
+        ...requirementSections(this.must(this.prd)),
         { title: "Approved changes", body: json(changes) },
         { title: "Test coverage", body: json(this.must(this.suite).covers) },
         this.outsideSection(),

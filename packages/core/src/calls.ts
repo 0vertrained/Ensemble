@@ -19,11 +19,41 @@ export const json = (value: unknown): string => JSON.stringify(value, null, 2);
 export const renderFiles = (files: readonly FileWrite[]): string =>
   files.map((f) => `### ${f.path}\n\`\`\`\n${f.content}\n\`\`\``).join("\n\n");
 
+const onOneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/** The heading every role after the product owner sees over what the team said it cannot do. */
+export const LEFT_OUT = "Asked for and left out of this work";
+
+/**
+ * The requirements, as every role after the product owner is shown them.
+ *
+ * What the team said it cannot do is taken out of the JSON and said in words of its own. Shown as a bare list
+ * under its key, a real model read it as a list of things forbidden, took the search it could not make as a
+ * search it must not make, and wrote the fact from memory in its place: the plan that went to the owner named
+ * a release line nobody had looked up, and it was the wrong one. So the list comes with what it means. The
+ * thing is left out, the rest is still done, and nothing is put where it would have been.
+ */
+export function requirementSections(prd: Prd): ContextSection[] {
+  const { cannotDo, ...rest } = prd;
+  const sections: ContextSection[] = [{ title: "Requirements (PRD)", body: json(rest) }];
+  if (cannotDo.length > 0) {
+    sections.push({
+      title: LEFT_OUT,
+      body:
+        "The request asked for what is listed below, and this team has no way to do it. The owner is told so before " +
+        "approving the plan. It is left out of this work, and the rest of the request is still done. Do not do it " +
+        "some other way, and put nothing in its place: a fact that could not be looked up is not written from " +
+        "memory or guessed, in a design, a plan, code, a test or a description.\n" +
+        // Each on one line. They are a model's words from a request anyone may have written, and a line break in
+        // one must not be able to start what reads as a section of its own.
+        cannotDo.map((one) => `- ${onOneLine(one.asked)} (${onOneLine(one.why)})`).join("\n"),
+    });
+  }
+  return sections;
+}
+
 export function specSections(spec: Spec): ContextSection[] {
-  const sections: ContextSection[] = [
-    { title: "Requirements (PRD)", body: json(spec.prd) },
-    { title: "Architecture", body: json(spec.architecture) },
-  ];
+  const sections: ContextSection[] = [...requirementSections(spec.prd), { title: "Architecture", body: json(spec.architecture) }];
   if (spec.design) sections.push({ title: "Design spec", body: json(spec.design) });
   return sections;
 }
