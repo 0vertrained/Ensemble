@@ -119,7 +119,7 @@ What to know before you connect one:
 - **The server's word is not checked.** A tool starts as **Allow** only where its server says it only reads. Read the list before you save it. If the server describes a tool differently later, that tool stops being used until you press **Look again**.
 - **`npx` works because Node is installed.** A server whose command needs something else, such as `uvx` or `docker`, needs that on the server first. `setup.sh` does not install it, and it was not part of the rehearsal below.
 
-To try both with a real model without touching this server: on GitHub, open the repository's **Actions** tab, choose **Proof: tools from outside**, and press **Run workflow**. It uses the `OLLAMA_API_KEY` secret the other live runs use. The job's summary says what the team looked up, which tool it used, and how the run ended.
+To try both with a real model without touching this server: on GitHub, open the repository's **Actions** tab, choose **Proof: tools from outside**, and press **Run workflow**. It uses the `OLLAMA_API_KEY` secret the other live runs use. The job's summary says what the team looked up, which tool it used, what the command it built prints, and how the run ended. The job passes only when the team used what it was given and what it built says what it found. Untick **Use the web** when the key's plan has no web search: the request then asks for nothing from the web.
 
 ## Runs that start by themselves, and a message when one needs you
 
