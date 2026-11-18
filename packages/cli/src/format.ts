@@ -35,7 +35,11 @@ export function describe(event: RunEvent): string | null {
     case "rework.requested":
       return `  REWORK ${event.taskId} round ${event.round}, from ${event.source}: ${event.reasons.join(" | ")}`;
     case "files.written":
-      return `  ${event.agent} wrote ${event.paths.join(", ")}`;
+      return `  ${event.agent} wrote ${event.paths.join(", ") || "nothing"}${(event.removed ?? []).length > 0 ? `, removed ${(event.removed ?? []).join(", ")}` : ""}`;
+    case "trial.ran":
+      return `  TRIED  ${event.taskId} at a desk: \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms (${event.before} before the change)`;
+    case "commit.made":
+      return `  COMMIT ${event.sha.slice(0, 7)} on ${event.branch}: ${event.message}`;
     case "command.ran":
       return `  RAN \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.sandbox === undefined ? "" : event.sandbox === "none" ? " (not isolated)" : " (isolated)"}`;
     case "approval.requested":

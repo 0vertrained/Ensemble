@@ -479,9 +479,19 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     case "gate.evaluated":
       return { text: `  ${event.gate.replaceAll("_", " ")}${of(event.subject)}: ${event.passed ? "passed" : "did not pass"}${event.passed ? "" : `. ${clip(oneLine(event.detail), 200)}`}` };
     case "rework.requested":
-      return { text: `  ${event.taskId} goes back after ${event.source === "tests" ? "the tests" : "review"}, round ${event.round}: ${clip(oneLine(event.reasons[0] ?? ""), 160)}` };
-    case "files.written":
-      return { text: `  ${event.agent} wrote ${clip(event.paths.map(oneLine).join(", "), 140)}` };
+      return { text: `  ${event.taskId} goes back after ${event.source === "tests" ? "the tests" : event.source === "trial" ? "the harness tried it" : "review"}, round ${event.round}: ${clip(oneLine(event.reasons[0] ?? ""), 160)}` };
+    case "files.written": {
+      const removed = event.removed ?? [];
+      const wrote = event.paths.length > 0 ? `wrote ${clip(event.paths.map(oneLine).join(", "), 140)}` : "";
+      const took = removed.length > 0 ? `removed ${clip(removed.map(oneLine).join(", "), 100)}` : "";
+      return { text: `  ${event.agent} ${[wrote, took].filter((part) => part !== "").join(", and ") || "wrote nothing"}` };
+    }
+    case "trial.ran":
+      return {
+        text: `  the harness tried ${event.taskId} at a desk: ${clip(oneLine(event.command), 60)} ${event.exitCode === 0 && !event.timedOut ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}${event.before === "failed" ? ", and was failing before it" : ""}, ${(event.durationMs / 1000).toFixed(1)} s`,
+      };
+    case "commit.made":
+      return { text: `  recorded as ${event.sha.slice(0, 7)} on ${oneLine(event.branch)}: ${clip(oneLine(event.message), 120)}` };
     case "command.ran":
       return { text: `  ran ${clip(oneLine(event.command), 60)}: ${event.exitCode === 0 ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}, ${(event.durationMs / 1000).toFixed(1)} s` };
     case "wiki.consulted":

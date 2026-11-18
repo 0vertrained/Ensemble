@@ -17,14 +17,33 @@ export interface Finding {
   comment: string;
 }
 
+/** What the harness found when it tried a draft at a desk, before any reviewer read it. */
+export interface DraftTrial {
+  seq: number;
+  command: string;
+  passed: boolean;
+  /** How the same tests ended before the change. A draft answers only for tests that passed before it. */
+  before: "passed" | "failed";
+  timedOut: boolean;
+  durationMs: number;
+  output: string;
+  isolated?: boolean;
+}
+
 export interface Draft {
   n: number;
   seq: number;
   summary: string;
   edits: { path: string; find: string; replace: string }[];
   files: { path: string; content: string }[];
+  /** Files the draft removes. */
+  deletes: string[];
   /** undefined while the reviewer has not answered. */
   verdict?: "approved" | "sent_back";
+  /** Who sent the draft back, when it was: the reviewer, or the harness after trying it. */
+  sentBackBy?: "reviewer" | "harness";
+  /** Set once the harness has tried the draft. */
+  trial?: DraftTrial;
   findings: Finding[];
 }
 
@@ -37,7 +56,7 @@ export interface TaskView {
   criteria: string[];
   agent?: string;
   ink: Ink;
-  state: "waiting" | "writing" | "in_review" | "reworking" | "landed";
+  state: "waiting" | "writing" | "in_trial" | "in_review" | "reworking" | "landed";
   drafts: Draft[];
   /** What a failed test run said about this task, newest last. */
   reopened: string[][];
@@ -139,6 +158,10 @@ export interface RunDocument {
   tasks: TaskView[];
   suite?: { files: { path: string; content: string }[]; covers: { criterion: string; test: string }[]; version: number };
   testRuns: TestRun[];
+  /** Whether the run tries each change at a desk before review. Unknown for logs written before it could. */
+  trials?: boolean;
+  /** The commits the harness made for the run's landed work, oldest first. */
+  commits: { seq: number; sha: string; message: string; branch: string; taskId?: string }[];
   triage: { seq: number; defects: { owner: string; description: string }[] }[];
   security?: { verdict: "pass" | "block"; findings: Finding[] };
   release?: { title: string; summary: string; changes: string[]; risks: string[] };
@@ -217,6 +240,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
     testRuns: [],
     triage: [],
     sentBack: [],
+    commits: [],
     lookups: [],
     asks: [],
     answers: [],
@@ -240,6 +264,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         if (typeof event.by === "string" && event.by !== "") doc.by = event.by;
         if (event.limits) doc.limits = event.limits;
         if (event.models) doc.models = event.models;
+        if (event.trial === true) doc.trials = true;
         break;
       case "stage.started":
         doc.stages[event.stage as StageKey] = "running";
@@ -307,9 +332,11 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
               summary: String(a["summary"] ?? ""),
               edits: (a["edits"] ?? []) as Draft["edits"],
               files: (a["files"] ?? []) as Draft["files"],
+              deletes: (a["deletes"] ?? []) as string[],
               findings: [],
             });
-            t.state = "in_review";
+            // The harness tries a draft before a reviewer reads it, where the run tries drafts at all.
+            t.state = doc.trials === true ? "in_trial" : "in_review";
           }
         } else if (event.kind === "review") {
           const draft = task(event.subject)?.drafts.at(-1);
@@ -337,22 +364,53 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
       case "gate.evaluated": {
         if (event.gate !== "review") break;
         const draft = task(event.subject)?.drafts.at(-1);
-        if (draft) draft.verdict = event.passed ? "approved" : "sent_back";
+        if (draft) {
+          draft.verdict = event.passed ? "approved" : "sent_back";
+          if (!event.passed) draft.sentBackBy = "reviewer";
+        }
+        break;
+      }
+      case "trial.ran": {
+        const t = task(event.taskId);
+        const draft = t?.drafts.at(-1);
+        if (!t || !draft) break;
+        draft.trial = {
+          seq: event.seq,
+          command: event.command,
+          passed: event.exitCode === 0 && !event.timedOut,
+          before: event.before,
+          timedOut: event.timedOut,
+          durationMs: event.durationMs,
+          output: event.outputTail,
+          ...(event.sandbox === undefined ? {} : { isolated: event.sandbox !== "none" }),
+        };
+        if (t.state === "in_trial") t.state = "in_review";
         break;
       }
       case "rework.requested": {
         const t = task(event.taskId);
         if (!t) break;
         if (event.source === "tests") t.reopened.push(event.reasons);
+        if (event.source === "trial") {
+          const draft = t.drafts.at(-1);
+          if (draft) {
+            draft.verdict = "sent_back";
+            draft.sentBackBy = "harness";
+          }
+        }
         t.state = "reworking";
         break;
       }
       case "files.written": {
+        const touched = [...event.paths, ...(event.removed ?? [])];
         for (const t of doc.tasks) {
-          if (t.agent === event.agent && t.state === "in_review" && event.paths.some((p) => t.files.includes(p))) t.state = "landed";
+          if (t.agent === event.agent && (t.state === "in_review" || t.state === "in_trial") && touched.some((p) => t.files.includes(p))) t.state = "landed";
         }
         break;
       }
+      case "commit.made":
+        doc.commits.push({ seq: event.seq, sha: event.sha, message: event.message, branch: event.branch, ...(event.taskId === undefined ? {} : { taskId: event.taskId }) });
+        break;
       case "command.ran":
         doc.testRuns.push({
           seq: event.seq,

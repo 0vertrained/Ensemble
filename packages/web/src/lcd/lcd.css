@@ -294,6 +294,8 @@
 .app .seal-big { font-size: 30px; line-height: 30px; text-transform: uppercase; }
 .app .seal-small { grid-column: 2; font-size: 20px; line-height: 24px; color: var(--mid); overflow-wrap: anywhere; }
 .app .seal > .more { grid-column: 1 / -1; }
+/* A list under a seal runs the seal's whole width, and breaks a long name instead of pushing the page wide. */
+.app .seal > .lines { grid-column: 1 / -1; min-width: 0; margin: 6px 0 0; overflow-wrap: anywhere; }
 .app .legend { max-width: 78ch; margin: 18px 0 0; font-size: 20px; line-height: 24px; color: var(--mid); }
 
 /* An end that was not a good one, and lines that want reading. */

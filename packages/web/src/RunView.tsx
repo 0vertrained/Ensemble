@@ -11,6 +11,7 @@ import {
   kindWords,
   statusLine,
   type Draft,
+  type DraftTrial,
   type Finding,
   type Ink,
   type RunDocument,
@@ -164,7 +165,48 @@ function DraftBody({ draft }: { draft: Draft }) {
       {draft.files.map((file) => (
         <FileBody key={file.path} path={file.path} content={file.content} />
       ))}
+      {draft.deletes.map((path) => (
+        <p className="pnl-by" key={`d${path}`}>
+          <Labelled name="Removes">
+            <span className="path">{path}</span>
+          </Labelled>
+        </p>
+      ))}
     </>
+  );
+}
+
+/** What the harness found when it tried a draft at a desk. The double border says nobody's word was taken for it. */
+function Trial({ trial, n }: { trial: DraftTrial; n: number }) {
+  const found = trial.passed
+    ? trial.before === "passed"
+      ? "the tests still pass"
+      : "the tests pass now, and were failing before it"
+    : trial.timedOut
+      ? "the tests ran out of time"
+      : trial.before === "passed"
+        ? "the tests passed before it, and fail with it"
+        : "the tests were failing before it, and still fail";
+  return (
+    <div className="seal arrive">
+      <span className="ic ink" aria-hidden="true" style={{ backgroundPosition: trial.passed ? "-144px 0" : "-180px 0" }} />
+      <span className="seal-big">
+        Draft {n} tried at a desk: {found}
+      </span>
+      <span className="seal-small">
+        {trial.command} / {(trial.durationMs / 1000).toFixed(1)} s / run by the harness on a copy of the project, before review
+        {trial.isolated === undefined ? "" : trial.isolated ? ", shut in a sandbox with no network" : ", not isolated from this machine"}
+      </span>
+      {!trial.passed && (
+        <details className="more">
+          <summary>
+            <span className="fold-mark" aria-hidden="true" />
+            What the tests printed
+          </summary>
+          <pre className="code plain wrap" tabIndex={0}>{trial.output.replace(/\u001b\[[0-9;]*m/g, "").trim() || "(nothing)"}</pre>
+        </details>
+      )}
+    </div>
   );
 }
 
@@ -194,7 +236,7 @@ function Review({ draft, resolved }: { draft: Draft; resolved: boolean }) {
   return (
     <div className="review">
       <p className="review-head">
-        The reviewer sent draft {draft.n} back{" "}
+        {draft.sentBackBy === "harness" ? `The harness sent draft ${draft.n} back to its developer before any review` : `The reviewer sent draft ${draft.n} back`}{" "}
         {resolved && (
           <Tag dim>Put right by a later draft</Tag>
         )}
@@ -207,6 +249,7 @@ function Review({ draft, resolved }: { draft: Draft; resolved: boolean }) {
 const TASK_STATE: Record<TaskView["state"], string> = {
   waiting: "Not started",
   writing: "Being written",
+  in_trial: "Being tried at a desk",
   in_review: "With the reviewer",
   reworking: "Being reworked",
   landed: "Reviewed and in place",
@@ -257,6 +300,7 @@ function Task({ task, liveText, writing, over }: { task: TaskView; liveText: Map
             {latest.summary}
           </p>
           <DraftBody draft={latest} />
+          {latest.trial && <Trial trial={latest.trial} n={latest.n} />}
         </div>
       )}
       {busy && <Writing ink={busy.ink} live={liveText.get(busy.agent)} what={latest ? "another draft" : "the first draft"} />}
@@ -286,6 +330,7 @@ function Task({ task, liveText, writing, over }: { task: TaskView; liveText: Map
                   {draft.summary}
                 </p>
                 <DraftBody draft={draft} />
+                {draft.trial && <Trial trial={draft.trial} n={draft.n} />}
                 {draft.verdict === "sent_back" && <Review draft={draft} resolved={task.drafts.some((later) => later.n > draft.n && later.verdict === "approved")} />}
               </div>
             ))}
@@ -316,6 +361,32 @@ function Seal({ run, n }: { run: TestRun; n: number }) {
         {/* Test runners colour their output with control codes, which are noise on a page. */}
         <pre className="code plain wrap" tabIndex={0}>{run.output.replace(/\u001b\[[0-9;]*m/g, "").trim() || "(nothing)"}</pre>
       </details>
+    </div>
+  );
+}
+
+/**
+ * The commits the harness made for the run's work, one for each task that landed and one for the tests. They
+ * are the harness's own record, on a branch kept beside the project, so they wear the double border.
+ */
+function Commits({ doc }: { doc: RunDocument }): ReactNode {
+  if (doc.commits.length === 0) return null;
+  const branch = doc.commits.at(-1)?.branch ?? "";
+  return (
+    <div className="seal arrive">
+      <span className="ic ink" aria-hidden="true" style={{ backgroundPosition: "-144px 0" }} />
+      <span className="seal-big">{plural(doc.commits.length, "commit")} recorded</span>
+      <span className="seal-small">
+        by the harness as each piece of work landed, on the branch <span className="path">{branch}</span>, kept beside the project
+      </span>
+      <ul className="lines" aria-label="The commits, oldest first">
+        {doc.commits.map((commit) => (
+          <li key={commit.seq} className="hang">
+            <span className="path">{commit.sha.slice(0, 7)}</span>
+            <span>{commit.message}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -1404,6 +1475,7 @@ export function RunView({ id }: { id: string }) {
               </div>
             )}
             {doc.status === "succeeded" && <CannotDo doc={doc} at="end" />}
+            <Commits doc={doc} />
             {!run.live && atEnd && <FinalChanges runId={id} when={doc.seq} />}
           </>
         ) : undefined}

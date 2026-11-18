@@ -174,6 +174,62 @@ describe("the case file built from a run's events", () => {
   });
 });
 
+describe("a change the harness tried, in the case file", () => {
+  // A task's story as the log holds it: a draft the harness tried and sent back, and one that landed.
+  const at = (seq: number, body: object): RunEvent => ({ runId: "r", seq, at: "2026-11-18T10:00:00.000Z", ...body }) as RunEvent;
+  const story: RunEvent[] = [
+    at(1, { type: "run.started", request: { title: "Move the cart", body: "" }, developers: 1, trial: true }),
+    at(2, { type: "artifact.accepted", role: "tech_lead", agent: "tech-lead", kind: "task_plan", artifact: { tasks: [{ id: "T-1", title: "Move the cart", description: "", files: ["src/cart.js", "src/basket.js"], dependsOn: [], criteria: ["AC-1"] }] } }),
+    at(3, { type: "task.assigned", taskId: "T-1", agent: "developer-1" }),
+    at(4, { type: "artifact.accepted", role: "developer", agent: "developer-1", kind: "change_set", subject: "T-1", artifact: { taskId: "T-1", summary: "Move it", files: [{ path: "src/basket.js", content: "x" }], edits: [], deletes: ["src/cart.js"] } }),
+    at(5, { type: "trial.ran", taskId: "T-1", agent: "developer-1", round: 1, command: "node --test", exitCode: 1, timedOut: false, durationMs: 800, outputTail: "not ok 1", sandbox: "bubblewrap", before: "passed" }),
+    at(6, { type: "rework.requested", taskId: "T-1", source: "trial", round: 1, reasons: ["the project's tests passed before the change and fail with it"] }),
+    at(7, { type: "artifact.accepted", role: "developer", agent: "developer-1", kind: "change_set", subject: "T-1", artifact: { taskId: "T-1", summary: "Move it, and keep the old name working", files: [{ path: "src/basket.js", content: "y" }], edits: [] } }),
+    at(8, { type: "trial.ran", taskId: "T-1", agent: "developer-1", round: 2, command: "node --test", exitCode: 0, timedOut: false, durationMs: 700, outputTail: "ok 1", before: "passed" }),
+    at(9, { type: "gate.evaluated", gate: "review", subject: "T-1", passed: true, detail: "approved" }),
+    at(10, { type: "files.written", agent: "developer-1", paths: [], removed: ["src/cart.js"] }),
+    at(11, { type: "commit.made", sha: "0a3e004f9ee950f788f2bfa57090a1a67e045805", message: "T-1: Move the cart", branch: "ensemble/r", taskId: "T-1" }),
+    at(12, { type: "commit.made", sha: "8e994949b5366994d41bf2e53acae6c22982a19c", message: "Tests for Move the cart", branch: "ensemble/r" }),
+  ];
+  const until = (seq: number) => buildDocument(story.filter((event) => event.seq <= seq));
+
+  it("says a draft is being tried before it is with the reviewer, where the run tries its drafts", () => {
+    expect(until(4).tasks[0]?.state).toBe("in_trial");
+    expect(until(5).tasks[0]?.state).toBe("in_review");
+    // A log from before drafts were tried says nothing of it, and a draft goes straight to its review.
+    const old = story.map((event) => (event.type === "run.started" ? ({ ...event, trial: undefined } as RunEvent) : event));
+    expect(buildDocument(old.filter((event) => event.seq <= 4)).tasks[0]?.state).toBe("in_review");
+  });
+
+  it("keeps each draft's trial, and says it was the harness that sent a draft back", () => {
+    const [first, second] = until(12).tasks[0]?.drafts ?? [];
+    expect(first).toMatchObject({ n: 1, deletes: ["src/cart.js"], verdict: "sent_back", sentBackBy: "harness", trial: { passed: false, before: "passed", command: "node --test", output: "not ok 1", isolated: true } });
+    expect(second).toMatchObject({ n: 2, deletes: [], verdict: "approved", trial: { passed: true, before: "passed" } });
+    expect(second).not.toHaveProperty("sentBackBy");
+    // Whether the trial was shut in is not known for a log that does not say.
+    expect(second?.trial).not.toHaveProperty("isolated");
+    expect(until(6).tasks[0]?.state).toBe("reworking");
+  });
+
+  it("counts a change that only takes a file away as landed", () => {
+    expect(until(9).tasks[0]?.state).toBe("in_review");
+    expect(until(10).tasks[0]?.state).toBe("landed");
+  });
+
+  it("keeps the commits the harness made, oldest first, with their branch", () => {
+    expect(until(10).commits).toEqual([]);
+    expect(until(12).commits.map((commit) => [commit.sha.slice(0, 7), commit.message, commit.branch, commit.taskId])).toEqual([
+      ["0a3e004", "T-1: Move the cart", "ensemble/r", "T-1"],
+      ["8e99494", "Tests for Move the cart", "ensemble/r", undefined],
+    ]);
+  });
+
+  it("says that the reviewer sent a draft back when it was the reviewer", () => {
+    const reviewed = [...story.slice(0, 4), at(5, { type: "gate.evaluated", gate: "review", subject: "T-1", passed: false, detail: "1 finding(s)" })];
+    expect(buildDocument(reviewed).tasks[0]?.drafts[0]).toMatchObject({ verdict: "sent_back", sentBackBy: "reviewer" });
+  });
+});
+
 describe("a tool that waits for the person, in the case file", () => {
   /** One more event on the end of a log, stamped like the rest of it. */
   const and = (log: RunEvent[], ...more: object[]): RunEvent[] => [
