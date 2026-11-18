@@ -1,9 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { access, chmod, mkdir, mkdtemp, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { GitLedger, MemoryEventStore, ScriptedProvider, TEAM_AUTHOR, projectRun, runTeam, type RunEvent, type ScriptedReply, type Workspace } from "../src/index.js";
+import { gitHost, hasGitHost, hostBranches, hostRef, tokenHeader } from "./git-host.js";
 import { approveAll } from "./helpers.js";
 import { CART_WITH_DISCOUNT, shop, shopScript } from "./shop.js";
 
@@ -131,12 +132,142 @@ describe.skipIf(!hasGit)("the ledger of a run", () => {
     expect((await ledger.git(["log", "-1", "--format=%an <%ae> / %cn <%ce>"])).trim()).toBe(`${TEAM_AUTHOR.name} <${TEAM_AUTHOR.email}> / ${TEAM_AUTHOR.name} <${TEAM_AUTHOR.email}>`);
   });
 
+  it("says what the run added, with the whole of each message and the files each commit changed", async () => {
+    const workspace = await shop();
+    const ledger = await open(workspace, await beside());
+    // Nothing yet: the project as the run found it is not the run's own work.
+    expect(await ledger.ahead()).toEqual([]);
+    await workspace.write([{ path: "src/discount.js", content: "export const applyDiscount = (cents) => cents;\n" }]);
+    const first = await ledger.commit("T-1: Discount module\n\nAdds the module.\nNothing uses it yet.", ["src/discount.js"]);
+    await workspace.write([{ path: "src/cart.js", content: CART_WITH_DISCOUNT }]);
+    await workspace.remove(["src/discount.js"]);
+    const second = await ledger.commit("T-2: Use it", ["src/cart.js"], ["src/discount.js"]);
+    expect(await ledger.ahead()).toEqual([
+      { sha: first, message: "T-1: Discount module\n\nAdds the module.\nNothing uses it yet.", paths: ["src/discount.js"] },
+      { sha: second, message: "T-2: Use it", paths: ["src/cart.js", "src/discount.js"] },
+    ]);
+  });
+
+  it("opens a repository that is there without changing it, and none where there is none or the branch is not", async () => {
+    const workspace = await shop();
+    const gitDir = await beside();
+    expect(await GitLedger.existing(gitDir, workspace.root, "ensemble/run-1")).toBeUndefined();
+    // Looking for one makes none.
+    expect(await there(gitDir)).toBe(false);
+    const ledger = await open(workspace, gitDir);
+    await workspace.write([{ path: "src/discount.js", content: "export const applyDiscount = (cents) => cents;\n" }]);
+    const sha = await ledger.commit("T-1: Discount module", ["src/discount.js"]);
+
+    const found = await GitLedger.existing(gitDir, workspace.root, "ensemble/run-1");
+    expect(await found?.head()).toBe(sha);
+    expect((await found?.ahead())?.map((commit) => commit.sha)).toEqual([sha]);
+    expect(await GitLedger.existing(gitDir, workspace.root, "ensemble/another")).toBeUndefined();
+    // Asking after a branch that is not there made no branch.
+    expect((await ledger.git(["for-each-ref", "--format=%(refname:short)", "refs/heads"])).trim().split("\n").sort()).toEqual(["ensemble/run-1", "master"]);
+  });
+
   it("gives back nothing where git cannot make one, and the caller goes on without", async () => {
     const workspace = await shop();
     // A file where the repository would have to be a folder.
     const blocked = path.join(await mkdtemp(path.join(tmpdir(), "ensemble-ledger-")), "ledger.git");
     await writeFile(blocked, "not a folder\n");
     expect(await GitLedger.open(path.join(blocked, "inside"), workspace.root, { branch: "ensemble/x" })).toBeUndefined();
+  });
+});
+
+describe.skipIf(!hasGit || !hasGitHost)("a ledger's branch, sent somewhere else", () => {
+  const TOKEN = "github_pat_stand_in_0123456789abcdef";
+  /** A ledger made the way the app makes one for a fetched repository: the clone's own history, moved out beside the copy. */
+  const fetched = async (address: string, branch: string): Promise<{ ledger: GitLedger; workspace: string }> => {
+    const root = await mkdtemp(path.join(tmpdir(), "ensemble-fetched-"));
+    const workspace = path.join(root, "workspace");
+    // Not the kind of call that waits with everything else stopped: the host it fetches from is in this same process.
+    await new Promise<void>((resolve, reject) => {
+      execFile("git", ["clone", "--depth", "1", "--quiet", "--", address, workspace], { env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", HOME: root } }, (error) => (error ? reject(error) : resolve()));
+    });
+    await rename(path.join(workspace, ".git"), path.join(root, "ledger.git"));
+    const ledger = await GitLedger.open(path.join(root, "ledger.git"), workspace, { branch });
+    if (ledger === undefined) throw new Error("the ledger could not be opened");
+    return { ledger, workspace };
+  };
+  const host = async () => {
+    const made = await gitHost(await mkdtemp(path.join(tmpdir(), "ensemble-host-")), TOKEN);
+    const upstream = await made.seed("acme/app", { "README.md": "# App\n", "src/app.js": "export const one = 1;\n" });
+    return { made, upstream };
+  };
+
+  it("goes as one new branch on top of the project's own history, and only with the token", async () => {
+    const { made, upstream } = await host();
+    try {
+      const { ledger, workspace } = await fetched(made.url("acme/app"), "ensemble/run-9");
+      await writeFile(path.join(workspace, "src", "two.js"), "export const two = 2;\n");
+      const sha = await ledger.commit("T-1: Add two", ["src/two.js"]);
+      expect(await ledger.ahead()).toEqual([{ sha, message: "T-1: Add two", paths: ["src/two.js"] }]);
+
+      // With no token, and with a wrong one, nothing arrives.
+      await expect(ledger.push(made.url("acme/app"))).rejects.toThrow();
+      await expect(ledger.push(made.url("acme/app"), { header: tokenHeader("github_pat_some_other_token_000000") })).rejects.toThrow(/403/);
+      expect(hostBranches(made, "acme/app")).toEqual(["main"]);
+
+      made.seen.length = 0;
+      await ledger.push(made.url("acme/app"), { header: tokenHeader(TOKEN) });
+      expect(hostBranches(made, "acme/app")).toEqual(["ensemble/run-9", "main"]);
+      expect(hostRef(made, "acme/app", "refs/heads/ensemble/run-9")).toBe(sha);
+      // The project's own branch is where it was, and the run's commit stands on it.
+      expect(hostRef(made, "acme/app", "refs/heads/main")).toBe(upstream);
+      expect(hostRef(made, "acme/app", "refs/heads/ensemble/run-9~1")).toBe(upstream);
+      // Every request of the push carried the token, as the line GitHub's own tools send.
+      expect(made.seen.length).toBeGreaterThan(0);
+      expect(new Set(made.seen.map((request) => request.authorization))).toEqual(new Set([tokenHeader(TOKEN).slice("Authorization: ".length)]));
+
+      // Sent again, it is there already and nothing changes.
+      await ledger.push(made.url("acme/app"), { header: tokenHeader(TOKEN) });
+      expect(hostRef(made, "acme/app", "refs/heads/ensemble/run-9")).toBe(sha);
+    } finally {
+      await made.close();
+    }
+  });
+
+  it("is never forced over work that is already under its name", async () => {
+    const { made } = await host();
+    try {
+      const one = await fetched(made.url("acme/app"), "ensemble/run-9");
+      await writeFile(path.join(one.workspace, "src", "two.js"), "export const two = 2;\n");
+      const first = await one.ledger.commit("T-1: Add two", ["src/two.js"]);
+      await one.ledger.push(made.url("acme/app"), { header: tokenHeader(TOKEN) });
+
+      // Another copy of the project makes different work under the same name.
+      const other = await fetched(made.url("acme/app"), "ensemble/run-9");
+      await writeFile(path.join(other.workspace, "src", "three.js"), "export const three = 3;\n");
+      await other.ledger.commit("T-1: Add three", ["src/three.js"]);
+      await expect(other.ledger.push(made.url("acme/app"), { header: tokenHeader(TOKEN) })).rejects.toThrow();
+      expect(hostRef(made, "acme/app", "refs/heads/ensemble/run-9")).toBe(first);
+    } finally {
+      await made.close();
+    }
+  });
+
+  it("can be asked whether a push would be let in, and asking sends nothing", async () => {
+    const { made, upstream } = await host();
+    try {
+      expect(await GitLedger.wouldTake(made.url("acme/app"), { header: tokenHeader(TOKEN) })).toEqual({ ok: true });
+      // git asked for the list a push begins with, with the token, and sent no work after it.
+      expect(made.seen.some((request) => request.path.includes("service=git-receive-pack") && request.authorization !== undefined)).toBe(true);
+      expect(made.seen.some((request) => request.method === "POST")).toBe(false);
+      expect(hostBranches(made, "acme/app")).toEqual(["main"]);
+      expect(hostRef(made, "acme/app", "refs/heads/main")).toBe(upstream);
+
+      const without = await GitLedger.wouldTake(made.url("acme/app"));
+      expect(without.ok).toBe(false);
+      const wrong = await GitLedger.wouldTake(made.url("acme/app"), { header: tokenHeader("github_pat_some_other_token_000000") });
+      expect(wrong).toMatchObject({ ok: false, said: expect.stringMatching(/403/) });
+      const nowhere = await GitLedger.wouldTake(made.url("acme/none"), { header: tokenHeader(TOKEN) });
+      expect(nowhere.ok).toBe(false);
+      // What git said never has the token in it.
+      for (const answer of [without, wrong, nowhere]) expect(JSON.stringify(answer)).not.toContain(TOKEN);
+    } finally {
+      await made.close();
+    }
   });
 });
 

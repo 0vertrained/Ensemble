@@ -9,9 +9,14 @@
  *
  * Every call to git is made by the harness with a fixed set of arguments. Nothing a model wrote is ever a
  * command here, and the project's own git configuration, hooks included, is not used.
+ *
+ * A branch can be sent somewhere else, and only on a person's press: one branch, under its own name, never
+ * forced. What is sent is the team's files and the team's words, and the words are written so that the place
+ * they arrive reads nothing in them as a call on anyone (see `inert`).
  */
 import { execFile } from "node:child_process";
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { inert } from "./inert.js";
 
@@ -31,6 +36,23 @@ export interface GitLedgerOptions {
   branch: string;
   /** Whose name the commits carry. */
   author?: { name: string; email: string };
+}
+
+/** One commit a run made: the whole of its message, and the files it changed. */
+export interface OwnCommit {
+  sha: string;
+  message: string;
+  paths: string[];
+}
+
+export interface PushOptions {
+  /**
+   * A line sent with each request to the other repository, which is how a token travels. It is handed to git
+   * through its environment and never on its command line, where any program on the machine could read it, and
+   * it goes to the address being pushed to and nowhere else.
+   */
+  header?: string;
+  timeoutMs?: number;
 }
 
 /** The name on a run's commits when the owner has set none. The address is one no mail can reach. */
@@ -77,6 +99,39 @@ export class GitLedger implements Ledger {
     }
   }
 
+  /**
+   * The repository that is there already, to read or to send from. Nothing is made and nothing is changed.
+   * Undefined when there is none, or it has no such branch.
+   */
+  static async existing(gitDir: string, workTree: string, branch: string): Promise<GitLedger | undefined> {
+    if (!(await exists(path.join(gitDir, "HEAD")))) return undefined;
+    const ledger = new GitLedger(gitDir, workTree, branch, TEAM_AUTHOR);
+    return ledger.git(["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(
+      () => ledger,
+      () => undefined,
+    );
+  }
+
+  /**
+   * Ask a repository somewhere else whether a push would be let in, and send nothing. It is git that asks, the
+   * way it does before every push, so the answer is the one a push would get. `said` is what git reported when
+   * the answer is no.
+   */
+  static async wouldTake(url: string, options: PushOptions = {}): Promise<{ ok: true } | { ok: false; said: string }> {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "ensemble-ask-"));
+    try {
+      await mkdir(path.join(dir, "tree"));
+      const ledger = await GitLedger.open(path.join(dir, "git"), path.join(dir, "tree"), { branch: "ensemble/may-push" });
+      if (ledger === undefined) return { ok: false, said: "git is not on this machine, or will not work here." };
+      await ledger.send(url, options, true);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, said: error instanceof Error ? error.message : String(error) };
+    } finally {
+      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
+
   async commit(message: string, written: readonly string[], removed: readonly string[] = []): Promise<string | undefined> {
     // One path at a time: a path the project tells git to ignore is refused, and that must not lose the others.
     for (const file of written) await this.git(["add", "--", file]).catch(() => undefined);
@@ -89,6 +144,48 @@ export class GitLedger implements Ledger {
     // The message is the team's words, and a branch may be sent to where words like @name are a call on someone.
     await this.git(["commit", "--quiet", "-m", inert(message)]);
     return (await this.git(["rev-parse", "HEAD"])).trim();
+  }
+
+  /**
+   * The commits that are on this branch and on no other here: what the run added to the project it was given.
+   * Oldest first, each with the whole of its message and the files it changed.
+   */
+  async ahead(): Promise<OwnCommit[]> {
+    const out = await this.git(["log", "--reverse", "--name-only", "--format=%x1e%H%x1f%B%x1f", `refs/heads/${this.branch}`, "--not", `--exclude=${this.branch}`, "--branches", "--remotes", "--tags"], {
+      config: { "core.quotePath": "false" },
+    });
+    return out
+      .split("\x1e")
+      .filter((part) => part.includes("\x1f"))
+      .map((part) => {
+        const [sha = "", message = "", names = ""] = part.split("\x1f");
+        return { sha: sha.trim(), message: message.trim(), paths: names.split("\n").filter((name) => name !== "") };
+      });
+  }
+
+  /**
+   * Send the branch to a repository somewhere else, as a branch of the same name. Only this branch goes, it is
+   * never forced, and nothing else there is touched: a branch of that name that has other work on it is a
+   * refusal, not something to overwrite.
+   */
+  push(url: string, options: PushOptions = {}): Promise<void> {
+    return this.send(url, options, false);
+  }
+
+  private async send(url: string, options: PushOptions, ask: boolean): Promise<void> {
+    let origin: string | undefined;
+    try {
+      const to = new URL(url);
+      if (to.protocol === "https:" || to.protocol === "http:") origin = to.origin;
+    } catch {
+      // A path on this machine: there is no request to put a header on.
+    }
+    await this.git(["push", "--quiet", "--no-verify", ...(ask ? ["--dry-run"] : []), url, `refs/heads/${this.branch}:refs/heads/${this.branch}`], {
+      timeoutMs: options.timeoutMs ?? 180_000,
+      // No helper is asked for a password, and the header follows no redirect to another address.
+      config: { "credential.helper": "", "http.followRedirects": "false" },
+      ...(options.header === undefined || origin === undefined ? {} : { env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `http.${origin}/.extraHeader`, GIT_CONFIG_VALUE_0: options.header } }),
+    });
   }
 
   /** The commits on the branch that the run made, oldest first: everything after `base`, or everything. */
@@ -110,7 +207,7 @@ export class GitLedger implements Ledger {
    * other. The machine's and the person's own git settings are left out of it, no hook runs, and nothing is
    * ever asked for at a prompt.
    */
-  git(args: readonly string[], extra: { env?: Record<string, string>; timeoutMs?: number } = {}): Promise<string> {
+  git(args: readonly string[], extra: { env?: Record<string, string>; timeoutMs?: number; config?: Record<string, string> } = {}): Promise<string> {
     const fixed = [
       `--git-dir=${this.gitDir}`,
       `--work-tree=${this.workTree}`,
@@ -121,6 +218,7 @@ export class GitLedger implements Ledger {
       "-c", "gc.auto=0",
       "-c", `user.name=${this.author.name}`,
       "-c", `user.email=${this.author.email}`,
+      ...Object.entries(extra.config ?? {}).flatMap(([key, value]) => ["-c", `${key}=${value}`]),
     ];
     return new Promise((resolve, reject) => {
       execFile(
