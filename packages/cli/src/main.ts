@@ -35,7 +35,7 @@ import {
 } from "@ensemble/core";
 import { ChatManager, DiscordBot, Notifier, Offering, OutsideAccess, Owner, RunManager, StandingOrders, WikiEmbedding, readCommit, startUiServer } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
-import { DEFAULT_MODEL, DEFAULT_SERVER, accessFor, defaultDataDir, doctor } from "./setup.js";
+import { DEFAULT_MODEL, DEFAULT_SERVER, accessFor, defaultDataDir, doctor, keyboard, setup } from "./setup.js";
 import { runTerminal, serverAddress } from "./term.js";
 
 const USAGE = `ensemble <command>
@@ -98,6 +98,15 @@ const USAGE = `ensemble <command>
         machine. When the app listens beyond this computer, it asks for the
         owner's password: the first person to open it chooses one.
         ENSEMBLE_SIGN_IN=on asks for it here too.
+
+  setup [--data <path>] [--if-needed]
+        Set the app up on this computer, by answering a few questions: which
+        model service and its key, which model, and a day's limit. The key is
+        not shown as it is typed, is put to its service before it is kept,
+        and is kept where only this account can read it. Everything asked
+        can be changed later in the app's Settings. Run it while the app is
+        stopped: a running app is changed in its own Settings. --if-needed
+        asks nothing where a model service is already set up.
 
   doctor [--data <path>] [--server <address>] [--offline] [--json]
         Check that this computer has what the app needs, and say what to do
@@ -623,6 +632,21 @@ try {
         },
         (text) => void process.stdout.write(text),
       );
+      break;
+    }
+    case "setup": {
+      const { values } = parseArgs({ args: rest, options: { data: { type: "string" }, server: { type: "string" }, "if-needed": { type: "boolean" } } });
+      const desk = keyboard(() => {
+        process.stdout.write("\nLeft before the end. What was answered up to here is kept.\n");
+        process.exit(130);
+      });
+      const code = await setup(
+        { dataDir: path.resolve(values.data ?? defaultDataDir()), env: process.env, root: ROOT, server: whereTheAppIs(values.server), ifNeeded: values["if-needed"] === true },
+        desk,
+      );
+      desk.close();
+      // It leaves by its own code: a keyboard that is still listened to would keep the process here.
+      process.exit(code);
       break;
     }
     case "term":

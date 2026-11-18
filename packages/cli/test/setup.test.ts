@@ -1,8 +1,8 @@
-import { chmod, mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { checkUp, doctor, look, report, type Facts } from "../src/setup.js";
+import { checkUp, doctor, look, report, setup, tokensTyped, type Desk, type Facts } from "../src/setup.js";
 
 /** A folder that looks like the app's own once it is built. The tests do not count on this checkout being built. */
 let ROOT = "";
@@ -137,6 +137,19 @@ describe("the check-up", () => {
   });
 });
 
+describe("a count of tokens, as it is typed", () => {
+  it("takes digits, commas, and k or m for thousands and millions", () => {
+    expect(tokensTyped("2000000")).toBe(2_000_000);
+    expect(tokensTyped(" 2,000,000 ")).toBe(2_000_000);
+    expect(tokensTyped("2m")).toBe(2_000_000);
+    expect(tokensTyped("2.5M")).toBe(2_500_000);
+    expect(tokensTyped("500k")).toBe(500_000);
+    expect(tokensTyped("0")).toBe(0);
+    // A part of a token, or anything that is no count, is not a number.
+    for (const typed of ["", "1.5", "lots", "-3", "2 million", "1e6", "3mk"]) expect(tokensTyped(typed)).toBeNaN();
+  });
+});
+
 interface World {
   /** What the app answers, when it is running: whether it asks for a password, and which version it says it runs. */
   app?: { required: boolean; version?: string };
@@ -174,12 +187,40 @@ function world(options: World = {}) {
   return { asked, fetch: answer };
 }
 
+/** A keyboard that answers from a list, and a screen that keeps what was written. */
+function desk(answers: string[], interactive = true, columns?: number) {
+  const written: string[] = [];
+  const asked: string[] = [];
+  const secrets: string[] = [];
+  const next = (question: string): string => {
+    if (answers.length === 0) throw new Error(`asked more than there are answers for: ${question}`);
+    return answers.shift() as string;
+  };
+  const io: Desk = {
+    write: (text) => void written.push(text),
+    ask: async (question) => {
+      asked.push(question);
+      return next(question);
+    },
+    secret: async (question) => {
+      secrets.push(question);
+      return next(question);
+    },
+    interactive,
+    ...(columns === undefined ? {} : { columns }),
+  };
+  return { io, asked, secrets, left: answers, text: (): string => written.join("") };
+}
+
 const fresh = async (): Promise<string> => path.join(await mkdtemp(path.join(tmpdir(), "ensemble-setup-test-")), "data");
+const kept = async (dataDir: string): Promise<Record<string, unknown>> => JSON.parse(await readFile(path.join(dataDir, "settings.json"), "utf8")) as Record<string, unknown>;
 const save = async (dataDir: string, settings: unknown, mode = 0o600): Promise<void> => {
   await mkdir(dataDir, { recursive: true });
   await writeFile(path.join(dataDir, "settings.json"), JSON.stringify(settings));
   await chmod(path.join(dataDir, "settings.json"), mode);
 };
+const LIMIT = "The most tokens all runs together may use in a day: a count such as 2m, or 0 for no limit. An empty line keeps";
+
 describe("looking at the machine", () => {
   it("changes nothing: a data folder that is not there is not made", async () => {
     const dataDir = await fresh();
@@ -262,5 +303,229 @@ describe("looking at the machine", () => {
     expect(await doctor({ dataDir, env: {}, root: ROOT, server: SERVER, fetch: quiet.fetch, online: false }, (text) => void (out += text))).toBe(0);
     expect(out).toContain("ok    A model service is set up: Ollama. It was not asked.");
     expect(quiet.asked.some((one) => one.url.startsWith("https://"))).toBe(false);
+  });
+});
+
+describe("the setup", () => {
+  it("asks for a service, its key, a model and a day's limit, and keeps them where only this account can read", async () => {
+    const dataDir = await fresh();
+    const net = world();
+    const me = desk(["1", "a-key-that-is-wrong", KEY, "", "2m"]);
+    expect(await setup({ dataDir, env: {}, root: ROOT, server: SERVER, fetch: net.fetch }, me.io)).toBe(0);
+
+    expect(me.asked).toEqual(["Which one? [1-5] ", "Model [gemma4:31b]: ", "Tokens in a day: "]);
+    // The key is asked for where nothing is shown, as often as it takes.
+    expect(me.secrets).toEqual(["The key, which is not shown as you type: ", "The key, which is not shown as you type: "]);
+    const said = me.text();
+    expect(said).toContain(`It asks for a model service, a model and a day's limit, and keeps them in ${dataDir}. Nothing else on this machine is changed.`);
+    expect(said).toContain("  1  Ollama Cloud, with a key from ollama.com/settings/keys");
+    expect(said).toContain("The model service did not accept that key, so it was not saved. Check that all of it was copied.");
+    expect(said).toContain("The key is kept.");
+    expect(said).toContain("2 models can be used:\n  gemma4:31b\n  glm-5.3\nName the model the team and the aide should use.\n");
+    expect(said).toContain(`${LIMIT} no limit.\n`);
+    expect(said).toContain("The team and the aide use gemma4:31b. Settings can give single roles another.");
+    expect(said).toContain("Runs stop for the day at 2,000,000 tokens.");
+    // It ends with what the machine has, the service asked once more, and how to start.
+    expect(said).toContain("ok    Ollama answered, with 2 models to choose from.");
+    expect(said).not.toContain("The app did not answer");
+    expect(said).toMatch(
+      /Start the app with: ensemble ui\nThen open http:\/\/localhost:4317 in a browser\. Everything asked here can be changed in its Settings\.\nMessages on Discord and draft pull requests on GitHub are off\. Both are turned on in Settings\.\n$/,
+    );
+    // Neither key is ever written to the screen.
+    expect(said).not.toContain(KEY);
+    expect(said).not.toContain("a-key-that-is-wrong");
+
+    expect(await kept(dataDir)).toMatchObject({ ollamaApiKey: KEY, models: { strong: "gemma4:31b", fast: "gemma4:31b", aide: "gemma4:31b" }, dailyTokens: 2_000_000 });
+    expect((await stat(path.join(dataDir, "settings.json"))).mode & 0o777).toBe(0o600);
+    // The key went to its own service, and nowhere else.
+    const sent = net.asked.filter((one) => one.key?.includes(KEY) === true);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((one) => one.url.startsWith("https://ollama.com/"))).toBe(true);
+  });
+
+  it("keeps what is already set up when told to, and changes only what is answered", async () => {
+    const dataDir = await fresh();
+    await save(dataDir, { ollamaApiKey: KEY, dailyTokens: 500_000, models: { strong: "glm-5.3", fast: "gemma4:31b", roles: { reviewer: "glm-5.3" }, backups: ["gemma4:31b"] } });
+    const me = desk(["", "", ""]);
+    expect(await setup({ dataDir, env: {}, root: ROOT, server: SERVER, fetch: world().fetch }, me.io)).toBe(0);
+    expect(me.text()).toContain("Already set up: Ollama (a key ending in 6789).");
+    expect(me.text()).toContain("Chosen already: the team uses glm-5.3 and its lighter roles gemma4:31b.");
+    expect(me.asked).toEqual(["Add another, or change one? [y/N] ", "Choose another? [y/N] ", "Tokens in a day: "]);
+    expect(me.text()).toContain(`${LIMIT} 500,000.\n`);
+    expect(me.secrets).toEqual([]);
+    expect(await kept(dataDir)).toEqual({ ollamaApiKey: KEY, dailyTokens: 500_000, models: { strong: "glm-5.3", fast: "gemma4:31b", roles: { reviewer: "glm-5.3" }, backups: ["gemma4:31b"] } });
+
+    // Told to choose again, one model goes to the team and the aide, and what single roles were given stays.
+    const again = desk(["no", "maybe", "y", "no-such-model", "glm", "", "lots", "0"]);
+    expect(await setup({ dataDir, env: {}, root: ROOT, server: SERVER, fetch: world().fetch }, again.io)).toBe(0);
+    const said = again.text();
+    expect(said).toContain("Answer y or n.");
+    // A model the service does not list is turned down in the app's words, and asked for again.
+    expect(said).toContain("Ollama does not list a model called no-such-model.");
+    // Part of a name is answered with the names it is part of, and the first of them is offered.
+    expect(said).toContain("One model has that in its name:\n  glm-5.3\n");
+    expect(again.asked).toContain("Model [glm-5.3]: ");
+    expect(said).toContain("Give the limit as a whole number of tokens. 0 means no limit.");
+    expect(said).toContain("No limit.");
+    expect(again.left).toEqual([]);
+    expect(await kept(dataDir)).toMatchObject({ models: { strong: "glm-5.3", fast: "glm-5.3", aide: "glm-5.3", roles: { reviewer: "glm-5.3" }, backups: ["gemma4:31b"] }, dailyTokens: 0 });
+  });
+
+  it("sets up a model server on this machine, which needs no key", async () => {
+    const dataDir = await fresh();
+    const me = desk(["9", "x", "2", "", "", ""]);
+    expect(await setup({ dataDir, env: {}, root: ROOT, server: SERVER, fetch: world().fetch }, me.io)).toBe(0);
+    const said = me.text();
+    // An answer that is no choice is asked for again.
+    expect(said.match(/Answer with a number from 1 to 5\./g)).toHaveLength(2);
+    expect(me.asked).toContain("Its address [http://localhost:11434/v1] ");
+    expect(said).toContain('It is kept as "local", at http://localhost:11434/v1.');
+    expect(said).toContain("2 models can be used:\n  local/llama4:8b\n  local/qwen3:8b\n");
+    expect(me.asked).toContain("Model [local/llama4:8b]: ");
+    expect(said).toContain("ok    Local answered, with 2 models to choose from.");
+    expect(me.secrets).toEqual([]);
+    const settings = await kept(dataDir);
+    expect(settings).toMatchObject({ services: [{ id: "local", kind: "openai", baseUrl: "http://localhost:11434/v1" }], models: { strong: "local/llama4:8b" } });
+    expect(settings["dailyTokens"]).toBeUndefined();
+  });
+
+  it("takes a bare name for the service just set up, where that service has no list to check it against", async () => {
+    const dataDir = await fresh();
+    const me = desk(["2", "http://localhost:1234/v1", "", "llama4:8b", ""]);
+    expect(await setup({ dataDir, env: {}, root: ROOT, server: SERVER, fetch: world().fetch }, me.io)).toBe(1);
+    const said = me.text();
+    expect(said).toContain("The service did not list its models just now. Name one as the service spells it, with local/ in front.");
+    // Nothing is offered, so an empty line is no answer.
+    expect(me.asked.filter((question) => question === "Model: ")).toHaveLength(2);
+    expect(said).toContain("Name a model, as its service spells it.");
+    expect(said).toContain("The team and the aide use local/llama4:8b.");
+    expect(await kept(dataDir)).toMatchObject({ models: { strong: "local/llama4:8b" } });
+    // The last look says plainly that the service showed no models, and the setup leaves saying something is to be fixed.
+    expect(said).toContain("FIX   Local did not answer with any models. Check its key and its address in the app's Settings, and that this machine can reach it.");
+  });
+
+  it("asks nothing when told to ask only if needed, and a service is already set up", async () => {
+    const dataDir = await fresh();
+    await save(dataDir, { ollamaApiKey: KEY });
+    // The app may be running: nothing is to be changed, so that is no reason to stop.
+    const me = desk([]);
+    expect(await setup({ dataDir, env: {}, root: ROOT, server: SERVER, ifNeeded: true, fetch: world({ app: { required: false, version: "95b1d30" } }).fetch }, me.io)).toBe(0);
+    const said = me.text();
+    expect(said.startsWith("Ensemble setup\n\nOllama is already set up, so nothing is asked. To change that, run ensemble setup, or use the app's Settings.\n\nWhat this machine has\n")).toBe(true);
+    expect(said).not.toContain("1. The model service");
+    expect(said).toContain("ok    Ollama answered, with 2 models to choose from.");
+    // The app is running, so how to start it is not said.
+    expect(said).toMatch(/ok {4}The app is running at http:\/\/localhost:4317, at version 95b1d30\.\n\nEverything the app needs is here\.\n$/);
+    expect([...me.asked, ...me.secrets]).toEqual([]);
+    expect(await kept(dataDir)).toEqual({ ollamaApiKey: KEY });
+
+    // With no service set up there is something to ask, and it is asked.
+    const first = desk(["5"]);
+    expect(await setup({ dataDir: await fresh(), env: {}, root: ROOT, server: SERVER, ifNeeded: true, fetch: world().fetch }, first.io)).toBe(0);
+    expect(first.asked).toEqual(["Which one? [1-5] "]);
+  });
+
+  it("adds a second service beside the first, and offers that one's models", async () => {
+    const dataDir = await fresh();
+    await save(dataDir, { ollamaApiKey: KEY, models: { strong: "glm-5.3" } });
+    const net = world();
+    const me = desk(["y", "3", CLAUDE_KEY, "yes", "sonnet", "", ""]);
+    expect(await setup({ dataDir, env: {}, root: ROOT, server: SERVER, fetch: net.fetch }, me.io)).toBe(0);
+    const said = me.text();
+    expect(said).toContain("Anthropic is set up, and its key is kept.");
+    // Only the new service's models are listed, the first twelve of them, and how to find the rest is said.
+    expect(said).toContain("15 models can be used. The first 12:\n  anthropic/claude-01\n");
+    expect(said).toContain("  anthropic/claude-12\nType part of a name to see the ones that match.\n");
+    expect(said).not.toContain("  anthropic/claude-13\n");
+    expect(me.asked).toContain("Model [anthropic/claude-01]: ");
+    expect(said).toContain("One model has that in its name:\n  anthropic/claude-sonnet-5-5\n");
+    expect(said).toContain("The team and the aide use anthropic/claude-sonnet-5-5.");
+    expect(said).toContain("ok    Ollama answered, with 2 models to choose from.\nok    Anthropic answered, with 15 models to choose from.");
+    expect(said).not.toContain(CLAUDE_KEY);
+    expect(await kept(dataDir)).toMatchObject({
+      ollamaApiKey: KEY,
+      services: [{ id: "anthropic", kind: "anthropic", name: "Anthropic", baseUrl: "https://api.anthropic.com", apiKey: CLAUDE_KEY }],
+      models: { strong: "anthropic/claude-sonnet-5-5" },
+    });
+    // Each key went to its own service and no other.
+    expect(net.asked.filter((one) => one.key === CLAUDE_KEY).every((one) => one.url.startsWith("https://api.anthropic.com/"))).toBe(true);
+    expect(net.asked.filter((one) => one.key?.includes(KEY) === true).every((one) => one.url.startsWith("https://ollama.com/"))).toBe(true);
+  });
+
+  it("asks again when a service could not be set up, and goes on without one when told to", async () => {
+    // Three keys that are turned down, a server that is not there, an empty line where a key goes: then none.
+    const dataDir = await fresh();
+    const me = desk(["1", "wrong-key-number-one", "wrong-key-number-two", "wrong-key-number-three", "2", "http://localhost:9/v1", "4", "", "5"]);
+    expect(await setup({ dataDir, env: {}, root: ROOT, server: SERVER, fetch: world().fetch }, me.io)).toBe(0);
+    const said = me.text();
+    expect(said).toContain("That is three tries.\nNothing was kept. Choose again, or 5 to go on without.\n");
+    expect(said).toContain("Local could not be reached at http://localhost:9/v1, so it was not saved. Check the address, or try again in a moment.\nNothing was kept. Choose again, or 5 to go on without.\n");
+    expect(said).toContain("No key was given.\nNothing was kept. Choose again, or 5 to go on without.\n");
+    expect(said).toContain("No model service. The demo still runs, and one can be added in the app's Settings.");
+    expect(said).toContain("note  No model service is set up, so only the demo runs.");
+    expect(said).not.toContain("2. The model");
+    expect(me.left).toEqual([]);
+    // Nothing was kept, so nothing was made.
+    await expect(stat(dataDir)).rejects.toThrow();
+  });
+
+  it("folds what it says to the width of the screen it is on", async () => {
+    const me = desk(["5"], true, 64);
+    expect(await setup({ dataDir: await fresh(), env: {}, root: ROOT, server: SERVER, fetch: world().fetch }, me.io)).toBe(0);
+    const lines = me.text().split("\n");
+    expect(lines.every((line) => line.length <= 64)).toBe(true);
+    // A choice's number stands to the left of everything the choice says.
+    const second = lines.indexOf("  2  A model server on this machine or your network that speaks");
+    expect(second).toBeGreaterThan(0);
+    expect(lines[second + 1]).toBe("     the OpenAI API, such as Ollama or LM Studio");
+    expect(me.text()).toContain("note  No model service is set up, so only the demo runs. Run\n      ensemble setup, or add a key in the app's Settings.\n");
+  });
+
+  it("uses a key that is named where the app is started, and does not ask for it", async () => {
+    const dataDir = await fresh();
+    const me = desk(["y", "1", "glm-5.3", ""]);
+    expect(await setup({ dataDir, env: { OLLAMA_API_KEY: KEY }, root: ROOT, server: SERVER, fetch: world().fetch }, me.io)).toBe(0);
+    expect(me.text()).toContain("Already set up: Ollama (a key ending in 6789).");
+    expect(me.text()).toContain("Its key is named where the app is started (OLLAMA_API_KEY), and that one is used.");
+    expect(me.secrets).toEqual([]);
+    // The key stays where it was named: it is not copied into the settings.
+    expect(await kept(dataDir)).toEqual({ models: { strong: "glm-5.3", fast: "glm-5.3", aide: "glm-5.3", roles: {}, backups: [] } });
+  });
+
+  it("puts right a settings file other accounts could read, before a key goes in", async () => {
+    const dataDir = await fresh();
+    await save(dataDir, { ollamaApiKey: KEY }, 0o644);
+    const me = desk(["", "", ""]);
+    expect(await setup({ dataDir, env: {}, root: ROOT, server: SERVER, fetch: world().fetch }, me.io)).toBe(0);
+    expect(me.text()).toContain("The settings file could be read by other accounts on this machine. Only this account can read it now.");
+    expect((await stat(path.join(dataDir, "settings.json"))).mode & 0o777).toBe(0o600);
+  });
+
+  it("stops over a limit the app itself would refuse to start with, and says which", async () => {
+    const me = desk([]);
+    expect(await setup({ dataDir: await fresh(), env: { ENSEMBLE_DAILY_USD: "a lot" }, root: ROOT, server: SERVER, fetch: world().fetch }, me.io)).toBe(1);
+    expect(me.text()).toContain("FIX   The app would not start as things are: ENSEMBLE_DAILY_USD must be an amount in dollars; 0 means no limit.");
+    expect(me.asked).toEqual([]);
+  });
+
+  it("asks nothing where nobody is there to answer, where the machine cannot run the app, or while the app is running", async () => {
+    const dataDir = await fresh();
+    const nobody = desk([], false);
+    expect(await setup({ dataDir, env: {}, root: ROOT, server: SERVER, fetch: world().fetch }, nobody.io)).toBe(2);
+    expect(nobody.text()).toContain("Setup asks a few questions, and nobody is here to answer them. Run it in a terminal.");
+
+    // A folder where the app has not been built: said, and nothing asked.
+    const unbuilt = desk([]);
+    expect(await setup({ dataDir, env: {}, root: path.join(tmpdir(), "no-app-here"), server: SERVER, fetch: world().fetch }, unbuilt.io)).toBe(1);
+    expect(unbuilt.text()).toContain("FIX   The app has not been built here. Run ./install.sh in the app's folder, or npm ci, npm run build and npm run build:web.");
+
+    // A running app would write its own settings over what is set here.
+    const running = desk([]);
+    expect(await setup({ dataDir, env: {}, root: ROOT, server: SERVER, fetch: world({ app: { required: true } }).fetch }, running.io)).toBe(1);
+    expect(running.text()).toContain(
+      "The app is running at http://localhost:4317. It reads its settings when it starts and writes them back when one changes, so what is set here while it runs can be lost.\nChange these in the app's Settings instead, or stop the app and run setup again.\n",
+    );
+    for (const one of [nobody, unbuilt, running]) expect([...one.asked, ...one.secrets]).toEqual([]);
+    await expect(stat(dataDir)).rejects.toThrow();
   });
 });

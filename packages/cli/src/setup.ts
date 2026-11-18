@@ -1,15 +1,22 @@
 /**
- * Getting the app ready on a machine: a check-up that says what the machine has and lacks.
+ * Getting the app ready on a machine: a check-up that says what the machine has and lacks, and a setup that
+ * asks the few things the app has to be told.
  *
  * The check-up changes nothing and spends nothing. It looks, and says in a line each what is there, what is
  * worth knowing, and what has to be fixed before the app will work as it should.
+ *
+ * The setup asks for a model service and its key, a model, and a day's limit, and keeps them where the app
+ * keeps its settings: in a file only this account can read. A key is typed without being shown, is put to its
+ * service before it is kept, and is never printed. It writes nowhere but the app's own data folder.
  */
 import { execFile } from "node:child_process";
-import { access, constants, stat, statfs } from "node:fs/promises";
+import { access, chmod, constants, stat, statfs } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 import { ANTHROPIC_URL, defaultSandbox, describeSandbox, type SandboxStatus } from "@ensemble/core";
-import { ModelAccess, SettingsStore, readCommit, type SavedService } from "@ensemble/server";
+import { ModelAccess, RunError, SettingsStore, readCommit, type SavedService } from "@ensemble/server";
 import { wrap } from "./term.js";
 
 /** The model the team uses when nobody has chosen one. */
@@ -283,5 +290,323 @@ export async function doctor(options: Omit<LookOptions, "online"> & { online?: b
   const facts = await look({ ...options, online: options.online ?? true });
   const findings = checkUp(facts);
   write(options.json === true ? `${JSON.stringify({ findings, facts }, null, 2)}\n` : report(findings, options.width));
+  return findings.some((one) => one.state === "fix") ? 1 : 0;
+}
+
+// ------------------------------------------------------------------ the setup
+
+/** How many names of models are shown at once. */
+const SHOWN = 12;
+
+/** What the setup says things with, and asks with. */
+export interface Desk {
+  write(text: string): void;
+  ask(question: string): Promise<string>;
+  /** Ask for one line that is not shown as it is typed. */
+  secret(question: string): Promise<string>;
+  /** Whether there is a person to ask. */
+  interactive: boolean;
+  /** How wide the screen is, where what is said should be folded to fit it. */
+  columns?: number;
+}
+
+/**
+ * A keyboard and a screen for the setup: lines asked for one at a time, and one kind that is not shown.
+ * `left` is called when the person leaves before the end, with Ctrl-C or by closing the input.
+ */
+export function keyboard(left: () => void, input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stdout): Desk & { close(): void } {
+  const person = input.isTTY === true && output.isTTY === true;
+  let muted = false;
+  let done = false;
+  const screen = new Writable({
+    write(chunk: Buffer | string, _encoding, written) {
+      if (muted) written();
+      else output.write(chunk, () => written());
+    },
+  });
+  const lines = person ? createInterface({ input, output: screen, terminal: true }) : createInterface({ input, terminal: false });
+  const leave = (): void => {
+    if (done) return;
+    done = true;
+    muted = false;
+    left();
+  };
+  lines.on("SIGINT", leave);
+  lines.on("close", leave);
+  return {
+    write: (text) => void output.write(text),
+    ask: (question) => new Promise((resolve) => lines.question(question, resolve)),
+    secret: (question) =>
+      new Promise((resolve) => {
+        // The question is written by hand, and then the screen says nothing until the line is in.
+        output.write(question);
+        muted = person;
+        lines.question("", (answer) => {
+          muted = false;
+          if (person) output.write("\n");
+          resolve(answer);
+        });
+      }),
+    interactive: person,
+    // A terminal that does not know its own width says 0: nothing is folded for it.
+    ...(person && typeof output.columns === "number" && output.columns > 0 ? { columns: output.columns } : {}),
+    close: () => {
+      done = true;
+      lines.close();
+    },
+  };
+}
+
+/** A count of tokens as a person types it: 2000000, 2,000,000, 500k or 2m. Not a number when it is none of these. */
+export function tokensTyped(typed: string): number {
+  const found = /^(\d+)(?:\.(\d+))?\s*([km])?$/i.exec(typed.trim().replaceAll(",", "").replaceAll("_", ""));
+  if (found === null) return Number.NaN;
+  const [, whole = "", part, unit] = found;
+  // A part of a token is no count. Half a million is.
+  if (unit === undefined) return part === undefined ? Number(whole) : Number.NaN;
+  const amount = Number(`${whole}.${part ?? "0"}`) * (unit.toLowerCase() === "k" ? 1_000 : 1_000_000);
+  return Number.isInteger(amount) ? amount : Math.round(amount);
+}
+
+interface Choice {
+  name: "ollama" | "local" | "anthropic" | "openrouter" | "none";
+  says: string;
+}
+const SERVICES: Choice[] = [
+  { name: "ollama", says: "Ollama Cloud, with a key from ollama.com/settings/keys" },
+  { name: "local", says: "A model server on this machine or your network that speaks the OpenAI API, such as Ollama or LM Studio" },
+  { name: "anthropic", says: "Anthropic, with a key from console.anthropic.com" },
+  { name: "openrouter", says: "OpenRouter, with a key from openrouter.ai/keys" },
+  { name: "none", says: "None for now. Only the demo runs until one is added in the app's Settings" },
+];
+const NONE = SERVICES.findIndex((choice) => choice.name === "none") + 1;
+const LOCAL_ADDRESS = "http://localhost:11434/v1";
+
+export interface SetupOptions {
+  dataDir: string;
+  env: NodeJS.ProcessEnv;
+  root: string;
+  server: string;
+  /** Ask nothing where a model service is already set up: for an install that is run again to bring the app up to date. */
+  ifNeeded?: boolean;
+  fetch?: typeof fetch;
+}
+
+/**
+ * Ask what the app has to be told, and keep it. Returns the code to leave with: 0 when the app is ready to be
+ * started, 1 when something has to be fixed first, 2 when nobody was there to ask.
+ */
+export async function setup(options: SetupOptions, desk: Desk): Promise<number> {
+  const say = (text = "", lead = ""): void => desk.write(`${hang(lead, text, desk.columns)}\n`);
+  if (!desk.interactive) {
+    say("Setup asks a few questions, and nobody is here to answer them. Run it in a terminal.");
+    say("To set the app up without questions, name the model key where the app is started: OLLAMA_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENROUTER_API_KEY.");
+    return 2;
+  }
+  // What is kept is read before a word is said, so that the first lines fit what is found. Reading makes nothing.
+  const opened = await accessFor(options.dataDir, options.env, options.fetch === undefined ? {} : { fetch: options.fetch }).catch(() => undefined);
+  const asking = !(options.ifNeeded === true && opened?.access.canRun === true);
+  say("Ensemble setup");
+  if (asking) say(`It asks for a model service, a model and a day's limit, and keeps them in ${options.dataDir}. Nothing else on this machine is changed.`);
+  say();
+
+  // The file the keys are in is the app's own. Where other accounts can read it, that is put right before a key goes in.
+  const file = path.join(options.dataDir, "settings.json");
+  const kept = await stat(file).catch(() => undefined);
+  if (kept !== undefined && (kept.mode & 0o077) !== 0 && (await chmod(file, 0o600).then(() => true, () => false))) {
+    say("The settings file could be read by other accounts on this machine. Only this account can read it now.");
+    say();
+  }
+
+  // What has to be right before anything is asked: the machine can run the app at all.
+  const facts = await look({ ...options, online: false });
+  const before = checkUp(facts).filter((one) => one.state === "fix");
+  // Settings that could not be read are among what has to be fixed: the app would not start over them either.
+  if (before.length > 0 || opened === undefined) {
+    desk.write(report(before, desk.columns));
+    return 1;
+  }
+  const models = opened.access;
+  // The app reads its settings when it starts, and writes all of them back when one changes.
+  if (asking && facts.app !== undefined) {
+    say(`The app is running at ${facts.app.url}. It reads its settings when it starts and writes them back when one changes, so what is set here while it runs can be lost.`);
+    say("Change these in the app's Settings instead, or stop the app and run setup again.");
+    return 1;
+  }
+  const failed = (error: unknown): string => (error instanceof RunError ? error.message : `That did not work: ${error instanceof Error ? error.message : String(error)}`);
+  /** A yes or a no. An empty line is the answer in capitals. */
+  const yes = async (question: string, otherwise: boolean): Promise<boolean> => {
+    for (;;) {
+      const answer = (await desk.ask(`${question} ${otherwise ? "[Y/n]" : "[y/N]"} `)).trim().toLowerCase();
+      if (answer === "") return otherwise;
+      if (answer === "y" || answer === "yes") return true;
+      if (answer === "n" || answer === "no") return false;
+      say("Answer y or n.");
+    }
+  };
+  /** Ask for a key and try it, up to three times. Gives back whether one was kept. */
+  const keyed = async (keep: (key: string) => Promise<void>): Promise<boolean> => {
+    for (let tries = 0; tries < 3; tries++) {
+      const key = (await desk.secret("The key, which is not shown as you type: ")).trim();
+      if (key === "") {
+        say("No key was given.");
+        return false;
+      }
+      try {
+        await keep(key);
+        return true;
+      } catch (error) {
+        say(failed(error));
+      }
+    }
+    say("That is three tries.");
+    return false;
+  };
+  /** Set one kind of service up. Gives back the name its models go by when it is kept, and nothing when it is not. */
+  const take = async (chosen: Choice["name"]): Promise<string | undefined> => {
+    if (chosen === "ollama") {
+      if (models.keySource === "environment") {
+        say("Its key is named where the app is started (OLLAMA_API_KEY), and that one is used.");
+        return "";
+      }
+      if (!(await keyed((key) => models.setKey(key)))) return undefined;
+      say("The key is kept.");
+      return "";
+    }
+    if (chosen === "local") {
+      const address = (await desk.ask(`Its address [${LOCAL_ADDRESS}] `)).trim() || LOCAL_ADDRESS;
+      try {
+        await models.setService({ kind: "openai", id: "local", name: "Local", address });
+      } catch (error) {
+        say(failed(error));
+        return undefined;
+      }
+      say(`It is kept as "local", at ${address}.`);
+      return "local/";
+    }
+    const name = chosen === "anthropic" ? "Anthropic" : "OpenRouter";
+    if (!(await keyed((key) => models.setService({ kind: chosen === "anthropic" ? "anthropic" : "openai", id: chosen, name, key })))) return undefined;
+    say(`${name} is set up, and its key is kept.`);
+    return `${chosen}/`;
+  };
+
+  const ready = models.services.filter((service) => service.ready);
+  if (!asking) {
+    say(`${row(ready.map((service) => service.name))} ${ready.length === 1 ? "is" : "are"} already set up, so nothing is asked. To change that, run ensemble setup, or use the app's Settings.`);
+    say();
+  }
+  // Everything from here to the last look at the machine is the asking.
+  if (asking) say("1. The model service");
+  let choose = asking;
+  if (asking && ready.length > 0) {
+    say(`Already set up: ${row(ready.map((service) => `${service.name}${service.hint === "" ? "" : ` (a key ending in ${service.hint})`}`))}.`);
+    choose = await yes("Add another, or change one?", false);
+  }
+  // The service whose models are offered first: the one just set up.
+  let prefix: string | undefined;
+  while (choose) {
+    for (const [index, choice] of SERVICES.entries()) say(choice.says, `  ${index + 1}  `);
+    let chosen: Choice["name"];
+    for (;;) {
+      const answer = (await desk.ask(`Which one? [1-${SERVICES.length}] `)).trim();
+      const picked = /^\d+$/.test(answer) ? SERVICES[Number(answer) - 1] : undefined;
+      if (picked !== undefined) {
+        chosen = picked.name;
+        break;
+      }
+      say(`Answer with a number from 1 to ${SERVICES.length}.`);
+    }
+    if (chosen === "none") {
+      say(models.canRun ? "Nothing was added." : "No model service. The demo still runs, and one can be added in the app's Settings.");
+      break;
+    }
+    prefix = await take(chosen);
+    if (prefix !== undefined) break;
+    say(`Nothing was kept. Choose again, or ${NONE} to go on without.`);
+  }
+  if (asking) say();
+
+  if (asking && models.canRun) {
+    say("2. The model");
+    const now = models.models;
+    let pick = true;
+    if (now.strong !== undefined) {
+      const others = [now.fast !== undefined && now.fast !== now.strong ? `its lighter roles ${now.fast}` : "", now.aide !== undefined && now.aide !== now.strong ? `the aide ${now.aide}` : ""].filter((one) => one !== "");
+      say(`Chosen already: the team uses ${row([now.strong, ...others])}.`);
+      pick = await yes("Choose another?", false);
+    }
+    if (pick) {
+      const listed = (await models.listModels().catch(() => [] as string[])).sort();
+      // The models of the service just set up come first: they are what the person came for.
+      const mine = prefix === undefined || prefix === "" ? listed : listed.filter((name) => name.startsWith(prefix as string));
+      const show = (names: readonly string[], one: string, many: string): void => {
+        say(`${names.length === 1 ? one : many.replace("N", count(names.length))}${names.length > SHOWN ? `. The first ${SHOWN}` : ""}:`);
+        for (const name of names.slice(0, SHOWN)) say(`  ${name}`);
+      };
+      const elsewhere = prefix !== undefined && prefix !== "";
+      if (mine.length > 0) show(mine, "One model can be used", "N models can be used");
+      else say(`The service did not list its models just now. Name one as the service spells it${elsewhere ? `, with ${prefix} in front` : ""}.`);
+      // A bare name can only be meant for the service just set up, where Ollama's own is not there to take it.
+      const services = models.services.filter((service) => service.ready);
+      const fronts = services.filter((service) => service.kind !== "ollama").map((service) => `${service.id}/`);
+      const whole = (name: string): string => (elsewhere && !services.some((service) => service.kind === "ollama") && !fronts.some((front) => name.startsWith(front)) ? `${prefix}${name}` : name);
+      if (mine.length > SHOWN) say("Type part of a name to see the ones that match.");
+      const wanted = now.strong ?? (options.env["ENSEMBLE_MODEL"]?.trim() || DEFAULT_MODEL);
+      let offer = elsewhere ? (mine[0] ?? "") : listed.length === 0 || listed.includes(wanted) ? wanted : (mine[0] ?? "");
+      say("Name the model the team and the aide should use.");
+      for (;;) {
+        const typed = (await desk.ask(offer === "" ? "Model: " : `Model [${offer}]: `)).trim() || offer;
+        if (typed === "") {
+          say("Name a model, as its service spells it.");
+          continue;
+        }
+        // Part of a name is answered with the names it is part of.
+        const matches = listed.includes(typed) ? [] : listed.filter((name) => name.toLowerCase().includes(typed.toLowerCase()));
+        if (matches.length > 0) {
+          show(matches, "One model has that in its name", "N models have that in their names");
+          offer = matches[0] ?? offer;
+          continue;
+        }
+        const answer = listed.includes(typed) ? typed : whole(typed);
+        try {
+          await models.setModels({ ...now, strong: answer, fast: answer, aide: answer });
+          say(`The team and the aide use ${answer}. Settings can give single roles another.`);
+          break;
+        } catch (error) {
+          say(failed(error));
+        }
+      }
+    }
+    say();
+
+    say("3. A day's limit");
+    const limit = models.dailyTokens;
+    say(`The most tokens all runs together may use in a day: a count such as 2m, or 0 for no limit. An empty line keeps ${limit === 0 ? "no limit" : count(limit)}.`);
+    for (;;) {
+      const answer = (await desk.ask("Tokens in a day: ")).trim();
+      if (answer === "") break;
+      const tokens = tokensTyped(answer);
+      try {
+        await models.setDailyTokens(tokens);
+        say(tokens === 0 ? "No limit." : `Runs stop for the day at ${count(tokens)} tokens.`);
+        break;
+      } catch (error) {
+        say(failed(error));
+      }
+    }
+    say();
+  }
+
+  say("What this machine has");
+  const after = await look({ ...options, online: true });
+  // That the app is not running yet is what the last lines are about, so it is not said twice.
+  const findings = checkUp(after).filter((one) => !(one.about === "app" && after.app === undefined));
+  desk.write(report(findings, desk.columns));
+  if (after.app === undefined) {
+    say();
+    say("Start the app with: ensemble ui");
+    say(`Then open ${DEFAULT_SERVER} in a browser. Everything asked here can be changed in its Settings.`);
+    if (!after.discord.on && !after.github.on) say("Messages on Discord and draft pull requests on GitHub are off. Both are turned on in Settings.");
+  }
   return findings.some((one) => one.state === "fix") ? 1 : 0;
 }
