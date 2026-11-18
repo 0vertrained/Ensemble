@@ -5,8 +5,10 @@ name: "Proof: tools from outside"
 # Then it runs the team with a real Ollama model on a copy of the sample project, on a request that cannot be
 # met from memory: part of the answer is on the web and part is on the tool server.
 #
-# The job passes when the run's log shows the model searching the web and using the connected tool. What it
-# used, and how the run ended, is written to the job's summary. The run's log is kept with the job.
+# The job passes when the run's log shows the model searching the web and using the connected tool, and the
+# command the team built says what they say: the script checks that against the tool server's rules and against
+# nodejs.org. What the team used, what it built and how the run ended is written to the job's summary. The run's
+# log is kept with the job. With the web unticked, the request asks for nothing from the web.
 # Nothing in this repository is changed. Needs a repository secret named OLLAMA_API_KEY.
 
 on:

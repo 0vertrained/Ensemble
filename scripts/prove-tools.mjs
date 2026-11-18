@@ -6,8 +6,13 @@
 // sample project whose request cannot be met from memory: part of the answer is on the web, and part is on the
 // tool server. It approves the plan when the run asks, waits for the run to end, and reads the run's log.
 //
-// The proof passes when the log shows a real model searching the web and using the connected tool. Whether the
-// run then went on to finish is reported beside it, and is a matter for the model as much as for the harness.
+// The proof has two halves, and passes when both hold. The tools: the log shows a real model searching the web
+// and using the connected tool. The work: the command the team built says what the web and the tool server
+// say, which this script finds out for itself. The house rules are the ones the tool server here hands out, and
+// the newest long-term-support line of Node.js is read from nodejs.org. A run that used its tools and then
+// wrote something else has proved nothing worth having, so it does not pass.
+//
+// With --skip-web the request asks for nothing from the web, and only the tool server is proved.
 //
 // Needs OLLAMA_API_KEY in the environment. Nothing outside the data folder it is given is changed.
 import { spawn } from "node:child_process";
@@ -15,6 +20,7 @@ import { appendFile, copyFile, mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { judge } from "./proof/judge.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { values } = parseArgs({
@@ -23,14 +29,8 @@ const { values } = parseArgs({
     port: { type: "string", default: "4391" },
     "max-calls": { type: "string", default: "90" },
     title: { type: "string", default: "Add an about command that follows the house rules" },
-    body: {
-      type: "string",
-      default:
-        "Add a command `about` that prints one line: the name of the app, and the newest long-term-support release line of Node.js. " +
-        "Search the web for which Node.js release line is the current long-term-support one. Do not answer that from memory, and say in the release note which page it was read from. " +
-        "What the command prints has to follow the team's house rules. They are kept on the connected tool server `rules`: ask its tool `house_rules` for them before you write the requirements. " +
-        "Everything that works today must keep working, and the existing tests must still pass. Plain ES modules, no dependencies.",
-    },
+    // Left out, the request is the one written below for whether the web is part of the proof.
+    body: { type: "string" },
     "skip-web": { type: "boolean", default: false },
     minutes: { type: "string", default: "40" },
   },
@@ -43,6 +43,17 @@ if (!process.env.OLLAMA_API_KEY && !process.env.OLLAMA_HOST) {
   console.error("OLLAMA_API_KEY is not set, so there is no model to ask.");
   process.exit(2);
 }
+// What is asked of the team. Without the web it is asked for nothing it would need the web for: a team that is
+// told to search and has nothing to search with can only make something up.
+const RULES =
+  "What the command prints has to follow the team's house rules. They are kept on the connected tool server `rules`: ask its tool `house_rules` for them before you write the requirements. " +
+  "Everything that works today must keep working, and the existing tests must still pass. Plain ES modules, no dependencies.";
+const body =
+  values.body ??
+  (values["skip-web"]
+    ? `Add a command \`about\` that prints one line: the name of the app, and that it keeps a list of tasks. ${RULES}`
+    : "Add a command `about` that prints one line: the name of the app, and the newest long-term-support release line of Node.js. " +
+      `Search the web for which Node.js release line is the current long-term-support one. Do not answer that from memory, and say in the release note which page it was read from. ${RULES}`);
 const dataDir = path.resolve(values.data);
 const base = `http://localhost:${values.port}`;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -103,7 +114,7 @@ const state = await get("/api/state");
 const server = state.outside.servers.find((one) => one.id === "rules");
 await summary(`- A tool server was connected and given to the team: ${server.tools.map((tool) => `\`${tool.name}\` (${tool.permission === "free" ? "runs freely" : tool.permission})`).join(", ")}. ${state.outside.isolation.isolated ? "Its program runs inside the sandbox." : `Its program is not isolated here: ${state.outside.isolation.detail}`}`);
 
-const started = await post("/api/runs", { source: "sample", sample: "tasklist", title: values.title, body: values.body, testCommand: "node --test", maxModelCalls: Number(values["max-calls"]) });
+const started = await post("/api/runs", { source: "sample", sample: "tasklist", title: values.title, body, testCommand: "node --test", maxModelCalls: Number(values["max-calls"]) });
 if (!started.ok) await fail(`The run could not be started: ${started.answer.error ?? `HTTP ${started.status}`}`);
 const id = started.answer.id;
 await summary(`- The run \`${id}\` was started on a copy of the sample project, with ${state.defaultModel || "the app's model"}.\n`);
@@ -142,14 +153,30 @@ else {
   await summary("| Who | What | For | Worked |\n| --- | --- | --- | --- |");
   for (const use of uses) await summary(`| ${use.agent} | ${use.tool === "mcp" ? "connected tool" : use.tool === "web_search" ? "web search" : "read a web page"} | ${String(use.target).replaceAll("|", "\\|").slice(0, 120)} | ${use.ok ? "yes" : "no"} |`);
 }
-const passed = asked && (values["skip-web"] || searched);
+const used = asked && (values["skip-web"] || searched);
+
+// The work: what the team built is run and held against what the tool server and the web say.
+await summary("\n### What came of it\n");
+const { lines, wrong } = await judge({ root, workspace: path.join(dataDir, "runs", id, "workspace"), events, web: !values["skip-web"] });
+for (const line of lines) await summary(line);
+// A command that says the right thing is not the team's work until the run has got through its own checks.
+if (finished?.status !== "succeeded") wrong.push("the run did not succeed");
+
+const passed = used && wrong.length === 0;
 await summary(
   `\n### Result\n\n` +
     `- Searched the web: ${values["skip-web"] ? "not asked for in this proof" : searched ? "yes" : "**no**"}\n` +
     `- Read a page: ${values["skip-web"] ? "not asked for in this proof" : read ? "yes" : "no (a search result can be enough)"}\n` +
     `- Used the connected tool: ${asked ? "yes" : "**no**"}\n` +
+    `- The work: ${wrong.length === 0 ? "says what the tool" + (values["skip-web"] ? "" : " and the web") + " say" : `**not right**: ${wrong.join("; ")}`}\n` +
     `- The run itself: ${finished?.status ?? "did not end"}${finished?.reason ? ` (${finished.reason})` : ""}\n\n` +
-    (passed ? "**The proof passes:** a real model looked outside the project through the harness, and every use is in the run's log." : "**The proof does not pass:** the model did not use what it was given. The run's log is kept with this job."),
+    (passed
+      ? "**The proof passes:** the team looked outside the project through the harness, every use is in the run's log, and what it built says what it found."
+      : !used
+        ? "**The proof does not pass:** the model did not use what it was given. The run's log is kept with this job."
+        : finished?.status !== "succeeded" && wrong.length === 1
+          ? "**The proof does not pass:** the model used what it was given, and the run did not get through. The run's log is kept with this job."
+          : "**The proof does not pass:** the model used what it was given, and what it built does not say what it found. The run's log is kept with this job."),
 );
 stop();
 process.exit(passed ? 0 : 1);
