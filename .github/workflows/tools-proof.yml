@@ -59,8 +59,14 @@ jobs:
           OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
           ENSEMBLE_MODEL: ${{ inputs.model }}
           MAX_CALLS: ${{ inputs.max_calls }}
-          SKIP_WEB: ${{ inputs.web && '' || '--skip-web' }}
-        run: node scripts/prove-tools.mjs --data "$RUNNER_TEMP/proof-data" --max-calls "$MAX_CALLS" $SKIP_WEB
+          # The tick arrives as the word true or false, and the shell below decides. It was once worked out
+          # here as inputs.web && '' || '--skip-web', which always gives --skip-web: an empty string counts as
+          # false, so the first half can never be the answer, and the web was left out whatever was ticked.
+          WEB: ${{ inputs.web }}
+        run: |
+          skip=""
+          if [ "$WEB" != "true" ]; then skip="--skip-web"; fi
+          node scripts/prove-tools.mjs --data "$RUNNER_TEMP/proof-data" --max-calls "$MAX_CALLS" $skip
       - name: Keep the run's log
         if: always()
         uses: actions/upload-artifact@v6
