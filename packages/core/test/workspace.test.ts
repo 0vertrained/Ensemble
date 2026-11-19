@@ -50,6 +50,39 @@ describe("workspace", () => {
     expect(result.outputTail).toContain("secret=[]");
   });
 
+  it("is told what a project's tools need and what is no part of its source, and tells every copy the same", async () => {
+    const ws = await tempWorkspace();
+    await ws.write([
+      { path: "src/app.py", content: "" },
+      { path: "src/app.log", content: "" },
+      { path: "src/top/kept.py", content: "" },
+      { path: "target/debug/app", content: "" },
+      { path: "top/made.txt", content: "" },
+    ]);
+    expect(await ws.list()).toEqual(["src/app.log", "src/app.py", "src/top/kept.py", "target/debug/app", "top/made.txt"]);
+    // Written the way a .gitignore writes its plain names: a name anywhere, a name at the top only, an ending.
+    ws.configure({ env: { TOOL_HOME: "{root}/.tool-home", PLAIN: "as it is", TOOL_CACHE: "{home}/.cache" }, ignore: ["target", "/top", "*.log"] });
+    expect(await ws.list()).toEqual(["src/app.py", "src/top/kept.py"]);
+    for (const left of ["target/debug/app", "top/made.txt", "src/app.log", "node_modules/x/index.js"]) expect(ws.ignores(left), left).toBe(true);
+    for (const kept of ["src/app.py", "src/top/kept.py", "targets/a.py"]) expect(ws.ignores(kept), kept).toBe(false);
+    // Every command is told, with the folder it runs in put where the setting says {root}.
+    const here = await ws.run('echo "home=$TOOL_HOME plain=$PLAIN"; test "$TOOL_CACHE" = "$HOME/.cache" && echo "cache is in the command\'s own home"', 10_000);
+    expect(here.outputTail.trim().split("\n")).toEqual([`home=${ws.root}/.tool-home plain=as it is`, "cache is in the command's own home"]);
+
+    const dir = await mkdtemp(path.join(tmpdir(), "ensemble-copy-"));
+    const copy = await ws.copyTo(path.join(dir, "project"));
+    // What is left out of the source is still copied: it is what a command there needs in order to run.
+    expect(await copy.read("target/debug/app")).toBe("");
+    expect(await copy.list()).toEqual(["src/app.py", "src/top/kept.py"]);
+    expect(copy.ignores("top/made.txt")).toBe(true);
+    // A command in the copy is told the folder it finds the project in: the project's own path where the
+    // sandbox can show the copy there, and the copy's otherwise.
+    const there = await copy.run('echo "home=$TOOL_HOME in=$(pwd)"', 10_000);
+    const seen = copy.sandbox.status.kind === "bubblewrap" ? ws.root : copy.root;
+    expect(there.outputTail.trim()).toBe(`home=${seen}/.tool-home in=${seen}`);
+    await rm(dir, { recursive: true, force: true });
+  });
+
   it("keeps the time each file was last changed when it copies, which is how a build knows what to make again", async () => {
     const ws = await tempWorkspace();
     await ws.write([{ path: "src/lib.rs", content: "pub fn one() {}\n" }, { path: "target/built", content: "from lib.rs\n" }]);

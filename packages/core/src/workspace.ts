@@ -11,6 +11,7 @@ import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, statfs, wri
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isSafeRelativePath, type FileWrite } from "./artifacts.js";
+import { isIgnoredBy } from "./project.js";
 import { defaultSandbox, toolchainEnv, type Sandbox } from "./sandbox.js";
 
 export interface CommandResult {
@@ -37,6 +38,17 @@ export interface WorkspaceOptions {
 }
 
 const gigabytes = (bytes: number): string => `${(bytes / 1_000_000_000).toFixed(1)} GB`;
+
+/** What a workspace is told about the project it holds, once that has been read. */
+export interface ProjectSetting {
+  /**
+   * Put in the environment of every command. `{root}` stands for the folder the command finds the project in,
+   * and `{home}` for the empty home folder the command is given.
+   */
+  env?: Record<string, string>;
+  /** Names that are no part of the project's source, written as a .gitignore writes its plain ones. */
+  ignore?: readonly string[];
+}
 
 export interface RunCommandOptions {
   /** Let the command reach the network. Only for installing a project; tests never get it. */
@@ -73,6 +85,8 @@ export type TextRead = { text: string } | { skipped: "missing" | "too_large" | "
 
 export class Workspace {
   private home: string | undefined;
+  private env: Record<string, string> = {};
+  private ignored: readonly string[] = [];
   /** The folder this one is a copy of, when it is a copy. */
   private copyOf: string | undefined;
 
@@ -87,6 +101,20 @@ export class Workspace {
   static async open(dir: string, options: WorkspaceOptions = {}): Promise<Workspace> {
     await mkdir(dir, { recursive: true });
     return new Workspace(await realpath(dir), options.sandbox ?? (await defaultSandbox()), options.diskFloorBytes ?? DISK_FLOOR_BYTES, options.diskCheckMs ?? 1000);
+  }
+
+  /**
+   * Tell the workspace what the project in it is built with: where its tools keep what they fetch, and which
+   * folders hold what was installed or built. A copy made of the workspace afterwards is told the same.
+   */
+  configure(setting: ProjectSetting): void {
+    this.env = { ...setting.env };
+    this.ignored = [...(setting.ignore ?? [])];
+  }
+
+  /** True for a path that is no part of the project's source: dependencies, build output, and what the project itself leaves out. */
+  ignores(relative: string): boolean {
+    return isIgnoredPath(relative) || isIgnoredBy(this.ignored, relative);
   }
 
   /** True when commands here are shut in a sandbox. On a machine without one they run directly. */
@@ -118,6 +146,7 @@ export class Workspace {
       filter: (from) => path.relative(this.root, from).split(path.sep)[0] !== ".ensemble",
     });
     const copy = new Workspace(dest, this.sandbox, this.diskFloorBytes, this.diskCheckMs);
+    copy.configure({ env: this.env, ignore: this.ignored });
     copy.copyOf = this.copyOf ?? this.root;
     return copy;
   }
@@ -182,7 +211,7 @@ export class Workspace {
     return { text: bytes.toString("utf8") };
   }
 
-  /** Relative paths of every file, sorted, skipping dependency and VCS directories. */
+  /** Relative paths of every file, sorted, skipping what is no part of the project's source. */
   async list(limit = 2000): Promise<string[]> {
     const out: string[] = [];
     const walk = async (dir: string, prefix: string): Promise<void> => {
@@ -190,6 +219,7 @@ export class Workspace {
       for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         if (out.length >= limit) return;
         const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+        if (isIgnoredBy(this.ignored, relative)) continue;
         if (entry.isDirectory()) {
           if (!SKIPPED_DIRS.has(entry.name)) await walk(path.join(dir, entry.name), relative);
         } else if (entry.isFile()) {
@@ -209,6 +239,8 @@ export class Workspace {
     const home = this.home;
     // Throws when isolation is required here and cannot be had: better no test run than an exposed one.
     const wrapped = this.sandbox.wrap({ command, workspace: this.root, home, network: options.network ?? false, ...(this.copyOf === undefined ? {} : { seenAt: this.copyOf }) });
+    // The path the command finds the project at: its own, or for a copy, where the sandbox can, the path it was copied from.
+    const seen = wrapped.root ?? this.root;
     const sandbox = this.sandbox.status.kind;
     const started = Date.now();
     // A sandbox cannot cap how much a command writes to its own copy. This can: nothing starts on a disk that
@@ -221,8 +253,16 @@ export class Workspace {
     return new Promise((resolve) => {
       const child = spawn(wrapped.file, wrapped.args, {
         cwd: this.root,
-        // Where the machine keeps its toolchains is told to every command. Nothing else of the app's environment is.
-        env: { PATH: wrapped.path, HOME: home, CI: "1", NODE_ENV: "test", ...toolchainEnv(), ...wrapped.env },
+        // Where the machine keeps its toolchains, then what this project's tools need, each pointed at this folder.
+        env: {
+          PATH: wrapped.path,
+          HOME: home,
+          CI: "1",
+          NODE_ENV: "test",
+          ...toolchainEnv(),
+          ...Object.fromEntries(Object.entries(this.env).map(([name, value]) => [name, value.replaceAll("{root}", seen).replaceAll("{home}", home)])),
+          ...wrapped.env,
+        },
         stdio: ["ignore", "pipe", "pipe"],
         detached: true,
       });

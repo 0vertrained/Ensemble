@@ -11,7 +11,7 @@ import { isSafeRelativePath } from "./artifacts.js";
 import type { Capability } from "./roles.js";
 import { webAddress, type Web } from "./web.js";
 import type { Wiki } from "./wiki.js";
-import { isIgnoredPath, isSensitivePath, type Workspace } from "./workspace.js";
+import { isSensitivePath, type Workspace } from "./workspace.js";
 
 /** Most requests one reply may carry. */
 export const MAX_REQUESTS_PER_LOOKUP = 4;
@@ -183,7 +183,7 @@ export class RepoTools implements ToolBox {
 
   /** Why this agent may not read the file, or undefined when it may. */
   private blocked(path: string): string | undefined {
-    if (isIgnoredPath(path)) return `${path} is not part of the source tree`;
+    if (this.workspace.ignores(path)) return `${path} is not part of the source tree`;
     if (isSensitivePath(path)) return `${path} may hold secrets, so no agent is shown it`;
     return this.options.hidden?.(path);
   }

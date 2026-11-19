@@ -131,15 +131,21 @@ export async function loadBenchmark(dir: string, root: string): Promise<LoadedTa
   return loaded;
 }
 
-/** Copy a folder's files over `dest`, leaving out version control data and installed dependencies. */
-export async function copyProject(source: string, dest: string): Promise<void> {
-  return copyInto(source, dest);
+/**
+ * Copy a project's source into `dest`. What a language's tools installed or built is left behind, and so is
+ * whatever `leftOut` names, which is how a project's own list of such folders is honoured.
+ */
+export async function copyProject(source: string, dest: string, leftOut?: (relative: string) => boolean): Promise<void> {
+  return copyInto(source, dest, leftOut);
 }
 
-async function copyInto(source: string, dest: string): Promise<void> {
+async function copyInto(source: string, dest: string, leftOut?: (relative: string) => boolean): Promise<void> {
   await cp(source, dest, {
     recursive: true,
-    filter: (from) => !isIgnoredPath(path.relative(source, from).split(path.sep).join("/")),
+    filter: (from) => {
+      const relative = path.relative(source, from).split(path.sep).join("/");
+      return !isIgnoredPath(relative) && !(relative !== "" && leftOut?.(relative) === true);
+    },
   });
 }
 
