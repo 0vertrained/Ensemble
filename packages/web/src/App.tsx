@@ -251,6 +251,8 @@ function NewRun() {
   const [state, setState] = useState<ServerState | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [source, setSource] = useState<StartRequest["source"]>("sample");
+  // Who works on the job. Nothing chosen leaves it to the server's own setting, which is a team sized to the job.
+  const [team, setTeam] = useState<NonNullable<StartRequest["team"]>>("sized");
   const [values, setValues] = useState({ title: "", body: "", folder: "", repo: "", setup: "", testCommand: "", testDir: "", strong: "", fast: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState("");
@@ -330,6 +332,7 @@ function NewRun() {
             ...(values.testCommand.trim() ? { testCommand: values.testCommand.trim() } : source === "sample" ? { testCommand: "node --test" } : {}),
             ...(values.testDir.trim() ? { testDir: values.testDir.trim() } : {}),
             models: { strong: values.strong.trim(), fast: values.fast.trim() },
+            ...(team === "sized" ? {} : { team }),
           };
     try {
       // A run that began as one the aide put up is told to its conversation, so that it reads as started there.
@@ -380,6 +383,16 @@ function NewRun() {
     </label>
   );
 
+  const teamChoice = (value: NonNullable<StartRequest["team"]>, name: string, hint: string): ReactNode => (
+    <label className="choice">
+      <input type="radio" name="team" checked={team === value} onChange={() => setTeam(value)} />
+      <span>
+        <strong>{name}</strong>
+        <span className="hint">{hint}</span>
+      </span>
+    </label>
+  );
+
   return (
     <Shell skip="Skip to the form" form>
       <Panel level={1} title="Start a run" seat="product-owner" stance="wait" by="The product owner reads your request first.">
@@ -419,10 +432,16 @@ function NewRun() {
               <details className="more">
                 <summary>
                   <span className="fold-mark" aria-hidden="true" />
-                  Tests and models
+                  Team, tests and models
                   <span className="lbl">{source === "sample" ? "Optional. The defaults suit the sample project." : "Optional. The app reads the project and finds its commands."}</span>
                 </summary>
                 <div className="more-in">
+                  <fieldset className="fld">
+                    <legend>Who works on it?</legend>
+                    {teamChoice("sized", "A team sized to the job", "The harness counts the design. A small job goes to one developer, who writes the change and its tests, and a reviewer who reads both. Anything else goes to the whole team.")}
+                    {teamChoice("whole", "The whole team", "Whatever the size. The tech lead splits the work, and QA writes the tests without seeing the code.")}
+                    {teamChoice("short", "The short path", "One developer and a reviewer, whatever the size. Nobody who has not seen the code writes tests for it.")}
+                  </fieldset>
                   {(source === "folder" || source === "github") && (
                     <>
                       {field("setup", "Command that installs the project", "Run once in the copy before the team starts. Left empty, the usual one for what the project is built with: npm ci for Node, an environment and pip for Python, and so on.", { plain: true })}

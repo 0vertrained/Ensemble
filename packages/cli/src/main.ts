@@ -54,6 +54,7 @@ const USAGE = `ensemble <command>
           --no-install                         Do not install the project first
           --test-timeout <seconds>             Time limit for one test run (default: 120)
           --developers <n>                     Parallel developers (default: 2)
+          --team <sized|whole|short>           Who works on it (default: sized to the job)
           --max-calls <n>, --max-tokens <n>    Budget for the run
           --yes                                Approve the plan without asking
           --verbose                            Print each rejected reply
@@ -73,7 +74,7 @@ const USAGE = `ensemble <command>
         defect and three correct ones. Reports defects caught and false alarms.
         Takes the same model flags as run.
 
-  bench --out <path> [--tasks <dir>] [--only <id,id>] [--parallel <n>] [--max-calls <n>] [--no-desks]
+  bench --out <path> [--tasks <dir>] [--only <id,id>] [--parallel <n>] [--max-calls <n>] [--no-desks] [--team <who>]
         Run the team on every benchmark task and score each result with checks
         the team never sees. Takes the same model flags as run.
 
@@ -281,6 +282,13 @@ async function sandboxCommand(): Promise<number> {
   return status.kind === "none" ? 1 : 0;
 }
 
+/** Who works on a job, as it is written on the command line. */
+function teamFlag(value: string | undefined): TeamConfigInput["team"] {
+  if (value === undefined) return undefined;
+  if (value !== "sized" && value !== "whole" && value !== "short") throw new Error('--team is "sized", "whole" or "short"');
+  return value;
+}
+
 function positiveInt(value: string | undefined, flag: string): number | undefined {
   if (value === undefined) return undefined;
   const n = Number(value);
@@ -300,6 +308,7 @@ async function run(argv: string[]): Promise<number> {
       "test-dir": { type: "string" },
       "test-timeout": { type: "string" },
       "no-install": { type: "boolean", default: false },
+      team: { type: "string" },
       developers: { type: "string" },
       "max-calls": { type: "string" },
       "max-tokens": { type: "string" },
@@ -322,6 +331,8 @@ async function run(argv: string[]): Promise<number> {
   if (maxCalls !== undefined) config.budget = { ...config.budget, maxModelCalls: maxCalls };
   const maxTokens = positiveInt(values["max-tokens"], "--max-tokens");
   if (maxTokens !== undefined) config.budget = { ...config.budget, maxTokens };
+  const team = teamFlag(values.team);
+  if (team !== undefined) config.team = team;
 
   const body = values["body-file"] ? await readFile(path.resolve(values["body-file"]), "utf8") : (values.body ?? "");
   const workspace = await Workspace.open(path.resolve(values.dir));
@@ -414,6 +425,9 @@ async function bench(argv: string[]): Promise<number> {
       // Without desks no change is tried before review and developers run no commands: the benchmark as it was
       // before there were desks, for seeing what they are worth on the same tasks and the same model.
       "no-desks": { type: "boolean", default: false },
+      // Who works on each task: sized to it, the whole team, or the short path. The same tasks run each way say
+      // what the whole team is worth on a small job, and what it costs.
+      team: { type: "string" },
       ...MODEL_FLAGS,
     },
   });
@@ -429,6 +443,7 @@ async function bench(argv: string[]): Promise<number> {
   const { provider, baseUrl } = ollama();
   const settings = modelSettings(values);
   const maxCalls = positiveInt(values["max-calls"], "--max-calls");
+  const benchTeam = teamFlag(values.team);
   console.log(`BENCHMARK  ${tasks.length} task(s), models ${describeModels(settings)} at ${baseUrl}\nIsolation  ${await isolation()}\n`);
 
   const folder = async (id: string): Promise<string> => {
@@ -441,7 +456,7 @@ async function bench(argv: string[]): Promise<number> {
   const report = await runBenchmark({
     tasks,
     provider,
-    config: { ...settings, ...(maxCalls === undefined ? {} : { budget: { maxModelCalls: maxCalls } }), ...(values["no-desks"] ? { trial: false, commands: false } : {}) },
+    config: { ...settings, ...(maxCalls === undefined ? {} : { budget: { maxModelCalls: maxCalls } }), ...(values["no-desks"] ? { trial: false, commands: false } : {}), ...(benchTeam === undefined ? {} : { team: benchTeam }) },
     parallel: positiveInt(values.parallel, "--parallel") ?? 1,
     storeFor: (task) => new JsonlEventStore(path.join(out, task.id, "events.jsonl")),
     onEvent: (task, event) => {

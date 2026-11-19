@@ -292,6 +292,8 @@ export interface StartRequest {
   testCommand?: string;
   testDir?: string;
   models?: { strong?: string; fast?: string };
+  /** Who works on the job: sized to it by the harness, the whole team, or the short path. Left out, the server's own setting holds. */
+  team?: "sized" | "whole" | "short";
 }
 
 export interface FileChange {

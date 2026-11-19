@@ -77,6 +77,11 @@ export interface StartRequest {
   testDir?: string;
   models?: { strong?: string; fast?: string; roles?: Partial<Record<RoleId, string>> };
   maxModelCalls?: number;
+  /**
+   * Who works on the job: "sized" lets the harness decide from the design, "whole" is the whole team whatever
+   * the job, "short" one developer and a reviewer whatever the job. Left out, the machine's own setting holds.
+   */
+  team?: "sized" | "whole" | "short";
 }
 
 export interface RunSummary {
@@ -709,6 +714,9 @@ export class RunManager {
     const demo = request.source === "demo";
     const title = (demo ? demoRequest.title : request.title)?.trim() ?? "";
     if (title === "") throw new RunError(400, "A run needs a title: what should the team do?");
+    if (request.team !== undefined && !["sized", "whole", "short"].includes(request.team)) {
+      throw new RunError(400, 'Say who works on the job as "sized", "whole" or "short", or leave it out.');
+    }
 
     let from: string | undefined;
     if (request.source === "sample") {
@@ -760,6 +768,7 @@ export class RunManager {
       ...(request.testDir ? { testDir: request.testDir.endsWith("/") ? request.testDir : `${request.testDir}/` } : {}),
       testTimeoutMs: 900_000,
       budget: { ...(request.maxModelCalls ? { maxModelCalls: request.maxModelCalls } : {}), maxTokens },
+      ...(request.team === undefined ? {} : { team: request.team }),
     };
   }
 
@@ -891,6 +900,7 @@ export class RunManager {
       ...(request.testDir ? { testDir: request.testDir } : {}),
       ...(request.models ? { models: request.models } : {}),
       ...(request.maxModelCalls ? { maxModelCalls: request.maxModelCalls } : {}),
+      ...(request.team === undefined || demo ? {} : { team: request.team }),
     };
     const meta = await this.create(title, sourceLabel, !demo, kept);
     const workspace = await Workspace.open(path.join(this.dir(meta.id), "workspace"), { sandbox });
