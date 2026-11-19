@@ -11,7 +11,7 @@ import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, statfs, wri
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isSafeRelativePath, type FileWrite } from "./artifacts.js";
-import { defaultSandbox, type Sandbox } from "./sandbox.js";
+import { defaultSandbox, toolchainEnv, type Sandbox } from "./sandbox.js";
 
 export interface CommandResult {
   exitCode: number | null;
@@ -210,7 +210,8 @@ export class Workspace {
     return new Promise((resolve) => {
       const child = spawn(wrapped.file, wrapped.args, {
         cwd: this.root,
-        env: { PATH: wrapped.path, HOME: home, CI: "1", NODE_ENV: "test", ...wrapped.env },
+        // Where the machine keeps its toolchains is told to every command. Nothing else of the app's environment is.
+        env: { PATH: wrapped.path, HOME: home, CI: "1", NODE_ENV: "test", ...toolchainEnv(), ...wrapped.env },
         stdio: ["ignore", "pipe", "pipe"],
         detached: true,
       });

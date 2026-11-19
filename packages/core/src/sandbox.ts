@@ -166,10 +166,50 @@ class Bubblewrap implements Sandbox {
   }
 }
 
-/** Folders under hidden ones that must stay readable for programs to run: the running Node, and what is on PATH. */
+/**
+ * Where the tools that install a language keep what they install, under the home folder: Rust's, Python's,
+ * Ruby's, Java's. These folders hold programs and no keys, and a toolchain kept in one cannot run without it.
+ * Each comes with the name its tool is told the folder by, where it has one: a command's own home folder is an
+ * empty one, so the tool would look there and find nothing.
+ */
+function toolchainHomes(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): { name?: string; dir: string }[] {
+  const from = (name: string, ...otherwise: string[]): { name: string; dir: string } => ({ name, dir: env[name]?.trim() || path.join(home, ...otherwise) });
+  return [
+    from("RUSTUP_HOME", ".rustup"),
+    from("PYENV_ROOT", ".pyenv"),
+    from("RBENV_ROOT", ".rbenv"),
+    from("ASDF_DATA_DIR", ".asdf"),
+    from("MISE_DATA_DIR", ".local", "share", "mise"),
+    { dir: path.join(home, ".sdkman", "candidates") },
+  ].filter((one) => existsSync(one.dir));
+}
+
+/**
+ * What a command is told about where a machine's toolchains are: the folders above, and the few names that say
+ * where a language was installed. They are places, not secrets. Nothing else of the app's environment is passed on.
+ */
+export function toolchainsOf(env: NodeJS.ProcessEnv, home: string): Record<string, string> {
+  const told: Record<string, string> = {};
+  for (const one of toolchainHomes(env, home)) if (one.name !== undefined) told[one.name] = one.dir;
+  for (const name of ["JAVA_HOME", "GOROOT", "DOTNET_ROOT"]) {
+    const value = env[name]?.trim();
+    if (value) told[name] = value;
+  }
+  return told;
+}
+
+let toolchains: Record<string, string> | undefined;
+
+/** The same, for this machine. Looked up once. */
+export function toolchainEnv(): Record<string, string> {
+  toolchains ??= toolchainsOf(process.env, homedir());
+  return toolchains;
+}
+
+/** Folders under hidden ones that must stay readable for programs to run: the running Node, what is on PATH, and the toolchains kept under the home folder. */
 function programFolders(hidden: readonly string[]): { shown: string[]; nodeBin: string } {
   const nodeBin = real(path.dirname(process.execPath)) ?? path.dirname(process.execPath);
-  const wanted = [path.dirname(nodeBin), ...basePath().split(path.delimiter).map((p) => real(p)).filter((p): p is string => p !== null)];
+  const wanted = [path.dirname(nodeBin), ...[...basePath().split(path.delimiter), ...toolchainHomes().map((one) => one.dir)].map((p) => real(p)).filter((p): p is string => p !== null)];
   const shown = wanted.filter((p) => hidden.some((h) => within(p, h) && p !== h));
   return { shown: [...new Set(shown)].filter((p) => !shown.some((other) => other !== p && within(p, other))), nodeBin };
 }

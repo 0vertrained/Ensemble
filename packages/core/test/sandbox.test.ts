@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MAX_PROCESSES, SandboxRequiredError, Workspace, detectSandbox, parseSandboxMode, seatbeltProfile, trySandbox, type Sandbox } from "../src/index.js";
+import { MAX_PROCESSES, SandboxRequiredError, Workspace, detectSandbox, parseSandboxMode, seatbeltProfile, toolchainsOf, trySandbox, type Sandbox } from "../src/index.js";
 
 const probe = await detectSandbox();
 const isolated = probe.status.kind !== "none";
@@ -208,6 +208,38 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
     } finally {
       process.env["HOME"] = saved.HOME;
       process.env["PATH"] = saved.PATH;
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("shows where a language's tools were installed under the home folder, to read and not to change", async () => {
+    // Rust's installer keeps the compiler under the home folder, and so do the tools that manage versions of
+    // Python, Ruby and Java. A command's own home folder is an empty one, so it is told where they are.
+    const home = `${data}-toolchains`;
+    await mkdir(path.join(home, ".rustup", "toolchains", "stable", "bin"), { recursive: true });
+    await mkdir(path.join(home, ".ssh"), { recursive: true });
+    await writeFile(path.join(home, ".rustup", "toolchains", "stable", "bin", "rustc-stand-in"), "#!/bin/sh\necho a compiler kept under the home folder\n", { mode: 0o755 });
+    await writeFile(path.join(home, ".ssh", "id_test"), "PRIVATE KEY do-not-leak");
+    expect(toolchainsOf({}, home)).toEqual({ RUSTUP_HOME: path.join(home, ".rustup") });
+    // A machine that says where they are is taken at its word, and so is one that says where a language is.
+    const elsewhere = toolchainsOf({ RUSTUP_HOME: path.join(home, ".rustup"), JAVA_HOME: "/usr/lib/jvm/x", GOROOT: " ", ENSEMBLE_TEST_SECRET: "do-not-leak" }, path.join(home, "nobody"));
+    expect(elsewhere).toEqual({ RUSTUP_HOME: path.join(home, ".rustup"), JAVA_HOME: "/usr/lib/jvm/x" });
+
+    const saved = { HOME: process.env["HOME"], RUSTUP_HOME: process.env["RUSTUP_HOME"] };
+    process.env["HOME"] = home;
+    delete process.env["RUSTUP_HOME"];
+    try {
+      const fenced = await detectSandbox();
+      const there = await Workspace.open(path.join(data, "runs", "toolchain-check", "workspace"), { sandbox: fenced });
+      const tool = `"${home}/.rustup/toolchains/stable/bin/rustc-stand-in"`;
+      const result = await there.run(`${tool}; cat "${home}/.ssh/id_test" 2>/dev/null; echo x > "${home}/.rustup/planted" 2>&1; echo done`, 20_000);
+      expect(result.outputTail).toContain("a compiler kept under the home folder");
+      expect(result.outputTail).not.toContain("do-not-leak");
+      expect(result.outputTail).toMatch(/Read-only file system|Operation not permitted/);
+      expect(await readdir(path.join(home, ".rustup"))).toEqual(["toolchains"]);
+    } finally {
+      process.env["HOME"] = saved.HOME;
+      if (saved.RUSTUP_HOME !== undefined) process.env["RUSTUP_HOME"] = saved.RUSTUP_HOME;
       await rm(home, { recursive: true, force: true });
     }
   });
