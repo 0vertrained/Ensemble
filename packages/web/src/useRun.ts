@@ -114,6 +114,8 @@ function describe(event: RunEvent | undefined): string {
       return event.stack === undefined ? "The harness reads the project, and does not recognise what it is built with" : `The harness reads the project: ${event.stack}`;
     case "project.built":
       return `The harness builds the project once: it ${event.exitCode === 0 && !event.timedOut ? "builds" : event.timedOut ? "runs out of time" : "does not build"}`;
+    case "code.mapped":
+      return `The harness maps the code: ${event.symbols} definition${event.symbols === 1 ? "" : "s"} in ${event.files} file${event.files === 1 ? "" : "s"}`;
     case "wiki.consulted":
       return event.pages.length === 0 ? "The team is shown the wiki's index" : `The team is shown ${event.pages.length} page${event.pages.length === 1 ? "" : "s"} of its wiki`;
     case "approval.requested":

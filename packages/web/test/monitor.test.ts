@@ -371,4 +371,10 @@ describe("an agent that waits to use a tool, on the monitor", () => {
     const view = buildMonitor(and(working, { type: "tool.used", role: "developer", agent: dev, tool: "web_search", target: "mock timers", ok: true, chars: 9 }, { type: "tool.used", role: "developer", agent: dev, tool: "mcp", target: "tracker.search", ok: false, chars: 0 }));
     expect(seat(view, dev).log.slice(-2).map((line) => line.t)).toEqual(["> web? mock timers", "[fail] tool tracker.search"]);
   });
+
+  it("writes what was asked of the map of the code in the agent's log, in the display's short words", () => {
+    const looked = (tool: string, target: string, ok = true) => ({ type: "tool.used" as const, role: "developer" as const, agent: dev, tool, target, ok, chars: 9 });
+    const view = buildMonitor(and(working, looked("outline", "src/cart.js"), looked("find_symbol", "applyDiscount"), looked("find_code", "rounding", false)));
+    expect(seat(view, dev).log.slice(-3).map((line) => line.t)).toEqual(["> map src/cart.js", "> def? applyDiscount", "[fail] code? rounding"]);
+  });
 });

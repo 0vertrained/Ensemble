@@ -670,6 +670,7 @@ class TeamRun {
     }
     this.readProject();
     await this.firstBuild();
+    await this.mapCode();
     await this.consult();
     await this.stage("requirements", () => this.requirements());
     await this.stage("architecture", () => this.architect());
@@ -777,6 +778,17 @@ class TeamRun {
     const signal = this.options.signal;
     const result = await this.workspace.run(command, FIRST_BUILD_MS, signal === undefined ? {} : { signal }).catch(() => undefined);
     if (result !== undefined && signal?.aborted !== true) this.recorder.emit({ type: "project.built", command, ...result });
+  }
+
+  /**
+   * Read the code into the map before the team begins, so that the first role to ask does not wait for it, and
+   * say what the map holds. A project with no code the map reads says nothing.
+   */
+  private async mapCode(): Promise<void> {
+    if (this.codeMap === undefined) return;
+    await this.codeMap.refresh().catch(() => undefined);
+    const { files, symbols, partial } = this.codeMap.status();
+    if (files > 0) this.emit({ type: "code.mapped", files, symbols, partial });
   }
 
   /** Where this project's tests live, for the rule on who may write them and for the words that say so. */

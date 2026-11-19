@@ -433,6 +433,9 @@ const VERBS: Record<string, string> = {
   list_files: "listed",
   read_file: "read",
   search: "searched for",
+  outline: "read the outline of",
+  find_symbol: "looked up",
+  find_code: "searched the code for",
   wiki_search: "searched the wiki for",
   wiki_read: "read the wiki page",
   web_search: "searched the web for",
@@ -515,6 +518,8 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
       return {
         text: `  built once before the team began: ${clip(oneLine(event.command), 60)} ${event.exitCode === 0 && !event.timedOut ? "passed" : event.timedOut ? "ran out of time" : `failed (exit ${event.exitCode ?? "?"})`}, ${(event.durationMs / 1000).toFixed(1)} s${event.exitCode === 0 && !event.timedOut ? "" : ". The run goes on from a project that is not built"}`,
       };
+    case "code.mapped":
+      return { text: `  the team has a map of the code: ${plural(event.files, "file")}, ${plural(event.symbols, "definition")}${event.partial ? ". That is part of the project, which is larger than the map holds" : ""}` };
     case "wiki.consulted":
       return { text: `  the team was handed ${plural(event.pages.length, "page")} of the wiki` };
     case "approval.requested":

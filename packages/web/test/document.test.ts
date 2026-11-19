@@ -157,6 +157,12 @@ describe("the case file built from a run's events", () => {
     expect(buildDocument([events[0] as RunEvent, plain, ...events.slice(1)]).project).toEqual({ test: { command: "npm test", from: "default" }, tests: { dir: "test/", files: [] }, passedOver: [] });
   });
 
+  it("says what the map of the code held when the team began", () => {
+    expect(buildDocument(events).codeMap).toBeUndefined();
+    const mapped = { type: "code.mapped", files: 447, symbols: 1970, partial: true, seq: 2, runId: "r", at: "2026-01-01T00:00:00Z" } as RunEvent;
+    expect(buildDocument([events[0] as RunEvent, mapped, ...events.slice(1)]).codeMap).toEqual({ files: 447, symbols: 1970, partial: true });
+  });
+
   it("keeps each time a model gave way to a backup, with whose call it was and what the service said", () => {
     expect(buildDocument(events).switches).toEqual([]);
     const at = { runId: "r", at: "2026-01-01T00:00:00Z" };

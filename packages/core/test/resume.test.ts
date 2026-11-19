@@ -157,6 +157,9 @@ const steps = (events: readonly RunEvent[]): string[] =>
         case "approval.requested":
         case "approval.resolved":
           return [e.type];
+        case "code.mapped":
+          // Once a run, wherever it was cut: what the map held when the team began.
+          return [`${e.type} ${e.files} ${e.symbols}`];
         default:
           return [];
       }
@@ -191,6 +194,8 @@ describe("a run cut off at any point and continued", () => {
       const files = await snapshotWorkspace(whole.workspace);
       const total = whole.log.length;
       expect(total).toBeGreaterThan(40);
+      // A folder with code in it is mapped before anyone is asked anything. An empty one has nothing to map.
+      expect(ofType(whole.log, "code.mapped")).toHaveLength(scenario === existing ? 1 : 0);
 
       for (let cut = 1; cut < total; cut++) {
         const workspace = await scenario.workspace();

@@ -161,6 +161,8 @@ export interface RunDocument {
   wiki?: { pages: { slug: string; title: string; by?: "words" | "meaning" | "both" }[]; of: number; meaning?: boolean };
   /** What was read of the project before the team began, and how its first build went when it had one. */
   project?: ProjectView;
+  /** The map of the code the team looks things up in, as it stood when the team began. */
+  codeMap?: { files: number; symbols: number; partial: boolean };
   /** Each time the run was picked up after it had stopped. */
   resumes: { seq: number; at: string; by: "you" | "restart"; note?: string }[];
   /** Each time a model did not answer and the call went to the next in line: whose call, which models, and what the first one's service said. */
@@ -467,6 +469,9 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         if (doc.project !== undefined) {
           doc.project.build = { command: event.command, passed: event.exitCode === 0 && !event.timedOut, exitCode: event.exitCode, timedOut: event.timedOut, durationMs: event.durationMs, output: event.outputTail };
         }
+        break;
+      case "code.mapped":
+        doc.codeMap = { files: event.files, symbols: event.symbols, partial: event.partial };
         break;
       case "approval.requested":
         doc.approval = { state: "waiting" };

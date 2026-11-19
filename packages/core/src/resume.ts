@@ -230,6 +230,9 @@ function identity(body: EventBody): string | undefined {
     case "project.built":
       // Once a run. What was built is still in the run's folder when it is continued.
       return body.type;
+    case "code.mapped":
+      // Once a run: what the map held when the team began. The map itself follows the files as they change.
+      return body.type;
     case "wiki.consulted":
       // Once a run. A run that is continued looks again, since the wiki may have grown, and does not say so twice.
       return body.type;

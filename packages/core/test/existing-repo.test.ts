@@ -53,6 +53,12 @@ describe("a run in a repository that already has code", () => {
       architecture: [{ use_tools: [{ tool: "read_file", path: "src/cart.js" }, { tool: "find_symbol", name: "total" }, { tool: "find_code", query: "add up the items of a cart" }, { tool: "outline", path: "src/cart.js" }] }, ...(shopScript()["architecture"] ?? []).slice(1)],
     });
     expect(result.status).toBe("succeeded");
+    // The log says what the map held when the team began, before anyone was asked anything: the shop's package
+    // file, its one file of code with the one function in it, and its test.
+    const mapped = result.events.findIndex((event) => event.type === "code.mapped");
+    expect(result.events[mapped]).toMatchObject({ type: "code.mapped", files: 3, symbols: 1, partial: false });
+    expect(mapped).toBeLessThan(result.events.findIndex((event) => event.type === "agent.called"));
+    expect(result.events.filter((event) => event.type === "code.mapped")).toHaveLength(1);
     const MAP = "## A map of the code nearest to this work: each file, then what it defines and on which line";
     // The architect starts with the file the request is about, and what it defines, before it has looked at anything.
     const architect = provider.requests.filter((r) => r.role === "architect").map((r) => r.prompt);
@@ -87,6 +93,7 @@ describe("a run in a repository that already has code", () => {
   it("works as it did before there was a map when the map is switched off", async () => {
     const { result, provider } = await runShop({}, undefined, { codeMap: false });
     expect(result.status).toBe("succeeded");
+    expect(result.events.some((event) => event.type === "code.mapped")).toBe(false);
     for (const request of provider.requests) {
       expect(request.prompt).not.toContain("A map of the code");
       // The three ways to ask a map are not offered where there is none to ask.

@@ -188,7 +188,15 @@ describe("what the terminal prints", () => {
     expect(eventLine(event({ type: "stage.started", stage: "planning" }))).toEqual({ text: "Stage: planning", loud: true });
     expect(eventLine(event({ type: "agent.called", role: "tech_lead", agent: "tech-lead", kind: "task_plan", attempt: 2 }))?.text).toBe("  tech-lead is writing the plan (attempt 2)");
     expect(eventLine(event({ type: "tool.used", role: "developer", agent: "developer-1", tool: "read_file", target: "src/a.js\r\nFAKE LINE", ok: true, chars: 10 }))?.text).toBe("  developer-1 read src/a.js FAKE LINE");
+    // What was asked of the map of the code is said in the words a person would use for it.
+    const looked = (tool: string, target: string, ok = true) => eventLine(event({ type: "tool.used", role: "developer", agent: "developer-1", tool, target, ok, chars: 10 }))?.text;
+    expect(looked("outline", "src/cart.js")).toBe("  developer-1 read the outline of src/cart.js");
+    expect(looked("find_symbol", "applyDiscount")).toBe("  developer-1 looked up applyDiscount");
+    expect(looked("find_code", "where a price is rounded", false)).toBe("  developer-1 searched the code for where a price is rounded (nothing shown)");
     expect(eventLine(event({ type: "command.ran", command: "node --test", exitCode: 1, timedOut: false, durationMs: 1234, outputTail: "" }))?.text).toBe("  ran node --test: failed (exit 1), 1.2 s");
+    // What the map of the code holds, and that it is part of the project when it is.
+    expect(eventLine(event({ type: "code.mapped", files: 447, symbols: 1970, partial: false }))?.text).toBe("  the team has a map of the code: 447 files, 1,970 definitions");
+    expect(eventLine(event({ type: "code.mapped", files: 1, symbols: 1, partial: true }))?.text).toBe("  the team has a map of the code: 1 file, 1 definition. That is part of the project, which is larger than the map holds");
     // What was read of the project, in one line. Where a command came from is said when it is not the usual one.
     const tests = { dir: "tests/", files: [], from: "stack" as const };
     expect(eventLine(event({ type: "project.read", stack: "Rust (Cargo)", setup: { command: "cargo fetch", from: "stack" }, build: "cargo test --no-run --offline", test: { command: "cargo test --offline", from: "stack" }, tests }))?.text).toBe(

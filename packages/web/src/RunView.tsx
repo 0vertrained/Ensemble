@@ -62,6 +62,9 @@ const LOOKED: Record<string, string> = {
   read_file: "read",
   search: "searched for",
   list_files: "listed",
+  outline: "read the outline of",
+  find_symbol: "looked up",
+  find_code: "searched the code for",
   wiki_search: "searched the wiki for",
   wiki_read: "read the wiki page",
   web_search: "searched the web for",
@@ -1343,6 +1346,15 @@ export function RunView({ id }: { id: string }) {
           </p>
         )}
         {doc.project && <ProjectNote project={doc.project} />}
+        {doc.codeMap && (
+          <p className="facts-note">
+            <Labelled name="Code">
+              The team has a map of the code: what each of {plural(doc.codeMap.files, "file")} defines and on which line, {plural(doc.codeMap.symbols, "definition")} in all. The roles that design, build and test
+              are shown the part nearest to their work, and can ask it where a name is defined and used.
+              {doc.codeMap.partial && " The project is larger than the map holds, so a name it does not know may still be in the code. The team's search for an exact text reads every file."}
+            </Labelled>
+          </p>
+        )}
         {doc.wiki && (
           <p className="facts-note">
             <Labelled name="Wiki">

@@ -4,6 +4,7 @@ const subject = (s: string | undefined): string => (s === undefined ? "" : ` ${s
 
 const TOOL_VERBS: Record<string, string> = {
   list_files: "listed", read_file: "read", search: "searched for", wiki_search: "searched the wiki for", wiki_read: "read the wiki page",
+  outline: "read the outline of", find_symbol: "looked up", find_code: "searched the code for",
   web_search: "searched the web for", web_read: "read the web page", mcp: "used the tool",
 };
 
@@ -48,6 +49,8 @@ export function describe(event: RunEvent): string | null {
       return `READ   ${event.stack ?? "a project nothing was recognised in"}: tests \`${event.test.command}\` (${event.test.from})${event.rules === undefined ? "" : event.rules.path === "" ? `, rules in ${event.rules.more} of its folders` : `, rules from ${event.rules.path}`}`;
     case "project.built":
       return `BUILT  \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.timedOut ? " (ran out of time)" : ""}`;
+    case "code.mapped":
+      return `MAP    ${event.files} ${event.files === 1 ? "file" : "files"} of code, ${event.symbols} ${event.symbols === 1 ? "definition" : "definitions"}${event.partial ? " (part of the project: it is larger than the map holds)" : ""}`;
     case "approval.requested":
       return `  WAITING for your approval of the ${event.gate}${(event.cannotDo ?? 0) > 0 ? `. The team says it cannot do ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for` : ""}`;
     case "approval.resolved":

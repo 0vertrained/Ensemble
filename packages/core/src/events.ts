@@ -224,6 +224,12 @@ export type EventBody =
       stoppedFor?: "disk";
     }
   /**
+   * The map of the code the team looks things up in, as it stood when the team began: how many files it reads
+   * and how many definitions it found in them. `partial` when the project is larger than the map holds, so a
+   * name the map does not know may still be in the code. The team's search for an exact text reads every file.
+   */
+  | { type: "code.mapped"; files: number; symbols: number; partial: boolean }
+  /**
    * The team was shown its wiki: every page as one line, and these pages themselves, picked by the harness for
    * answering the request. `by` is how each was found, `of` is how many pages the wiki held, and `meaning` is
    * whether the search could go by meaning as well as by words.
