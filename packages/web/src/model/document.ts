@@ -126,6 +126,24 @@ export interface ToolAsk {
   at: string;
 }
 
+/** Where a command came from: typed by a person, named by the project's own instructions, the usual one for its stack, or the app's own. */
+export type CommandFrom = "you" | "rules" | "stack" | "default";
+
+export interface ProjectView {
+  /** What the project is built with. Absent when nothing in it said. */
+  stack?: string;
+  setup?: { command: string; from: CommandFrom };
+  test: { command: string; from: CommandFrom };
+  /** Where tests live: a folder, names of files, or both. */
+  tests: { dir: string; files: string[] };
+  /** The project's own instructions for agents, when it has any: how much of the file the team was shown, and how many folders have more. */
+  rules?: { path: string; chars: number; cut: boolean; more: number };
+  /** Commands those instructions name that were not used, and why. */
+  passedOver: { kind: "setup" | "test"; command: string; why: string }[];
+  /** The build made once before the team began. `passed` is undefined until it has ended. */
+  build?: { command: string; passed?: boolean; exitCode?: number | null; timedOut?: boolean; durationMs?: number; output?: string };
+}
+
 export interface RunDocument {
   title: string;
   body: string;
@@ -141,6 +159,8 @@ export interface RunDocument {
    * `meaning` says whether the search could go by meaning as well as by words; older logs do not say.
    */
   wiki?: { pages: { slug: string; title: string; by?: "words" | "meaning" | "both" }[]; of: number; meaning?: boolean };
+  /** What was read of the project before the team began, and how its first build went when it had one. */
+  project?: ProjectView;
   /** Each time the run was picked up after it had stopped. */
   resumes: { seq: number; at: string; by: "you" | "restart"; note?: string }[];
   /** Each time a model did not answer and the call went to the next in line: whose call, which models, and what the first one's service said. */
@@ -431,6 +451,22 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         break;
       case "wiki.consulted":
         doc.wiki = { pages: event.pages, of: event.of, ...(event.meaning === undefined ? {} : { meaning: event.meaning }) };
+        break;
+      case "project.read":
+        doc.project = {
+          ...(event.stack === undefined ? {} : { stack: event.stack }),
+          ...(event.setup === undefined ? {} : { setup: event.setup }),
+          test: event.test,
+          tests: { dir: event.tests.dir, files: event.tests.files },
+          ...(event.rules === undefined ? {} : { rules: event.rules }),
+          passedOver: event.passedOver ?? [],
+          ...(event.build === undefined ? {} : { build: { command: event.build } }),
+        };
+        break;
+      case "project.built":
+        if (doc.project !== undefined) {
+          doc.project.build = { command: event.command, passed: event.exitCode === 0 && !event.timedOut, exitCode: event.exitCode, timedOut: event.timedOut, durationMs: event.durationMs, output: event.outputTail };
+        }
         break;
       case "approval.requested":
         doc.approval = { state: "waiting" };

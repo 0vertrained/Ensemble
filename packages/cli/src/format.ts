@@ -44,6 +44,10 @@ export function describe(event: RunEvent): string | null {
       return `PULL REQUEST ${event.repo}#${event.number}${event.draft ? " (draft)" : ""}: ${event.url}`;
     case "command.ran":
       return `  RAN \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.sandbox === undefined ? "" : event.sandbox === "none" ? " (not isolated)" : " (isolated)"}`;
+    case "project.read":
+      return `READ   ${event.stack ?? "a project nothing was recognised in"}: tests \`${event.test.command}\` (${event.test.from})${event.rules === undefined ? "" : event.rules.path === "" ? `, rules in ${event.rules.more} of its folders` : `, rules from ${event.rules.path}`}`;
+    case "project.built":
+      return `BUILT  \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.timedOut ? " (ran out of time)" : ""}`;
     case "approval.requested":
       return `  WAITING for your approval of the ${event.gate}${(event.cannotDo ?? 0) > 0 ? `. The team says it cannot do ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for` : ""}`;
     case "approval.resolved":

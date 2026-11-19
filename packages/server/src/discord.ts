@@ -20,7 +20,7 @@
  *  - The token is kept on this server, readable by this account only, and is never sent to a page.
  */
 import { randomInt } from "node:crypto";
-import type { RunEvent } from "@ensemble/core";
+import { commandFrom, type RunEvent } from "@ensemble/core";
 import { whereOf, type ChatManager, type ChatSignal } from "./chats.js";
 import { messageFor, type Outgoing } from "./notify.js";
 import { RunError, type Heard, type RunManager } from "./runs.js";
@@ -185,6 +185,32 @@ function planOf(events: readonly RunEvent[]): { tasks: { id: string; title: stri
     }
   }
   return { tasks, cannotDo };
+}
+
+/**
+ * What the owner is told of a plan that waits: its tasks, what the finished work will be checked with when the
+ * run is on a project that was read, and what the team said it cannot do. The command is the project's own
+ * text or a person's, so it goes in a code span, where Discord reads nothing into it.
+ */
+export function planSays(title: string, events: readonly RunEvent[]): string {
+  const { tasks, cannotDo } = planOf(events);
+  const read = events.find((event) => event.type === "project.read");
+  const lines = [
+    "**A plan is waiting for you**",
+    `"${clip(oneLine(discordText(title)), 80)}": the team has a plan of ${tasks.length === 1 ? "one task" : `${tasks.length} tasks`}. No code is written until you approve it.`,
+    "",
+    ...tasks.slice(0, 12).map((task) => `\`${clip(oneLine(task.id), 12).replaceAll("`", "'")}\` ${clip(oneLine(discordText(task.title)), 100)}`),
+    ...(tasks.length > 12 ? [`And ${tasks.length - 12} more, in the app.`] : []),
+  ];
+  if (read?.type === "project.read") {
+    lines.push("", `The work will be checked with \`${clip(oneLine(read.test.command), 120).replaceAll("`", "'")}\`, ${discordText(commandFrom(read.test.from, read))}.`);
+  }
+  if (cannotDo.length > 0) {
+    lines.push("", `**The team says it cannot do ${cannotDo.length === 1 ? "one thing" : `${cannotDo.length} things`} you asked for.** The plan goes ahead without ${cannotDo.length === 1 ? "it" : "them"}:`);
+    for (const one of cannotDo.slice(0, 6)) lines.push(`- ${clip(oneLine(discordText(one.asked)), 200)}${one.why.trim() === "" ? "" : ` (${clip(oneLine(discordText(one.why)), 200)})`}`);
+    if (cannotDo.length > 6) lines.push(`And ${cannotDo.length - 6} more, in the app.`);
+  }
+  return lines.join("\n");
 }
 
 export function savedDiscord(value: unknown): SavedDiscord {
@@ -796,20 +822,7 @@ export class DiscordBot {
    * do. They are the team's own words, so that a plan is never approved here without them having been shown.
    */
   private async plan(id: string, title: string): Promise<void> {
-    const { tasks, cannotDo } = planOf(await this.options.runs.events(id).catch(() => []));
-    const lines = [
-      "**A plan is waiting for you**",
-      `"${clip(oneLine(discordText(title)), 80)}": the team has a plan of ${tasks.length === 1 ? "one task" : `${tasks.length} tasks`}. No code is written until you approve it.`,
-      "",
-      ...tasks.slice(0, 12).map((task) => `\`${clip(oneLine(task.id), 12).replaceAll("`", "'")}\` ${clip(oneLine(discordText(task.title)), 100)}`),
-      ...(tasks.length > 12 ? [`And ${tasks.length - 12} more, in the app.`] : []),
-    ];
-    if (cannotDo.length > 0) {
-      lines.push("", `**The team says it cannot do ${cannotDo.length === 1 ? "one thing" : `${cannotDo.length} things`} you asked for.** The plan goes ahead without ${cannotDo.length === 1 ? "it" : "them"}:`);
-      for (const one of cannotDo.slice(0, 6)) lines.push(`- ${clip(oneLine(discordText(one.asked)), 200)}${one.why.trim() === "" ? "" : ` (${clip(oneLine(discordText(one.why)), 200)})`}`);
-      if (cannotDo.length > 6) lines.push(`And ${cannotDo.length - 6} more, in the app.`);
-    }
-    await this.send(lines.join("\n"), [
+    await this.send(planSays(title, await this.options.runs.events(id).catch(() => [])), [
       { label: "Approve the plan", id: `plan:${id}:yes`, kind: "go" },
       { label: "Send it back", id: `plan:${id}:no` },
       ...this.toRun(id),

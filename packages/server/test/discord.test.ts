@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { ScriptedProvider, Skills, Wiki, demoScript, detectSandbox, type ModelProvider, type ModelRequest, type RunEvent, type ScriptedReply } from "@ensemble/core";
-import { ChatManager, DiscordBot, OutsideAccess, RunManager, SettingsStore, discordParts, discordText, startUiServer, type DiscordView, type RunSummary } from "../src/index.js";
+import { ChatManager, DiscordBot, OutsideAccess, RunManager, SettingsStore, discordParts, discordText, planSays, startUiServer, type DiscordView, type RunSummary } from "../src/index.js";
 import { discordStandIn, type DiscordStandIn, type Person, type Posted } from "./fixtures/discord-stand-in.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -593,6 +593,31 @@ describe("words on their way to Discord", () => {
   it("writes out where a link leads beside what it says", () => {
     expect(discordText("See [the docs](https://example.com/a) and [more](http://example.org).")).toBe("See the docs (https://example.com/a) and more (http://example.org).");
     expect(discordText("No link [here] (at all).")).toBe("No link [here] (at all).");
+  });
+
+  it("says with a plan what its work will be checked with, where the run's project was read", () => {
+    const at = { runId: "r", at: "2026-11-19T00:00:00.000Z" };
+    const plan = { type: "artifact.accepted", role: "tech_lead", agent: "tech-lead", kind: "task_plan", artifact: { tasks: [{ id: "T-1", title: "Add the slug function" }] }, seq: 9, ...at } as RunEvent;
+    const tests = { dir: "", files: ["*_test.go"], from: "stack" as const };
+    // A run on a sample has no reading, and its plan is said as it always was.
+    expect(planSays("Add slugs", [plan])).toBe('**A plan is waiting for you**\n"Add slugs": the team has a plan of one task. No code is written until you approve it.\n\n`T-1` Add the slug function');
+    const usual = { type: "project.read", stack: "Go", test: { command: "go test ./...", from: "stack" }, tests, seq: 2, ...at } as RunEvent;
+    expect(planSays("Add slugs", [usual, plan]).split("\n").at(-1)).toBe("The work will be checked with `go test ./...`, the usual command for Go.");
+    const named = { ...usual, test: { command: "make test", from: "rules" }, rules: { path: "AGENTS.md", chars: 400, cut: false, more: 0 } } as RunEvent;
+    expect(planSays("Add slugs", [named, plan]).split("\n").at(-1)).toBe("The work will be checked with `make test`, which the project's AGENTS.md names.");
+    // What a person typed is theirs, and is shown as text whatever is in it.
+    const typed = { ...usual, test: { command: "sh check.sh `whoami` [x](https://example.com)\n@everyone", from: "you" } } as RunEvent;
+    expect(planSays("Add slugs", [typed, plan]).split("\n").at(-1)).toBe("The work will be checked with `sh check.sh 'whoami' [x](https://example.com) @everyone`, which you typed.");
+    const unknown = { type: "project.read", test: { command: "npm test", from: "default" }, tests: { dir: "test/", files: [], from: "default" }, seq: 2, ...at } as RunEvent;
+    expect(planSays("Add slugs", [unknown, plan]).split("\n").at(-1)).toBe("The work will be checked with `npm test`, the app's own command, since nothing in the project says what it is built with.");
+    // What the team cannot do still comes last, before the keys.
+    const prd = { type: "artifact.accepted", role: "product_owner", agent: "product-owner", kind: "prd", artifact: { cannotDo: [{ asked: "Send an email", why: "no way to send one" }] }, seq: 5, ...at } as RunEvent;
+    expect(planSays("Add slugs", [usual, prd, plan]).split("\n").slice(-4)).toEqual([
+      "The work will be checked with `go test ./...`, the usual command for Go.",
+      "",
+      "**The team says it cannot do one thing you asked for.** The plan goes ahead without it:",
+      "- Send an email (no way to send one)",
+    ]);
   });
 
   it("cuts a long text at the end of a paragraph or a line, and keeps a block of code whole in each part", () => {

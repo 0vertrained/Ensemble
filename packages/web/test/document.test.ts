@@ -115,6 +115,48 @@ describe("the case file built from a run's events", () => {
     expect(buildDocument([events[0] as RunEvent, found, ...events.slice(1)]).wiki).toEqual({ pages: [{ slug: "text-utilities", title: "Text utilities", by: "meaning" }], of: 7, meaning: true });
   });
 
+  it("says what was read of the project, and how its first build went", () => {
+    expect(buildDocument(events).project).toBeUndefined();
+    const at = { runId: "r", at: "2026-01-01T00:00:00Z" };
+    const read = {
+      type: "project.read",
+      stack: "Rust (Cargo)",
+      setup: { command: "cargo fetch", from: "stack" },
+      build: "cargo test --no-run --offline",
+      test: { command: "make test", from: "rules" },
+      tests: { dir: "tests/", files: [], from: "stack", how: "integration tests" },
+      ignore: ["target"],
+      env: { CARGO_HOME: "{root}/.cargo-home" },
+      rules: { path: "AGENTS.md", chars: 14_200, cut: true, more: 2 },
+      passedOver: [{ kind: "setup", command: "docker compose up -d", why: "it is more than one of this project's own programs" }],
+      seq: 2,
+      ...at,
+    } as RunEvent;
+    const before = buildDocument([events[0] as RunEvent, read, ...events.slice(1)]).project;
+    expect(before).toEqual({
+      stack: "Rust (Cargo)",
+      setup: { command: "cargo fetch", from: "stack" },
+      test: { command: "make test", from: "rules" },
+      tests: { dir: "tests/", files: [] },
+      rules: { path: "AGENTS.md", chars: 14_200, cut: true, more: 2 },
+      passedOver: [{ kind: "setup", command: "docker compose up -d", why: "it is more than one of this project's own programs" }],
+      // The build is named as soon as the project is read, and has no result until it ends.
+      build: { command: "cargo test --no-run --offline" },
+    });
+    const built = { type: "project.built", command: "cargo test --no-run --offline", exitCode: 101, timedOut: false, durationMs: 41_230, outputTail: "error[E0432]: unresolved import", sandbox: "bubblewrap", seq: 3, ...at } as RunEvent;
+    expect(buildDocument([events[0] as RunEvent, read, built, ...events.slice(1)]).project?.build).toEqual({
+      command: "cargo test --no-run --offline",
+      passed: false,
+      exitCode: 101,
+      timedOut: false,
+      durationMs: 41_230,
+      output: "error[E0432]: unresolved import",
+    });
+    // A project nothing was recognised in still says what its work is checked with.
+    const plain = { type: "project.read", test: { command: "npm test", from: "default" }, tests: { dir: "test/", files: [], from: "default" }, seq: 2, ...at } as RunEvent;
+    expect(buildDocument([events[0] as RunEvent, plain, ...events.slice(1)]).project).toEqual({ test: { command: "npm test", from: "default" }, tests: { dir: "test/", files: [] }, passedOver: [] });
+  });
+
   it("keeps each time a model gave way to a backup, with whose call it was and what the service said", () => {
     expect(buildDocument(events).switches).toEqual([]);
     const at = { runId: "r", at: "2026-01-01T00:00:00Z" };

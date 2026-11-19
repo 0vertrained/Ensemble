@@ -28,10 +28,12 @@ import {
   cannotDo,
   kindWords,
   statusLine,
+  type CommandFrom,
   type Draft,
   type DraftTrial,
   type Finding,
   type Ink,
+  type ProjectView,
   type RunDocument,
   type StageState,
   type TaskView,
@@ -67,6 +69,96 @@ const LOOKED: Record<string, string> = {
   mcp: "used the tool",
 };
 const FOUND_BY = { words: "its words", meaning: "its meaning", both: "its words and its meaning" } as const;
+
+/** Where a project keeps its tests, in the words the team is told it in. */
+function whereTests(tests: { dir: string; files: string[] }): string {
+  const names = tests.files.filter((one) => !one.endsWith("/"));
+  const folders = tests.files.filter((one) => one.endsWith("/")).map((one) => one.slice(0, -1));
+  const named = [...(names.length === 0 ? [] : [`in files named ${names.join(" or ")}`]), ...(folders.length === 0 ? [] : [`in a folder named ${folders.join(" or ")}`])].join(", or ");
+  if (tests.dir === "") return `${named}, beside the code they test`;
+  return named === "" ? `under ${tests.dir}` : `under ${tests.dir}, or ${named} beside the code they test`;
+}
+
+/**
+ * What was read of the project before the team began: what it is built with, the commands it is installed and
+ * tested with and where each came from, and whether the project has instructions of its own for agents. The
+ * commands are the project's text or a person's, so they are written out as text and nothing else.
+ */
+function ProjectNote({ project }: { project: ProjectView }): ReactNode {
+  const { stack, setup, test, rules, build } = project;
+  const from = (where: CommandFrom): string =>
+    where === "you"
+      ? ", which you typed"
+      : where === "rules"
+        ? `, which the project's ${rules?.path ?? "own instructions"} names`
+        : where === "stack"
+          ? `, the usual command for ${stack ?? "this kind of project"}`
+          : ", the app's own command";
+  return (
+    <>
+      <p className="facts-note">
+        <Labelled name="Project">
+          {stack === undefined ? "Nothing in it says what it is built with. " : `${stack}. `}
+          {setup !== undefined && (
+            <>
+              Installed with <code>{setup.command}</code>
+              {from(setup.from)}.{" "}
+            </>
+          )}
+          Tested with <code>{test.command}</code>
+          {from(test.from)}. Tests are kept {whereTests(project.tests)}.
+          {build !== undefined &&
+            (build.passed === undefined ? (
+              <>
+                {" "}
+                Being built once with <code>{build.command}</code>, so that each change is tried on a copy that is already built
+                <span className="dots" aria-hidden="true" />
+              </>
+            ) : build.passed ? (
+              <>
+                {" "}
+                Built once before the team began, in {((build.durationMs ?? 0) / 1000).toFixed(1)} s, so each change is tried on a copy that is already built.
+              </>
+            ) : (
+              <>
+                {" "}
+                The build made before the team began, <code>{build.command}</code>, {build.timedOut ? "ran out of time" : `did not pass (exit ${build.exitCode ?? "?"})`}. The run went on: a project that does not
+                build may be what the team was asked to mend.
+              </>
+            ))}
+          {rules !== undefined && rules.path === "" && (
+            <>
+              {" "}
+              The project keeps instructions for agents in {plural(rules.more, "folder")} of it. The team was told where, to read them before working there.
+            </>
+          )}
+          {rules !== undefined && rules.path !== "" && (
+            <>
+              {" "}
+              The team was shown {rules.cut ? `the first part of ${rules.path}, the project's own instructions for agents, and told to read the rest` : `${rules.path}, the project's own instructions for agents`}
+              {rules.more > 0 ? `. ${plural(rules.more, "folder")} deeper in ${rules.more === 1 ? "has" : "have"} instructions of ${rules.more === 1 ? "its" : "their"} own, to be read before working there` : ""}.
+            </>
+          )}
+          {project.passedOver.map((one, i) => (
+            <span key={i}>
+              {" "}
+              {rules?.path ?? "The project"} also names <code>{one.command}</code> for {one.kind === "setup" ? "installing" : "the tests"}. It was not used: {one.why}.
+            </span>
+          ))}
+        </Labelled>
+      </p>
+      {build?.passed === false && (
+        <details className="more facts-more">
+          <summary>
+            <span className="fold-mark" aria-hidden="true" />
+            What the build printed
+          </summary>
+          <pre className="code plain wrap" tabIndex={0}>{(build.output ?? "").replace(/\u001b\[[0-9;]*m/g, "").trim() || "(nothing)"}</pre>
+        </details>
+      )}
+    </>
+  );
+}
 
 const SEAT: Record<Ink, string> = {
   po: "product-owner",
@@ -1250,6 +1342,7 @@ export function RunView({ id }: { id: string }) {
             </Labelled>
           </p>
         )}
+        {doc.project && <ProjectNote project={doc.project} />}
         {doc.wiki && (
           <p className="facts-note">
             <Labelled name="Wiki">

@@ -498,6 +498,23 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
       return { text: `A ${event.draft ? "draft " : ""}pull request was opened on ${oneLine(event.repo)}, number ${event.number}: ${clip(oneLine(event.url), 160)}`, loud: true };
     case "command.ran":
       return { text: `  ran ${clip(oneLine(event.command), 60)}: ${event.exitCode === 0 ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}, ${(event.durationMs / 1000).toFixed(1)} s` };
+    case "project.read": {
+      // Where a command came from is said only when it is not simply the usual one for the stack.
+      const how = (command: { command: string; from: "you" | "rules" | "stack" | "default" }): string =>
+        `${clip(oneLine(command.command), 80)}${command.from === "you" ? " (typed)" : command.from === "rules" ? ` (from ${oneLine(event.rules?.path ?? "the project's instructions")})` : command.from === "default" ? ", the app's own command" : ""}`;
+      const is = event.stack === undefined ? "nothing in the project says what it is built with" : `the project is ${oneLine(event.stack)}`;
+      const rules =
+        event.rules === undefined
+          ? ""
+          : event.rules.path === ""
+            ? `. The team is told of the instructions for agents in ${plural(event.rules.more, "folder")} of it`
+            : `. Its ${oneLine(event.rules.path)} is shown to the team`;
+      return { text: `  ${is}: ${event.setup === undefined ? "" : `installed with ${how(event.setup)}, `}tested with ${how(event.test)}${rules}` };
+    }
+    case "project.built":
+      return {
+        text: `  built once before the team began: ${clip(oneLine(event.command), 60)} ${event.exitCode === 0 && !event.timedOut ? "passed" : event.timedOut ? "ran out of time" : `failed (exit ${event.exitCode ?? "?"})`}, ${(event.durationMs / 1000).toFixed(1)} s${event.exitCode === 0 && !event.timedOut ? "" : ". The run goes on from a project that is not built"}`,
+      };
     case "wiki.consulted":
       return { text: `  the team was handed ${plural(event.pages.length, "page")} of the wiki` };
     case "approval.requested":

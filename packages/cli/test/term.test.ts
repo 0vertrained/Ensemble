@@ -189,6 +189,24 @@ describe("what the terminal prints", () => {
     expect(eventLine(event({ type: "agent.called", role: "tech_lead", agent: "tech-lead", kind: "task_plan", attempt: 2 }))?.text).toBe("  tech-lead is writing the plan (attempt 2)");
     expect(eventLine(event({ type: "tool.used", role: "developer", agent: "developer-1", tool: "read_file", target: "src/a.js\r\nFAKE LINE", ok: true, chars: 10 }))?.text).toBe("  developer-1 read src/a.js FAKE LINE");
     expect(eventLine(event({ type: "command.ran", command: "node --test", exitCode: 1, timedOut: false, durationMs: 1234, outputTail: "" }))?.text).toBe("  ran node --test: failed (exit 1), 1.2 s");
+    // What was read of the project, in one line. Where a command came from is said when it is not the usual one.
+    const tests = { dir: "tests/", files: [], from: "stack" as const };
+    expect(eventLine(event({ type: "project.read", stack: "Rust (Cargo)", setup: { command: "cargo fetch", from: "stack" }, build: "cargo test --no-run --offline", test: { command: "cargo test --offline", from: "stack" }, tests }))?.text).toBe(
+      "  the project is Rust (Cargo): installed with cargo fetch, tested with cargo test --offline",
+    );
+    expect(
+      eventLine(event({ type: "project.read", stack: "Go", test: { command: "make test", from: "rules" }, tests, rules: { path: "AGENTS.md\u001b[2J", chars: 900, cut: false, more: 0 } }))?.text,
+    ).toBe("  the project is Go: tested with make test (from AGENTS.md). Its AGENTS.md is shown to the team");
+    expect(eventLine(event({ type: "project.read", stack: "Node (npm)", setup: { command: "npm ci", from: "stack" }, test: { command: "npm run check\r\nFAKE", from: "you" }, tests }))?.text).toBe(
+      "  the project is Node (npm): installed with npm ci, tested with npm run check FAKE (typed)",
+    );
+    expect(eventLine(event({ type: "project.read", test: { command: "npm test", from: "default" }, tests: { dir: "test/", files: [], from: "default" } }))?.text).toBe(
+      "  nothing in the project says what it is built with: tested with npm test, the app's own command",
+    );
+    const built = { type: "project.built" as const, command: "cargo test --no-run --offline", timedOut: false, durationMs: 41_230, outputTail: "" };
+    expect(eventLine(event({ ...built, exitCode: 0 }))?.text).toBe("  built once before the team began: cargo test --no-run --offline passed, 41.2 s");
+    expect(eventLine(event({ ...built, exitCode: 101 }))?.text).toBe("  built once before the team began: cargo test --no-run --offline failed (exit 101), 41.2 s. The run goes on from a project that is not built");
+    expect(eventLine(event({ ...built, exitCode: null, timedOut: true }))?.text).toBe("  built once before the team began: cargo test --no-run --offline ran out of time, 41.2 s. The run goes on from a project that is not built");
     // What the harness tried at a desk, what it sent back for it, what a change took away, and what it recorded.
     expect(eventLine(event({ type: "trial.ran", taskId: "T-2", agent: "developer-1", round: 1, command: "node --test", exitCode: 1, timedOut: false, durationMs: 2100, outputTail: "", before: "passed" }))?.text).toBe("  the harness tried T-2 at a desk: node --test failed (exit 1), 2.1 s");
     expect(eventLine(event({ type: "trial.ran", taskId: "T-2", agent: "developer-1", round: 2, command: "node --test", exitCode: 0, timedOut: false, durationMs: 900, outputTail: "", before: "failed" }))?.text).toBe("  the harness tried T-2 at a desk: node --test passed, and was failing before it, 0.9 s");

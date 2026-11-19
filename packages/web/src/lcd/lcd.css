@@ -405,6 +405,9 @@
 .app .lead { max-width: 78ch; margin: 9px 0 0; color: var(--mid); }
 .app .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 9px 30px; max-width: 900px; margin: 12px 0 0; }
 .app .facts-note { grid-column: 1 / -1; margin: 0; font-size: 20px; line-height: 24px; color: var(--mid); overflow-wrap: anywhere; }
+/* A command in a note is the one thing in it to read exactly, so it is lit like the body text around the notes. */
+.app .facts-note code { font: inherit; color: var(--ink); }
+.app .facts > .more { grid-column: 1 / -1; margin: 0; }
 .app .track { position: sticky; top: 0; z-index: 5; display: flex; gap: 6px; margin: 12px 0 0; padding: 6px 0; overflow-x: auto; background: var(--bg); scrollbar-width: none; }
 .app .track::-webkit-scrollbar { display: none; }
 .app .track a { flex: 0 0 auto; display: inline-flex; align-items: center; min-height: 39px; padding: 0 9px; border: 3px solid var(--ghost); color: var(--mid); font-size: 20px; line-height: 20px; text-transform: uppercase; text-decoration: none; white-space: nowrap; }
