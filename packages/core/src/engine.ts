@@ -100,6 +100,12 @@ export interface TeamConfig {
    * and asked by them. Off, they list, read and search as they did before there was one.
    */
   codeMap: boolean;
+  /**
+   * Who works on a job. "sized" lets the harness decide from the design: a small job goes to one developer,
+   * who writes the change and its tests, and a reviewer, and any other to the whole team. "whole" is the whole
+   * team whatever the job, and "short" the short path whatever the job.
+   */
+  team: "sized" | "whole" | "short";
 }
 
 export const DEFAULT_CONFIG: TeamConfig = {
@@ -120,7 +126,12 @@ export const DEFAULT_CONFIG: TeamConfig = {
   commands: true,
   commandTimeoutMs: 60_000,
   codeMap: true,
+  team: "sized",
 };
+
+/** How large a job the short path takes: the files its design changes, not counting tests, and its acceptance criteria. */
+export const SMALL_FILES = 3;
+export const SMALL_CRITERIA = 6;
 
 export type TeamConfigInput = Partial<Omit<TeamConfig, "budget" | "limits" | "models">> & {
   budget?: Partial<TeamConfig["budget"]>;
@@ -141,12 +152,25 @@ const desksByDefault = (): boolean => (process.env["ENSEMBLE_DESKS"] ?? "").trim
  */
 const mapByDefault = (): boolean => (process.env["ENSEMBLE_MAP"] ?? "").trim().toLowerCase() !== "off";
 
+/**
+ * Who works on a job when a run's own configuration does not say: the team is sized to the job, unless the
+ * machine is set to ENSEMBLE_TEAM=whole, which sends every job to the whole team, or to short.
+ */
+const teamByDefault = (): TeamConfig["team"] => {
+  const set = (process.env["ENSEMBLE_TEAM"] ?? "").trim().toLowerCase();
+  return set === "whole" || set === "short" ? set : "sized";
+};
+
+/** The files a design changes, each once: what its components hold and what its contracts are for. Its tests are apart. */
+const sourceFilesOf = (design: Architecture): string[] => [...new Set([...design.components.flatMap((c) => c.files), ...design.interfaces.map((i) => i.file)])];
+
 export function resolveConfig(input: TeamConfigInput = {}): TeamConfig {
   const config: TeamConfig = {
     ...DEFAULT_CONFIG,
     trial: desksByDefault(),
     commands: desksByDefault(),
     codeMap: mapByDefault(),
+    team: teamByDefault(),
     ...input,
     budget: { ...DEFAULT_CONFIG.budget, ...input.budget },
     limits: { ...DEFAULT_CONFIG.limits, ...input.limits },
@@ -405,6 +429,10 @@ class TeamRun {
   private architecture: Architecture | undefined;
   private design: DesignSpec | undefined;
   private plan: TaskPlan | undefined;
+  /** True once the job has been sized and found small: one developer writes the change and its tests, and QA writes none. */
+  private small = false;
+  /** The tests a small job's developer wrote, as they stand once the work has passed them. */
+  private ownTests: FileWrite[] = [];
   private suite: TestSuite | undefined;
   private testReport: TestReport | undefined;
   private releaseNote: ReleaseNote | undefined;
@@ -673,8 +701,14 @@ class TeamRun {
     await this.mapCode();
     await this.consult();
     await this.stage("requirements", () => this.requirements());
-    await this.stage("architecture", () => this.architect());
-    if (this.must(this.prd).hasUserInterface) {
+    await this.stage("architecture", async () => {
+      await this.architect();
+      // Sized before the design is called finished, so that a log whose design is finished says what size the job was given.
+      this.sizeTeam();
+    });
+    if (this.small) {
+      this.emit({ type: "stage.skipped", stage: "design", reason: this.must(this.prd).hasUserInterface ? "the short path was asked for" : "the work has no user interface" });
+    } else if (this.must(this.prd).hasUserInterface) {
       await this.stage("design", () => this.designUi());
     } else {
       this.emit({ type: "stage.skipped", stage: "design", reason: "the work has no user interface" });
@@ -845,6 +879,33 @@ class TeamRun {
     return { searches, pages: [...pages] };
   }
 
+  /**
+   * Decide who works on this job, now that there is a design to count. No model judges it: a job is small when
+   * its design changes a few files, its requirements are a handful, it has no screen to design, and the design
+   * names the tests that would prove it. A run that is continued keeps the size its log says it was given.
+   */
+  private sizeTeam(): void {
+    const choice = this.config.team;
+    // The size a run was given when it began holds for as long as it goes on, whatever this machine is set to
+    // now. And a run whose design was finished without being sized went to the whole team, and still does.
+    const kept = this.replay?.sized;
+    if (kept === undefined && (choice === "whole" || this.replay?.designed === true)) return;
+    const prd = this.must(this.prd);
+    const design = this.must(this.architecture);
+    const files = sourceFilesOf(design).length;
+    const tests = (design.tests ?? []).length;
+    const against: string[] = [];
+    if (prd.hasUserInterface) against.push("it has a screen, which the designer specifies");
+    if (files > SMALL_FILES) against.push(`its design changes ${files} files`);
+    if (prd.acceptanceCriteria.length > SMALL_CRITERIA) against.push(`it has ${prd.acceptanceCriteria.length} acceptance criteria`);
+    if (tests === 0) against.push("its design names no test that would prove it");
+    const small = kept !== undefined ? kept === "small" : choice === "short" || against.length === 0;
+    this.small = small;
+    const counted = `its design changes ${files === 1 ? "one file" : `${files} files`} and names ${tests === 1 ? "one test file" : `${tests} test files`} to prove it`;
+    const why = choice === "short" ? "the short path was asked for" : small ? counted : against.join(", and ");
+    this.emit({ type: "team.sized", size: small ? "small" : "whole", by: choice === "short" ? "you" : "harness", why });
+  }
+
   private async stage(stage: StageName, work: () => Promise<void>): Promise<void> {
     this.emit({ type: "stage.started", stage });
     await work();
@@ -918,7 +979,11 @@ class TeamRun {
 
   // ---- write access --------------------------------------------------------------------
 
-  private pathProblems(paths: readonly string[], area: "source" | "tests"): string[] {
+  /**
+   * What is wrong with writing these paths, for whoever writes that area. "both" is a small job's developer,
+   * who writes the code and its tests: only what no agent may write is refused.
+   */
+  private pathProblems(paths: readonly string[], area: "source" | "tests" | "both"): string[] {
     const problems: string[] = [];
     for (const p of paths) {
       if (this.config.protectedPaths.some((prefix) => p.startsWith(prefix))) {
@@ -1105,7 +1170,13 @@ class TeamRun {
       kind: "architecture",
       instructions:
         `Design the change. List every file to create or modify, and the contract of each public file. ` +
-        `Tests live ${whereTestsGo(this.tests)} and belong to QA, so do not list test files. A value the ` +
+        (this.config.team === "whole"
+          ? `Tests live ${whereTestsGo(this.tests)} and belong to QA, so do not list test files. `
+          : `Tests live ${whereTestsGo(this.tests)}. List no test file among the components or the contracts. ` +
+            `In tests, name the test files that would prove this change: the ones that are there and need ` +
+            `changing, or new ones where this project's tests live. A job that turns out small goes to one ` +
+            `developer, who writes those tests with the change. `) +
+        `A value the ` +
         `requirements give in quotes is exact. Design the change so that the result has that value where the ` +
         `criterion says so, and do not take the value from somewhere it could come out different, such as the ` +
         `machine the code runs on.` +
@@ -1127,11 +1198,19 @@ class TeamRun {
       ...this.kit("architect", this.tools),
       // A contract for a file the architect never opened is a guess, and QA writes its tests from contracts.
       ground: (a) => {
-        const named = new Set([...a.components.flatMap((c) => c.files), ...a.interfaces.map((i) => i.file)]);
+        const named = new Set(sourceFilesOf(a));
         return this.startFiles.filter((p) => named.has(p));
       },
-      validate: (a) =>
-        this.pathProblems([...new Set([...a.components.flatMap((c) => c.files), ...a.interfaces.map((i) => i.file)])], "source"),
+      validate: (a) => [
+        ...this.pathProblems(sourceFilesOf(a), "source"),
+        // The tests it names are tests by where this project keeps them, and none is a file no agent may write.
+        ...(this.config.team === "whole"
+          ? []
+          : [
+              ...(a.tests ?? []).filter((p) => !isTestPath(this.tests, p)).map((p) => `${p} is named in tests, and is not where this project's tests live: they live ${whereTestsGo(this.tests)}. Name a test file there, or leave it out.`),
+              ...this.pathProblems(a.tests ?? [], "both"),
+            ]),
+      ],
     });
   }
 
@@ -1147,6 +1226,15 @@ class TeamRun {
 
   private async planning(): Promise<void> {
     const prd = this.must(this.prd);
+    if (this.small) {
+      // A job this small is not split, so there is nothing for a tech lead to decide: the design is the one task.
+      const design = this.must(this.architecture);
+      this.plan = {
+        tasks: [{ id: "T-1", title: prd.title, description: design.approach, files: [...new Set([...sourceFilesOf(design), ...(design.tests ?? [])])], dependsOn: [], criteria: prd.acceptanceCriteria.map((c) => c.id) }],
+      };
+      this.emit({ type: "plan.made", plan: this.plan });
+      return this.askForPlan(prd);
+    }
     this.plan = await this.agents.produce({
       role: "tech_lead",
       agent: "tech-lead",
@@ -1166,6 +1254,11 @@ class TeamRun {
       ],
     });
 
+    return this.askForPlan(prd);
+  }
+
+  /** Put the plan to whoever approves it, and go on only with their yes. */
+  private async askForPlan(prd: Prd): Promise<void> {
     if (!this.config.requirePlanApproval) return;
     this.emit({ type: "approval.requested", gate: "plan", ...(prd.cannotDo.length > 0 ? { cannotDo: prd.cannotDo.length } : {}) });
     // A person may take as long as they like, and the run may be stopped while it waits. Stopping is not an
@@ -1178,7 +1271,7 @@ class TeamRun {
           prd,
           architecture: this.must(this.architecture),
           design: this.design,
-          plan: this.plan,
+          plan: this.must(this.plan),
         }),
         this.agents.whenStopped().then((why): never => {
           throw why;
@@ -1290,6 +1383,8 @@ class TeamRun {
     let trialRound = 0;
     const soFar = (): DeskChange => ({ files: [...pending].map(([path, content]) => ({ path, content })), deletes: [...removed] });
     const commands = this.commandsFor(task, soFar);
+    // On a small job the task's files hold its tests as well, and its developer writes them.
+    const ownTests = this.small ? task.files.filter((file) => isTestPath(this.tests, file)) : [];
 
     try {
       for (;;) {
@@ -1351,7 +1446,21 @@ class TeamRun {
                 (missing.length > 0 ? `files that do not exist yet (${missing.join(", ")})` : `a file you are rewriting from top to bottom`) +
                 `. To remove one of your files, name it in deletes; to rename one, name the old file in deletes and ` +
                 `put its contents in files under the new name. `) +
-            `Implement only what this task describes; other tasks cover the rest. Do not write tests; QA does that.` +
+            (this.small
+              ? ownTests.length === 0
+                ? `This is a small job, and it is all yours. No test file is among your files, so write no tests.`
+                : `This is a small job, and it is all yours, its tests included: nobody else writes them. In ` +
+                  `${ownTests.join(", ")}, add or change tests so that each acceptance criterion is proven by a named ` +
+                  `test that fails without your change. Where a criterion gives a value in quotes, a test holds the ` +
+                  `result to that value, written out in the test. Never work an expected value out the way the code ` +
+                  `would: a test that computes its expectation as the code computes its answer passes whatever the ` +
+                  `code does.` +
+                  (ownTests.some((file) => base.has(file))
+                    ? ` Write them the way the tests already there are written, and keep the ones that still hold.`
+                    : this.config.testStyle === ""
+                      ? ""
+                      : ` Write them the way this project's tests are run: ${this.config.testStyle}.`)
+              : `Implement only what this task describes; other tasks cover the rest. Do not write tests; QA does that.`) +
             (this.config.trial ? ` Before a reviewer reads your change, the harness runs \`${this.config.testCommand}\` on a copy of the project with your change applied.` : "") +
             this.wikiNote(),
           context,
@@ -1361,6 +1470,19 @@ class TeamRun {
             const resolved = resolveChange(c, base);
             return resolved.ok ? [] : resolved.problems;
           },
+          // The tests it wrote are held to what the requirements state, as QA's are. Put to it once: the check reads text.
+          ...(ownTests.length === 0
+            ? {}
+            : {
+                insist: (c: ChangeSet) => {
+                  const resolved = resolveChange(c, base);
+                  if (!resolved.ok) return [];
+                  const now = new Map(base);
+                  for (const file of resolved.change.files) now.set(file.path, file.content);
+                  for (const path of resolved.change.deletes ?? []) now.delete(path);
+                  return unprovenValues(this.must(this.prd).acceptanceCriteria, ownTests.flatMap((path) => (now.has(path) ? [{ content: now.get(path) as string }] : [])));
+                },
+              }),
           ...this.kit("developer", this.tools, commands),
         });
         const resolved = resolveChange(submitted, base);
@@ -1403,6 +1525,7 @@ class TeamRun {
             before,
             reopenedFor,
             earlierFindings,
+            ...(this.small ? { ownTests } : {}),
             ...(trial === undefined ? {} : { trial: { said: trialSaid(trial, this.config.testCommand), ...(trial.passed ? {} : { output: trial.outputTail.trimEnd().slice(-TRIAL_OUTPUT_CHARS) }) } }),
             ...(this.projectRules[0] === undefined ? {} : { rules: this.projectRules[0] }),
           }),
@@ -1489,11 +1612,12 @@ class TeamRun {
         problems.push(`${path} is not owned by ${task.id}. Change only these files: ${task.files.join(", ")}.`);
       }
     }
-    return [...problems, ...this.pathProblems(touched, "source")];
+    return [...problems, ...this.pathProblems(touched, this.small ? "both" : "source")];
   }
 
   private async verification(): Promise<void> {
     const plan = this.must(this.plan);
+    if (this.small) return this.verifySmall(plan);
     await this.writeSuite([]);
 
     for (let round = 0; ; round++) {
@@ -1552,6 +1676,29 @@ class TeamRun {
       }
       if (forQa.length > 0) await this.writeSuite(forQa);
     }
+  }
+
+  /**
+   * A small job's tests came with its change, so there is no suite to write. The project's tests are run on the
+   * work as it landed, and a failure goes back to the developer who wrote both the code and the tests: there
+   * is nobody to judge between the two.
+   */
+  private async verifySmall(plan: TaskPlan): Promise<void> {
+    const task = this.must(plan.tasks[0]);
+    for (let round = 0; ; round++) {
+      const report = await this.runTests();
+      this.emit({ type: "gate.evaluated", gate: "tests", passed: report.passed, detail: report.timedOut ? "timed out" : `exit code ${report.exitCode}` });
+      if (report.passed) break;
+      if (round >= this.config.limits.testRounds) {
+        throw new RunStopped("escalated", `tests were still failing after ${this.config.limits.testRounds} fix round(s)`, { kind: "tests" });
+      }
+      const reasons = [
+        `\`${this.config.testCommand}\` ${report.timedOut ? "ran out of time" : "failed"} on the work as it landed. The code or its tests are wrong, and both are yours. What the tests printed, from the end:\n${report.outputTail.trimEnd().slice(-TRIAL_OUTPUT_CHARS)}`,
+      ];
+      this.emit({ type: "rework.requested", taskId: task.id, source: "tests", round: round + 1, reasons });
+      await this.implementTask(task, reasons);
+    }
+    this.ownTests = await this.existingFiles(task.files.filter((file) => isTestPath(this.tests, file)));
   }
 
   /** QA writes tests from the requirements and contracts. The implementation is deliberately not in its context. */
@@ -1642,7 +1789,8 @@ class TeamRun {
   }
 
   private async securityReview(): Promise<void> {
-    const files = [...(await this.landedCode()), ...this.must(this.suite).files];
+    // A small job's tests are part of its change, and so among the code that landed.
+    const files = [...(await this.landedCode()), ...(this.suite?.files ?? [])];
     const existing = new Map([...this.beforeRun].flatMap(([path, content]) => (content === null ? [] : [[path, content] as const])));
     // Files the run took away and did not write again. A removal can be the change that matters: a check that is gone.
     const gone = [...new Set([...this.approved.values()].flatMap((change) => change.deletes ?? []))].filter((path) => !files.some((file) => file.path === path));
@@ -1689,7 +1837,9 @@ class TeamRun {
         this.requestSection(),
         ...requirementSections(this.must(this.prd)),
         { title: "Approved changes", body: json(changes) },
-        { title: "Test coverage", body: json(this.must(this.suite).covers) },
+        this.suite === undefined
+          ? { title: "Tests", body: this.ownTests.length === 0 ? "No tests were written for this change. The project's own tests pass with it." : `Written with the change, by its developer: ${this.ownTests.map((file) => file.path).join(", ")}` }
+          : { title: "Test coverage", body: json(this.suite.covers) },
         this.outsideSection(),
       ],
     });
@@ -1718,11 +1868,18 @@ class TeamRun {
       "",
       "## Verification",
       `- \`${this.config.testCommand}\` passed in ${report.durationMs} ms (run by the harness, not reported by an agent)`,
-      ...this.must(this.suite).covers.map((c) => `- ${c.criterion}: ${c.test}`),
+      ...(this.suite === undefined
+        ? [
+            // Said plainly, since it is what a small job gives up: nobody who had not seen the code wrote its tests.
+            this.ownTests.length === 0
+              ? "- A small job: one developer wrote the change and a reviewer read it. No tests were written for it."
+              : `- A small job: one developer wrote the change and its tests (${this.ownTests.map((file) => file.path).join(", ")}), and a reviewer read both. No tester who had not seen the code wrote tests for it.`,
+          ]
+        : this.suite.covers.map((c) => `- ${c.criterion}: ${c.test}`)),
     ];
     // What the tests' author was asked for once and left as it was. It is said here because the tests passing
     // says nothing about it: a test without the value passes whether or not the result has it.
-    const unheld = unheldValues(this.must(this.prd).acceptanceCriteria, this.must(this.suite).files);
+    const unheld = unheldValues(this.must(this.prd).acceptanceCriteria, this.suite?.files ?? this.ownTests);
     if (unheld.length > 0) {
       lines.push(
         "",

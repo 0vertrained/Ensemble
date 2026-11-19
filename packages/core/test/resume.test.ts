@@ -29,7 +29,7 @@ import {
   type Workspace,
 } from "../src/index.js";
 import { approveAll, tempWorkspace } from "./helpers.js";
-import { shop, shopScript } from "./shop.js";
+import { shop, shopScript, smallShopScript } from "./shop.js";
 
 const ofType = <T extends RunEvent["type"]>(events: readonly RunEvent[], type: T) =>
   events.filter((e): e is Extract<RunEvent, { type: T }> => e.type === type);
@@ -101,6 +101,15 @@ const existing: Scenario = {
   tests: async () => ({ exitCode: 0, outputTail: "pass 3" }),
 };
 
+/** The same shop and request as a small job: one developer writes the change and its tests, and no tech lead or QA is asked. */
+const small: Scenario = {
+  request: existing.request,
+  config: { ...existing.config, team: "sized" },
+  script: smallShopScript,
+  workspace: shop,
+  tests: async () => ({ exitCode: 0, outputTail: "pass 3" }),
+};
+
 interface Life {
   result: RunResult;
   provider: ScriptedProvider;
@@ -160,6 +169,10 @@ const steps = (events: readonly RunEvent[]): string[] =>
         case "code.mapped":
           // Once a run, wherever it was cut: what the map held when the team began.
           return [`${e.type} ${e.files} ${e.symbols}`];
+        case "team.sized":
+          return [`${e.type} ${e.size} ${e.by}`];
+        case "plan.made":
+          return [`${e.type} ${e.plan.tasks.map((task) => task.id).join(",")}`];
         default:
           return [];
       }
@@ -185,6 +198,7 @@ describe("a run cut off at any point and continued", () => {
   for (const [name, scenario] of [
     ["an empty folder, with a retry, a rework and a fix after the tests", demo],
     ["a repository that already has code, changed by edits and read with tools", existing],
+    ["a small job, sized by the harness and given to one developer with its tests", small],
   ] as const) {
     it(`ends as it would have: ${name}`, async () => {
       const whole = { workspace: await scenario.workspace(), log: [] as RunEvent[] };
@@ -193,9 +207,12 @@ describe("a run cut off at any point and continued", () => {
       expect(reference.result.status).toBe("succeeded");
       const files = await snapshotWorkspace(whole.workspace);
       const total = whole.log.length;
-      expect(total).toBeGreaterThan(40);
+      expect(total).toBeGreaterThan(scenario === small ? 25 : 40);
       // A folder with code in it is mapped before anyone is asked anything. An empty one has nothing to map.
-      expect(ofType(whole.log, "code.mapped")).toHaveLength(scenario === existing ? 1 : 0);
+      expect(ofType(whole.log, "code.mapped")).toHaveLength(scenario === demo ? 0 : 1);
+      // Only a run whose team is sized to its job says what size it was given, and only a small one has a plan no role wrote.
+      expect(ofType(whole.log, "team.sized")).toHaveLength(scenario === small ? 1 : 0);
+      expect(ofType(whole.log, "plan.made")).toHaveLength(scenario === small ? 1 : 0);
 
       for (let cut = 1; cut < total; cut++) {
         const workspace = await scenario.workspace();

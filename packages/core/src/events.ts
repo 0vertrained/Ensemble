@@ -224,6 +224,18 @@ export type EventBody =
       stoppedFor?: "disk";
     }
   /**
+   * Who works on this job, decided once the design is in. A small job goes to one developer, who writes the
+   * change and its tests, and a reviewer who reads both: the tech lead, the designer and QA sit it out. Any
+   * other goes to the whole team. `by` is the harness when it counted the design to decide, and "you" when
+   * whoever started the run chose. No model decides it.
+   */
+  | { type: "team.sized"; size: "small" | "whole"; by: "harness" | "you"; why: string }
+  /**
+   * The plan of a small job, which no role wrote: one task, made by the harness from the design. A job this
+   * small is not split, so there is nothing for a tech lead to decide.
+   */
+  | { type: "plan.made"; plan: { tasks: { id: string; title: string; description: string; files: string[]; dependsOn: string[]; criteria: string[] }[] } }
+  /**
    * The map of the code the team looks things up in, as it stood when the team began: how many files it reads
    * and how many definitions it found in them. `partial` when the project is larger than the map holds, so a
    * name the map does not know may still be in the code. The team's search for an exact text reads every file.

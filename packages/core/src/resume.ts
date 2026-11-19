@@ -230,6 +230,10 @@ function identity(body: EventBody): string | undefined {
     case "project.built":
       // Once a run. What was built is still in the run's folder when it is continued.
       return body.type;
+    case "team.sized":
+    case "plan.made":
+      // Once a run. A run that is continued keeps the size it was given, and makes the same plan from the same design.
+      return body.type;
     case "code.mapped":
       // Once a run: what the map held when the team began. The map itself follows the files as they change.
       return body.type;
@@ -258,6 +262,10 @@ export class Replay {
   readonly notes: { agent?: string; text: string }[] = [];
   /** Every path the run has written, or was about to. */
   readonly touched = new Set<string>();
+  /** The size the team was given for this job, when the log says. */
+  sized: "small" | "whole" | undefined;
+  /** True when the design was finished: a job is sized before that, so one the log does not size went to the whole team. */
+  designed = false;
 
   private readonly artifacts = new Map<string, unknown[]>();
   private readonly decisions: RecordedDecision[] = [];
@@ -298,6 +306,12 @@ export class Replay {
           break;
         case "task.assigned":
           this.assigned.set(event.taskId, event.agent);
+          break;
+        case "team.sized":
+          this.sized = event.size;
+          break;
+        case "stage.completed":
+          if (event.stage === "architecture") this.designed = true;
           break;
         case "approval.resolved":
           this.decisions.push({ approved: event.approved, by: event.by, ...(event.note === undefined ? {} : { note: event.note }), ...(event.via === undefined ? {} : { via: event.via }) });

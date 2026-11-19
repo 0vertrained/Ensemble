@@ -114,6 +114,11 @@ function describe(event: RunEvent | undefined): string {
       return event.stack === undefined ? "The harness reads the project, and does not recognise what it is built with" : `The harness reads the project: ${event.stack}`;
     case "project.built":
       return `The harness builds the project once: it ${event.exitCode === 0 && !event.timedOut ? "builds" : event.timedOut ? "runs out of time" : "does not build"}`;
+    case "team.sized":
+      if (event.by === "you") return "The short path, as it was asked for: one developer and a reviewer";
+      return event.size === "small" ? "The harness sizes the job: small, for one developer and a reviewer" : "The harness sizes the job: one for the whole team";
+    case "plan.made":
+      return `The harness makes the plan from the design: ${event.plan.tasks.length === 1 ? "one task" : `${event.plan.tasks.length} tasks`}`;
     case "code.mapped":
       return `The harness maps the code: ${event.symbols} definition${event.symbols === 1 ? "" : "s"} in ${event.files} file${event.files === 1 ? "" : "s"}`;
     case "wiki.consulted":

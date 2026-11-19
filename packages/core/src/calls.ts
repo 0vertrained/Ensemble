@@ -79,6 +79,11 @@ export function reviewCall(
     trial?: { said: string; output?: string };
     /** The project's own instructions for agents, when it has them: the reviewer holds the change to them. */
     rules?: ContextSection;
+    /**
+     * Set on a small job, where the developer wrote the tests for its own change: the test files among the
+     * task's files. Nobody else reads those tests, so the reviewer holds them to the criteria.
+     */
+    ownTests?: readonly string[];
   } = {},
 ): AgentCall<"review"> {
   const reopenedFor = options.reopenedFor ?? [];
@@ -150,6 +155,14 @@ export function reviewCall(
           `the change turned from passing to failing are a defect of the change, unless they test what this task ` +
           `is meant to change or something another task owns.`
         : "") +
+      (options.ownTests === undefined
+        ? ""
+        : options.ownTests.length === 0
+          ? ` This is a small job, and this one change is all of it. It comes with no tests, and nobody else will write any.`
+          : ` This is a small job, and this one change is all of it: the developer wrote its tests as well, in ` +
+            `${options.ownTests.join(", ")}, and nobody else will read them. Hold the tests to the criteria as you ` +
+            `hold the code. A criterion that no test here would catch being broken is a major finding, and so is a ` +
+            `test that works its expectation out the way the code does: it passes whatever the code does.`) +
       (options.inRepository === true
         ? ` The change has not been applied yet, so the repository still holds the code as it was before it. ` +
           `Read the code around the change when you need to know how it is used.`

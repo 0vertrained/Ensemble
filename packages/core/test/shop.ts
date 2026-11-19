@@ -116,6 +116,27 @@ export function shopScript(): Record<string, ScriptedReply[]> {
   };
 }
 
+/** The tests a small job's developer writes with its change. */
+export const DISCOUNT_TESTS = DISCOUNT_TEST;
+
+/**
+ * The same request as a small job: the design names the test that would prove it, one developer writes the
+ * change and that test, and a reviewer reads both. There is no reply for a tech lead or for QA: on a small job
+ * nobody asks them, and a call to either would fail the run.
+ */
+export function smallShopScript(): Record<string, ScriptedReply[]> {
+  const whole = shopScript();
+  const design = (whole["architecture"] ?? []).at(-1) as Record<string, unknown>;
+  return {
+    prd: whole["prd"] ?? [],
+    architecture: [{ use_tools: [{ tool: "read_file", path: "src/cart.js" }] }, { ...design, tests: ["test/discount.test.js"] }],
+    "change_set:T-1": [{ taskId: "T-1", summary: "total takes a discount code, with its tests", files: [{ path: "src/discount.js", content: DISCOUNT }, { path: "test/discount.test.js", content: DISCOUNT_TEST }], edits: CART_EDITS }],
+    review: whole["review"] ?? [],
+    security_review: whole["security_review"] ?? [],
+    release_note: whole["release_note"] ?? [],
+  };
+}
+
 export async function runShop(
   script: Record<string, ScriptedReply[]> = {},
   /** The shop to run in, when it is not the plain one. */

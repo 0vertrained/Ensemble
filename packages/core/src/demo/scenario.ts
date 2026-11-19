@@ -22,6 +22,8 @@ export const demoRequest = {
 };
 
 export const demoConfig: TeamConfigInput = {
+  // The demo is there to show the whole team at work, so it is not sized to its small job.
+  team: "whole",
   developers: 2,
   testCommand: "node --test",
   testTimeoutMs: 60_000,
