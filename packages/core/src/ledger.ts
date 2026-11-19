@@ -65,6 +65,9 @@ const exists = (target: string): Promise<boolean> =>
   );
 
 export class GitLedger implements Ledger {
+  /** The commit being made, or the last one that was: the next one waits for it. */
+  private committing: Promise<unknown> = Promise.resolve();
+
   private constructor(
     private readonly gitDir: string,
     private readonly workTree: string,
@@ -132,7 +135,18 @@ export class GitLedger implements Ledger {
     }
   }
 
-  async commit(message: string, written: readonly string[], removed: readonly string[] = []): Promise<string | undefined> {
+  /**
+   * Record files as a commit. One commit at a time: a commit is several commands on the one list git keeps of
+   * what is to be recorded, and two developers land work in the same moment. Mixed, one commit would take the
+   * other's files and be told the other's name. Each waits for the one asked for before it.
+   */
+  commit(message: string, written: readonly string[], removed: readonly string[] = []): Promise<string | undefined> {
+    const made = this.committing.then(() => this.commitNow(message, written, removed));
+    this.committing = made.catch(() => undefined);
+    return made;
+  }
+
+  private async commitNow(message: string, written: readonly string[], removed: readonly string[]): Promise<string | undefined> {
     // One path at a time: a path the project tells git to ignore is refused, and that must not lose the others.
     for (const file of written) await this.git(["add", "--", file]).catch(() => undefined);
     for (const file of removed) await this.git(["rm", "--cached", "--quiet", "--ignore-unmatch", "--", file]).catch(() => undefined);

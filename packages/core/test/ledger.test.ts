@@ -76,6 +76,26 @@ describe.skipIf(!hasGit)("the ledger of a run", () => {
     expect(await ledger.head()).toBe(second);
   });
 
+  it("makes one commit at a time, so work that lands in the same moment is recorded apart and in the order it came", async () => {
+    const workspace = await shop();
+    const ledger = await open(workspace, await beside());
+    const names = Array.from({ length: 6 }, (_, n) => `src/part${n}.js`);
+    await workspace.write(names.map((path, n) => ({ path, content: `export const part${n} = ${n};\n` })));
+    // Six developers land at once. Each commit is its own files and no other's, and each is told its own name.
+    const made = await Promise.all(names.map((file, n) => ledger.commit(`T-${n + 1}: part ${n}`, [file])));
+    expect(new Set(made).size).toBe(6);
+    for (const [n, sha] of made.entries()) {
+      expect((await ledger.git(["show", "--format=%s", "--name-only", sha as string])).trim().split("\n").filter((line) => line !== "")).toEqual([`T-${n + 1}: part ${n}`, names[n]]);
+    }
+    expect((await ledger.commits()).slice(1).map((commit) => commit.message)).toEqual(names.map((_, n) => `T-${n + 1}: part ${n}`));
+    // A commit that cannot be made does not hold up the ones asked for after it. Git makes none without a message.
+    await workspace.write([{ path: "src/late.js", content: "export const late = 1;\n" }, { path: "src/cart.js", content: "export const cart = [];\n" }]);
+    const failing = ledger.commit("", ["src/late.js"]);
+    const after = ledger.commit("T-8: the cart", ["src/cart.js"]);
+    await expect(failing).rejects.toThrow();
+    expect(await after).toBeDefined();
+  });
+
   it("does not lose a commit to a file the project tells git to ignore, or to a hook", async () => {
     const workspace = await shop();
     await workspace.write([{ path: ".gitignore", content: "build/\n" }]);
