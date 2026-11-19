@@ -54,12 +54,23 @@ export interface SandboxedCommand {
   home: string;
   /** Only the command that installs a project gets the network. */
   network: boolean;
+  /**
+   * Where the command should find the project, when that is not where it is. A copy of a project is shown at
+   * the path of the project it was copied from, so that whatever the project's tools wrote down about where
+   * things are (what was compiled from which file, where an environment's programs live) is still true in the
+   * copy. The project it was copied from cannot be seen from there: the copy is in its place.
+   */
+  seenAt?: string;
 }
 
 export interface Sandbox {
   readonly status: SandboxStatus;
-  /** The program and arguments that run the command, the PATH it should see, and anything else to put in its environment. */
-  wrap(spec: SandboxedCommand): { file: string; args: string[]; path: string; env?: Record<string, string> };
+  /**
+   * The program and arguments that run the command, the PATH it should see, and anything else to put in its
+   * environment. `root` is the path the command finds the project at, when a sandbox can show it somewhere
+   * other than where it is; left out, the command sees the project where it is.
+   */
+  wrap(spec: SandboxedCommand): { file: string; args: string[]; path: string; env?: Record<string, string>; root?: string };
 }
 
 export class SandboxRequiredError extends Error {
@@ -126,7 +137,9 @@ class Bubblewrap implements Sandbox {
     ({ shown: this.shown, nodeBin: this.nodeBin } = programFolders(this.hidden));
   }
 
-  wrap(spec: SandboxedCommand): { file: string; args: string[]; path: string } {
+  wrap(spec: SandboxedCommand): { file: string; args: string[]; path: string; root: string } {
+    // Every command has its own view of the disk, so a folder can be shown at any path in it.
+    const at = spec.seenAt ?? spec.workspace;
     const args = [
       "--unshare-all",
       "--unshare-user",
@@ -158,11 +171,11 @@ class Bubblewrap implements Sandbox {
       if (resolv !== null && within(resolv, "/run")) args.push("--ro-bind", path.dirname(resolv), path.dirname(resolv));
     }
     for (const dir of this.shown) args.push("--ro-bind-try", dir, dir);
-    args.push("--bind", spec.home, spec.home, "--bind", spec.workspace, spec.workspace, "--chdir", spec.workspace);
+    args.push("--bind", spec.home, spec.home, "--bind", spec.workspace, at, "--chdir", at);
     args.push("--", "sh", "-c", FIRST_TO_GO, "ensemble");
     if (this.limitProcesses) args.push("prlimit", `--nproc=${MAX_PROCESSES}`, "--core=0", "--");
     args.push("sh", "-c", spec.command);
-    return { file: "bwrap", args, path: [this.nodeBin, ...basePath().split(path.delimiter)].join(path.delimiter) };
+    return { file: "bwrap", args, path: [this.nodeBin, ...basePath().split(path.delimiter)].join(path.delimiter), root: at };
   }
 }
 

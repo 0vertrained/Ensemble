@@ -73,6 +73,8 @@ export type TextRead = { text: string } | { skipped: "missing" | "too_large" | "
 
 export class Workspace {
   private home: string | undefined;
+  /** The folder this one is a copy of, when it is a copy. */
+  private copyOf: string | undefined;
 
   private constructor(
     readonly root: string,
@@ -94,9 +96,15 @@ export class Workspace {
 
   /**
    * A copy of this workspace in a folder of its own, with the same sandbox and the same limits: a desk to try
-   * something at without touching the workspace. Everything is copied, what a project installed included, so a
-   * command that runs here runs there. Links are kept as links. Where the disk can share the data between the
-   * two, it does, and the copy costs almost nothing until something in it is changed.
+   * something at without touching the workspace. Everything is copied, what a project installed and built
+   * included, so a command that runs here runs there. Links are kept as links. Where the disk can share the
+   * data between the two, it does, and the copy costs almost nothing until something in it is changed.
+   *
+   * A build is only as good in the copy as it was here if the copy looks the same to the tools that made it.
+   * So each file keeps the time it was last changed, which is how a build tells what it has to make again, and
+   * where the sandbox can, a command in the copy finds it at this workspace's own path: what was compiled from
+   * a file at that path is still good for it. Without those two, every copy of a compiled project builds
+   * everything it depends on again.
    */
   async copyTo(dir: string): Promise<Workspace> {
     await mkdir(dir, { recursive: true });
@@ -104,11 +112,14 @@ export class Workspace {
     await cp(this.root, dest, {
       recursive: true,
       verbatimSymlinks: true,
+      preserveTimestamps: true,
       mode: constants.COPYFILE_FICLONE,
       // The harness's own folder is not part of the project.
       filter: (from) => path.relative(this.root, from).split(path.sep)[0] !== ".ensemble",
     });
-    return new Workspace(dest, this.sandbox, this.diskFloorBytes, this.diskCheckMs);
+    const copy = new Workspace(dest, this.sandbox, this.diskFloorBytes, this.diskCheckMs);
+    copy.copyOf = this.copyOf ?? this.root;
+    return copy;
   }
 
   /** Remove the scratch home this workspace gave its commands. The workspace's own folder is left alone. */
@@ -197,7 +208,7 @@ export class Workspace {
     this.home ??= await realpath(await mkdtemp(path.join(tmpdir(), "ensemble-home-")));
     const home = this.home;
     // Throws when isolation is required here and cannot be had: better no test run than an exposed one.
-    const wrapped = this.sandbox.wrap({ command, workspace: this.root, home, network: options.network ?? false });
+    const wrapped = this.sandbox.wrap({ command, workspace: this.root, home, network: options.network ?? false, ...(this.copyOf === undefined ? {} : { seenAt: this.copyOf }) });
     const sandbox = this.sandbox.status.kind;
     const started = Date.now();
     // A sandbox cannot cap how much a command writes to its own copy. This can: nothing starts on a disk that

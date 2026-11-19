@@ -1,4 +1,4 @@
-import { mkdtemp, rm, statfs, symlink } from "node:fs/promises";
+import { mkdtemp, rm, stat, statfs, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -48,6 +48,23 @@ describe("workspace", () => {
     delete process.env["ENSEMBLE_TEST_SECRET"];
     expect(result.exitCode).toBe(0);
     expect(result.outputTail).toContain("secret=[]");
+  });
+
+  it("keeps the time each file was last changed when it copies, which is how a build knows what to make again", async () => {
+    const ws = await tempWorkspace();
+    await ws.write([{ path: "src/lib.rs", content: "pub fn one() {}\n" }, { path: "target/built", content: "from lib.rs\n" }]);
+    const source = new Date("2026-03-01T10:00:00Z");
+    const built = new Date("2026-03-01T10:05:00Z");
+    await utimes(path.join(ws.root, "src/lib.rs"), source, source);
+    await utimes(path.join(ws.root, "target/built"), built, built);
+    const dir = await mkdtemp(path.join(tmpdir(), "ensemble-copy-"));
+    const copy = await ws.copyTo(path.join(dir, "project"));
+    expect((await stat(path.join(copy.root, "src/lib.rs"))).mtime).toEqual(source);
+    expect((await stat(path.join(copy.root, "target/built"))).mtime).toEqual(built);
+    // A file the copy is then given is newer than what was built from the old one.
+    await copy.write([{ path: "src/lib.rs", content: "pub fn two() {}\n" }]);
+    expect((await stat(path.join(copy.root, "src/lib.rs"))).mtime.getTime()).toBeGreaterThan(built.getTime());
+    await rm(dir, { recursive: true, force: true });
   });
 
   it("kills a command that runs past its timeout", async () => {

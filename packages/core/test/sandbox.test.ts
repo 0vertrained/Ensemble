@@ -244,6 +244,35 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
     }
   });
 
+  it.skipIf(!linux)("shows a copy of the project at the project's own path, with the project itself out of sight", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "ensemble-copy-"));
+    try {
+      const copy = await ws.copyTo(path.join(dir, "project"));
+      expect(copy.root).not.toBe(ws.root);
+      await copy.write([{ path: "src/a.js", content: "module.exports = 2;\n" }]);
+      const { args, root } = sandbox.wrap({ command: "true", workspace: copy.root, home: "/tmp/h", network: false, seenAt: ws.root });
+      expect(root).toBe(ws.root);
+      const at = (...words: string[]): number => args.findIndex((_, i) => words.every((word, j) => args[i + j] === word));
+      // The copy is put where the project is, after the folder that holds every run has been emptied.
+      expect(at("--bind", copy.root, ws.root)).toBeGreaterThan(at("--tmpfs", data));
+      expect(at("--chdir", ws.root)).toBeGreaterThan(-1);
+      expect(at("--bind", ws.root, ws.root)).toBe(-1);
+
+      // What a command there reads is the copy, what it writes lands in the copy, and it is told the project's path.
+      const result = await copy.run("pwd; cat src/a.js; echo made > made-in-the-copy.txt", 20_000);
+      expect(result.exitCode).toBe(0);
+      expect(result.outputTail.trim().split("\n")).toEqual([ws.root, "module.exports = 2;"]);
+      expect(await copy.read("made-in-the-copy.txt")).toBe("made\n");
+      expect(await ws.read("made-in-the-copy.txt")).toBeNull();
+      expect(await ws.read("src/a.js")).toBe("module.exports = 1;\n");
+      // A copy of the copy stands for the same project.
+      const second = await copy.copyTo(path.join(dir, "second"));
+      expect((await second.run("pwd", 20_000)).outputTail.trim()).toBe(ws.root);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("cannot change anything outside the copy", async () => {
     const result = await ws.run(`echo changed > "${outside}/keep.txt"; touch /etc/ensemble-was-here; echo x > /usr/bin/ensemble-was-here; true`, 20_000);
     expect(result.exitCode).toBe(0);
