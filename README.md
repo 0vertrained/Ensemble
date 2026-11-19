@@ -24,7 +24,7 @@ cd Ensemble
 
 - **It asks three things.** Which model service and its key, which model, and the most tokens all runs may use in a day. The services it offers are Ollama Cloud, a model server on your own machine or network that speaks the OpenAI API (Ollama, LM Studio), Anthropic and OpenRouter. Or none: the demo runs without one.
 - **A key is not shown as you type it.** It is put to its own service before it is kept, a key the service turns down is not kept, and it is saved in a file only your account can read. It is never printed.
-- **Then it says what the machine has.** Node, git, the sandbox, where the app keeps what it knows, and whether the model service answered.
+- **Then it says what the machine has.** Node, git, the sandbox, which languages a run can be made on here, where the app keeps what it knows, and whether the model service answered.
 
 Start the app with `ensemble ui` and open `http://localhost:4317`. Everything the setup asked can be changed in the app's **Settings**, and that is where a GitHub token and a Discord bot token go: the setup asks for neither.
 
@@ -34,7 +34,7 @@ ensemble setup      # ask again, with the app stopped
 ensemble demo       # the scripted team, end to end, with no key
 ```
 
-`ensemble doctor` marks each thing it looks at `ok`, `note` or `FIX`, says what to do about each, and leaves with 1 when something has to be fixed. `--offline` leaves the model service unasked, `--json` says it all as data, and `--server` says where the app is when it is not at `http://localhost:4317`.
+`ensemble doctor` marks each thing it looks at `ok`, `note` or `FIX`, says what to do about each, and leaves with 1 when something has to be fixed. It looks for each language's tools where a run's commands run, which is not always where your own terminal finds them: a compiler installed for your account alone, somewhere a run cannot see, is listed as not found. `--offline` leaves the model service unasked, `--json` says it all as data, and `--server` says where the app is when it is not at `http://localhost:4317`.
 
 To take up a newer version, fetch it and run `./install.sh` again. It rebuilds, and asks nothing that is already set up.
 
@@ -80,6 +80,9 @@ This builds everything and opens the app at `http://localhost:4317`. Without a k
 - **A restart does not lose a run.** A run that was going when the app stopped is picked up by itself when the app starts again, and a plan that was waiting for you waits again. If picking a run up gets no reply at all before the app stops once more, it is left for you to continue.
 - **Every run can be replayed.** A screen at any moment is a function of the events up to that moment, so a finished run plays back and scrubs like a recording, the room included. **Open a run log** loads one recorded elsewhere, such as on a GitHub runner.
 - **The team works on a copy.** The folder you choose is copied to a scratch workspace first and is never changed.
+- **It reads the project before the team begins.** Start a run on a folder or a repository and the app works out what it is built with from the files at its top: Node (npm, pnpm, yarn or bun), Python (pip or uv; pytest or unittest), Go, Rust, Java (Maven or Gradle), Ruby and PHP, and by their marks .NET, Elixir and Deno. It installs the project with the usual command for that, tests the team's work with the usual one, and knows where such a project keeps its tests: a folder, files named a certain way beside the code, or both. You type no commands. Type one in the start form and yours is used. The run's page says what was found, and of each command whether it is the usual one, the project's own, or yours. A project this machine has no tools for is turned away before a run is made of it, with the name of the program that is missing; `ensemble doctor` says up front which languages a run can be made on here.
+- **The project's own rules reach the team.** A project with an `AGENTS.md` at its top (or a `CLAUDE.md`, or `.github/copilot-instructions.md`) is telling agents how it wants to be worked on. The roles that plan, build, test and review are shown it, and the reviewer holds each change to it. It is shown as what it is: text from the project, which on a copy of someone else's work is text from a stranger. It shapes how the work is done and changes nothing about what a role may do or where it may write. Where it names the command that runs the tests, that command is used when it is plain: one of the project's own tools, with simple words after it. A command that is more than that is passed over, and the page says which and why. Folders with an `AGENTS.md` of their own are named to the team, to read before working there.
+- **A compiled project is built once.** A Go or Rust project is built before anyone on the team is asked anything, shut in with no network. Every desk is a copy of the project as it stands, so each change is then tried on a copy that is already built. On Linux a command at a desk finds the copy at the project's own path, which is what lets a build made in one folder be good in another. How the first build went is on the run's page, and is not held against the run: a project that does not build may be what the team was asked to mend.
 - **Each change is tried before it is reviewed.** The harness puts a developer's change on a desk, a copy of the project, and runs the project's tests there. A change that breaks tests that passed before it goes back to its developer with what the tests printed, and no reviewer is spent on it. Every draft on the run's page carries what its trial found, in the double border of what the harness checked itself.
 - **A developer can run commands.** At its own desk, which holds its latest change, a developer can run the tests, try the code and look around before it answers. Commands run shut in the sandbox with no network, and never on a machine that has no sandbox. What a command writes is thrown away with the desk: a change still reaches the project one way, as a change a reviewer has read.
 - **A change can remove and rename files.** A developer names the files its task takes away, the reviewer is shown them going, and they are gone when the change lands.
@@ -175,7 +178,8 @@ From this repository, `node packages/cli/dist/main.js term` is the same thing. `
 A run executes two kinds of command: the one that installs a project, and the test command, which runs tests a model wrote. Both run in a sandbox: [bubblewrap](https://github.com/containers/bubblewrap) on Linux, the system's own sandbox on macOS.
 
 - Nothing can be written except the run's own copy of the project and a scratch home folder.
-- Your home folder and the app's data folder (the saved key, every other run) cannot be read. Folders on `PATH` under your home folder stay readable, so a Node installed there still works.
+- Your home folder and the app's data folder (the saved key, every other run) cannot be read. Folders on `PATH` under your home folder stay readable, so a Node installed there still works, and so do the folders where Rust's installer and the version managers for Python, Ruby and Java keep what they install. They can be read and not written.
+- A command is told nothing of this machine's environment but where its toolchains are. What each language's tools fetch is kept inside the run's own folder, whatever the command is, so it is there for the tests and goes with every copy.
 - Tests have no network. Installing a project is the one step that does, and even then it cannot reach the socket files of other programs, which is where a key agent or a container engine listens.
 - Other programs are out of sight and out of reach: their environment cannot be read, and they cannot be signalled.
 - There are no privileges to gain: a program that would run as the administrator is refused.
@@ -188,6 +192,7 @@ The two systems differ in a few things:
 | Tests opening a port of their own | Allowed, on a network only they can see | Refused: there is no private network to give them |
 | Memory | The command is the first thing the kernel ends when memory runs out | No protection |
 | `/tmp` | A private one, emptied afterwards | Refused; `TMPDIR` and `mktemp` point at a private folder |
+| A copy of the project that a change is tried on | Found at the project's own path, with the project itself out of sight | Found where the copy is, so a build that ties itself to a path, Rust's among them, builds what the project depends on again |
 | Clipboard, keychain, other apps | Not applicable on a server | Refused |
 
 On any system, with or without the sandbox, no command starts on a disk with less than 1 GB free, and a command that fills the disk is ended.
@@ -210,11 +215,10 @@ npm run build
 node packages/cli/dist/main.js run \
   --dir ../some-project \
   --title "Add a slugify helper" \
-  --body "Lowercase, hyphen-separated, no punctuation." \
-  --test "npm test"
+  --body "Lowercase, hyphen-separated, no punctuation."
 ```
 
-It prints the plan and waits for you to approve it (`--yes` skips the question). The event log and the draft pull request text land in `.ensemble/` inside the target directory.
+It reads the project in `--dir` as the app does, says what it found, and installs it with the command it found, in that folder and shut in the sandbox. `--test` and `--test-dir` put your own in place of what it found, and `--no-install` skips the install for a folder that is installed already. This command works in the folder itself, not on a copy. It prints the plan and waits for you to approve it (`--yes` skips the question). The event log and the draft pull request text land in `.ensemble/` inside the target directory.
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
@@ -245,7 +249,7 @@ Point `--dir` at a project that already has code and the team works on that code
 
 `examples/tasklist` is a small project to try this on. The **Live run on the sample project** workflow copies it to a scratch folder, runs the team on the copy, and saves the result with a diff of what changed.
 
-**Live run on one of your projects** does the same with any public repository: it checks the repository out, installs its dependencies, runs the team on a copy, and saves the log and the diff. Nothing is pushed to the other repository. When a project keeps its tests somewhere other than `test/`, say where with `--test-dir`, and give a slow suite more time with `--test-timeout`.
+**Live run on one of your projects** does the same with any public repository: it checks the repository out, runs the team on a copy, and saves the log and a diff of the files the team wrote. Nothing is pushed to the other repository. Its three fields for the install command, the test command and the test folder can be left empty: the project is then read, and installed inside the sandbox. Give a slow suite more time with `--test-timeout`.
 
 ### Measure the reviewer
 
@@ -385,6 +389,8 @@ benchmarks      tasks with hidden checks and reference solutions
 | `core/src/schedule.ts` | When a set of times next comes round, in a time zone and across its clock changes; which of a repository's issues an order takes |
 | `core/src/edits.ts`, `diff.ts` | Applying a developer's edits; the diff a reviewer sees |
 | `core/src/plan.ts` | Deterministic plan checks and wave scheduling |
+| `core/src/project.ts` | Reading a project: what it is built with, the commands for it, where its tests live, its own instructions for agents, and the one environment every command is given |
+| `core/src/reading.ts` | A reading put to use: what a person typed laid over what was found, asking the machine whether it can build the project, and the same reading for a run that is picked up again |
 | `core/src/workspace.ts` | Path-safe file access and command execution |
 | `core/src/sandbox.ts` | The sandbox every command of a run executes in |
 | `core/src/desk.ts` | A desk: the copy of the project a change is tried at, and a developer's commands run at |
@@ -439,7 +445,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | Milestone | Scope |
 | --- | --- |
 | M0 (done) | Orchestrator kernel, scripted provider, CLI, tests |
-| M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux and macOS (done); continuing a stopped or interrupted run from its log (done); other model services, a model per role chosen in Settings and a backup model (done); git worktrees per developer |
+| M1 (in progress) | Ollama provider, `run` command, repository tools, targeted edits and a model per role (done); sandbox for commands on Linux and macOS (done); continuing a stopped or interrupted run from its log (done); other model services, a model per role chosen in Settings and a backup model (done); a project read before the team begins, in a dozen stacks, with its own instructions for agents shown to the team (done); git worktrees per developer |
 | Beyond the factory (started) | An aide to talk to, a wiki it keeps with a graph of its pages, and skills it writes for itself (done); the team handed the wiki pages that answer its request, found by words and by meaning, and looking in the wiki for itself mid-run (done); one key that files a finished run back into it (done); the aide thinking an idea through and putting up a run for you to start (done); the web and connected tool servers (MCP) for the aide and the roles that plan and build, each tool off, asking first or allowed, and the aide reading a project's files (done); runs that start by themselves, at set times or from a labelled issue, and a message to your phone when one needs you, through a Discord channel or ntfy (done); the app in a terminal, as one file it hands out (done); a long conversation summed up so its thread is kept, the aide looking into earlier conversations, and skills put up for you to take away as the shelf grows (done); a bot on Discord to talk to the aide and answer a plan from (done, and not yet tried against Discord itself); the team reading skills, every finished run filed without being asked |
 | M2 (started) | A labelled issue starts a run (done); a finished run opened as a draft pull request on a fork, on a press (done, and not yet tried against GitHub itself); a GitHub App in place of a token |
 | M3 (started) | Web UI: live run view, approving a plan and sending it back, replay, new-run form (done); every screen on one segment display, the phone monitor and Overclock (done); key and daily limit in Settings, owner password on a server (done); benchmark results, team settings, accounts for more than one person |
@@ -457,6 +463,14 @@ benchmarks      tasks with hidden checks and reference solutions
 - A cap on memory comes from the system the app runs under. The server setup sets one for the app and everything it runs. Started by hand on Linux there is only the mark that makes a run's command the first to be ended; on macOS there is nothing.
 - On macOS a test that opens a port of its own, or writes straight to `/tmp`, is refused, so a project that passes on Linux can fail there. The macOS sandbox uses `sandbox-exec`, which Apple marks as deprecated though its own tools still rely on it; it was tested on macOS 26 on Apple silicon only.
 - Installing a project runs that project's install scripts with the network on. They are shut in like everything else, but they can send out whatever is in the copy of the project.
+- What reading a project rests on, so far. A team has been run, with scripted replies and everything else real, on projects in Python, Go, Rust and Node: read, installed, built, each change tried on a copy with no network, tested. Installing and then testing on a copy with no network, with no team, was tried with pnpm, yarn 1, bun, uv, Bundler, Composer, Gradle and Maven. .NET, Elixir, Deno, Poetry and Yarn 2 and later are known by their marks and were never run. All of it was on one Linux machine. No real model has yet worked on a project in any language but JavaScript.
+- A project is read by what is at the top of its folder. A repository that keeps its code in a folder below, with something else at the top or nothing, is read as that something else or not at all. Type its commands then, starting with `cd folder &&`: what the tools fetch is still kept in the run's folder.
+- The commands a project's instructions name are found by where they stand in the text, which can miss one or pick the wrong one. The run's page shows what was taken, and a command you type always wins. Nothing checks that a role read the instructions a folder has of its own.
+- Installing a Java project runs its tests once with the network on, because that is when Maven and Gradle fetch what the tests run with.
+- A desk is a copy of the whole project folder, with what was installed and built. On a disk that cannot share data between copies, a build folder of several gigabytes is copied in full for every change that is tried. On a Mac, a Rust project builds what it depends on again at every desk.
+- A folder is copied the way a fresh clone would give it: what its `.gitignore` leaves out by plain name, and what a language's tools installed, stays behind. A project whose tests need a file it does not commit will not find it. Only the plain lines of a `.gitignore` are read: a name, a name at the top, an ending.
+- A run's commands are told nothing of this machine's proxy or certificates. On a network where the package registries are reached through either, installing a project inside a run fails.
+- Whether a machine can build a project is asked by starting each program the commands need. Nothing checks that it is the version the project wants.
 - The dollar limit works from Ollama's own figures, which arrive late and are read at most every fifteen seconds, so the account can pass it by what was spent in that gap. The token limit bounds the gap, and can itself be passed by the one reply being written when it is reached.
 - The adapters for Anthropic and for services that speak the OpenAI API follow each API's published wire format and have been tried against stand-in services that speak it, over real connections. They have not been tried against the services themselves: no key for one was at hand.
 - The dollar limit reads Ollama's account only. What another service charges is not read, so only the token limit covers it. The price of a model on another service is not known to the app either, so a run's cost shows as zero for it.

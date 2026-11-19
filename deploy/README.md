@@ -262,6 +262,25 @@ What to know:
 - **A run that changed a workflow is not pushed.** Its work is still in the run's page.
 - **It has not been tried against GitHub itself.** It was built and tested against a stand-in for GitHub. The first press on your fork is the first real one, and if GitHub says no, the app shows what it said.
 
+## A project that is not JavaScript
+
+The server is set up with Node and nothing else, which is what a JavaScript or TypeScript project needs. A run on a folder or a repository starts by reading the project: what it is built with, the command that installs it, the command that tests it. A project in a language the server has no tools for is turned away at once, with the name of the program that is missing, and no run is made of it.
+
+To let the team work on such a project, install that language's tools for every account on the server. In the droplet's **Recovery Console**, signed in as `root`, the ones Ubuntu itself has are one line. Take only what you need:
+
+```
+apt-get install -y python3-venv          # Python
+apt-get install -y golang-go             # Go
+apt-get install -y cargo                 # Rust
+apt-get install -y default-jdk maven     # Java
+```
+
+Nothing has to be restarted. The check-up under **If it does not come up** then lists the languages a run can be made on. Tools you install for one account only, such as Rust through `rustup` in root's home folder, are not found: a run's commands cannot see into a home folder other than the app's own.
+
+A compiler wants more memory than a small server may have. The cap this setup puts on the app and everything it runs ends a build that goes past it, and the run's page then shows the project's first build as failed, with what it printed.
+
+None of these lines has been run on a server yet. The reading, the installs and the test runs were tried on the machine the app is developed on.
+
 ## If the server is too small for desks
 
 Before a reviewer reads a developer's change, the app copies the run's project to a desk and runs the project's tests there, and a developer can run commands at its own desk. Each desk is a whole copy of the project, with what it installed, and is removed when its task is done. A small project costs nothing to speak of. A project whose installed packages run to gigabytes takes that much disk again for each task being worked on, and the time to copy it.
@@ -307,7 +326,7 @@ runuser -u ensemble -- setpriv --no-new-privs env -i PATH=/usr/bin:/bin HOME=/va
   --server "http://$(sed -n 's/^ENSEMBLE_LISTEN=//p' /etc/ensemble/env):4317"
 ```
 
-It runs as the app's own account, the way the app does, and marks each thing `ok`, `note` or `FIX`: Node, git, the sandbox, the file the settings are kept in, whether the model service answers the key that is saved, and whether the app answers at its address. It changes nothing and prints no key. This command has not been run on a server yet: it was tried on the machine the app is developed on.
+It runs as the app's own account, the way the app does, and marks each thing `ok`, `note` or `FIX`: Node, git, the sandbox, the languages a run can be made on, the file the settings are kept in, whether the model service answers the key that is saved, and whether the app answers at its address. It changes nothing and prints no key. This command has not been run on a server yet: it was tried on the machine the app is developed on.
 
 ## How this setup was checked
 
