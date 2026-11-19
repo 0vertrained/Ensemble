@@ -143,6 +143,52 @@ describe("continuing a run that stopped", () => {
     expect(ofType(events, "artifact.accepted").filter((e) => e.kind === "task_plan")).toHaveLength(1);
   });
 
+  it("keeps an answer to the plan that is given before a run that was picked up is back at its plan", async () => {
+    const { manager, post } = await boot();
+    const run = (await (await post("/api/runs", { source: "demo" })).json()) as RunSummary;
+    const first = await follow(manager, run.id, async (event) => {
+      if (event.type === "approval.requested") await post(`/api/runs/${run.id}/stop`);
+    });
+    expect(first.at(-1)).toMatchObject({ type: "run.finished", status: "failed", reason: "stopped by you" });
+
+    // The page shows the plan the run stopped on from the first moment, with its keys. A press in that moment
+    // is an answer to the same plan, and the run takes it when it gets there.
+    await manager.continue(run.id);
+    manager.approve(run.id, { approved: true });
+    // One answer is kept, not two: a second press is told the run is not waiting.
+    expect(() => manager.approve(run.id, { approved: true })).toThrow(/not waiting for an answer to its plan/);
+    const events = await follow(manager, run.id);
+    expect(events.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
+    expect(ofType(events, "approval.requested")).toHaveLength(1);
+    expect(ofType(events, "approval.resolved")).toMatchObject([{ approved: true, by: "you" }]);
+
+    // Once the run is back at its plan and has asked, one press answers and a second is told so. It is not kept
+    // for whatever the run asks next: the log has not caught up with the first press yet, and that is no reason.
+    const twice = (await (await post("/api/runs", { source: "demo" })).json()) as RunSummary;
+    await follow(manager, twice.id, async (event) => {
+      if (event.type === "approval.requested") await post(`/api/runs/${twice.id}/stop`);
+    });
+    await manager.continue(twice.id);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    manager.approve(twice.id, { approved: true });
+    expect(() => manager.approve(twice.id, { approved: true })).toThrow(/not waiting for an answer to its plan/);
+    const pressed = await follow(manager, twice.id);
+    expect(pressed.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
+    expect(ofType(pressed, "approval.resolved")).toHaveLength(1);
+
+    // A run that was picked up with no plan waiting has nothing to answer, early or not.
+    const other = (await (await post("/api/runs", { source: "demo" })).json()) as RunSummary;
+    await follow(manager, other.id, async (event) => {
+      if (event.type === "stage.started" && event.stage === "architecture") await post(`/api/runs/${other.id}/stop`);
+    });
+    await manager.continue(other.id);
+    expect(() => manager.approve(other.id, { approved: true })).toThrow(/not waiting for an answer to its plan/);
+    const rest = await follow(manager, other.id, async (event) => {
+      if (event.type === "approval.requested") await post(`/api/runs/${other.id}/approval`, { approved: true });
+    });
+    expect(rest.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
+  });
+
   it("starts a run again as a new run, with what the first was given", async () => {
     const { manager, post, shop, dataDir } = await boot(() => new ScriptedProvider(shopScript()));
     const request = { source: "folder", folder: shop, title: "Add discount codes", body: "SAVE10 takes 10% off.", testCommand: "node --test", maxModelCalls: 40 };

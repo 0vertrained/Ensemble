@@ -260,6 +260,13 @@ interface ActiveRun {
   listeners: Set<(message: RunMessage) => void>;
   abort: AbortController;
   decide?: (decision: ApprovalDecision) => void;
+  /**
+   * An answer to the plan that came after the run was picked up and before it was back at its plan. A run that
+   * goes on shows the plan it stopped on at once, and takes a moment to come back to it.
+   */
+  early?: ApprovalDecision;
+  /** True once the run has asked for an answer to its plan since it began or was picked up. */
+  asked?: boolean;
   /** The tools an agent has asked for that wait on the person's yes or no, each with how to give it. */
   asks: Map<string, (decision: PermitDecision) => void>;
   /** What a person can do to the run's agents, once the run has started. */
@@ -797,7 +804,13 @@ export class RunManager {
       signal: run.abort.signal,
       approve: () =>
         new Promise<ApprovalDecision>((resolve) => {
-          run.decide = resolve;
+          // An answer that was given while the run was on its way back here is the answer. Once the run has
+          // asked, an answer is only ever to a question that is open.
+          const kept = run.early;
+          delete run.early;
+          run.asked = true;
+          if (kept !== undefined) resolve(kept);
+          else run.decide = resolve;
         }),
       // A tool that changes something outside the project waits here until the person answers on their page.
       permit: (request) =>
@@ -1085,13 +1098,21 @@ export class RunManager {
   approve(id: string, decision: { approved: boolean; note?: string }, via?: string): void {
     this.dir(id);
     const run = this.active.get(id);
-    if (run?.decide === undefined) throw new RunError(409, "This run is not waiting for an answer to its plan.");
+    // A run that was picked up again while its plan waited shows that plan from the first moment, and is back
+    // at it a moment later. An answer given in between is to the same plan, so it is kept for the run.
+    const onItsWay = run !== undefined && run.decide === undefined && run.early === undefined && run.asked !== true && run.continuedAt !== undefined && standing(run.events).waiting;
+    if (run === undefined || (run.decide === undefined && !onItsWay)) throw new RunError(409, "This run is not waiting for an answer to its plan.");
     const note = decision.note?.trim() ?? "";
     if (!decision.approved && note === "") throw new RunError(400, "Say what should change, so the team knows why the plan was declined.");
-    const decide = run.decide;
-    delete run.decide;
     // It is the owner's answer wherever they gave it. Where that was not the app itself, the log says where.
-    decide({ approved: decision.approved, by: "you", ...(note === "" ? {} : { note }), ...(via === undefined ? {} : { via }) });
+    const answer: ApprovalDecision = { approved: decision.approved, by: "you", ...(note === "" ? {} : { note }), ...(via === undefined ? {} : { via }) };
+    const decide = run.decide;
+    if (decide === undefined) {
+      run.early = answer;
+      return;
+    }
+    delete run.decide;
+    decide(answer);
   }
 
   /**
@@ -1158,6 +1179,7 @@ export class RunManager {
   private end(run: ActiveRun, reason?: string): void {
     // Stopping is not an answer to the plan. A run stopped while its plan waits can be continued, and asks again.
     delete run.decide;
+    delete run.early;
     run.abort.abort(reason);
   }
 
