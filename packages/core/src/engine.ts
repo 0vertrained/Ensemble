@@ -34,7 +34,9 @@ import { renderChange } from "./diff.js";
 import { resolveChange } from "./edits.js";
 import { RunStopped } from "./errors.js";
 import { MemoryEventStore, Recorder, type EndCause, type EventBody, type EventStore, type RunEvent, type RunStatus, type StageName } from "./events.js";
+import { CodeMap } from "./codemap.js";
 import { computeWaves, planProblems } from "./plan.js";
+import type { Embedder } from "./retrieval.js";
 import { isTestPath, whereTestsGo, type Origin, type PassedOver } from "./project.js";
 import { projectEvent } from "./reading.js";
 import { inert } from "./inert.js";
@@ -93,6 +95,11 @@ export interface TeamConfig {
   commands: boolean;
   /** How long one command a developer runs at its desk may take. */
   commandTimeoutMs: number;
+  /**
+   * Give the team a map of the code: what each file defines, shown to the roles that design, build and test,
+   * and asked by them. Off, they list, read and search as they did before there was one.
+   */
+  codeMap: boolean;
 }
 
 export const DEFAULT_CONFIG: TeamConfig = {
@@ -112,6 +119,7 @@ export const DEFAULT_CONFIG: TeamConfig = {
   trial: true,
   commands: true,
   commandTimeoutMs: 60_000,
+  codeMap: true,
 };
 
 export type TeamConfigInput = Partial<Omit<TeamConfig, "budget" | "limits" | "models">> & {
@@ -127,11 +135,18 @@ export type TeamConfigInput = Partial<Omit<TeamConfig, "budget" | "limits" | "mo
  */
 const desksByDefault = (): boolean => (process.env["ENSEMBLE_DESKS"] ?? "").trim().toLowerCase() !== "off";
 
+/**
+ * Whether the team is given a map of the code when a run's own configuration does not say: it is, unless the
+ * machine has it switched off with ENSEMBLE_MAP=off. Running the same tasks both ways says what the map buys.
+ */
+const mapByDefault = (): boolean => (process.env["ENSEMBLE_MAP"] ?? "").trim().toLowerCase() !== "off";
+
 export function resolveConfig(input: TeamConfigInput = {}): TeamConfig {
   const config: TeamConfig = {
     ...DEFAULT_CONFIG,
     trial: desksByDefault(),
     commands: desksByDefault(),
+    codeMap: mapByDefault(),
     ...input,
     budget: { ...DEFAULT_CONFIG.budget, ...input.budget },
     limits: { ...DEFAULT_CONFIG.limits, ...input.limits },
@@ -237,6 +252,11 @@ export interface RunOptions {
    * given none.
    */
   outside?: (role: RoleId) => readonly ToolBox[];
+  /**
+   * Makes embeddings, where the model service can. With it the passages of code a role asks for are put in
+   * order by meaning as well as by words. Without it they are found by words, which always works.
+   */
+  embedder?: Embedder;
   /**
    * Puts a tool that changes something outside the project to the owner, and settles with their yes or no.
    * Without it nobody can be asked, and no such tool is run.
@@ -391,6 +411,8 @@ class TeamRun {
   /** Set when the run starts in a repository that already has files. An empty one has nothing to look at. */
   private tools: ToolBox | undefined;
   private qaTools: ToolBox | undefined;
+  /** The map of the project's code, when the run has a project to map. Made by the harness, with no model. */
+  private codeMap: CodeMap | undefined;
   /** The files that were in the repository when the run started. */
   private startFiles: readonly string[] = [];
   /** The latest change for each task that passed review. Only these are in the workspace. */
@@ -638,13 +660,12 @@ class TeamRun {
       this.startFiles = (await this.workspace.list(20_000)).filter((p) => !isSensitivePath(p));
     }
     if (this.startFiles.length > 0) {
-      this.tools = new RepoTools(this.workspace);
+      const map = this.config.codeMap ? { map: (this.codeMap = new CodeMap(this.workspace, { embedder: this.options.embedder })) } : {};
+      this.tools = new RepoTools(this.workspace, map);
       // QA tests what was required, not what was built, so the files this run changes stay closed to it.
       this.qaTools = new RepoTools(this.workspace, {
-        hidden: (path) =>
-          this.plan?.tasks.some((t) => t.files.includes(path)) === true
-            ? `${path} is part of the change you are testing. Write tests from the requirements and contracts, not from the code.`
-            : undefined,
+        hidden: (path) => (this.changing(path) ? `${path} is part of the change you are testing. Write tests from the requirements and contracts, not from the code.` : undefined),
+        ...map,
       });
     }
     this.readProject();
@@ -830,8 +851,23 @@ class TeamRun {
     return { title: "The request", body: `${title}\n\n${body}`, untrusted: true };
   }
 
+  /** Whether a file is one this run's plan changes. Such a file is closed to QA. */
+  private changing(path: string): boolean {
+    return this.plan?.tasks.some((t) => t.files.includes(path)) === true;
+  }
+
   private async repoSection(): Promise<ContextSection> {
-    const files = await this.workspace.list();
+    const files = await this.workspace.list(REPO_LISTING_LIMIT + 1);
+    if (files.length > REPO_LISTING_LIMIT && this.codeMap !== undefined) {
+      // The first few hundred names of a large project, in the order of the alphabet, say little about it. Its
+      // folders, with how much each holds, say where things are.
+      const all = await this.workspace.list(20_000);
+      return {
+        title: "The repository's folders",
+        body: `${all.length >= 20_000 ? "More than 20,000" : all.length.toLocaleString("en-US")} files, too many to list. Each folder, with how many files are in it and below it:\n${(await this.codeMap.folders()).join("\n")}\n(list a folder to see its files)`,
+        untrusted: true,
+      };
+    }
     const shown = files.slice(0, REPO_LISTING_LIMIT);
     if (files.length > shown.length) shown.push(`(and more files; list a directory to see the rest)`);
     return {
@@ -839,6 +875,20 @@ class TeamRun {
       body: files.length > 0 ? shown.join("\n") : "(the repository is empty)",
       untrusted: true,
     };
+  }
+
+  /**
+   * The part of the map of the code nearest to a piece of work: the files whose words answer it, each with what
+   * it defines and on which line. A role starts from there, and spends its looks on reading what it needs.
+   * Nothing where the run has no project, or where nothing on the map has a word in common with the work.
+   */
+  private async mapSection(about: string, options: { first?: readonly string[]; allowed?: (path: string) => boolean } = {}): Promise<ContextSection[]> {
+    if (this.codeMap === undefined) return [];
+    const body = await this.codeMap.render(about, options).catch(() => "");
+    if (body === "") return [];
+    // A map that holds part of a project says so, or what is not on it would be taken to be absent.
+    const part = this.codeMap.status().partial ? "\n(The map holds part of this project, which is larger than it reads. search looks through every file.)" : "";
+    return [{ title: "A map of the code nearest to this work: each file, then what it defines and on which line", body: `${body}${part}`, untrusted: true }];
   }
 
   /** Spread into an agent call to give it repository tools when the run has a repository to look at. */
@@ -1054,7 +1104,14 @@ class TeamRun {
             `really is, with the names and signatures it already has, plus what this change adds to it. Reuse ` +
             `what is there and follow its structure; do not invent functions the code does not have.`) +
         this.wikiNote(),
-      context: [...requirementSections(this.must(this.prd)), await this.repoSection(), ...this.projectRules, ...this.wikiPages, ...this.wikiIndex],
+      context: [
+        ...requirementSections(this.must(this.prd)),
+        await this.repoSection(),
+        ...(await this.mapSection(`${this.options.request.title}\n${this.options.request.body}\n${json(this.must(this.prd))}`)),
+        ...this.projectRules,
+        ...this.wikiPages,
+        ...this.wikiIndex,
+      ],
       ...this.kit("architect", this.tools),
       // A contract for a file the architect never opened is a guess, and QA writes its tests from contracts.
       ground: (a) => {
@@ -1225,6 +1282,8 @@ class TeamRun {
     try {
       for (;;) {
         const context: ContextSection[] = [...this.specSections(), ...this.projectRules, ...this.wikiPages, { title: "Your task", body: json(task) }];
+        // What the task's own files define is shown in full below. The map is for what is around them.
+        context.push(...(await this.mapSection(`${task.title}\n${task.description}`, { allowed: (path) => !task.files.includes(path) })));
         const upstream = await this.existingFiles(
           [...new Set(dependencies.flatMap((d) => (this.approved.get(d.id)?.files ?? []).map((f) => f.path)))].filter(
             (p) => !task.files.includes(p),
@@ -1497,6 +1556,8 @@ class TeamRun {
     const related = existing.filter((p) => stems.some((stem) => p.includes(stem)));
     const examples = related.length > 0 ? related.slice(0, 2) : existing.slice(0, 1);
     const context: ContextSection[] = [...this.specSections(), await this.repoSection(), ...this.projectRules, ...this.wikiPages];
+    // QA is shown no file the run changes, on its map as anywhere else: it tests what was required.
+    context.push(...(await this.mapSection(json(prd.acceptanceCriteria), { first: examples, allowed: (path) => !this.changing(path) })));
     if (previous) context.push({ title: "Your previous suite", body: renderFiles(previous.files) });
     if (corrections.length > 0) {
       context.push({ title: "What must change", body: corrections.map((c) => `- ${c}`).join("\n") });

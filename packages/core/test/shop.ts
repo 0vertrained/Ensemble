@@ -1,4 +1,4 @@
-import { ScriptedProvider, runTeam, type RunResult, type ScriptedReply, type Workspace } from "../src/index.js";
+import { ScriptedProvider, runTeam, type RunResult, type ScriptedReply, type TeamConfigInput, type Workspace } from "../src/index.js";
 import { approveAll, tempWorkspace } from "./helpers.js";
 
 /**
@@ -118,14 +118,18 @@ export function shopScript(): Record<string, ScriptedReply[]> {
 
 export async function runShop(
   script: Record<string, ScriptedReply[]> = {},
+  /** The shop to run in, when it is not the plain one. */
+  given?: Workspace,
+  /** What this run is configured with beyond the usual. */
+  config: TeamConfigInput = {},
 ): Promise<{ result: RunResult; provider: ScriptedProvider; workspace: Workspace }> {
-  const workspace = await shop();
+  const workspace = given ?? (await shop());
   const provider = new ScriptedProvider({ ...shopScript(), ...script });
   const result = await runTeam({
     request: { title: "Add discount codes", body: "total should accept a discount code. SAVE10 takes 10% off." },
     workspace,
     provider,
-    config: { developers: 2, testCommand: "node --test", models: { fast: "f", strong: "s" } },
+    config: { developers: 2, testCommand: "node --test", models: { fast: "f", strong: "s" }, ...config },
     approve: approveAll,
   });
   return { result, provider, workspace };
