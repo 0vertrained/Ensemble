@@ -296,6 +296,17 @@ systemctl restart ensemble
 
 No change is then tried before review and developers run no commands: runs work as they did before there were desks. A run that was going when the app restarts is picked up again.
 
+## If every job should go to the whole team
+
+A run's team is sized to its job: the harness counts the architect's design, and a small job goes to one developer, who writes the change and its tests, and a reviewer. The start form can ask for the whole team on any one run. To have the whole team on every run that does not say otherwise, in the droplet's **Recovery Console**, signed in as `root`:
+
+```
+printf 'ENSEMBLE_TEAM=whole\n' >> /etc/ensemble/env
+systemctl restart ensemble
+```
+
+A run that was going when the app restarts is picked up again, and keeps the size it was given.
+
 ## If the key cannot make embeddings
 
 The wiki is always searched by its words. Search by meaning, which also finds a page that says the right thing in other words, needs the model service to make embeddings, and a key that is allowed chat is not always allowed those. **Settings** → **Wiki search** says which you have, and gives the service's own answer when it refused. The same embeddings put a project's code in order when a role of the team searches it, so that search goes by words as well when they cannot be had.
