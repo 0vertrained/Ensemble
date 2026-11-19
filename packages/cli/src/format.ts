@@ -49,6 +49,10 @@ export function describe(event: RunEvent): string | null {
       return `READ   ${event.stack ?? "a project nothing was recognised in"}: tests \`${event.test.command}\` (${event.test.from})${event.rules === undefined ? "" : event.rules.path === "" ? `, rules in ${event.rules.more} of its folders` : `, rules from ${event.rules.path}`}`;
     case "project.built":
       return `BUILT  \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.timedOut ? " (ran out of time)" : ""}`;
+    case "team.sized":
+      return `TEAM   ${event.size === "small" ? "a small job, for one developer and a reviewer" : "the whole team"}: ${event.why}${event.by === "you" ? " (asked for)" : " (counted by the harness)"}`;
+    case "plan.made":
+      return `PLAN   made by the harness from the design: ${event.plan.tasks.map((task) => task.id).join(", ")}`;
     case "code.mapped":
       return `MAP    ${event.files} ${event.files === 1 ? "file" : "files"} of code, ${event.symbols} ${event.symbols === 1 ? "definition" : "definitions"}${event.partial ? " (part of the project: it is larger than the map holds)" : ""}`;
     case "approval.requested":

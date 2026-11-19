@@ -518,6 +518,15 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
       return {
         text: `  built once before the team began: ${clip(oneLine(event.command), 60)} ${event.exitCode === 0 && !event.timedOut ? "passed" : event.timedOut ? "ran out of time" : `failed (exit ${event.exitCode ?? "?"})`}, ${(event.durationMs / 1000).toFixed(1)} s${event.exitCode === 0 && !event.timedOut ? "" : ". The run goes on from a project that is not built"}`,
       };
+    case "team.sized":
+      return {
+        text:
+          event.size === "small"
+            ? `  a small job, for one developer and a reviewer: ${event.by === "you" ? "the short path was asked for" : clip(oneLine(event.why), 160)}`
+            : `  a job for the whole team: ${clip(oneLine(event.why), 160)}`,
+      };
+    case "plan.made":
+      return { text: `  the harness made the plan from the design: ${plural(event.plan.tasks.length, "task")}` };
     case "code.mapped":
       return { text: `  the team has a map of the code: ${plural(event.files, "file")}, ${plural(event.symbols, "definition")}${event.partial ? ". That is part of the project, which is larger than the map holds" : ""}` };
     case "wiki.consulted":
@@ -559,6 +568,8 @@ export function readRun(events: readonly RunEvent[]): {
   title: string;
   body: string;
   plan?: PlanTask[];
+  /** Who works on the job, where the team is sized to it. */
+  team?: { size: "small" | "whole"; by: "harness" | "you"; why: string };
   planWaits: boolean;
   asks: { id: string; agent: string; server: string; tool: string; arguments: string }[];
   /** What the request asks for that the team said it has no way to do, each with the reason. */
@@ -568,6 +579,7 @@ export function readRun(events: readonly RunEvent[]): {
   let title = "";
   let body = "";
   let plan: PlanTask[] | undefined;
+  let team: { size: "small" | "whole"; by: "harness" | "you"; why: string } | undefined;
   let planWaits = false;
   let cannotDo: { asked: string; why: string }[] = [];
   const asks = new Map<string, { id: string; agent: string; server: string; tool: string; arguments: string }>();
@@ -582,14 +594,16 @@ export function readRun(events: readonly RunEvent[]): {
     } else if (event.type === "artifact.accepted" && event.kind === "task_plan") {
       const tasks = (event.artifact as { tasks?: unknown }).tasks;
       if (Array.isArray(tasks)) plan = tasks as PlanTask[];
-    } else if (event.type === "approval.requested") planWaits = true;
+    } else if (event.type === "plan.made") plan = event.plan.tasks;
+    else if (event.type === "team.sized") team = { size: event.size, by: event.by, why: event.why };
+    else if (event.type === "approval.requested") planWaits = true;
     else if (event.type === "approval.resolved" || event.type === "run.finished") planWaits = false;
     else if (event.type === "tool.asked") asks.set(event.ask, { id: event.ask, agent: event.agent, server: event.server, tool: event.tool, arguments: event.arguments });
     else if (event.type === "tool.answered") asks.delete(event.ask);
     if (event.type === "run.finished" || event.type === "run.resumed") asks.clear();
   }
   const last = events.at(-1);
-  return { title, body, ...(plan === undefined ? {} : { plan }), planWaits, asks: [...asks.values()], cannotDo, ...(last === undefined ? {} : { last }) };
+  return { title, body, ...(plan === undefined ? {} : { plan }), ...(team === undefined ? {} : { team }), planWaits, asks: [...asks.values()], cannotDo, ...(last === undefined ? {} : { last }) };
 }
 
 /** Where a person gave an answer, when that was not the app itself. */
@@ -958,6 +972,12 @@ export class Terminal {
       }
       this.say();
     }
+    if (read.team?.size === "small") {
+      // Said before the tasks: it is what a yes to this plan agrees to.
+      this.say(wrap("A small job: one developer writes the change and its tests, and a reviewer reads both. The tech lead, the designer and QA sit this one out.", this.width));
+      this.say(this.paint.dim(wrap(read.team.by === "you" ? "The short path was asked for when the run was started." : `The harness counted the design to decide: ${clip(oneLine(read.team.why), 200)}.`, this.width)));
+      this.say();
+    }
     for (const task of read.plan) {
       this.say(`${this.paint.bold(oneLine(task.id))}  ${wrap(oneLine(task.title), this.width - 6).replaceAll("\n", "\n      ")}`);
       this.say(wrap(oneLine(task.description), this.width, "      "));
@@ -973,7 +993,9 @@ export class Terminal {
     const read = readRun(await this.eventsOf(run.id));
     if (!run.live || !read.planWaits) throw new ApiError(409, `"${clip(oneLine(run.title), 60)}" has no plan waiting for an answer.`);
     const short = read.cannotDo.length === 0 ? "" : ` It says it cannot do ${read.cannotDo.length === 1 ? "one thing" : `${read.cannotDo.length} things`} you asked for: /plan says which.`;
-    if (!(await this.confirm(`Approve the plan of "${clip(oneLine(run.title), 60)}", ${plural(read.plan?.length ?? 0, "task")}?${short} The team starts writing code.`))) return this.note("Left as it is.");
+    // On a small job a yes gives the work to one developer, tests and all, and that is said where the yes is asked for.
+    const who = read.team?.size === "small" ? " It is a small job: one developer writes the change and its tests, and a reviewer reads both." : " The team starts writing code.";
+    if (!(await this.confirm(`Approve the plan of "${clip(oneLine(run.title), 60)}", ${plural(read.plan?.length ?? 0, "task")}?${short}${who}`))) return this.note("Left as it is.");
     await this.post(`/api/runs/${run.id}/approval`, { approved: true });
     this.say("Approved. /watch follows the team.");
   }

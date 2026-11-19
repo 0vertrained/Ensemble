@@ -208,6 +208,8 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
   let modelSeconds = 0;
   let limits: { maxModelCalls: number; maxTokens: number } | undefined;
   let criteria = 0;
+  /** Whether the job was sized as small, for one developer and a reviewer. */
+  let small = false;
 
   for (const event of events) {
     switch (event.type) {
@@ -288,6 +290,13 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
         if (event.kind === "prd" && Array.isArray(artifact?.acceptanceCriteria)) criteria = artifact.acceptanceCriteria.length;
         break;
       }
+      case "team.sized":
+        small = event.size === "small";
+        break;
+      case "plan.made":
+        // A small job's plan, which no role wrote: its one task still has a name to show.
+        for (const task of event.plan.tasks) titles.set(task.id, task.title);
+        break;
       case "task.assigned":
         owner.set(event.taskId, event.agent);
         at(event.agent).assigned.add(event.taskId);
@@ -394,9 +403,12 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
 
   const seats = SEATS.map((plan, index): Seat => {
     const track = tracks.get(plan.id) ?? fresh();
-    const present = status !== "idle" && !(plan.id === "designer" && designSkipped);
+    // A small job is one developer's and a reviewer's: the tech lead, the designer and QA are not on it.
+    const offThisJob = small && (plan.id === "tech-lead" || plan.id === "designer" || plan.id === "qa");
+    const present = status !== "idle" && !(plan.id === "designer" && designSkipped) && !offThisJob;
     const finished = over || stages.get(plan.until) === "done" || stages.get(plan.until) === "skipped";
-    const atGate = gateOpen && plan.id === "tech-lead";
+    // The plan waits at the seat of whoever it came from: the tech lead, or on a small job the architect, whose design it is.
+    const atGate = gateOpen && plan.id === (small ? "architect" : "tech-lead");
     // An agent that waits for a yes or a no about a tool needs a person as much as the plan does.
     const wants = over ? undefined : track.wants;
     const working = track.inTurn && !over;
@@ -435,6 +447,7 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
       if (track.attempt > 1) task = `${task} Try ${track.attempt}.`;
       next = NEXT[track.kind ?? ""] ?? "Hands it on";
       if (track.kind === "architecture" && designSkipped) next = "Tech lead plans the work";
+      if (small && track.kind === "change_set") next = "Harness tries it, then the reviewer reads it";
     } else if (state === "done") {
       task = plan.done;
       if (plan.id === "product-owner" && criteria > 0) task = `Wrote ${criteria} acceptance criteria.`;

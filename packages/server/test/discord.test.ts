@@ -595,6 +595,20 @@ describe("words on their way to Discord", () => {
     expect(discordText("No link [here] (at all).")).toBe("No link [here] (at all).");
   });
 
+  it("says with the plan of a small job who will work on it, since that is what a yes agrees to", () => {
+    const at = { runId: "r", at: "2026-11-19T00:00:00.000Z" };
+    const sized = { type: "team.sized", size: "small", by: "harness", why: "its design changes one file and names one test file to prove it", seq: 7, ...at } as RunEvent;
+    const made = { type: "plan.made", plan: { tasks: [{ id: "T-1", title: "Add the slug function", description: "One module.", files: ["src/slug.js", "test/slug.test.js"], dependsOn: [], criteria: ["AC-1"] }] }, seq: 8, ...at } as RunEvent;
+    expect(planSays("Add slugs", [sized, made])).toBe(
+      '**A plan is waiting for you**\n"Add slugs": the team has a plan of one task. No code is written until you approve it.\n\n`T-1` Add the slug function\n\n' +
+        "A small job: one developer writes the change and its tests, and a reviewer reads both. The tech lead, the designer and QA sit this one out.",
+    );
+    // A job the harness gave to the whole team is said as any plan is.
+    const whole = { ...sized, size: "whole", why: "its design changes 7 files" } as RunEvent;
+    const plan = { type: "artifact.accepted", role: "tech_lead", agent: "tech-lead", kind: "task_plan", artifact: { tasks: [{ id: "T-1", title: "Add the slug function" }] }, seq: 9, ...at } as RunEvent;
+    expect(planSays("Add slugs", [whole, plan])).not.toContain("A small job");
+  });
+
   it("says with a plan what its work will be checked with, where the run's project was read", () => {
     const at = { runId: "r", at: "2026-11-19T00:00:00.000Z" };
     const plan = { type: "artifact.accepted", role: "tech_lead", agent: "tech-lead", kind: "task_plan", artifact: { tasks: [{ id: "T-1", title: "Add the slug function" }] }, seq: 9, ...at } as RunEvent;

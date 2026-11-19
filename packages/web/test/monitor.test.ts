@@ -6,6 +6,7 @@ import path from "node:path";
 import { pickRun, wiresOf, wrap } from "../src/monitor/layout.js";
 import { Meter } from "../src/monitor/meter.js";
 import { LOG_CHARS, SEAT_IDS, buildMonitor, firstSeat, headline, logLine, seatOf, wrapLog, type MonitorView } from "../src/monitor/model.js";
+import { smallEvents } from "./small.js";
 
 async function demoEvents(): Promise<RunEvent[]> {
   const workspace = await Workspace.open(await mkdtemp(path.join(tmpdir(), "ensemble-monitor-")));
@@ -370,6 +371,24 @@ describe("an agent that waits to use a tool, on the monitor", () => {
   it("writes what was looked up outside the project in the agent's log, in the display's short words", () => {
     const view = buildMonitor(and(working, { type: "tool.used", role: "developer", agent: dev, tool: "web_search", target: "mock timers", ok: true, chars: 9 }, { type: "tool.used", role: "developer", agent: dev, tool: "mcp", target: "tracker.search", ok: false, chars: 0 }));
     expect(seat(view, dev).log.slice(-2).map((line) => line.t)).toEqual(["> web? mock timers", "[fail] tool tracker.search"]);
+  });
+
+  it("leaves the seats of a small job's absent roles unlit, and puts its plan to you at the architect's seat", async () => {
+    const small = await smallEvents();
+    const done = buildMonitor(small);
+    // One developer and a reviewer did the work. The tech lead, the designer and QA were never on it.
+    const lit = (view: MonitorView): string[] => view.seats.filter((one) => one.present).map((one) => one.id);
+    expect(lit(done)).toEqual(["product-owner", "architect", "reviewer", "developer-1", "developer-2", "security", "release"]);
+    expect(seat(done, "developer-1").task).toBe("Landed 1 task.");
+    expect(seat(done, "developer-2").task).toBe("Had no task this run.");
+    // The plan is the design, so it waits where the design came from.
+    const waiting = buildMonitor(small.slice(0, small.findIndex((event) => event.type === "approval.requested") + 1));
+    expect(seat(waiting, "architect")).toMatchObject({ state: "gate", task: "The plan is ready. Waiting for you to approve it." });
+    expect(seat(waiting, "tech-lead").present).toBe(false);
+    expect(headline(waiting).text).toBe(headline(buildMonitor(upTo((event) => event.type === "approval.requested"))).text);
+    // While its one task is being written, the developer's seat names it.
+    const writing = buildMonitor(small.slice(0, small.findIndex((event) => event.type === "agent.called" && event.kind === "change_set") + 1));
+    expect(seat(writing, "developer-1")).toMatchObject({ state: "work", task: "Writing T-1: A slug helper.", next: "Harness tries it, then the reviewer reads it" });
   });
 
   it("writes what was asked of the map of the code in the agent's log, in the display's short words", () => {

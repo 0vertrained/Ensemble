@@ -243,7 +243,13 @@ export function runDigest(events: readonly RunEvent[]): string {
   if (architecture !== undefined) {
     lines.push(`\n## Architecture\n${architecture.approach ?? ""}\n${(architecture.decisions ?? []).map((d) => `- ${d.title}: ${d.decision} (${d.rationale})`).join("\n")}`);
   }
-  const plan = latest.get("task_plan") as { tasks?: { id: string; title: string; files: string[] }[] } | undefined;
+  const sized = events.findLast((event) => event.type === "team.sized");
+  if (sized?.type === "team.sized") {
+    lines.push(`\n## Team\n${sized.size === "small" ? "A small job: one developer wrote the change and its tests, and a reviewer read both. No tech lead, designer or QA was asked." : "The whole team."} ${sized.by === "you" ? "The short path was asked for." : `The harness counted the design: ${sized.why}.`}`);
+  }
+  // The plan a tech lead wrote, or on a small job the one the harness made from the design.
+  const made = events.findLast((event) => event.type === "plan.made");
+  const plan = (made?.type === "plan.made" ? made.plan : latest.get("task_plan")) as { tasks?: { id: string; title: string; files: string[] }[] } | undefined;
   if (plan !== undefined) lines.push(`\n## Plan\n${(plan.tasks ?? []).map((t) => `- ${t.id} ${t.title} (${t.files.join(", ")})`).join("\n")}`);
   const rework = events.filter((e) => e.type === "rework.requested");
   if (rework.length > 0) lines.push(`\n## What was sent back\n${rework.map((e) => (e.type === "rework.requested" ? `- ${e.taskId}, by the ${e.source === "tests" ? "tests" : "reviewer"}: ${e.reasons.join(" ")}` : "")).join("\n")}`);

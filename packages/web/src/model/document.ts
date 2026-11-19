@@ -163,6 +163,10 @@ export interface RunDocument {
   project?: ProjectView;
   /** The map of the code the team looks things up in, as it stood when the team began. */
   codeMap?: { files: number; symbols: number; partial: boolean };
+  /** Who works on this job, where the team is sized to it: a small job goes to one developer and a reviewer. */
+  team?: { size: "small" | "whole"; by: "harness" | "you"; why: string };
+  /** Who made the plan: the tech lead, or on a small job the harness, from the design. */
+  planBy?: "harness";
   /** Each time the run was picked up after it had stopped. */
   resumes: { seq: number; at: string; by: "you" | "restart"; note?: string }[];
   /** Each time a model did not answer and the call went to the next in line: whose call, which models, and what the first one's service said. */
@@ -472,6 +476,14 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         break;
       case "code.mapped":
         doc.codeMap = { files: event.files, symbols: event.symbols, partial: event.partial };
+        break;
+      case "team.sized":
+        doc.team = { size: event.size, by: event.by, why: event.why };
+        break;
+      case "plan.made":
+        // The plan of a small job: the same tasks a tech lead's plan holds, and no role's work.
+        doc.tasks = event.plan.tasks.map((t) => ({ ...t, ink: "d1", state: "waiting", drafts: [], reopened: [] }));
+        doc.planBy = "harness";
         break;
       case "approval.requested":
         doc.approval = { state: "waiting" };

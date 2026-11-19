@@ -171,10 +171,14 @@ export function discordParts(text: string, most = MOST): string[] {
 }
 
 /** The plan of a run and what the team said it cannot do, read out of the run's log. */
-function planOf(events: readonly RunEvent[]): { tasks: { id: string; title: string }[]; cannotDo: { asked: string; why: string }[] } {
+function planOf(events: readonly RunEvent[]): { tasks: { id: string; title: string }[]; cannotDo: { asked: string; why: string }[]; small: boolean } {
   let tasks: { id: string; title: string }[] = [];
   let cannotDo: { asked: string; why: string }[] = [];
+  let small = false;
   for (const event of events) {
+    // A small job's plan is made by the harness, and is in the log as that.
+    if (event.type === "plan.made") tasks = event.plan.tasks.map((task) => ({ id: task.id, title: task.title }));
+    if (event.type === "team.sized") small = event.size === "small";
     if (event.type !== "artifact.accepted") continue;
     const made = event.artifact as { tasks?: unknown; cannotDo?: unknown } | null;
     if (event.kind === "task_plan" && Array.isArray(made?.tasks)) {
@@ -184,7 +188,7 @@ function planOf(events: readonly RunEvent[]): { tasks: { id: string; title: stri
       cannotDo = made.cannotDo.flatMap((one) => (typeof one === "object" && one !== null ? [{ asked: String((one as { asked?: unknown }).asked ?? ""), why: String((one as { why?: unknown }).why ?? "") }] : []));
     }
   }
-  return { tasks, cannotDo };
+  return { tasks, cannotDo, small };
 }
 
 /**
@@ -193,7 +197,7 @@ function planOf(events: readonly RunEvent[]): { tasks: { id: string; title: stri
  * text or a person's, so it goes in a code span, where Discord reads nothing into it.
  */
 export function planSays(title: string, events: readonly RunEvent[]): string {
-  const { tasks, cannotDo } = planOf(events);
+  const { tasks, cannotDo, small } = planOf(events);
   const read = events.find((event) => event.type === "project.read");
   const lines = [
     "**A plan is waiting for you**",
@@ -201,6 +205,8 @@ export function planSays(title: string, events: readonly RunEvent[]): string {
     "",
     ...tasks.slice(0, 12).map((task) => `\`${clip(oneLine(task.id), 12).replaceAll("`", "'")}\` ${clip(oneLine(discordText(task.title)), 100)}`),
     ...(tasks.length > 12 ? [`And ${tasks.length - 12} more, in the app.`] : []),
+    // What a yes agrees to on a small job, said where the yes is given.
+    ...(small ? ["", "A small job: one developer writes the change and its tests, and a reviewer reads both. The tech lead, the designer and QA sit this one out."] : []),
   ];
   if (read?.type === "project.read") {
     lines.push("", `The work will be checked with \`${clip(oneLine(read.test.command), 120).replaceAll("`", "'")}\`, ${discordText(commandFrom(read.test.from, read))}.`);

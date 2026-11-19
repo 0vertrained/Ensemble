@@ -744,10 +744,19 @@ function Approval({ doc, runId, canAct, asking, setAsking }: ApprovalProps) {
       <p className="sign-call alarm">The plan needs you</p>
       <div className="sign-in">
         <CannotDo doc={doc} at="plan" />
-        <p className="prose">
-          Nothing is written until you approve. Approving lets the developers start on the tasks above. Sending the plan back ends this run and
-          changes nothing.
-        </p>
+        {doc.team?.size === "small" ? (
+          // What a yes agrees to on a small job, said where the yes is given.
+          <p className="prose">
+            Nothing is written until you approve. This is a small job, so approving gives it to one developer, who writes the change and its tests, and
+            a reviewer who reads both. No tester who has not seen the code writes tests for it. To have the whole team on it, send the plan back and
+            start the run again with the whole team chosen.
+          </p>
+        ) : (
+          <p className="prose">
+            Nothing is written until you approve. Approving lets the developers start on the tasks above. Sending the plan back ends this run and
+            changes nothing.
+          </p>
+        )}
         {asking ? (
           <form
             className="fld"
@@ -1254,7 +1263,9 @@ export function RunView({ id }: { id: string }) {
   const landed = doc.tasks.filter((t) => t.state === "landed").length;
   const waiting = doc.approval.state === "waiting" && !over;
   const lastRun = doc.testRuns.at(-1);
-  const testing = doc.stages.verification === "running" && doc.writing.length === 0 && doc.suite !== undefined && !over;
+  // On a small job the tests came with the change, so the harness runs them with no suite of QA's to wait for.
+  const ownTests = doc.team?.size === "small";
+  const testing = doc.stages.verification === "running" && doc.writing.length === 0 && (doc.suite !== undefined || ownTests) && !over;
   const taskState = (t: TaskView): StageState => (t.state === "landed" ? "done" : t.state === "waiting" ? "pending" : "running");
   const chips: Chip[] = [
     { href: "#sec-request", name: "Request", state: "done", says: "From you" },
@@ -1352,6 +1363,16 @@ export function RunView({ id }: { id: string }) {
               The team has a map of the code: what each of {plural(doc.codeMap.files, "file")} defines and on which line, {plural(doc.codeMap.symbols, "definition")} in all. The roles that design, build and test
               are shown the part nearest to their work, and can ask it where a name is defined and used.
               {doc.codeMap.partial && " The project is larger than the map holds, so a name it does not know may still be in the code. The team's search for an exact text reads every file."}
+            </Labelled>
+          </p>
+        )}
+        {doc.team && (
+          <p className="facts-note">
+            <Labelled name="Team">
+              {doc.team.size === "small"
+                ? "A small job: one developer writes the change and its tests, and a reviewer reads both. The tech lead, the designer and QA sit this one out, so nobody who has not seen the code writes tests for it. "
+                : "The whole team. "}
+              {doc.team.by === "you" ? "The short path was asked for when the run was started." : `The harness counted the design to decide: ${doc.team.why}.`}
             </Labelled>
           </p>
         )}
@@ -1516,9 +1537,10 @@ export function RunView({ id }: { id: string }) {
       <Panel
         id="sec-plan"
         title="Plan"
-        seat={SEAT.tl}
+        // A small job's plan is no role's work, so no robot stands at its head.
+        {...(doc.planBy === "harness" ? {} : { seat: SEAT.tl })}
         stance={waiting ? "gate" : stanceOf(doc.stages.planning, "task_plan")}
-        by={doc.tasks.length > 0 ? `${plural(doc.tasks.length, "task")}, written by the tech lead` : undefined}
+        by={doc.tasks.length === 0 ? undefined : doc.planBy === "harness" ? `${plural(doc.tasks.length, "task")}, made by the harness from the design. A job this small is not split` : `${plural(doc.tasks.length, "task")}, written by the tech lead`}
         side={
           waiting ? (
             <Tag alarm still={!canAct}>
@@ -1592,9 +1614,9 @@ export function RunView({ id }: { id: string }) {
       <Panel
         id="sec-tests"
         title="Tests"
-        seat={SEAT.qa}
+        {...(ownTests ? {} : { seat: SEAT.qa })}
         stance={stanceOf(doc.stages.verification, "test_suite")}
-        by={doc.suite ? `${plural(doc.suite.files.length, "test file")}, written by QA without seeing the code` : undefined}
+        by={doc.suite ? `${plural(doc.suite.files.length, "test file")}, written by QA without seeing the code` : ownTests ? "Written with the change, by its developer. They are in the task above" : undefined}
         side={
           testing ? (
             stageTag("running", "Running")
@@ -1604,9 +1626,9 @@ export function RunView({ id }: { id: string }) {
             stageTag(wSuite ? "running" : over && doc.stages.verification === "running" ? "pending" : doc.stages.verification)
           )
         }
-        unlit={!doc.suite && !wSuite}
+        unlit={!doc.suite && !wSuite && !(ownTests && doc.testRuns.length > 0)}
       >
-        {doc.suite || wSuite ? (
+        {doc.suite || wSuite || (ownTests && doc.testRuns.length > 0) ? (
           <>
             {doc.suite && (
               <div className="arrive" key={doc.suite.version}>

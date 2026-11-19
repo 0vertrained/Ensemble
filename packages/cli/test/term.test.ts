@@ -238,6 +238,14 @@ describe("what the terminal prints", () => {
     // The team said it could not do part of the request: said where the plan waits, and again at the end.
     expect(eventLine(event({ type: "approval.requested", gate: "plan", cannotDo: 1 }))?.text).toBe("The plan is ready, and waits for you. The team says it cannot do part of what was asked. /plan reads it.");
     expect(eventLine(event({ type: "run.finished", status: "succeeded", cannotDo: 1 }))?.text).toBe("Finished. Every check passed. Part of what was asked was not done: /plan says which.");
+    // Who works on the job, and why, where the team is sized to it. A small job's plan is the harness's own.
+    expect(eventLine(event({ type: "team.sized", size: "small", by: "harness", why: "its design changes 2 files and names one test file to prove it" }))?.text).toBe(
+      "  a small job, for one developer and a reviewer: its design changes 2 files and names one test file to prove it",
+    );
+    expect(eventLine(event({ type: "team.sized", size: "small", by: "you", why: "the short path was asked for" }))?.text).toBe("  a small job, for one developer and a reviewer: the short path was asked for");
+    expect(eventLine(event({ type: "team.sized", size: "whole", by: "harness", why: "its design changes 7 files\u001b[31m" }))?.text).toBe("  a job for the whole team: its design changes 7 files");
+    const made = { tasks: [{ id: "T-1", title: "slugify", description: "d", files: ["src/a.js", "test/a.test.js"], dependsOn: [], criteria: ["AC-1"] }] };
+    expect(eventLine(event({ type: "plan.made", plan: made }))?.text).toBe("  the harness made the plan from the design: 1 task");
     // The many small events of a run are not lines.
     expect(eventLine(event({ type: "model.responded", role: "qa", agent: "qa", model: "m", inputTokens: 1, outputTokens: 1, costUsd: 0 }))).toBeUndefined();
   });
@@ -247,6 +255,10 @@ describe("what the terminal prints", () => {
     const asked = { type: "tool.asked", ask: "a1", role: "developer", agent: "developer-1", server: "tracker", tool: "create_issue", arguments: "{}" };
     const events = [event({ type: "run.started", request: { title: "T", body: "B" }, developers: 1 }), event({ type: "artifact.accepted", role: "tech_lead", agent: "tech-lead", kind: "task_plan", artifact: plan }), event({ type: "approval.requested", gate: "plan" })];
     expect(readRun(events)).toMatchObject({ title: "T", body: "B", plan: plan.tasks, planWaits: true, asks: [], cannotDo: [] });
+    expect(readRun(events).team).toBeUndefined();
+    // A small job's plan is in the log as the harness's, and is read the same, with who works on the job.
+    const small = [event({ type: "run.started", request: { title: "T", body: "B" }, developers: 1 }), event({ type: "team.sized", size: "small", by: "harness", why: "its design changes one file" }), event({ type: "plan.made", plan }), event({ type: "approval.requested", gate: "plan" })];
+    expect(readRun(small)).toMatchObject({ plan: plan.tasks, planWaits: true, team: { size: "small", by: "harness", why: "its design changes one file" } });
     // What the team said it cannot do is read out of the requirements. Only what has the shape is kept: a log can hold anything.
     const prd = { cannotDo: [{ asked: "Search the web", why: "Nobody here can." }, { asked: 7 }, "nothing", { asked: "Post it to the chat" }] };
     expect(readRun([event({ type: "artifact.accepted", role: "product_owner", agent: "product-owner", kind: "prd", artifact: prd }), ...events]).cannotDo).toEqual([

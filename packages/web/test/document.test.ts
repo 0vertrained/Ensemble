@@ -4,6 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildDocument, cannotDo, inkOf, statusLine } from "../src/model/document.js";
+import { smallEvents } from "./small.js";
 
 async function demoEvents(): Promise<RunEvent[]> {
   const workspace = await Workspace.open(await mkdtemp(path.join(tmpdir(), "ensemble-doc-")));
@@ -161,6 +162,28 @@ describe("the case file built from a run's events", () => {
     expect(buildDocument(events).codeMap).toBeUndefined();
     const mapped = { type: "code.mapped", files: 447, symbols: 1970, partial: true, seq: 2, runId: "r", at: "2026-01-01T00:00:00Z" } as RunEvent;
     expect(buildDocument([events[0] as RunEvent, mapped, ...events.slice(1)]).codeMap).toEqual({ files: 447, symbols: 1970, partial: true });
+  });
+
+  it("says who works on a small job, and whose its plan and its tests are", async () => {
+    // A run where the whole team was asked for says nothing of its size.
+    expect(buildDocument(events).team).toBeUndefined();
+    expect(buildDocument(events).planBy).toBeUndefined();
+    const small = await smallEvents();
+    const doc = buildDocument(small);
+    expect(doc.team).toEqual({ size: "small", by: "harness", why: "its design changes one file and names one test file to prove it" });
+    // The plan is the harness's, made from the design: one task, with the test among its files.
+    expect(doc.planBy).toBe("harness");
+    expect(doc.tasks.map((task) => [task.id, task.title, task.files, task.state])).toEqual([["T-1", "A slug helper", ["src/slug.mjs", "test/slug.test.mjs"], "landed"]]);
+    expect(doc.tasks[0]?.drafts.at(-1)?.files.map((file) => file.path)).toEqual(["src/slug.mjs", "test/slug.test.mjs"]);
+    // QA wrote no suite. The harness still ran the tests, and they passed.
+    expect(doc.suite).toBeUndefined();
+    expect(doc.testRuns.map((run) => run.passed)).toEqual([true]);
+    expect(doc.stages.design).toBe("skipped");
+    expect(doc.status).toBe("succeeded");
+    // At the plan, before anything was written, the page already knew all of that.
+    const waiting = buildDocument(small.slice(0, small.findIndex((event) => event.type === "approval.requested") + 1));
+    expect(waiting).toMatchObject({ status: "awaiting_approval", planBy: "harness", team: { size: "small" } });
+    expect(waiting.tasks).toHaveLength(1);
   });
 
   it("keeps each time a model gave way to a backup, with whose call it was and what the service said", () => {
