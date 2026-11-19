@@ -341,7 +341,8 @@ function runTools(runs: RunManager, projects: Projects, propose: (made: Omit<Pro
       usage:
         `{"tool": "run_propose", "title": "What the team should do, in one line", "request": "What should change and why, what a user sees when it works, what is left out", "project": "sample"} ` +
         `puts a run up for the person to start. "project" is what the team works on a copy of: ${choicesOf(projects)}. ` +
-        `For a repository or a folder you may add "setup", the command that installs it, and "test", the command that runs its tests, when the wiki or an earlier run says what they are. ` +
+        `For a repository or a folder the app reads the project and finds the commands that install and test it, so leave them out. Add "setup", the command that installs it, or "test", the command that runs its tests, ` +
+        `only when the person names one, or the wiki or an earlier run says the usual one does not work for this project. ` +
         `You cannot start the run yourself. Putting one up again replaces the last one you put up.`,
       target: (args) => oneLine(args["title"]).slice(0, 160),
       run: async (args) => {

@@ -420,14 +420,14 @@ function NewRun() {
                 <summary>
                   <span className="fold-mark" aria-hidden="true" />
                   Tests and models
-                  <span className="lbl">Optional. The defaults suit the sample project.</span>
+                  <span className="lbl">{source === "sample" ? "Optional. The defaults suit the sample project." : "Optional. The app reads the project and finds its commands."}</span>
                 </summary>
                 <div className="more-in">
                   {(source === "folder" || source === "github") && (
                     <>
-                      {field("setup", "Command that installs the project", "Run once in the copy before the team starts, for example npm ci.", { plain: true })}
-                      {field("testCommand", "Command that runs the tests", "npm test when left empty.", { plain: true })}
-                      {field("testDir", "Folder the tests live in", "test/ when left empty.", { plain: true })}
+                      {field("setup", "Command that installs the project", "Run once in the copy before the team starts. Left empty, the usual one for what the project is built with: npm ci for Node, an environment and pip for Python, and so on.", { plain: true })}
+                      {field("testCommand", "Command that runs the tests", "Left empty, the one the project's own AGENTS.md names, or the usual one for what it is built with.", { plain: true })}
+                      {field("testDir", "Folder the tests live in", "Left empty, where this kind of project keeps them. The run's page says what was found.", { plain: true })}
                     </>
                   )}
                   {field("strong", "Model that designs, writes and checks code", "Used by the architect, tech lead, developers, reviewer, QA and security.", { list: true, plain: true })}

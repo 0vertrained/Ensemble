@@ -579,9 +579,9 @@ export function OrderEdit({ id: orderId }: { id?: string }): ReactNode {
                   <span className="lbl">Optional</span>
                 </summary>
                 <div className="more-in">
-                  {field("setup", "Command that installs the project", "Run once in the copy before the team starts, for example npm ci.", { plain: true })}
-                  {field("testCommand", "Command that runs the tests", "npm test when left empty.", { plain: true })}
-                  {field("testDir", "Folder the tests live in", "test/ when left empty.", { plain: true })}
+                  {field("setup", "Command that installs the project", "Run once in the copy before the team starts. Left empty, the usual one for what the project is built with.", { plain: true })}
+                  {field("testCommand", "Command that runs the tests", "Left empty, the one the project's own AGENTS.md names, or the usual one for what it is built with.", { plain: true })}
+                  {field("testDir", "Folder the tests live in", "Left empty, where this kind of project keeps them.", { plain: true })}
                 </div>
               </details>
             )}
