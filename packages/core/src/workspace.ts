@@ -53,6 +53,8 @@ export interface ProjectSetting {
 export interface RunCommandOptions {
   /** Let the command reach the network. Only for installing a project; tests never get it. */
   network?: boolean;
+  /** Ends the command, and everything it started, when aborted. */
+  signal?: AbortSignal;
 }
 
 const OUTPUT_TAIL_BYTES = 16_000;
@@ -287,6 +289,9 @@ export class Workspace {
         timedOut = true;
         end();
       }, timeoutMs);
+      const signal = options.signal;
+      if (signal?.aborted === true) end();
+      signal?.addEventListener("abort", end, { once: true });
       let diskFull = false;
       const watch = setInterval(() => {
         void this.freeBytes(home).then((left) => {
@@ -299,6 +304,7 @@ export class Workspace {
       const finish = (exitCode: number | null): void => {
         clearTimeout(timer);
         clearInterval(watch);
+        signal?.removeEventListener("abort", end);
         if (diskFull) {
           tail = `${tail}\nStopped by the harness: the disk had less than ${gigabytes(this.diskFloorBytes)} free.`.slice(-OUTPUT_TAIL_BYTES);
         }

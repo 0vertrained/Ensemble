@@ -185,6 +185,45 @@ export type EventBody =
   /** A note the person sent the agent. It goes into every prompt that agent is given from then on. */
   | { type: "operator.message"; agent: string; text: string }
   /**
+   * What was read of the project before the team began: what it is built with, the commands it is installed and
+   * tested with, where its tests live, and whether it has instructions of its own for agents. `from` says where
+   * each came from: typed by a person ("you"), named by the project's instructions ("rules"), the usual one for
+   * its stack ("stack"), or the app's own when nothing was recognised ("default").
+   */
+  | {
+      type: "project.read";
+      stack?: string;
+      setup?: { command: string; from: "you" | "rules" | "stack" | "default" };
+      /** What builds the project once before the team begins, for a stack whose first build is the slow one. */
+      build?: string;
+      test: { command: string; from: "you" | "rules" | "stack" | "default" };
+      /** Where tests live, and how one is written in this project when that is known. */
+      tests: { dir: string; files: string[]; from: "you" | "rules" | "stack" | "default"; how?: string };
+      /** Names left out of the project's source: what was installed or built. */
+      ignore?: string[];
+      /** What every command has in its environment. `{root}` stands for the folder the command runs in, `{home}` for its empty home folder. */
+      env?: Record<string, string>;
+      /** The project's own instructions for agents: the file, how long it is, whether the team saw all of it, and how many more there are deeper in. */
+      rules?: { path: string; chars: number; cut: boolean; more: number };
+      /** Commands those instructions name that were not taken, and why. */
+      passedOver?: { kind: "setup" | "test"; command: string; why: string }[];
+    }
+  /**
+   * The project was built once, before the team began, so that every copy of it a change is tried on starts from
+   * what was built. How it ended is not held against the run: a project that does not build is one the team may
+   * have been asked to mend.
+   */
+  | {
+      type: "project.built";
+      command: string;
+      exitCode: number | null;
+      timedOut: boolean;
+      durationMs: number;
+      outputTail: string;
+      sandbox?: "bubblewrap" | "seatbelt" | "none";
+      stoppedFor?: "disk";
+    }
+  /**
    * The team was shown its wiki: every page as one line, and these pages themselves, picked by the harness for
    * answering the request. `by` is how each was found, `of` is how many pages the wiki held, and `meaning` is
    * whether the search could go by meaning as well as by words.

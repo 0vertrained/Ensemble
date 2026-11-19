@@ -224,6 +224,12 @@ function identity(body: EventBody): string | undefined {
       return `${body.type}|${body.command}`;
     case "approval.requested":
       return `${body.type}|${body.gate}`;
+    case "project.read":
+      // Once a run. A run that is continued works under what was read when it began.
+      return body.type;
+    case "project.built":
+      // Once a run. What was built is still in the run's folder when it is continued.
+      return body.type;
     case "wiki.consulted":
       // Once a run. A run that is continued looks again, since the wiki may have grown, and does not say so twice.
       return body.type;

@@ -100,6 +100,22 @@ describe("workspace", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it("ends a command, and what it started, when it is told to stop", async () => {
+    const ws = await tempWorkspace();
+    const stop = new AbortController();
+    const going = ws.run("(sleep 30; echo late > late.txt) & sleep 30", 60_000, { signal: stop.signal });
+    setTimeout(() => stop.abort(), 300);
+    const result = await going;
+    expect(result.exitCode).not.toBe(0);
+    expect(result.timedOut).toBe(false);
+    expect(result.durationMs).toBeLessThan(10_000);
+    expect(await ws.read("late.txt")).toBeNull();
+    // A stop that came before the command began ends it at once.
+    const gone = new AbortController();
+    gone.abort();
+    expect((await ws.run("sleep 30", 60_000, { signal: gone.signal })).durationMs).toBeLessThan(10_000);
+  });
+
   it("kills a command that runs past its timeout", async () => {
     const ws = await tempWorkspace();
     const result = await ws.run("sleep 30", 200);
