@@ -36,17 +36,17 @@ on:
           works today must keep working: existing callers need no changes and the existing tests
           pass as they are.
       setup:
-        description: Command that installs the project's dependencies
+        description: Command that installs the project. Left empty, the usual one for what it is built with
         required: false
-        default: "npm ci"
+        default: ""
       test:
-        description: Command that runs the project's tests
-        required: true
-        default: "npm test"
+        description: Command that runs the project's tests. Left empty, the one the project names, or the usual one
+        required: false
+        default: ""
       test_dir:
-        description: Folder the project's tests live in
-        required: true
-        default: "src/__tests__/"
+        description: Folder the project's tests live in. Left empty, where this kind of project keeps them
+        required: false
+        default: ""
       model:
         description: Ollama model used for every role
         required: true
@@ -80,10 +80,13 @@ jobs:
         continue-on-error: true
         run: |
           sudo apt-get update -y
-          sudo apt-get install -y bubblewrap
+          # python3-venv is what a Python project is installed with, where a runner's Python comes without it.
+          sudo apt-get install -y bubblewrap python3-venv
           # A runner is thrown away after the job. This lets its unprivileged account build the sandbox.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           node packages/cli/dist/main.js sandbox
+      - name: Say which languages a run can be made on here
+        run: node packages/cli/dist/main.js doctor --offline || true
       - name: Get the project
         uses: actions/checkout@v6
         with:
@@ -110,17 +113,23 @@ jobs:
           ENSEMBLE_MODEL: ${{ inputs.model }}
           TITLE: ${{ inputs.title }}
           BODY: ${{ inputs.body }}
+          SETUP: ${{ inputs.setup }}
           TEST: ${{ inputs.test }}
           TEST_DIR: ${{ inputs.test_dir }}
           MAX_CALLS: ${{ inputs.max_calls }}
         run: |
           set -o pipefail
+          # Whatever was left empty above is read from the project: what it is built with, how it is installed
+          # and tested, where its tests live. A project the step above installed is not installed a second time.
+          install=""
+          if [ -n "$SETUP" ]; then install="--no-install"; fi
           node packages/cli/dist/main.js run \
             --dir "$RUNNER_TEMP/workspace" \
             --title "$TITLE" \
             --body "$BODY" \
             --test "$TEST" \
             --test-dir "$TEST_DIR" \
+            $install \
             --test-timeout 900 \
             --max-calls "$MAX_CALLS" \
             --verbose \
@@ -133,7 +142,22 @@ jobs:
           cd "$RUNNER_TEMP"
           mkdir -p result
           cp -R workspace/.ensemble result/.ensemble
-          diff -ruN -x .ensemble -x node_modules original workspace > result/.ensemble/changes.diff || true
+          # The files the run's own log says the team wrote or removed, and only those: what installing and
+          # building the project left in the folder is no change of the team's, whatever it is built with.
+          node -e '
+            const fs = require("fs");
+            const paths = new Set();
+            for (const line of fs.readFileSync("workspace/.ensemble/events.jsonl", "utf8").split("\n")) {
+              if (line.trim() === "") continue;
+              const event = JSON.parse(line);
+              if (event.type === "files.written") for (const one of [...event.paths, ...(event.removed ?? [])]) paths.add(one);
+            }
+            fs.writeFileSync("paths.txt", [...paths].sort().map((one) => one + "\n").join(""));
+          ' || : > paths.txt
+          : > result/.ensemble/changes.diff
+          while IFS= read -r file; do
+            diff -uN -- "original/$file" "workspace/$file" >> result/.ensemble/changes.diff || true
+          done < paths.txt
           echo "${REPOSITORY} at $(cat commit.txt)" > result/.ensemble/project.txt
       - name: Keep the log and the diff
         if: always()
