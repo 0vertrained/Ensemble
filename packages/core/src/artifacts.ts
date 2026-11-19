@@ -60,6 +60,12 @@ export const Architecture = z.object({
   interfaces: z.array(z.object({ file: RepoPath, contract: Text })).min(1),
   decisions: z.array(z.object({ title: Text, decision: Text, rationale: Text })),
   risks: z.array(Text),
+  /**
+   * The test files that would prove this change: ones that are there and need changing, or new ones where the
+   * project's tests live. Asked for where the team is sized to the job: on a small job one developer writes
+   * them with the change. On any other, QA decides its own files and these are not used.
+   */
+  tests: z.array(RepoPath).max(8).default([]).describe("Test files that would prove this change. Leave it empty unless you are asked for them"),
 });
 export type Architecture = z.infer<typeof Architecture>;
 

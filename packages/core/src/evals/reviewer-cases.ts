@@ -62,6 +62,7 @@ function makeCase(input: CaseInput): ReviewerCase {
         interfaces: [{ file, contract: input.contract }],
         decisions: [],
         risks: [],
+        tests: [],
       },
     },
     task,
