@@ -100,6 +100,28 @@ describe("workspace", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
+  it("counts what it wrote, removed and ran, and how large a file is, for whoever keeps a picture of the files", async () => {
+    const workspace = await tempWorkspace();
+    expect(workspace.changes).toBe(0);
+    await workspace.write([{ path: "src/a.js", content: "export const a = 1;\n" }]);
+    expect(workspace.changes).toBe(1);
+    // Reading and listing change nothing.
+    await workspace.read("src/a.js");
+    await workspace.list();
+    expect(await workspace.stat("src/a.js")).toMatchObject({ size: 20 });
+    expect(await workspace.stat("src/nowhere.js")).toBeUndefined();
+    expect(await workspace.stat("src")).toBeUndefined();
+    expect(workspace.changes).toBe(1);
+    // A command may have written anything, so it counts whether it did or not.
+    await workspace.run("true", 10_000);
+    expect(workspace.changes).toBe(2);
+    await workspace.remove(["src/a.js"]);
+    expect(workspace.changes).toBe(3);
+    // A write that was refused may still have written some of what it was given.
+    await expect(workspace.write([{ path: "ok.js", content: "" }, { path: "../outside.js", content: "" }])).rejects.toThrow();
+    expect(workspace.changes).toBe(4);
+  });
+
   it("ends a command, and what it started, when it is told to stop", async () => {
     const ws = await tempWorkspace();
     const stop = new AbortController();

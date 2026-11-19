@@ -91,6 +91,7 @@ export class Workspace {
   private ignored: readonly string[] = [];
   /** The folder this one is a copy of, when it is a copy. */
   private copyOf: string | undefined;
+  private changed = 0;
 
   private constructor(
     readonly root: string,
@@ -185,20 +186,44 @@ export class Workspace {
     return absolute;
   }
 
+  /**
+   * How many times this workspace has written, removed or run something. Whatever keeps a picture of the files
+   * looks again when the number has moved, and need not when it has not.
+   */
+  get changes(): number {
+    return this.changed;
+  }
+
   async write(files: readonly FileWrite[]): Promise<void> {
-    for (const file of files) {
-      await writeFile(await this.resolve(file.path, true), file.content, "utf8");
+    try {
+      for (const file of files) {
+        await writeFile(await this.resolve(file.path, true), file.content, "utf8");
+      }
+    } finally {
+      this.changed += 1;
     }
   }
 
   async remove(paths: readonly string[]): Promise<void> {
-    for (const p of paths) await rm(await this.resolve(p, false), { force: true });
+    try {
+      for (const p of paths) await rm(await this.resolve(p, false), { force: true });
+    } finally {
+      this.changed += 1;
+    }
   }
 
   /** File contents, or null when the file does not exist. */
   async read(relative: string): Promise<string | null> {
     const absolute = await this.resolve(relative, false);
     return readFile(absolute, "utf8").catch(() => null);
+  }
+
+  /** How large a file is and when it was last changed, or undefined when there is no such file. */
+  async stat(relative: string): Promise<{ size: number; mtimeMs: number } | undefined> {
+    const absolute = await this.resolve(relative, false).catch(() => undefined);
+    if (absolute === undefined) return undefined;
+    const found = await lstat(absolute).catch(() => null);
+    return found === null || !found.isFile() ? undefined : { size: found.size, mtimeMs: found.mtimeMs };
   }
 
   /** A file as text, or the reason it cannot be shown. Reads nothing larger than `maxBytes`. */
@@ -305,6 +330,8 @@ export class Workspace {
         clearTimeout(timer);
         clearInterval(watch);
         signal?.removeEventListener("abort", end);
+        // A command may have written anything.
+        this.changed += 1;
         if (diskFull) {
           tail = `${tail}\nStopped by the harness: the disk had less than ${gigabytes(this.diskFloorBytes)} free.`.slice(-OUTPUT_TAIL_BYTES);
         }
