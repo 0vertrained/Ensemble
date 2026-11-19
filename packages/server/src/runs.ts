@@ -18,14 +18,20 @@ import {
   Recorder,
   ScriptedProvider,
   Workspace,
+  cannotRunHere,
   copyProject,
   demoConfig,
   demoRequest,
   demoScript,
   detectSandbox,
+  isIgnoredBy,
+  machineOf,
   parseSandboxMode,
+  projectEvent,
   projectRun,
   readJsonl,
+  readWorkspace,
+  readingFromLog,
   ControlError,
   resolveConfig,
   resumeTerms,
@@ -37,8 +43,10 @@ import {
   type ArtifactKind,
   type EndCause,
   type EventBody,
+  type Machine,
   type ModelProvider,
   type PermitDecision,
+  type Reading,
   type RoleId,
   type RunControls,
   type RunEvent,
@@ -286,6 +294,8 @@ export class RunError extends Error {
 
 export class RunManager {
   private readonly active = new Map<string, ActiveRun>();
+  /** What was last found of this machine's installers, and when. */
+  private machineSeen: { at: number; machine: Machine } | undefined;
   /** Real runs that hold part of the day's tokens: from the moment they are let in until they end. */
   private readonly holding = new Set<ActiveRun>();
   /** Starts are let in one at a time, so two cannot both be given the same tokens. */
@@ -853,31 +863,45 @@ export class RunManager {
     };
     const meta = await this.create(title, sourceLabel, !demo, kept);
     const workspace = await Workspace.open(path.join(this.dir(meta.id), "workspace"), { sandbox });
-    if (from !== undefined) await copyProject(from, workspace.root);
-    if (request.source === "github") {
-      try {
-        await this.clone(repo, workspace.root, this.ledgerDir(meta.id));
-      } catch (error) {
-        await rm(this.dir(meta.id), { recursive: true, force: true });
-        throw error;
+    // What a real project is built with, how it is installed and tested, and what it asks of agents. The
+    // bundled samples and the demo are started the way they always are.
+    let reading: Reading | undefined;
+    try {
+      if (request.source === "github") await this.clone(repo, workspace.root, this.ledgerDir(meta.id));
+      if (request.source === "github" || request.source === "folder") {
+        // A folder is read where it lies, so that what was installed in it is left behind when it is copied.
+        const at = from === undefined ? workspace : await Workspace.open(from, { sandbox });
+        reading = await readWorkspace(at, kept, await this.machine(workspace));
+        // Told first, so that a tool is asked whether it runs the way the run will start it.
+        workspace.configure(reading.setting);
+        // A project this machine cannot build is turned away now, with the reason, and not as tests that fail.
+        const cannot = await cannotRunHere(workspace, reading);
+        if (cannot !== undefined) throw new RunError(400, cannot);
       }
+      const leftOut = reading?.setting.ignore ?? [];
+      if (from !== undefined) await copyProject(from, workspace.root, (relative) => isIgnoredBy(leftOut, relative));
+    } catch (error) {
+      await rm(this.dir(meta.id), { recursive: true, force: true });
+      throw error;
     }
     // Before anything is installed, so that what installing fetches is never taken for the project.
     const ledger = await this.ledger(meta.id, workspace);
 
     const wired = this.wire(meta.id, run, title);
-    const config = this.configFor(kept, run.allowance);
+    const config = { ...this.configFor(kept, run.allowance), ...reading?.config };
     const startedBy = by === undefined ? {} : { by };
+    const install = demo ? undefined : (reading?.facts.setup?.command ?? request.setup);
     this.go(meta.id, run, wired, async () => {
       const body = kept.body ?? "";
-      if (request.setup && !demo) {
+      if (install !== undefined && install !== "") {
         // Installing a project is the one command that gets the network. It is still shut in everywhere else.
-        const setup = await workspace.run(request.setup, 900_000, { network: true });
+        const setup = await workspace.run(install, 900_000, { network: true });
         if (setup.exitCode !== 0) {
           // Recorded as a run that failed at once, so the viewer has one shape to deal with.
           const recorder = new Recorder(meta.id, wired.store, () => new Date(), wired.onEvent);
           recorder.emit({ type: "run.started", request: { title, body }, developers: 0, ...startedBy });
-          recorder.emit({ type: "run.finished", status: "failed", reason: `setup failed: \`${request.setup}\`: ${setup.outputTail.slice(-600)}`, cause: { kind: "internal" } });
+          if (reading !== undefined) recorder.emit(projectEvent(reading.facts));
+          recorder.emit({ type: "run.finished", status: "failed", reason: `setup failed: \`${install}\`: ${setup.outputTail.slice(-600)}`, cause: { kind: "internal" } });
           return;
         }
       }
@@ -891,6 +915,7 @@ export class RunManager {
           ...(ledger === undefined ? {} : { ledger }),
           provider,
           config,
+          ...(reading === undefined ? {} : { project: reading.facts }),
           ...wired.wiring,
           ...(by === undefined ? {} : { startedBy: by }),
           ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }),
@@ -930,12 +955,16 @@ export class RunManager {
     try {
       const provider = this.providerFor(demo, events);
       const tokensLeft = demo ? undefined : run.allowance;
-      const config = this.configFor(request, DEFAULT_CONFIG.budget.maxTokens);
+      const before = new Map(JSON.parse(await readFile(path.join(this.dir(id), "before.json"), "utf8")) as [string, string][]);
+      // The run goes on under what was read of its project when it began, and not under a second look at a
+      // folder the run has since changed.
+      const reading = readingFromLog(events, before);
+      const config = { ...this.configFor(request, DEFAULT_CONFIG.budget.maxTokens), ...reading?.config };
       const given = resolveConfig(config);
       // What the run may have used in all once it goes on, so that the day's count sees what it still holds.
       run.allowance = demo ? 0 : resumeTerms(events, { budget: given.budget, reviewRounds: given.limits.reviewRounds, testRounds: given.limits.testRounds }, tokensLeft).limits.maxTokens;
-      const before = new Map(JSON.parse(await readFile(path.join(this.dir(id), "before.json"), "utf8")) as [string, string][]);
       const workspace = await Workspace.open(path.join(this.dir(id), "workspace"), { sandbox });
+      if (reading !== undefined) workspace.configure(reading.setting);
       const ledger = await this.ledger(id, workspace);
       const wired = this.wire(id, run, started.request.title);
       this.go(id, run, wired, async () =>
@@ -947,6 +976,7 @@ export class RunManager {
             ...(ledger === undefined ? {} : { ledger }),
             provider,
             config,
+            ...(reading === undefined ? {} : { project: reading.facts }),
             ...wired.wiring,
             ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }),
             ...this.outsideFor(demo, started.request),
@@ -1029,6 +1059,16 @@ export class RunManager {
   private async keep(id: string, result: { pullRequest?: { title: string; body: string } }): Promise<void> {
     if (result.pullRequest === undefined) return;
     await writeFile(path.join(this.dir(id), "pull-request.json"), JSON.stringify(result.pullRequest, null, 2) + "\n", "utf8").catch(() => undefined);
+  }
+
+  /**
+   * Which installers this machine has for the stacks that can be installed more than one way. Asked where a
+   * run's commands run, and kept for ten minutes: it takes a moment, and what is installed seldom changes.
+   */
+  private async machine(workspace: Workspace): Promise<Machine> {
+    const now = Date.now();
+    if (this.machineSeen === undefined || now - this.machineSeen.at > 600_000) this.machineSeen = { at: now, machine: await machineOf(workspace) };
+    return this.machineSeen.machine;
   }
 
   /** Where a run's ledger is kept: beside its workspace, never in it. */
@@ -1152,7 +1192,11 @@ export class RunManager {
     const root = path.join(this.dir(id), "workspace");
     if (!(await exists(beforeFile)) || !(await exists(root))) return [];
     const before = new Map(JSON.parse(await readFile(beforeFile, "utf8")) as [string, string][]);
-    const after = await snapshotWorkspace(await Workspace.open(root, { sandbox: await this.sandbox() }));
+    const now = await Workspace.open(root, { sandbox: await this.sandbox() });
+    // What was installed or built is no change the team made.
+    const reading = readingFromLog(await this.events(id), before);
+    if (reading !== undefined) now.configure(reading.setting);
+    const after = await snapshotWorkspace(now);
     const changes: FileChange[] = [];
     for (const file of [...new Set([...before.keys(), ...after.keys()])].sort()) {
       const was = before.get(file);
