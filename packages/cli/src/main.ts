@@ -499,6 +499,8 @@ async function ui(argv: string[]): Promise<number> {
     dataDir,
     wiki,
     outside: (request) => outside.forRun(request),
+    // The same embeddings the wiki is searched with, counted toward the same day.
+    embedder: embedding,
     samples: { tasklist: path.join(root, "examples", "tasklist") },
     provider: () => access.provider(),
     defaultModel,

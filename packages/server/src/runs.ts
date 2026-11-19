@@ -41,6 +41,7 @@ import {
   unifiedDiff,
   type ApprovalDecision,
   type ArtifactKind,
+  type Embedder,
   type EndCause,
   type EventBody,
   type Machine,
@@ -171,6 +172,11 @@ export interface RunManagerOptions {
    * connected. Asked once for each real run, with what the run was asked to do. The demo is handed nothing.
    */
   outside?: (request: { title: string; body: string }) => (role: RoleId) => readonly ToolBox[];
+  /**
+   * What makes embeddings, where the model service does. With it, the passages of code a role searches for are
+   * put in order by what they mean as well as by their words. The demo is handed none.
+   */
+  embedder?: Embedder;
   account?: { read(options?: { fresh?: boolean }): Promise<AccountReading | null> };
   /** How often the account is read while runs are going. */
   watchMs?: number;
@@ -773,6 +779,11 @@ export class RunManager {
     return demo || this.options.outside === undefined ? {} : { outside: this.options.outside(request) };
   }
 
+  /** What a run's search of the code goes by besides words. Nothing for the demo, which spends nothing. */
+  private meaningFor(demo: boolean): Pick<RunOptions, "embedder"> {
+    return demo || this.options.embedder === undefined ? {} : { embedder: this.options.embedder };
+  }
+
   /** Connect a run to its log on disk and to whoever is watching it. */
   private wire(id: string, run: ActiveRun, title: string): { wiring: Wiring; store: JsonlEventStore; onEvent: (event: RunEvent) => void } {
     // Someone watching must never be able to break the run they watch.
@@ -940,6 +951,7 @@ export class RunManager {
           ...(by === undefined ? {} : { startedBy: by }),
           ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }),
           ...this.outsideFor(demo, { title, body }),
+          ...this.meaningFor(demo),
         }),
       );
     });
@@ -1000,6 +1012,7 @@ export class RunManager {
             ...wired.wiring,
             ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }),
             ...this.outsideFor(demo, started.request),
+            ...this.meaningFor(demo),
             resume: { events, before, by: options.by ?? "you", ...(note.trim() === "" ? {} : { note }), ...(tokensLeft === undefined ? {} : { tokensLeft }) },
           }),
         ),
