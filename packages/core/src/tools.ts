@@ -8,6 +8,7 @@
  */
 import { z } from "zod";
 import { isSafeRelativePath } from "./artifacts.js";
+import { isMapped, symbolLine, type CodeMap } from "./codemap.js";
 import type { Capability } from "./roles.js";
 import { webAddress, type Web } from "./web.js";
 import type { Wiki } from "./wiki.js";
@@ -23,6 +24,11 @@ const LINE_CHAR_LIMIT = 1_000;
 const SEARCH_MATCH_LIMIT = 60;
 const SEARCH_PER_FILE_LIMIT = 10;
 const SEARCH_LINE_CHARS = 200;
+/** How many passages a question about the code is answered with, how many lines of each are shown, and how much in all. */
+const FOUND_PASSAGES = 8;
+const FOUND_LINES = 12;
+const FOUND_CHARS = 7_000;
+const OUTLINE_SYMBOLS = 200;
 
 export const ToolRequest = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("list_files"), dir: z.string().optional() }),
@@ -38,6 +44,10 @@ export const ToolRequest = z.discriminatedUnion("tool", [
     dir: z.string().optional(),
     caseSensitive: z.boolean().optional(),
   }),
+  /** The map of the code: what a file defines, where a name is defined and used, and the passages that answer a question. */
+  z.object({ tool: z.literal("outline"), path: z.string() }),
+  z.object({ tool: z.literal("find_symbol"), name: z.string().min(1).max(120) }),
+  z.object({ tool: z.literal("find_code"), query: z.string().min(2).max(300) }),
   /** The team's wiki: find the passages that answer a question, or open a page by name. */
   z.object({ tool: z.literal("wiki_search"), query: z.string().min(2).max(300) }),
   z.object({ tool: z.literal("wiki_read"), page: z.string().min(1).max(120) }),
@@ -100,8 +110,12 @@ export function toolTarget(request: ToolRequest): string {
     case "list_files":
       return request.dir ?? ".";
     case "read_file":
+    case "outline":
       return request.path;
+    case "find_symbol":
+      return request.name;
     case "search":
+    case "find_code":
     case "wiki_search":
     case "web_search":
       return request.query;
@@ -122,6 +136,11 @@ export interface RepoToolsOptions {
    * be read. QA uses this to stay blind to the code it is testing.
    */
   hidden?: (path: string) => string | undefined;
+  /**
+   * The map of the code. With it an agent can also ask what a file defines, where a name is defined and used,
+   * and which passages answer a question. Whatever it is told comes only from files it may read.
+   */
+  map?: CodeMap | undefined;
 }
 
 const fail = (output: string): ToolResult => ({ ok: false, output });
@@ -151,7 +170,7 @@ export class RepoTools implements ToolBox {
   readonly needs = ["repo.read"] as const;
 
   handles(tool: ToolRequest["tool"]): boolean {
-    return tool === "list_files" || tool === "read_file" || tool === "search";
+    return tool === "list_files" || tool === "read_file" || tool === "search" || tool === "outline" || tool === "find_symbol" || tool === "find_code";
   }
 
   describe(): string {
@@ -161,10 +180,19 @@ export class RepoTools implements ToolBox {
         `numbers. Leave the line numbers out to start from the top; at most ${READ_LINE_LIMIT} lines come back at a time.`,
       `- {"tool": "search", "query": "exact text", "dir": "src"} finds the lines that contain the text. It is not a ` +
         `pattern; dir is optional.`,
+      ...(this.options.map === undefined
+        ? []
+        : [
+            `- {"tool": "find_code", "query": "where a pace is turned into text"} finds the passages of code that answer a ` +
+              `question, best first. Ask in plain words: a name is taken apart, so formatPace is found by "format" and by "pace".`,
+            `- {"tool": "find_symbol", "name": "formatPace"} says where a function, class or type is defined, and which lines use it.`,
+            `- {"tool": "outline", "path": "src/app.js"} lists what a file defines, each with its line, without the bodies. ` +
+              `Use it on a long file, then read the lines you need.`,
+          ]),
     ].join("\n");
   }
 
-  async run(request: ToolRequest): Promise<ToolResult> {
+  async run(request: ToolRequest, signal?: AbortSignal): Promise<ToolResult> {
     try {
       switch (request.tool) {
         case "list_files":
@@ -173,6 +201,12 @@ export class RepoTools implements ToolBox {
           return await this.readFile(request.path, request.startLine, request.endLine);
         case "search":
           return await this.search(request.query, request.dir, request.caseSensitive ?? false);
+        case "outline":
+          return await this.outline(request.path);
+        case "find_symbol":
+          return await this.findSymbol(request.name);
+        case "find_code":
+          return await this.findCode(request.query, signal);
         default:
           return fail(`${request.tool} is not a way of looking at the repository`);
       }
@@ -293,6 +327,69 @@ export class RepoTools implements ToolBox {
     if (matches.length === 0) return { ok: true, output: `No line contains "${query}"${where}.` };
     const note = capped ? " Stopped at the limit; narrow the search with dir or a longer query." : "";
     return { ok: true, output: `"${query}"${where}: found in ${filesWithMatches} file(s).${note}\n${matches.join("\n")}` };
+  }
+
+  /** What a file defines, each with its line. */
+  private async outline(rawPath: string): Promise<ToolResult> {
+    const map = this.options.map;
+    if (map === undefined) return fail("There is no map of the code in this run. Use read_file.");
+    const path = normalize(rawPath);
+    if (path === undefined || path === null) return fail(`${rawPath} is not a path inside the repository`);
+    const blocked = this.blocked(path);
+    if (blocked !== undefined) return fail(blocked);
+    const found = await map.outline(path);
+    if (found === undefined) {
+      const there = await this.workspace.stat(path);
+      if (there === undefined) return fail(`${path} does not exist. Use list_files to see what does.`);
+      return fail(map.status().partial && isMapped(path) ? `${path} is not on the map of the code: the project is larger than the map holds. Use read_file.` : `${path} is not a file the map of the code reads. Use read_file.`);
+    }
+    if (found.symbols.length === 0) return { ok: true, output: `${path}, ${found.lines} lines. Nothing in it has the shape of a definition. Use read_file to see it.` };
+    const width = String(found.symbols.at(-1)?.line ?? 1).length;
+    const lines = found.symbols.slice(0, OUTLINE_SYMBOLS).map((symbol) => `${String(symbol.line).padStart(width)}  ${symbolLine(symbol)}`);
+    const more = found.symbols.length > lines.length ? `\n(and ${found.symbols.length - lines.length} more)` : "";
+    return { ok: true, output: `${path}, ${found.lines} lines. It defines, by line:\n${lines.join("\n")}${more}` };
+  }
+
+  /** Where a name is defined and which lines use it, in the files this agent may read. */
+  private async findSymbol(name: string): Promise<ToolResult> {
+    const map = this.options.map;
+    if (map === undefined) return fail("There is no map of the code in this run. Use search.");
+    const { defined, used, more, unread } = await map.lookUp(name, (path) => this.blocked(path) === undefined);
+    const asked = name.trim();
+    if (defined.length === 0 && used.length === 0) return { ok: true, output: `Nothing the map of the code reads defines or uses "${asked}". It goes by whole names: try search for part of one.${this.partly()}` };
+    const out: string[] = [];
+    if (defined.length === 0) out.push(`No file defines "${asked}" in a way the map can tell. It may come from a package, or be defined in an unusual way.`);
+    else out.push(`"${asked}" is defined in:`, ...defined.slice(0, 20).map(({ path, symbol }) => `  ${path}:${symbol.line}  ${symbol.signature}`), ...(defined.length > 20 ? [`  and in ${defined.length - 20} more places`] : []));
+    const beyond = [...(more > 0 ? [`${more} more`] : []), ...(unread > 0 ? [`more in ${unread === 1 ? "one other file" : `${unread} other files`} that ${unread === 1 ? "holds" : "hold"} the name`] : [])].join(", and ");
+    if (used.length > 0) out.push(`It is used on these lines${beyond === "" ? "" : `, and ${beyond}`}:`, ...used.map((use) => `  ${use.path}:${use.line}: ${use.text}`));
+    else if (defined.length > 0) out.push("No other line uses it.");
+    return { ok: true, output: `${out.join("\n")}${this.partly()}` };
+  }
+
+  /** The passages of code that answer a question, from the files this agent may read. */
+  private async findCode(query: string, signal?: AbortSignal): Promise<ToolResult> {
+    const map = this.options.map;
+    if (map === undefined) return fail("There is no map of the code in this run. Use search.");
+    const hits = await map.find(query, FOUND_PASSAGES, (path) => this.blocked(path) === undefined, signal);
+    if (hits.length === 0) return { ok: true, output: `No passage of the code shares a word with "${query}". Ask with other words, or use search for an exact text.${this.partly()}` };
+    const how = { words: "its words", meaning: "its meaning", both: "its words and its meaning" } as const;
+    const out: string[] = [];
+    let chars = 0;
+    for (const hit of hits) {
+      const lines = hit.text.split("\n");
+      const width = String(hit.from + lines.length).length;
+      const shown = lines.slice(0, FOUND_LINES).map((line, offset) => `${String(hit.from + offset).padStart(width)} | ${line.length > SEARCH_LINE_CHARS ? `${line.slice(0, SEARCH_LINE_CHARS)} [line cut]` : line}`);
+      const block = [`${hit.path}, lines ${hit.from}-${hit.to}${hit.symbol === undefined ? "" : `: ${hit.continues === true ? "more of " : ""}${hit.symbol}`} (found by ${how[hit.by]})`, ...shown, ...(lines.length > shown.length ? [`${" ".repeat(width)} | (it goes on to line ${hit.to})`] : [])].join("\n");
+      if (chars + block.length > FOUND_CHARS && out.length > 0) break;
+      out.push(block);
+      chars += block.length;
+    }
+    return { ok: true, output: `"${query}": ${out.length === 1 ? "one passage" : `${out.length} passages`}, best first. Read more of one with read_file.\n\n${out.join("\n\n")}${this.partly()}` };
+  }
+
+  /** Said with an answer from a map that holds part of the project, so that what was not found is not taken to be absent. */
+  private partly(): string {
+    return this.options.map?.status().partial === true ? "\n\nThe map of the code holds part of this project, which is larger than it reads. search looks through every file." : "";
   }
 }
 

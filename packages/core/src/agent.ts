@@ -650,6 +650,12 @@ function describeRequest(request: ToolRequest): string {
       return `read_file ${request.path}${request.startLine === undefined ? "" : ` from line ${request.startLine}`}`;
     case "search":
       return `search "${request.query}"${request.dir === undefined ? "" : ` in ${request.dir}`}`;
+    case "outline":
+      return `outline ${request.path}`;
+    case "find_symbol":
+      return `find_symbol ${request.name}`;
+    case "find_code":
+      return `find_code "${request.query}"`;
     case "wiki_search":
       return `wiki_search "${request.query}"`;
     case "wiki_read":

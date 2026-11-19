@@ -2,7 +2,7 @@ import { mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { Lookup, RepoTools, isSensitivePath, type Workspace } from "../src/index.js";
+import { CodeMap, Lookup, RepoTools, isSensitivePath, type Workspace } from "../src/index.js";
 import { tempWorkspace } from "./helpers.js";
 
 async function repo(): Promise<Workspace> {
@@ -141,6 +141,98 @@ describe("repository tools", () => {
     expect(await tools.run({ tool: "read_file", path: "empty.txt" })).toEqual({ ok: true, output: "empty.txt is empty" });
     const past = await tools.run({ tool: "read_file", path: "src/cart.js", startLine: 50 });
     expect(past.output).toContain("lines 3-3 of 3");
+  });
+
+  it("says what a file defines, each with its line, where the run has a map of the code", async () => {
+    const ws = await repo();
+    const tools = new RepoTools(ws, { map: new CodeMap(ws) });
+    // With a map an agent is told of three more ways to look. Without one it is not.
+    for (const name of ["find_code", "find_symbol", "outline"]) expect(tools.describe()).toContain(`"tool": "${name}"`);
+    expect(new RepoTools(ws).describe()).not.toContain("find_code");
+
+    const outline = await tools.run({ tool: "outline", path: "./src/tax.js" });
+    expect(outline).toEqual({ ok: true, output: "src/tax.js, 2 lines. It defines, by line:\n1  export const TAX_RATE = 0.2;\n2  export const withTax = (n) => n * (1 + TAX_RATE);" });
+    expect((await tools.run({ tool: "outline", path: "README.md" })).output).toBe("README.md, 1 lines. Nothing in it has the shape of a definition. Use read_file to see it.");
+    expect((await tools.run({ tool: "outline", path: "src/nowhere.js" })).output).toBe("src/nowhere.js does not exist. Use list_files to see what does.");
+    expect((await tools.run({ tool: "outline", path: ".env" })).output).toContain("may hold secrets");
+    expect((await tools.run({ tool: "outline", path: "../x.js" })).ok).toBe(false);
+    // Without a map the request is turned down in words that say what to use.
+    expect(await new RepoTools(ws).run({ tool: "outline", path: "src/tax.js" })).toEqual({ ok: false, output: "There is no map of the code in this run. Use read_file." });
+  });
+
+  it("says where a name is defined and which lines use it", async () => {
+    const ws = await repo();
+    const tools = new RepoTools(ws, { map: new CodeMap(ws) });
+    const found = await tools.run({ tool: "find_symbol", name: "total" });
+    expect(found).toEqual({
+      ok: true,
+      output: ['"total" is defined in:', "  src/cart.js:1  export function total(items)", "It is used on these lines:", "  test/cart.test.js:1: import { total } from '../src/cart.js';"].join("\n"),
+    });
+    // What is installed is no part of the project, and a file that may hold secrets is never read.
+    const rate = await tools.run({ tool: "find_symbol", name: "TAX_RATE" });
+    expect(rate.output).toContain("src/tax.js:1  export const TAX_RATE = 0.2;");
+    expect(rate.output).toContain("src/tax.js:2: export const withTax = (n) => n * (1 + TAX_RATE);");
+    expect(rate.output).not.toContain("node_modules");
+    expect((await tools.run({ tool: "find_symbol", name: "API_KEY" })).output).toBe('Nothing the map of the code reads defines or uses "API_KEY". It goes by whole names: try search for part of one.');
+    expect((await tools.run({ tool: "find_symbol", name: "reduce" })).output).toContain('No file defines "reduce" in a way the map can tell.');
+  });
+
+  it("finds the passages of code that answer a question, with their lines", async () => {
+    const ws = await repo();
+    const tools = new RepoTools(ws, { map: new CodeMap(ws) });
+    const found = await tools.run({ tool: "find_code", query: "add up the price of the items" });
+    expect(found.ok).toBe(true);
+    expect(found.output.split("\n").slice(0, 6)).toEqual([
+      '"add up the price of the items": one passage, best first. Read more of one with read_file.',
+      "",
+      "src/cart.js, lines 1-3: total (found by its words)",
+      "1 | export function total(items) {",
+      "2 |   return items.reduce((sum, i) => sum + i.price, 0);",
+      "3 | }",
+    ]);
+    expect((await tools.run({ tool: "find_code", query: "xylophone" })).output).toBe('No passage of the code shares a word with "xylophone". Ask with other words, or use search for an exact text.');
+  });
+
+  it("tells an agent nothing from a file it may not see, by any of the three", async () => {
+    const ws = await repo();
+    const tools = new RepoTools(ws, { map: new CodeMap(ws), hidden: (path) => (path === "src/cart.js" ? "part of the change you are testing" : undefined) });
+    expect((await tools.run({ tool: "outline", path: "src/cart.js" })).output).toBe("part of the change you are testing");
+    const found = await tools.run({ tool: "find_symbol", name: "total" });
+    // The line of a file it may see is shown as it is. Where the name is defined, in the file it may not see, is not.
+    expect(found.output).not.toContain("is defined in");
+    expect(found.output).not.toContain("export function total");
+    expect(found.output).toContain("test/cart.test.js:1");
+    expect((await tools.run({ tool: "find_code", query: "add up the price of the items" })).output).not.toContain("src/cart.js");
+  });
+
+  it("says so with every answer from a map that holds part of the project, so that what was not found is not taken to be absent", async () => {
+    const ws = await repo();
+    const map = new CodeMap(ws, { limits: { files: 1 } });
+    const tools = new RepoTools(ws, { map });
+    const part = "The map of the code holds part of this project, which is larger than it reads. search looks through every file.";
+    const held = (await ws.list()).find((file) => file.endsWith(".js")) as string;
+    expect((await tools.run({ tool: "outline", path: held })).output).not.toContain(part);
+    const other = (await ws.list()).find((file) => file.endsWith(".js") && file !== held) as string;
+    expect(await tools.run({ tool: "outline", path: other })).toEqual({ ok: false, output: `${other} is not on the map of the code: the project is larger than the map holds. Use read_file.` });
+    expect((await tools.run({ tool: "find_symbol", name: "noSuchName" })).output).toBe(`Nothing the map of the code reads defines or uses "noSuchName". It goes by whole names: try search for part of one.\n\n${part}`);
+    expect((await tools.run({ tool: "find_code", query: "xylophone" })).output.endsWith(`\n\n${part}`)).toBe(true);
+    expect((await tools.run({ tool: "find_code", query: "tax" })).output.endsWith(`\n\n${part}`)).toBe(true);
+    // A map that holds everything says nothing of the kind.
+    expect((await new RepoTools(ws, { map: new CodeMap(ws) }).run({ tool: "find_code", query: "tax" })).output).not.toContain(part);
+  });
+
+  it("says which definition a later piece of a long one is more of, and how many more files hold a name than were read", async () => {
+    const ws = await tempWorkspace();
+    await ws.write([
+      { path: "src/long.js", content: `export function settle(order) {\n${Array.from({ length: 70 }, (_, n) => `  order.step${n}();`).join("\n")}\n  return order.refund.amount;\n}\n` },
+      { path: "src/shared.js", content: "export function shared() {\n  return 1;\n}\n" },
+      ...Array.from({ length: 82 }, (_, n) => ({ path: `src/use/u${String(n).padStart(2, "0")}.js`, content: `import { shared } from "../shared.js";\nexport const v${n} = shared();\n` })),
+    ]);
+    const tools = new RepoTools(ws, { map: new CodeMap(ws) });
+    expect((await tools.run({ tool: "find_code", query: "the amount of a refund" })).output).toContain("src/long.js, lines 61-73: more of settle (found by its words)");
+    const used = (await tools.run({ tool: "find_symbol", name: "shared" })).output;
+    expect(used).toContain('"shared" is defined in:\n  src/shared.js:1  export function shared()');
+    expect(used).toContain("It is used on these lines, and 118 more, and more in 3 other files that hold the name:");
   });
 
   it("accepts up to four requests in one lookup", () => {
