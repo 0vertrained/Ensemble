@@ -189,6 +189,31 @@ describe("continuing a run that stopped", () => {
     expect(rest.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
   });
 
+  it("tells whoever follows a run that is over that it is over, once they hold the way to stop listening", async () => {
+    const { manager, post } = await boot();
+    const run = (await (await post("/api/runs", { source: "demo" })).json()) as RunSummary;
+    await follow(manager, run.id, async (event) => {
+      if (event.type === "approval.requested") await post(`/api/runs/${run.id}/stop`);
+    });
+    // The run is over. A listener that stops itself on the last message is given that message after subscribe
+    // has come back, so it has what it stops itself with.
+    const heard: string[] = [];
+    await new Promise<void>((resolve) => {
+      const stop = manager.subscribe(run.id, (message) => {
+        heard.push(message.type);
+        stop();
+        resolve();
+      });
+      expect(heard).toEqual([]);
+    });
+    expect(heard).toEqual(["end"]);
+    // One who stopped listening before the message came is told nothing.
+    const late: string[] = [];
+    manager.subscribe(run.id, (message) => late.push(message.type))();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(late).toEqual([]);
+  });
+
   it("starts a run again as a new run, with what the first was given", async () => {
     const { manager, post, shop, dataDir } = await boot(() => new ScriptedProvider(shopScript()));
     const request = { source: "folder", folder: shop, title: "Add discount codes", body: "SAVE10 takes 10% off.", testCommand: "node --test", maxModelCalls: 40 };

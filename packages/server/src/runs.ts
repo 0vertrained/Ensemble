@@ -653,8 +653,15 @@ export class RunManager {
   subscribe(id: string, listener: (message: RunMessage) => void): () => void {
     const run = this.active.get(id);
     if (run === undefined) {
-      listener({ type: "end" });
-      return () => {};
+      // A run that is over says so at once, but never before whoever asked holds the way to stop listening:
+      // a listener that stops itself on the last message would otherwise be reaching for what it was not yet given.
+      let stopped = false;
+      queueMicrotask(() => {
+        if (!stopped) listener({ type: "end" });
+      });
+      return () => {
+        stopped = true;
+      };
     }
     run.listeners.add(listener);
     return () => run.listeners.delete(listener);
