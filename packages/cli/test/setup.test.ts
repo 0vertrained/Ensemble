@@ -52,6 +52,17 @@ describe("the check-up", () => {
     expect(checkUp(fine()).map((one) => one.about)).toEqual(["node", "git", "sandbox", "built", "data", "model", "app"]);
   });
 
+  it("says which languages a run can be made on, where that was asked of the machine", () => {
+    const some = { ...fine(), languages: { has: ["Node", "Python", "Go"], lacks: ["Rust", ".NET"] } };
+    expect(checkUp(some).map((one) => one.about)).toEqual(["node", "git", "sandbox", "languages", "built", "data", "model", "app"]);
+    expect(says(some)[3]).toBe("ok: A run can install and test projects in Node, Python and Go. Not found where a run's commands run: Rust and .NET.");
+    expect(says({ ...fine(), languages: { has: ["Node"], lacks: [] } })[3]).toBe("ok: A run can install and test projects in Node.");
+    // A machine with none is worth knowing about, and stops nothing: the samples and the demo still run.
+    expect(says({ ...fine(), languages: { has: [], lacks: ["Node", "Python"] } })[3]).toBe(
+      "note: No language's tools were found where a run's commands run, so a run on a project of your own cannot install or test it. Not found where a run's commands run: Node and Python.",
+    );
+  });
+
   it("marks what has to be fixed, and says what to do about each", () => {
     expect(says({ ...fine(), node: "20.11.1" })[0]).toBe("fix: Node 22 or newer is needed, and this is 20.11.1. Get it from nodejs.org, or with your system's package manager.");
     expect(says({ ...fine(), built: { app: false, web: false } })[3]).toBe("fix: The app has not been built here. Run ./install.sh in the app's folder, or npm ci, npm run build and npm run build:web.");
@@ -236,6 +247,23 @@ describe("looking at the machine", () => {
     expect((await look({ dataDir, env: { OLLAMA_API_KEY: KEY }, root: ROOT, server: SERVER, online: true, fetch: net.fetch })).model).toEqual({ canRun: true, services: [{ name: "Ollama", models: 2 }] });
     await expect(stat(dataDir)).rejects.toThrow();
     await expect(stat(path.dirname(dataDir))).resolves.toBeDefined();
+  });
+
+  it("asks which languages the machine has only when it is given a way to, and goes on when that fails", async () => {
+    const dataDir = await fresh();
+    const base = { dataDir, env: {}, root: ROOT, server: SERVER, online: false, fetch: world().fetch };
+    expect((await look(base)).languages).toBeUndefined();
+    expect((await look({ ...base, languages: async () => ({ has: ["Node"], lacks: ["Deno"] }) })).languages).toEqual({ has: ["Node"], lacks: ["Deno"] });
+    expect(
+      (
+        await look({
+          ...base,
+          languages: async () => {
+            throw new Error("no folder to ask in");
+          },
+        })
+      ).languages,
+    ).toBeUndefined();
   });
 
   it("reads what is kept, and counts each service's models by itself", async () => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -11,16 +11,22 @@ import {
   ROLES,
   ScriptedProvider,
   Skills,
+  TOOL_ENV,
   Wiki,
   Workspace,
+  cannotRunHere,
+  commandFrom,
   defaultSandbox,
   demoConfig,
   demoRequest,
   demoScript,
   describeSandbox,
+  languagesHere,
   loadBenchmark,
+  machineOf,
   projectRun,
   readJsonl,
+  readWorkspace,
   runBenchmark,
   runReviewerCheck,
   runTeam,
@@ -43,8 +49,9 @@ const USAGE = `ensemble <command>
   run --dir <path> --title <text> [options]
         Run the team on a directory with a real model (Ollama).
           --body <text> | --body-file <path>   Details of the request
-          --test <command>                     Test command (default: npm test)
-          --test-dir <path>                    Where tests live (default: test/)
+          --test <command>                     Test command (default: found in the project)
+          --test-dir <path>                    Where tests live (default: found in the project)
+          --no-install                         Do not install the project first
           --test-timeout <seconds>             Time limit for one test run (default: 120)
           --developers <n>                     Parallel developers (default: 2)
           --max-calls <n>, --max-tokens <n>    Budget for the run
@@ -292,6 +299,7 @@ async function run(argv: string[]): Promise<number> {
       test: { type: "string" },
       "test-dir": { type: "string" },
       "test-timeout": { type: "string" },
+      "no-install": { type: "boolean", default: false },
       developers: { type: "string" },
       "max-calls": { type: "string" },
       "max-tokens": { type: "string" },
@@ -306,8 +314,6 @@ async function run(argv: string[]): Promise<number> {
   const { provider, baseUrl } = ollama();
   const settings = modelSettings(values);
   const config: TeamConfigInput = { ...settings, budget: {} };
-  if (values.test) config.testCommand = values.test;
-  if (values["test-dir"]) config.testDir = values["test-dir"].endsWith("/") ? values["test-dir"] : `${values["test-dir"]}/`;
   const testTimeout = positiveInt(values["test-timeout"], "--test-timeout");
   if (testTimeout !== undefined) config.testTimeoutMs = testTimeout * 1000;
   const developers = positiveInt(values.developers, "--developers");
@@ -320,13 +326,38 @@ async function run(argv: string[]): Promise<number> {
   const body = values["body-file"] ? await readFile(path.resolve(values["body-file"]), "utf8") : (values.body ?? "");
   const workspace = await Workspace.open(path.resolve(values.dir));
   const log = path.join(workspace.root, ".ensemble", "events.jsonl");
-  console.log(`Provider   ollama at ${baseUrl}\nModels     ${describeModels(settings)}\nIsolation  ${await isolation()}\n`);
+  // What the project is built with, and the commands that go with it. What was typed here wins over what is found.
+  const reading = await readWorkspace(workspace, { testCommand: values.test, testDir: values["test-dir"] }, await machineOf(workspace));
+  workspace.configure(reading.setting);
+  const cannot = await cannotRunHere(workspace, reading);
+  if (cannot !== undefined) throw new Error(cannot);
+  Object.assign(config, reading.config);
+  const { facts } = reading;
+  const install = values["no-install"] ? undefined : facts.setup?.command;
+  console.log(
+    [
+      `Provider   ollama at ${baseUrl}`,
+      `Models     ${describeModels(settings)}`,
+      `Isolation  ${await isolation()}`,
+      `Project    ${facts.stack ?? "nothing in it says what it is built with"}`,
+      ...(facts.setup === undefined ? [] : [`Install    ${facts.setup.command}${install === undefined ? " (not run: --no-install)" : ""}`]),
+      `Tests      ${facts.test.command}, ${commandFrom(facts.test.from, facts)}`,
+      ...(facts.rules === undefined ? [] : [`Rules      ${facts.rules.path === "" ? `in ${facts.rules.more.length} of its folders, which the team is told of` : `${facts.rules.path}, shown to the team`}`]),
+      "",
+    ].join("\n"),
+  );
+  if (install !== undefined) {
+    // Installing is the one command that gets the network. It runs in the folder itself, shut in like the rest.
+    const installed = await workspace.run(install, 900_000, { network: true });
+    if (installed.exitCode !== 0) throw new Error(`Installing the project failed: \`${install}\`\n${installed.outputTail.slice(-1200)}\nPass --no-install to skip it, when the folder is installed already.`);
+  }
 
   const result = await runTeam({
     request: { title: values.title, body },
     workspace,
     provider,
     config,
+    project: facts,
     store: new JsonlEventStore(log),
     approve: approver(values.yes),
     onEvent: printEvent,
@@ -627,6 +658,18 @@ try {
           server: whereTheAppIs(values.server),
           online: values.offline !== true,
           json: values.json === true,
+          // Asked in a folder made for it, shut in the way a run's commands are.
+          languages: async () => {
+            const scratch = await Workspace.open(await mkdtemp(path.join(tmpdir(), "ensemble-doctor-")));
+            // Told what a run's commands are told, so that each tool is asked the way a run would start it.
+            scratch.configure({ env: { ...TOOL_ENV } });
+            try {
+              return await languagesHere(scratch);
+            } finally {
+              await scratch.dispose();
+              await rm(scratch.root, { recursive: true, force: true });
+            }
+          },
           // Folded to the screen for a person, and left whole for a program that reads it.
           ...(process.stdout.isTTY && typeof process.stdout.columns === "number" && process.stdout.columns > 0 ? { width: process.stdout.columns } : {}),
         },

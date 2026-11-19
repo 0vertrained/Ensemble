@@ -68,6 +68,8 @@ export interface Facts {
   git: string | undefined;
   platform: NodeJS.Platform;
   sandbox: SandboxStatus;
+  /** The languages whose tools run where a run's commands run, and the ones whose do not, when that was asked. */
+  languages?: { has: string[]; lacks: string[] };
   /** Whether the app's own files have been built. */
   built: { app: boolean; web: boolean };
   /** The version of the app's files here, where they are a checkout. */
@@ -99,7 +101,7 @@ export interface Facts {
 
 export interface Finding {
   /** What was looked at, for a program that reads the check-up. */
-  about: "node" | "git" | "sandbox" | "built" | "data" | "settings" | "space" | "start" | "model" | "discord" | "github" | "app";
+  about: "node" | "git" | "sandbox" | "languages" | "built" | "data" | "settings" | "space" | "start" | "model" | "discord" | "github" | "app";
   /** ok: as it should be. note: works, and worth knowing. fix: something will not work until this is seen to. */
   state: "ok" | "note" | "fix";
   says: string;
@@ -131,6 +133,15 @@ export function checkUp(facts: Facts): Finding[] {
 
   // The sandbox says for itself why it cannot be had, and what to install where that would mend it.
   found("sandbox", facts.sandbox.kind !== "none" ? "ok" : facts.sandbox.refuses ? "fix" : "note", describeSandbox(facts.sandbox));
+
+  // What a run can be made on here. The tools are looked for where a run's commands run, which is not always
+  // where a person's own terminal finds them.
+  if (facts.languages !== undefined) {
+    const { has, lacks } = facts.languages;
+    const missing = lacks.length === 0 ? "" : ` Not found where a run's commands run: ${row(lacks)}.`;
+    if (has.length === 0) found("languages", "note", `No language's tools were found where a run's commands run, so a run on a project of your own cannot install or test it.${missing}`);
+    else found("languages", "ok", `A run can install and test projects in ${row(has)}.${missing}`);
+  }
 
   if (facts.built.app && facts.built.web) found("built", "ok", `The app is built${facts.version === undefined ? "" : `, at version ${facts.version}`}.`);
   else found("built", "fix", `The app has not been built here${facts.built.app ? ": its pages are missing" : ""}. Run ./install.sh in the app's folder, or npm ci, npm run build and npm run build:web.`);
@@ -194,6 +205,8 @@ export interface LookOptions {
   /** Ask the model services whether they answer. It costs nothing, and takes a moment. */
   online: boolean;
   fetch?: typeof fetch;
+  /** Asks the machine which languages' tools it has. Left out, that is not looked at. */
+  languages?: () => Promise<{ has: string[]; lacks: string[] }>;
 }
 
 /** Look at the machine. Nothing is changed: a data folder that is not there is not made. */
@@ -248,11 +261,15 @@ export async function look(options: LookOptions): Promise<Facts> {
 
   const git = /(\d+\.\d+(\.\d+)?)/.exec((await run("git", ["--version"])) ?? "")?.[1];
   const version = await readCommit(options.root).catch(() => undefined);
+  const sandbox = (await defaultSandbox()).status;
+  // Where no command of a run may start at all, there is nothing to ask.
+  const languages = sandbox.kind === "none" && sandbox.refuses ? undefined : await options.languages?.().catch(() => undefined);
   return {
     node: process.versions.node,
     git,
     platform: process.platform,
-    sandbox: (await defaultSandbox()).status,
+    sandbox,
+    ...(languages === undefined ? {} : { languages }),
     built: { app: await there(path.join(options.root, "packages", "server", "dist", "index.js")), web: await there(path.join(options.root, "packages", "web", "dist", "index.html")) },
     ...(version === undefined ? {} : { version }),
     data: { dir: dataDir, exists, writable, ...(settings === undefined ? {} : { settingsMode: settings.mode & 0o777 }), ...(free === undefined ? {} : { freeBytes: free }) },
