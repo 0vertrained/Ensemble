@@ -241,7 +241,7 @@ On GitHub's website:
 1. Open the project you want to try the team on and press **Fork**. The copy is made under your own account. Choose a public project that is someone else's: the app reads a public repository only, and GitHub does not fork a repository into the personal account that already owns it. Leave the fork's **Actions** tab as it is: a new fork runs no workflows, and that is what you want while a model's code arrives there.
 2. Press your picture, then **Settings**, then **Developer settings** at the foot of the list, then **Personal access tokens**, then **Fine-grained tokens**, and **Generate new token**.
 3. Give it a name and a short life, such as 30 days. Under **Repository access** choose **Only select repositories** and pick the fork, and nothing else.
-4. Under **Permissions**, for the repository, set **Contents** to **Read and write** and **Pull requests** to **Read and write**. Leave **Workflows** at no access: GitHub then refuses any push that changes a workflow, which is a second lock beside the app's own.
+4. Under **Permissions**, for the repository, set **Contents** to **Read and write** and **Pull requests** to **Read and write**. Leave **Workflows** at no access: GitHub then refuses any push that changes a workflow, which is a second lock beside the app's own. To read what the checks on a draft said, also set **Checks**, **Commit statuses** and **Actions** to **Read-only**. They let the token read, and nothing more.
 5. Generate the token and copy it. GitHub shows it once.
 
 In the app:
@@ -252,12 +252,23 @@ In the app:
 
 Then start a run on the fork: **Start a run**, a public GitHub repository, `owner/name`. When it finishes with every check passed, the end of its page has **Open a draft pull request**. The key asks first. On your yes the run's branch is pushed to the fork as `ensemble/` and the run's id, and one draft is opened from it to the fork's main branch. From the terminal, `/pr` does the same.
 
+Once reviews or checks have come back on the draft:
+
+1. Open the run's page. Under **What came back**, press **Read what came back**. The app asks GitHub for the draft's reviews, its comments and its checks, and writes nothing there.
+2. Tick what the team should answer. The failing checks, and what you and anyone you let write to the fork said, are ticked to begin with. Add anything in your own words in the box under them.
+3. Press **Answer these in a new run**, then **Yes, start it**. The new run starts from the draft's branch as it was read, and its plan waits for you like any other.
+4. When it finishes with every check passed, press **Push to the draft**, then yes. Its commits go onto the same branch, and the draft on GitHub shows them.
+
+From the terminal, `/draft` reads what came back and `/answer` starts the run, with what the app ticks to begin with.
+
 What to know:
 
 - **The token is a key.** Paste it into the app and nowhere else. The app takes a fine-grained token only: a classic one can write to every repository of yours, and is turned down. It is kept in `/var/lib/ensemble/data/settings.json`, which only the service account can read, and is never shown again. **Forget the saved token** removes it here; deleting it on GitHub is what ends it.
 - **A project of your own needs somewhere else to be forked to.** Make a free organization on GitHub, open your project, press **Fork**, and choose the organization as the owner. The project has to be public for that, and for the app to read the fork. When you make the token, choose the organization under **Resource owner**, and that fork alone under **Only select repositories**. In the app, list the fork as the organization's name and the project's.
 - **The fork is public if the project is.** Everyone who can see the fork can read what is pushed to it.
-- **The app opens the draft and does nothing more to it.** Closing it and deleting its branch are done on GitHub.
+- **The app opens the draft and pushes the work of runs that answer it, and does nothing more to it.** It does not reply to a comment or resolve a thread. Closing the draft and deleting its branch are done on GitHub.
+- **Anyone can comment on a public fork's draft.** What a passer-by or a bot said is shown with who said it, and is not ticked unless you tick it. Read it before you do: whatever is ticked becomes what the team is asked.
+- **Nothing is forced.** If someone pushed to the draft's branch after the app read it, a new run will not start from it, and a finished one will not push: read what came back again, and answer that.
 - **Mentions and issue numbers arrive as plain text.** The team's words are written so that GitHub notifies nobody and links to no issue, with an invisible character after each `@` and `#`. Copy a command from the files, not from the pull request.
 - **A run that changed a workflow is not pushed.** Its work is still in the run's page.
 - **It has not been tried against GitHub itself.** It was built and tested against a stand-in for GitHub. The first press on your fork is the first real one, and if GitHub says no, the app shows what it said.
