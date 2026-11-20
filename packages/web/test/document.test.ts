@@ -310,6 +310,22 @@ describe("a change the harness tried, in the case file", () => {
     expect(offered.commits).toHaveLength(2);
   });
 
+  it("keeps when what came back on the draft was last read, and a push to a draft the run answered", () => {
+    const ended = [...story, at(13, { type: "run.finished", status: "succeeded" })];
+    const read = { type: "pull_request.read", repo: "rami/app", number: 7, url: "https://github.com/rami/app/pull/7", draft: true, by: "you" };
+    const later = buildDocument([
+      ...ended,
+      at(14, { ...read, state: "open", said: 3, changes: 1, failing: 1, pending: 0 }),
+      at(15, { ...read, state: "closed", said: 4, changes: 0, failing: 0, pending: 2 }),
+    ]);
+    // The last reading is the one that stands. Reading opens nothing, and leaves the run as it ended.
+    expect(later.draftRead).toEqual({ at: "2026-11-18T10:00:00.000Z", state: "closed", said: 4, changes: 0, failing: 0, pending: 2 });
+    expect(later).not.toHaveProperty("pullRequest");
+    expect(later.status).toBe("succeeded");
+    const pushed = buildDocument([...ended, at(14, { type: "pull_request.updated", repo: "rami/app", branch: "ensemble/r0", number: 7, url: "https://github.com/rami/app/pull/7", draft: true, commits: 2, by: "you" })]);
+    expect(pushed.pullRequest).toEqual({ repo: "rami/app", number: 7, url: "https://github.com/rami/app/pull/7", draft: true, updated: true });
+  });
+
   it("keeps where the plan's answer and a tool's answer were given, when that was not the app", () => {
     const answered = buildDocument([
       ...story.slice(0, 2),

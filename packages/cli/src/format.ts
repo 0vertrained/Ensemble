@@ -43,6 +43,10 @@ export function describe(event: RunEvent): string | null {
       return `  COMMIT ${event.sha.slice(0, 7)} on ${event.branch}: ${event.message}`;
     case "pull_request.opened":
       return `PULL REQUEST ${event.repo}#${event.number}${event.draft ? " (draft)" : ""}: ${event.url}`;
+    case "pull_request.read":
+      return `READ   ${event.repo}#${event.number} (${event.state}): ${event.said} said, ${event.changes} asking for changes, ${event.failing} failing, ${event.pending} still running`;
+    case "pull_request.updated":
+      return `PUSHED ${event.commits} commit(s) to ${event.repo}#${event.number}, on ${event.branch}`;
     case "command.ran":
       return `  RAN \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.sandbox === undefined ? "" : event.sandbox === "none" ? " (not isolated)" : " (isolated)"}`;
     case "project.read":

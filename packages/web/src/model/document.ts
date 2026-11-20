@@ -192,7 +192,10 @@ export interface RunDocument {
   /** The commits the harness made for the run's landed work, oldest first. */
   commits: { seq: number; sha: string; message: string; branch: string; taskId?: string }[];
   /** The pull request the owner had opened from the run's branch. */
-  pullRequest?: { repo: string; number: number; url: string; draft: boolean };
+  /** The pull request the run's work is on: one it opened, or, with `updated`, one it pushed a follow-up to. */
+  pullRequest?: { repo: string; number: number; url: string; draft: boolean; updated?: true };
+  /** The last time what came back on the draft was read, as the log says it. */
+  draftRead?: { at: string; state: "open" | "closed" | "merged"; said: number; changes: number; failing: number; pending: number };
   triage: { seq: number; defects: { owner: string; description: string }[] }[];
   security?: { verdict: "pass" | "block"; findings: Finding[] };
   release?: { title: string; summary: string; changes: string[]; risks: string[] };
@@ -444,6 +447,12 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         break;
       case "pull_request.opened":
         doc.pullRequest = { repo: event.repo, number: event.number, url: event.url, draft: event.draft };
+        break;
+      case "pull_request.updated":
+        doc.pullRequest = { repo: event.repo, number: event.number, url: event.url, draft: event.draft, updated: true };
+        break;
+      case "pull_request.read":
+        doc.draftRead = { at: event.at, state: event.state, said: event.said, changes: event.changes, failing: event.failing, pending: event.pending };
         break;
       case "command.ran":
         doc.testRuns.push({

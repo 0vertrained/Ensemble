@@ -227,6 +227,13 @@ describe("what the terminal prints", () => {
       text: "A draft pull request was opened on rami/app, number 7: https://github.com/rami/app/pull/7",
       loud: true,
     });
+    const read = { type: "pull_request.read", repo: "rami/app", number: 7, url: "https://github.com/rami/app/pull/7", state: "open", draft: true, changes: 1, by: "you" } as const;
+    expect(eventLine(event({ ...read, said: 3, failing: 1, pending: 2 }))?.text).toBe("  read pull request 7: open, 3 things said, 1 failing check, 2 checks still running");
+    expect(eventLine(event({ ...read, state: "merged", said: 1, failing: 0, pending: 0 }))?.text).toBe("  read pull request 7: merged, 1 thing said, 0 failing checks");
+    expect(eventLine(event({ type: "pull_request.updated", repo: "rami/app", branch: "ensemble/run-1", number: 7, url: "https://github.com/rami/app/pull/7\u001b[2J", draft: true, commits: 2, by: "you" }))).toEqual({
+      text: "2 commits pushed to pull request 7 on rami/app: https://github.com/rami/app/pull/7",
+      loud: true,
+    });
     // An answer says where it was given, when that was not the app itself.
     expect(eventLine(event({ type: "approval.resolved", gate: "plan", approved: true, by: "you" }))?.text).toBe("  The plan was approved by you.");
     expect(eventLine(event({ type: "approval.resolved", gate: "plan", approved: false, by: "you", note: "Split it.", via: "discord" }))?.text).toBe("  The plan was sent back by you, from Discord.");
