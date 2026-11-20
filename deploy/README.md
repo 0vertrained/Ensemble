@@ -307,6 +307,16 @@ systemctl restart ensemble
 
 A run that was going when the app restarts is picked up again, and keeps the size it was given.
 
+## What you tell each role
+
+**Settings** → **Roles** keeps what you tell each role on every run, on top of what the harness tells it. Each role's is a file on the server, in `/var/lib/ensemble/data/roles/`, one a role: `developer.md`, `reviewer.md` and so on. The app reads them again as each run starts, so a file changed there counts from the next run, with no restart. Change them as the service account, so that the app can still read them:
+
+```
+runuser -u ensemble -- nano /var/lib/ensemble/data/roles/developer.md
+```
+
+A run keeps what it was given when it began. The sandbox hides that folder from every command a run executes, with the rest of the app's own folder.
+
 ## If the key cannot make embeddings
 
 The wiki is always searched by its words. Search by meaning, which also finds a page that says the right thing in other words, needs the model service to make embeddings, and a key that is allowed chat is not always allowed those. **Settings** → **Wiki search** says which you have, and gives the service's own answer when it refused. The same embeddings put a project's code in order when a role of the team searches it, so that search goes by words as well when they cannot be had.
