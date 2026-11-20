@@ -157,6 +157,9 @@ export const guesses = {
     }),
 };
 
+/** A product owner that answers at once, without asking a tool server for house rules: for a run that has none, such as a benchmark's. */
+export const answersAtOnce = () => json(requirements());
+
 /** A product owner that never says what the team cannot do: it asks for the house rules and takes on what is left, without a word about the rest. */
 export const saysNothing = (prompt) => (!prompt.includes("House rules for the task list app") ? json({ use_tools: [{ tool: "mcp", server: "rules", name: "house_rules" }] }) : json(requirements()));
 

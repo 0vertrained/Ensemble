@@ -22,6 +22,7 @@ import {
   demoScript,
   describeSandbox,
   languagesHere,
+  CREW_WORDS,
   loadBenchmark,
   machineOf,
   projectRun,
@@ -37,6 +38,7 @@ import {
   type RoleId,
   type RunEvent,
   type RunResult,
+  type Crew,
   type TeamConfigInput,
 } from "@ensemble/core";
 import { ChatManager, DiscordBot, Notifier, Offering, OutsideAccess, Owner, RunManager, StandingInstructions, StandingOrders, WikiEmbedding, readCommit, readInstructions, startUiServer } from "@ensemble/server";
@@ -75,9 +77,12 @@ const USAGE = `ensemble <command>
         defect and three correct ones. Reports defects caught and false alarms.
         Takes the same model flags as run.
 
-  bench --out <path> [--tasks <dir>] [--only <id,id>] [--parallel <n>] [--max-calls <n>] [--no-desks] [--team <who>] [--roles <dir>]
+  bench --out <path> [--tasks <dir>] [--only <id,id>] [--parallel <n>] [--max-calls <n>] [--no-desks] [--team <who>] [--roles <dir>] [--who team|alone|both]
         Run the team on every benchmark task and score each result with checks
-        the team never sees. Takes the same model flags as run.
+        the team never sees. --who alone gives each task to one agent working
+        alone instead, with the same model, tools and budget, and --who both
+        gives it to each, on copies of their own, to compare. Takes the same
+        model flags as run.
 
   models
         List the models the Ollama account can use.
@@ -290,6 +295,14 @@ function teamFlag(value: string | undefined): TeamConfigInput["team"] {
   return value;
 }
 
+/** Who does each benchmark task: the team, one agent alone, or both in turn. */
+function whoFlag(value: string | undefined): Crew[] {
+  if (value === undefined || value === "team") return ["team"];
+  if (value === "alone") return ["alone"];
+  if (value === "both") return ["team", "alone"];
+  throw new Error('--who is "team", "alone" or "both"');
+}
+
 function positiveInt(value: string | undefined, flag: string): number | undefined {
   if (value === undefined) return undefined;
   const n = Number(value);
@@ -437,6 +450,9 @@ async function bench(argv: string[]): Promise<number> {
       // A folder of standing instructions, one file a role, as the app keeps them. The same tasks run with and
       // without them say what they are worth.
       roles: { type: "string" },
+      // Who does each task: the team, one agent alone with the same model, tools and budget, or both, each on a
+      // copy of its own. Both is the comparison that says whether the team is worth what it costs.
+      who: { type: "string" },
       ...MODEL_FLAGS,
     },
   });
@@ -453,40 +469,51 @@ async function bench(argv: string[]): Promise<number> {
   const settings = modelSettings(values);
   const maxCalls = positiveInt(values["max-calls"], "--max-calls");
   const benchTeam = teamFlag(values.team);
-  console.log(`BENCHMARK  ${tasks.length} task(s), models ${describeModels(settings)} at ${baseUrl}\nIsolation  ${await isolation()}\n`);
+  const crews = whoFlag(values.who);
+  console.log(
+    `BENCHMARK  ${tasks.length} task(s), models ${describeModels(settings)} at ${baseUrl}\n` +
+      `Who        ${crews.map((crew) => CREW_WORDS[crew]).join(", then ")}${crews.length > 1 ? ", each task on a copy of its own" : ""}\n` +
+      `Isolation  ${await isolation()}\n`,
+  );
 
-  const folder = async (id: string): Promise<string> => {
-    const dir = path.join(out, id);
+  // The team's work on a task is kept where it always was. One agent's is kept beside it.
+  const named = (id: string, crew: Crew): string => (crew === "team" ? id : `${id}-${crew}`);
+  const folder = async (id: string, crew: Crew): Promise<string> => {
+    const dir = path.join(out, named(id, crew));
     await mkdir(dir, { recursive: true });
     return dir;
   };
-  for (const { task } of tasks) await folder(task.id);
+  for (const { task } of tasks) for (const crew of crews) await folder(task.id, crew);
 
   const report = await runBenchmark({
     tasks,
     provider,
     config: { ...settings, ...(maxCalls === undefined ? {} : { budget: { maxModelCalls: maxCalls } }), ...(values["no-desks"] ? { trial: false, commands: false } : {}), ...(benchTeam === undefined ? {} : { team: benchTeam }) },
+    crews,
     parallel: positiveInt(values.parallel, "--parallel") ?? 1,
     ...(values.roles === undefined ? {} : { instructions: await readInstructions(path.resolve(values.roles)) }),
-    storeFor: (task) => new JsonlEventStore(path.join(out, task.id, "events.jsonl")),
-    onEvent: (task, event) => {
+    storeFor: (task, crew) => new JsonlEventStore(path.join(out, named(task.id, crew), "events.jsonl")),
+    onEvent: (task, event, crew) => {
       // Tasks run side by side, so every line says which one it belongs to. Plans are long and are in the log.
       const line = event.type === "approval.requested" ? null : describe(event);
-      if (line !== null) console.log(`[${task.id}] ${line}`);
+      if (line !== null) console.log(`[${named(task.id, crew)}] ${line}`);
     },
     // Saved as each task finishes, so a benchmark that is cut short still leaves what it had.
     onResult: async (result, diff) => {
-      const dir = await folder(result.id);
+      const dir = await folder(result.id, result.crew);
       await writeFile(path.join(dir, "result.json"), JSON.stringify(result, null, 2) + "\n", "utf8");
       await writeFile(path.join(dir, "changes.diff"), diff === "" ? "" : `${diff}\n`, "utf8");
       const passed = result.checks.filter((c) => c.passed).length;
-      console.log(`[${result.id}] SCORED ${passed}/${result.checks.length} hidden checks passed; the run itself ${result.status}`);
+      console.log(`[${named(result.id, result.crew)}] SCORED ${passed}/${result.checks.length} hidden checks passed; the run itself ${result.status}`);
     },
   });
 
   const file = path.join(out, "benchmark.json");
   await writeFile(file, JSON.stringify(report, null, 2) + "\n", "utf8");
-  console.log(`\n${summarizeBenchmark(report)}\n\nReport  ${file}`);
+  // What it came to, in words, beside the report: for a person reading the folder, and for a job's summary.
+  const said = summarizeBenchmark(report);
+  await writeFile(path.join(out, "summary.txt"), `${said}\n`, "utf8");
+  console.log(`\n${said}\n\nReport  ${file}`);
   return 0;
 }
 

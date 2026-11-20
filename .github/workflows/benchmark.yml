@@ -5,6 +5,11 @@ name: Benchmark
 # the team never sees. Use it to compare models on the same work before
 # trusting one with a real project.
 #
+# "Who does the work" can give each task to one agent working alone instead,
+# with the same model, tools and budget, or to both, each on a copy of its
+# own: that is the comparison that says whether the team is worth its cost.
+# Both takes about twice as long and spends about twice as much.
+#
 # Every task runs on a scratch copy. One task uses a copy of 0VERTRAINED at a
 # fixed commit; that repository is only read and nothing is pushed to it.
 # The report is saved to the live-runs branch.
@@ -25,6 +30,15 @@ on:
         description: Optional. A model for single roles, as role=model separated by commas
         required: false
         default: ""
+      who:
+        description: Who does the work
+        required: true
+        type: choice
+        default: "The team"
+        options:
+          - "The team"
+          - "One agent alone"
+          - "Both, to compare"
       tasks:
         description: Optional. Task names separated by commas. Leave empty to run them all
         required: false
@@ -100,18 +114,30 @@ jobs:
           PARALLEL: ${{ inputs.parallel }}
           MAX_CALLS: ${{ inputs.max_calls }}
           DESKS: ${{ inputs.desks }}
+          WHO: ${{ inputs.who }}
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/bench"
           # The same tasks with desks off is the comparison that says what trying a change before review buys.
           desks=""
           case "$DESKS" in Off*) desks="--no-desks" ;; esac
+          who="team"
+          case "$WHO" in One*) who="alone" ;; Both*) who="both" ;; esac
           node packages/cli/dist/main.js bench \
             --tasks benchmarks \
             --out "$RUNNER_TEMP/bench" \
             --only "$ONLY" \
             --parallel "$PARALLEL" \
-            --max-calls "$MAX_CALLS" $desks 2>&1 | tee "$RUNNER_TEMP/bench/console.log"
+            --max-calls "$MAX_CALLS" \
+            --who "$who" $desks 2>&1 | tee "$RUNNER_TEMP/bench/console.log"
+      - name: Say what it came to
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/bench/summary.txt" ]; then
+            { echo "## Benchmark"; echo; echo '```'; cat "$RUNNER_TEMP/bench/summary.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The benchmark did not finish, so there is no summary. What each task that finished came to is in the report." >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v6
@@ -142,7 +168,7 @@ jobs:
           MODEL: ${{ inputs.model }}
           STRONG: ${{ inputs.strong_model }}
         run: |
-          solved=$(jq -r '"\(.summary.solved) of \(.summary.scored) solved"' out/benchmark.json 2>/dev/null || echo "unfinished")
+          solved=$(jq -r 'if ((.crews // ["team"]) | length) > 1 then ([.crews[] as $c | "\($c) \(.by[$c].solved) of \(.by[$c].scored)"] | join(", ")) + " solved" else "\(.summary.solved) of \(.summary.scored) solved" end' out/benchmark.json 2>/dev/null || echo "unfinished")
           dest="runs/$(date -u +%Y%m%d-%H%M%S)-benchmark${GITHUB_RUN_NUMBER}"
 
           git init -q repo

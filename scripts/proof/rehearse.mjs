@@ -7,12 +7,12 @@
 // that breaks a house rule: a proof that cannot fail proves nothing. The other proof is rehearsed the same way,
 // with a team that says what it cannot do and leaves it out, with one that says it and does it anyway from
 // memory, and with one that says nothing.
-import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { guesses, putRight, saysNothing, startStandIn } from "./stand-in-model.mjs";
+import { answersAtOnce, guesses, putRight, saysNothing, startStandIn } from "./stand-in-model.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let failed = false;
@@ -166,6 +166,60 @@ check(
   late.code === 1 && /## [01] of 3 passed/.test(late.said) && (late.said.match(/\| \*\*no\*\* \| 0 \| not made: the 0 minutes the proof was given were up \|/g) ?? []).length === 2 && !late.said.includes("## Time 2 of 3"),
   late.said.slice(-900),
 );
+
+// The benchmark as it is started to set the team against one agent alone: the real command and the real scoring,
+// with the stand-in for the model. The stand-in's seats add the `about` command whatever they are asked, so on the
+// rename task each crew calls its run a success and fails the hidden checks. What is rehearsed is that the
+// comparison is made, kept and said, and that what the workflow publishes says it: not who wins.
+const root = path.join(here, "..", "..");
+const model = await startStandIn({ seats: { prd: answersAtOnce } });
+const out = await mkdtemp(path.join(tmpdir(), "ensemble-bench-rehearsal-"));
+const benchEnv = { ...process.env, OLLAMA_HOST: model.host, ENSEMBLE_MODEL: "stand-in" };
+delete benchEnv.OLLAMA_API_KEY;
+const bench = spawn(process.execPath, [path.join(root, "packages", "cli", "dist", "main.js"), "bench", "--who", "both", "--only", "rename", "--out", out, "--max-calls", "60"], {
+  cwd: root,
+  env: benchEnv,
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let benchSaid = "";
+bench.stdout.on("data", (chunk) => (benchSaid += chunk));
+bench.stderr.on("data", (chunk) => (benchSaid += chunk));
+const benchCode = await new Promise((resolve) => bench.on("exit", resolve));
+await model.stop();
+const readJson = (file) => readFile(path.join(out, file), "utf8").then(JSON.parse, () => undefined);
+const report = await readJson("benchmark.json");
+const kept = async (file) => stat(path.join(out, file)).then(() => true, () => false);
+check("the comparison ran to its end", benchCode === 0 && benchSaid.includes("Who        the team, then one agent alone, each task on a copy of its own"), benchSaid.slice(-1500));
+check(
+  "each crew did the task on a copy of its own, and its work is kept apart",
+  (await kept("rename/events.jsonl")) && (await kept("rename-alone/events.jsonl")) && (await readJson("rename/result.json"))?.crew === "team" && (await readJson("rename-alone/result.json"))?.crew === "alone",
+);
+const aloneLog = await readFile(path.join(out, "rename-alone", "events.jsonl"), "utf8").catch(() => "");
+check("one agent's log says it worked alone, and its change is kept", aloneLog.startsWith('{"type":"run.started"') && aloneLog.split("\n")[0].includes('"alone":true') && (await readFile(path.join(out, "rename-alone", "changes.diff"), "utf8").catch(() => "")).includes('case "about"'), aloneLog.slice(0, 400));
+check(
+  "both were scored by the same checks, and each that called itself a success and was wrong is counted",
+  report?.crews?.join() === "team,alone" &&
+    report.by?.team?.scored === 1 &&
+    report.by?.alone?.scored === 1 &&
+    report.by?.alone?.solved === 0 &&
+    report.by?.alone?.overclaimed === 1 &&
+    report.by?.alone?.modelCalls === 2 &&
+    report.by?.team?.modelCalls > report.by?.alone?.modelCalls,
+  JSON.stringify(report?.by ?? report ?? "no report"),
+);
+const summaryText = await readFile(path.join(out, "summary.txt"), "utf8").catch(() => "");
+check("what it came to is said side by side, and kept beside the report", summaryText.includes("one agent alone  solved 0 of 1, ") && summaryText.includes("\n  rename\n    the team         ") && benchSaid.includes(summaryText.trimEnd()), summaryText);
+// The line the workflow commits the report with, made by the same jq the workflow runs.
+const workflow = await readFile(path.join(root, ".github", "workflows", "benchmark.yml"), "utf8");
+const filter = /jq -r '([^']+)' out\/benchmark\.json/.exec(workflow)?.[1];
+let published = "";
+try {
+  published = filter === undefined ? "" : execFileSync("jq", ["-r", filter, path.join(out, "benchmark.json")], { encoding: "utf8" }).trim();
+} catch (error) {
+  published = `jq failed: ${error instanceof Error ? error.message : String(error)}`;
+}
+check("what the workflow publishes says how each crew did", published === "team 0 of 1, alone 0 of 1 solved", published);
+await rm(out, { recursive: true, force: true });
 
 console.log(failed ? "\nThe rehearsal failed." : "\nThe rehearsal passed.");
 process.exit(failed ? 1 : 0);
