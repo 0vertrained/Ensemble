@@ -185,6 +185,8 @@ describe("what the terminal prints", () => {
 
   it("puts a run's events into lines, with nothing a model wrote left able to act", () => {
     expect(eventLine(event({ type: "run.started", request: { title: "Add \u001b[31mcodes", body: "" }, developers: 2, by: "Morning check" }))?.text).toBe('Started by the standing order "Morning check": Add codes');
+    // A benchmark's run by one agent alone says so, wherever its log is read.
+    expect(eventLine(event({ type: "run.started", request: { title: "Add codes", body: "" }, developers: 1, alone: true }))?.text).toBe("Started, one agent alone: Add codes");
     expect(eventLine(event({ type: "stage.started", stage: "planning" }))).toEqual({ text: "Stage: planning", loud: true });
     expect(eventLine(event({ type: "agent.called", role: "tech_lead", agent: "tech-lead", kind: "task_plan", attempt: 2 }))?.text).toBe("  tech-lead is writing the plan (attempt 2)");
     expect(eventLine(event({ type: "tool.used", role: "developer", agent: "developer-1", tool: "read_file", target: "src/a.js\r\nFAKE LINE", ok: true, chars: 10 }))?.text).toBe("  developer-1 read src/a.js FAKE LINE");

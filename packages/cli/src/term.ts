@@ -473,7 +473,7 @@ const roleNames = (ids: readonly string[]): string => {
 export function eventLine(event: RunEvent): { text: string; loud?: boolean } | undefined {
   switch (event.type) {
     case "run.started":
-      return { text: `Started${event.by === undefined ? "" : ` by the standing order "${oneLine(event.by)}"`}: ${oneLine(event.request.title)}` };
+      return { text: `Started${event.by === undefined ? "" : ` by the standing order "${oneLine(event.by)}"`}${event.alone === true ? ", one agent alone" : ""}: ${oneLine(event.request.title)}` };
     case "run.resumed":
       return { text: `Picked up again${event.by === "restart" ? ", after the app restarted" : ""}.` };
     case "stage.started":

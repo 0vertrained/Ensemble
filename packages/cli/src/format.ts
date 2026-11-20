@@ -12,7 +12,7 @@ const TOOL_VERBS: Record<string, string> = {
 export function describe(event: RunEvent): string | null {
   switch (event.type) {
     case "run.started":
-      return `RUN    "${event.request.title}" with ${event.developers} developers${event.by === undefined ? "" : `, started by the standing order "${event.by}"`}`;
+      return `RUN    "${event.request.title}" with ${event.alone === true ? "one agent alone" : `${event.developers} developer${event.developers === 1 ? "" : "s"}`}${event.by === undefined ? "" : `, started by the standing order "${event.by}"`}`;
     case "stage.started":
       return `STAGE  ${event.stage}`;
     case "stage.skipped":

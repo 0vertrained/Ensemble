@@ -1672,6 +1672,13 @@ export function RunView({ id }: { id: string }) {
             </Labelled>
           </p>
         )}
+        {doc.alone === true && (
+          <p className="facts-note">
+            <Labelled name="Alone">
+              One agent did this run by itself, with the team&apos;s model, tools and budget, as the benchmark&apos;s measure of the team. Nobody reviewed its work and nobody else wrote its tests.
+            </Labelled>
+          </p>
+        )}
         {doc.by !== undefined && (
           <p className="facts-note">
             <Labelled name="Started by">
@@ -1683,8 +1690,10 @@ export function RunView({ id }: { id: string }) {
         {doc.codeMap && (
           <p className="facts-note">
             <Labelled name="Code">
-              The team has a map of the code: what each of {plural(doc.codeMap.files, "file")} defines and on which line, {plural(doc.codeMap.symbols, "definition")} in all. The roles that design, build and test
-              are shown the part nearest to their work, and can ask it where a name is defined and used.
+              {doc.alone === true ? "It had" : "The team has"} a map of the code: what each of {plural(doc.codeMap.files, "file")} defines and on which line, {plural(doc.codeMap.symbols, "definition")} in all.{" "}
+              {doc.alone === true
+                ? "It was shown the part nearest to the request, and could ask it where a name is defined and used."
+                : "The roles that design, build and test are shown the part nearest to their work, and can ask it where a name is defined and used."}
               {doc.codeMap.partial && " The project is larger than the map holds, so a name it does not know may still be in the code. The team's search for an exact text reads every file."}
             </Labelled>
           </p>
