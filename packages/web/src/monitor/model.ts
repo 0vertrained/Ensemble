@@ -450,7 +450,7 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
       if (small && track.kind === "change_set") next = "Harness tries it, then the reviewer reads it";
     } else if (state === "done") {
       task = plan.done;
-      if (plan.id === "product-owner" && criteria > 0) task = `Wrote ${criteria} acceptance criteria.`;
+      if (plan.id === "product-owner" && criteria > 0) task = `Wrote ${criteria} acceptance ${criteria === 1 ? "criterion" : "criteria"}.`;
       if (plan.id === "tech-lead" && titles.size > 0) task = `Planned ${titles.size} task${titles.size === 1 ? "" : "s"}.`;
       if (plan.id.startsWith("developer")) task = track.landed.size === 0 ? "Had no task this run." : `Landed ${track.landed.size} task${track.landed.size === 1 ? "" : "s"}.`;
       if (plan.id === "reviewer" && reviewed.size > 0) task = `Passed ${reviewed.size} change${reviewed.size === 1 ? "" : "s"}.`;

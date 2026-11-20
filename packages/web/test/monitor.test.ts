@@ -381,6 +381,8 @@ describe("an agent that waits to use a tool, on the monitor", () => {
     expect(lit(done)).toEqual(["product-owner", "architect", "reviewer", "developer-1", "developer-2", "security", "release"]);
     expect(seat(done, "developer-1").task).toBe("Landed 1 task.");
     expect(seat(done, "developer-2").task).toBe("Had no task this run.");
+    // One criterion is said as one.
+    expect(seat(done, "product-owner").task).toBe("Wrote 1 acceptance criterion.");
     // The plan is the design, so it waits where the design came from.
     const waiting = buildMonitor(small.slice(0, small.findIndex((event) => event.type === "approval.requested") + 1));
     expect(seat(waiting, "architect")).toMatchObject({ state: "gate", task: "The plan is ready. Waiting for you to approve it." });
