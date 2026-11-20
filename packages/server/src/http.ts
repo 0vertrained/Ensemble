@@ -15,6 +15,7 @@ import path from "node:path";
 import { SkillError, WikiError, describeSandbox, type Skills, type Wiki } from "@ensemble/core";
 import type { ChatManager } from "./chats.js";
 import type { DiscordBot } from "./discord.js";
+import type { StandingInstructions } from "./instructions.js";
 import type { Offering } from "./github.js";
 import type { Notifier } from "./notify.js";
 import type { StandingOrders } from "./orders.js";
@@ -52,6 +53,8 @@ export interface UiServerOptions {
   github?: Offering;
   /** The bot on Discord the owner talks to. Left out, the app has none. */
   discord?: DiscordBot;
+  /** What the owner tells each role of the team for every run. Left out, the roles are told only what the harness tells them. */
+  roles?: StandingInstructions;
   /** The owner's password. Needed wherever the app listens beyond this computer. */
   owner?: Owner;
   /**
@@ -310,6 +313,9 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       github: options.github === undefined ? null : options.github.view(),
       // The bot on Discord: whether it is on, what Discord calls it and whom it answers. Never its token.
       discord: options.discord === undefined ? null : options.discord.view(),
+      // Each role of the team: what the harness tells it, and what the owner adds for every run. Null where the
+      // app keeps none. Read from the files each time, so one changed by hand is shown as it is.
+      roles: options.roles === undefined ? null : { list: await options.roles.view(), folder: options.roles.where },
       // How the wiki's pages are found, the embedding model search by meaning is set to, and whether embeddings come
       // from a server of their own rather than the one the team's key is for. Null without a wiki.
       search:
@@ -397,6 +403,13 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       if (discord === undefined) throw new RunError(409, "This server has no bot on Discord.");
       // A message links back to the app at the address this page was served from, as the messages to a phone do.
       await discord.set(await readJson<unknown>(req), { origin: req.headers.origin ?? `http://${req.headers.host ?? ""}` });
+      return send(res, 200, await state());
+    }
+    if (parts[0] === "settings" && parts[1] === "roles" && parts[2] === undefined && method === "POST") {
+      const roles = options.roles;
+      if (roles === undefined) throw new RunError(409, "This server keeps no instructions for the roles.");
+      // A POST, so it takes the page's own token: nothing but the owner's page can change what a role is told.
+      await roles.set(await readJson<unknown>(req));
       return send(res, 200, await state());
     }
     if (parts[0] === "settings" && parts[1] === "github" && parts[2] === undefined && method === "POST") {

@@ -49,6 +49,7 @@ import {
   type PermitDecision,
   type Reading,
   type RoleId,
+  type RoleInstructions,
   type RunControls,
   type RunEvent,
   type RunOptions,
@@ -177,6 +178,11 @@ export interface RunManagerOptions {
    * connected. Asked once for each real run, with what the run was asked to do. The demo is handed nothing.
    */
   outside?: (request: { title: string; body: string }) => (role: RoleId) => readonly ToolBox[];
+  /**
+   * What the owner tells each role for every job, read at the start of each real run. A run that is picked up
+   * keeps what it was told when it began, which its log holds. The demo is told nothing.
+   */
+  instructions?: () => Promise<RoleInstructions>;
   /**
    * What makes embeddings, where the model service does. With it, the passages of code a role searches for are
    * put in order by what they mean as well as by their words. The demo is handed none.
@@ -788,6 +794,13 @@ export class RunManager {
     return demo || this.options.outside === undefined ? {} : { outside: this.options.outside(request) };
   }
 
+  /** What the owner tells each role, read now, for a run starting now. Nothing for the demo, which is the same every time. */
+  private async instructionsFor(demo: boolean): Promise<Pick<RunOptions, "instructions">> {
+    if (demo || this.options.instructions === undefined) return {};
+    // A folder that cannot be read is no reason to refuse a run: it is told what the harness tells it, and no more.
+    return { instructions: await this.options.instructions().catch(() => ({})) };
+  }
+
   /** What a run's search of the code goes by besides words. Nothing for the demo, which spends nothing. */
   private meaningFor(demo: boolean): Pick<RunOptions, "embedder"> {
     return demo || this.options.embedder === undefined ? {} : { embedder: this.options.embedder };
@@ -962,6 +975,7 @@ export class RunManager {
           ...(this.options.wiki === undefined ? {} : { wiki: this.options.wiki }),
           ...this.outsideFor(demo, { title, body }),
           ...this.meaningFor(demo),
+          ...(await this.instructionsFor(demo)),
         }),
       );
     });

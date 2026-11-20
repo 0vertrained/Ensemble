@@ -39,7 +39,7 @@ import {
   type RunResult,
   type TeamConfigInput,
 } from "@ensemble/core";
-import { ChatManager, DiscordBot, Notifier, Offering, OutsideAccess, Owner, RunManager, StandingOrders, WikiEmbedding, readCommit, startUiServer } from "@ensemble/server";
+import { ChatManager, DiscordBot, Notifier, Offering, OutsideAccess, Owner, RunManager, StandingInstructions, StandingOrders, WikiEmbedding, readCommit, readInstructions, startUiServer } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 import { DEFAULT_MODEL, DEFAULT_SERVER, accessFor, defaultDataDir, doctor, keyboard, setup } from "./setup.js";
 import { runTerminal, serverAddress } from "./term.js";
@@ -55,6 +55,7 @@ const USAGE = `ensemble <command>
           --test-timeout <seconds>             Time limit for one test run (default: 120)
           --developers <n>                     Parallel developers (default: 2)
           --team <sized|whole|short>           Who works on it (default: sized to the job)
+          --data <path>                        The app's folder, for what you tell each role (default: the app's)
           --max-calls <n>, --max-tokens <n>    Budget for the run
           --yes                                Approve the plan without asking
           --verbose                            Print each rejected reply
@@ -74,7 +75,7 @@ const USAGE = `ensemble <command>
         defect and three correct ones. Reports defects caught and false alarms.
         Takes the same model flags as run.
 
-  bench --out <path> [--tasks <dir>] [--only <id,id>] [--parallel <n>] [--max-calls <n>] [--no-desks] [--team <who>]
+  bench --out <path> [--tasks <dir>] [--only <id,id>] [--parallel <n>] [--max-calls <n>] [--no-desks] [--team <who>] [--roles <dir>]
         Run the team on every benchmark task and score each result with checks
         the team never sees. Takes the same model flags as run.
 
@@ -309,6 +310,8 @@ async function run(argv: string[]): Promise<number> {
       "test-timeout": { type: "string" },
       "no-install": { type: "boolean", default: false },
       team: { type: "string" },
+      // The app's own folder, for what the owner tells each role on every run.
+      data: { type: "string" },
       developers: { type: "string" },
       "max-calls": { type: "string" },
       "max-tokens": { type: "string" },
@@ -363,12 +366,15 @@ async function run(argv: string[]): Promise<number> {
     if (installed.exitCode !== 0) throw new Error(`Installing the project failed: \`${install}\`\n${installed.outputTail.slice(-1200)}\nPass --no-install to skip it, when the folder is installed already.`);
   }
 
+  // What the owner tells each role in the app is told here too: it is the same team.
+  const instructions = await readInstructions(path.join(path.resolve(values.data ?? defaultDataDir()), "roles"));
   const result = await runTeam({
     request: { title: values.title, body },
     workspace,
     provider,
     config,
     project: facts,
+    instructions,
     store: new JsonlEventStore(log),
     approve: approver(values.yes),
     onEvent: printEvent,
@@ -428,6 +434,9 @@ async function bench(argv: string[]): Promise<number> {
       // Who works on each task: sized to it, the whole team, or the short path. The same tasks run each way say
       // what the whole team is worth on a small job, and what it costs.
       team: { type: "string" },
+      // A folder of standing instructions, one file a role, as the app keeps them. The same tasks run with and
+      // without them say what they are worth.
+      roles: { type: "string" },
       ...MODEL_FLAGS,
     },
   });
@@ -458,6 +467,7 @@ async function bench(argv: string[]): Promise<number> {
     provider,
     config: { ...settings, ...(maxCalls === undefined ? {} : { budget: { maxModelCalls: maxCalls } }), ...(values["no-desks"] ? { trial: false, commands: false } : {}), ...(benchTeam === undefined ? {} : { team: benchTeam }) },
     parallel: positiveInt(values.parallel, "--parallel") ?? 1,
+    ...(values.roles === undefined ? {} : { instructions: await readInstructions(path.resolve(values.roles)) }),
     storeFor: (task) => new JsonlEventStore(path.join(out, task.id, "events.jsonl")),
     onEvent: (task, event) => {
       // Tasks run side by side, so every line says which one it belongs to. Plans are long and are in the log.
@@ -510,10 +520,13 @@ async function ui(argv: string[]): Promise<number> {
   // What the owner lets in from outside: the web, and tool servers. A server's program is shut in the way a run's
   // commands are, so it is the run manager's sandbox that it is started in.
   const outside: OutsideAccess = new OutsideAccess({ store, dataDir, webKey: () => access.ollamaKey, sandbox: () => manager.sandbox() });
+  // What the owner tells each role for every run, one file a role, read again at the start of each run.
+  const roles = await StandingInstructions.open(dataDir);
   const manager: RunManager = new RunManager({
     dataDir,
     wiki,
     outside: (request) => outside.forRun(request),
+    instructions: () => roles.forRun(),
     // The same embeddings the wiki is searched with, counted toward the same day.
     embedder: embedding,
     samples: { tasklist: path.join(root, "examples", "tasklist") },
@@ -568,6 +581,7 @@ async function ui(argv: string[]): Promise<number> {
     notify,
     github,
     discord,
+    roles,
     owner: await Owner.open(dataDir),
     ...(signIn === "on" ? { requireSignIn: true } : {}),
     defaultModel,

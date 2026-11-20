@@ -11,3 +11,4 @@ export * from "./account.js";
 export * from "./version.js";
 export * from "./chats.js";
 export * from "./embedding.js";
+export * from "./instructions.js";
