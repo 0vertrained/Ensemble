@@ -123,6 +123,10 @@ function describe(event: RunEvent | undefined): string {
       return `The harness records ${event.taskId ?? "the tests"} as a commit`;
     case "pull_request.opened":
       return `You open a ${event.draft ? "draft " : ""}pull request on ${event.repo}`;
+    case "pull_request.read":
+      return `You read what came back on pull request ${event.number}`;
+    case "pull_request.updated":
+      return `You push this run's work to pull request ${event.number}`;
     case "gate.evaluated":
       return `${GATES[event.gate] ?? event.gate}${event.subject ? ` of ${event.subject}` : ""} ${event.passed ? "passes" : "does not pass"}`;
     case "command.ran":

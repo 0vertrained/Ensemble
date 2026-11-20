@@ -33,7 +33,8 @@ export interface RunView {
   commits: { sha: string; message: string; taskId?: string }[];
   branch?: string;
   /** The pull request the owner had opened from the run's branch, when they did. */
-  pullRequest?: { repo: string; number: number; url: string; draft: boolean };
+  /** The pull request the run's work is on: one it opened, or, with `updated`, one it pushed a follow-up to. */
+  pullRequest?: { repo: string; number: number; url: string; draft: boolean; updated?: true };
   /** Times the run was picked up again after it had stopped. */
   resumed: number;
   /** Tools an agent has asked for that wait on the owner's yes or no, oldest first. */
@@ -150,6 +151,10 @@ export function projectRun(events: readonly RunEvent[]): RunView {
         break;
       case "pull_request.opened":
         view.pullRequest = { repo: event.repo, number: event.number, url: event.url, draft: event.draft };
+        break;
+      case "pull_request.updated":
+        // A follow-up's work went onto a draft that was open already.
+        view.pullRequest = { repo: event.repo, number: event.number, url: event.url, draft: event.draft, updated: true };
         break;
       case "command.ran":
         view.testRuns.push({ passed: event.exitCode === 0 && !event.timedOut, durationMs: event.durationMs });

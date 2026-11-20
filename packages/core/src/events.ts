@@ -160,6 +160,30 @@ export type EventBody =
    * log like every other time a person reached into a run. It comes after the run has finished.
    */
   | { type: "pull_request.opened"; repo: string; branch: string; number: number; url: string; draft: boolean; by: string }
+  /**
+   * What came back on the draft pull request a run's work is on, read from GitHub on the owner's press: how many
+   * things people said on it, how many reviews asked for changes, and how its checks stood. What was said is kept
+   * beside the log as it was read. It is other people's words, and only the owner's choice puts any of it in
+   * front of a team.
+   */
+  | {
+      type: "pull_request.read";
+      repo: string;
+      number: number;
+      url: string;
+      state: "open" | "closed" | "merged";
+      draft: boolean;
+      said: number;
+      changes: number;
+      failing: number;
+      pending: number;
+      by: string;
+    }
+  /**
+   * A follow-up run's commits pushed on the owner's press to the branch of the draft it answers. Never forced:
+   * a branch that had moved on GitHub would have refused it.
+   */
+  | { type: "pull_request.updated"; repo: string; branch: string; number: number; url: string; draft: boolean; commits: number; by: string }
   | {
       type: "command.ran";
       command: string;
