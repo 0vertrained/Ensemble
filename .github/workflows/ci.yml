@@ -39,10 +39,11 @@ jobs:
         run: npm run build:web
       - name: Scripted end-to-end run
         run: node packages/cli/dist/main.js demo
-      - name: Rehearse the tools proof
-        # The proof itself needs a model and a key, and is started by hand. This is the same proof, with its
-        # script, the app, the tool server and the sandbox, and a stand-in that plays the model from a script.
-        # A mistake in the proof shows here, before anyone spends a real run on it.
+      - name: Rehearse the proofs and the benchmark's comparison
+        # The proofs and the benchmark need a model and a key, and are started by hand. This is the same proofs,
+        # with their script, the app, the tool server and the sandbox, and the benchmark setting the team against
+        # one agent alone, with a stand-in that plays the model from a script. A mistake in either shows here,
+        # before anyone spends a real run on it.
         run: node scripts/proof/rehearse.mjs
       - name: Sample project tests
         working-directory: examples/tasklist
