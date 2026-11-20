@@ -23,7 +23,7 @@ import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { RunEvent } from "@ensemble/core";
-import type { ChatEvent, ChatSummary, OfferStanding, OrderView, OrdersView, RunSummary, Went } from "@ensemble/server";
+import type { ChatEvent, ChatSummary, DraftView, OfferStanding, OrderView, OrdersView, RunSummary, SaidOnDraft, Went } from "@ensemble/server";
 
 /** The commit this copy was handed out at. The app writes it in when it serves the file; a copy run from the code has none. */
 const HANDED_OUT_AT = "__ENSEMBLE_COMMIT__";
@@ -659,7 +659,9 @@ const HELP: [string, string][] = [
   ["/stop [n]", "Stop a run that is going."],
   ["/continue [n] [note]", "Pick up a run that stopped short, with a note to the team if you give one."],
   ["/again [n]", "Start a stopped run over, as a new run."],
-  ["/pr [n]", "Open a finished run's work as a draft pull request on the fork it worked on. It asks first."],
+  ["/pr [n]", "Open a finished run's work as a draft pull request on the fork it worked on, or push the work of a run that answered a draft to that draft. It asks first."],
+  ["/draft [n]", "Read what came back on a run's draft: reviews, comments and checks. Nothing on GitHub is changed."],
+  ["/answer [n] [note]", "Start a run that answers what /draft marks picked, with a note to the team if you give one. It asks first."],
   ["/orders", "List the standing orders. /order now|on|off <n> acts on one."],
   ["/wiki <question>", "Search the wiki."],
   ["/new", "Begin a new conversation with the aide. /chats lists them, /chat <n> goes back to one."],
@@ -867,6 +869,10 @@ export class Terminal {
         return this.again(args[0]);
       case "pr":
         return this.pullRequest(args[0]);
+      case "draft":
+        return this.draft(args[0]);
+      case "answer":
+        return this.answerDraft(args);
       case "orders":
         return this.listOrders();
       case "order":
@@ -972,7 +978,9 @@ export class Terminal {
     for (const ask of run.live ? read.asks : []) this.loud(`${ask.agent} asks to use ${oneLine(ask.tool)} on ${oneLine(ask.server)}. /asks shows what would be sent.`);
     if (!run.live && run.canContinue) this.note("It can be picked up where it stopped: /continue.");
     else if (!run.live && run.whyNotContinue !== undefined && run.status !== "succeeded") this.note(oneLine(run.whyNotContinue));
-    if (run.pullRequest !== undefined) this.say(wrap(`A ${run.pullRequest.draft ? "draft " : ""}pull request is open for it: ${oneLine(run.pullRequest.url)}`, this.width));
+    if (run.followUp !== undefined) this.note(`It answers pull request ${run.followUp.number}, from what came back on it.`);
+    if (run.pullRequest?.updated === true) this.say(wrap(`Its work was pushed to pull request ${run.pullRequest.number}: ${oneLine(run.pullRequest.url)}`, this.width));
+    else if (run.pullRequest !== undefined) this.say(wrap(`A ${run.pullRequest.draft ? "draft " : ""}pull request is open for it: ${oneLine(run.pullRequest.url)}`, this.width));
     const recent = events.flatMap((event) => eventLine(event) ?? []).slice(-6);
     if (recent.length > 0) {
       this.say();
@@ -1108,16 +1116,100 @@ export class Terminal {
   private async pullRequest(given: string | undefined): Promise<void> {
     const run = await this.pick(given);
     const title = clip(oneLine(run.title), 60);
+    if (run.pullRequest?.updated === true) return this.note(`The work of "${title}" is on pull request ${run.pullRequest.number} already: ${oneLine(run.pullRequest.url)}`);
     if (run.pullRequest !== undefined) return this.note(`A pull request is open for "${title}" already: ${oneLine(run.pullRequest.url)}`);
     const offer = await this.get<OfferStanding>(`/api/runs/${run.id}/pull-request`);
     // The app's own reason, as an error: a script that asked for a pull request and got none has to be able to tell.
     if (!offer.can) throw new ApiError(409, `No pull request for "${title}": ${oneLine(offer.why)}`);
     const where = `github.com/${oneLine(offer.repo)}`;
-    const question = `Push the ${plural(offer.commits, "commit")} of "${title}" to ${where}, as the branch ${oneLine(offer.branch)}, and open a draft pull request there? Everyone who can see that repository can read it. Nothing is merged, and it cannot be taken back from here.`;
+    const question =
+      offer.pushTo === undefined
+        ? `Push the ${plural(offer.commits, "commit")} of "${title}" to ${where}, as the branch ${oneLine(offer.branch)}, and open a draft pull request there? Everyone who can see that repository can read it. Nothing is merged, and it cannot be taken back from here.`
+        : `Push the ${plural(offer.commits, "commit")} of "${title}" to pull request ${offer.pushTo.number} on ${where}, on top of the draft's work on the branch ${oneLine(offer.branch)}? Everyone who can see that repository can read ${offer.commits === 1 ? "it" : "them"}. Nothing is forced: if the branch moved on GitHub after this run started from it, nothing is pushed. Nothing is merged, and it cannot be taken back from here.`;
     if (!(await this.confirm(question))) return this.note("Nothing was pushed.");
     const after = await this.post<RunSummary>(`/api/runs/${run.id}/pull-request`);
     if (this.options.json === true) return this.say(JSON.stringify(after.pullRequest ?? null, null, 2));
+    if (after.pullRequest?.updated === true) return this.say(wrap(`Pushed to pull request ${after.pullRequest.number} on ${where}: ${oneLine(after.pullRequest.url)}`, this.width));
     this.say(wrap(`A ${after.pullRequest?.draft === false ? "" : "draft "}pull request is open on ${where}: ${oneLine(after.pullRequest?.url ?? "")}`, this.width));
+  }
+
+  /**
+   * Read what came back on a run's draft now, and show it: the checks that did not pass, and what was said, each
+   * with who said it and whether they can write to the fork. It is other people's words, printed as text.
+   */
+  private async draft(given: string | undefined): Promise<void> {
+    const run = await this.pick(given);
+    const view = await this.post<DraftView>(`/api/runs/${run.id}/pull-request/read`, {});
+    if (this.options.json === true) return this.say(JSON.stringify(view, null, 2));
+    const came = view.reading;
+    if (came === null) return;
+    const checks = [
+      came.failing.length > 0 ? `${plural(came.failing.length, "check")} did not pass` : "",
+      came.pending.length > 0 ? `${plural(came.pending.length, "check")} ${came.pending.length === 1 ? "was" : "were"} still going` : "",
+      came.passing > 0 ? `${came.passing.toLocaleString("en-US")} passed` : "",
+    ].filter((part) => part !== "");
+    const state = came.state === "open" ? (came.draft ? "open, as a draft" : "open") : came.state;
+    this.say(
+      wrap(
+        `Pull request ${came.number} on github.com/${oneLine(came.repo)} is ${state}. ${checks.length === 0 ? "No checks had reported on its latest commit." : `On its latest commit, ${checks.join(", ")}.`}`,
+        this.width,
+      ),
+    );
+    for (const line of came.unread) this.note(oneLine(line));
+    const mark = (id: string, kind: "said" | "failing"): string =>
+      view.picks[kind].includes(id) ? "  [picked]" : view.answered[id] !== undefined ? `  [taken up by run ${view.answered[id].slice(-6)}]` : "";
+    let n = 0;
+    if (came.failing.length > 0) {
+      this.say();
+      this.say(this.paint.bold("Checks that did not pass"));
+      for (const check of came.failing) {
+        n += 1;
+        this.say(`${n}. ${oneLine(check.name)}, ${oneLine(check.conclusion).replaceAll("_", " ")}${mark(check.id, "failing")}`);
+        if (check.summary !== "") this.say(this.paint.dim(wrap(plain(check.summary), this.width, "   ")));
+        for (const note of check.notes) this.say(this.paint.dim(wrap(`${oneLine(note.path)}${note.line > 0 ? `, line ${note.line}` : ""}: ${oneLine(note.message)}`, this.width, "   ")));
+      }
+    }
+    const who = (one: SaidOnDraft): string => {
+      const can = one.bot ? "a bot" : one.writes ? "can write to the fork" : "cannot write to the fork";
+      if (one.kind === "review") return `review${one.state === "changes_requested" ? " asking for changes" : one.state === "approved" ? " approving" : ""}, ${can}`;
+      if (one.kind === "line") return `on ${oneLine(one.path ?? "a file")}${one.line === undefined ? "" : `, line ${one.line}`}, ${can}`;
+      return `comment, ${can}`;
+    };
+    if (came.said.length > 0) {
+      this.say();
+      this.say(this.paint.bold("What was said"));
+      for (const one of came.said) {
+        n += 1;
+        this.say(`${n}. ${oneLine(one.author)}, ${who(one)}${mark(one.id, "said")}`);
+        this.say(wrap(plain(one.body), this.width, "   "));
+      }
+    }
+    if (came.said.length === 0 && came.failing.length === 0) this.note("Nobody had said anything on it, and no check had failed.");
+    this.say();
+    const picked = view.picks.said.length + view.picks.failing.length;
+    if (view.noAnswer !== undefined) this.note(oneLine(view.noAnswer.why));
+    else if (came.state === "open" && picked > 0) this.note(`/answer starts a run that answers the ${picked === 1 ? "one" : `${picked}`} marked picked. The run's page in the browser picks others.`);
+  }
+
+  /**
+   * Start a run that answers what came back on a run's draft, as last read: what is marked picked, and a note in
+   * the owner's own words if they give one. It starts a run that spends, so it asks first.
+   */
+  private async answerDraft(args: string[]): Promise<void> {
+    const named = args[0] !== undefined && (/^\d{1,3}$/.test(args[0]) || /^\d{14}-[0-9a-f]{6}$/.test(args[0]));
+    const run = await this.pick(named ? args[0] : undefined);
+    const note = args.slice(named ? 1 : 0).join(" ").trim();
+    const view = await this.get<DraftView>(`/api/runs/${run.id}/pull-request/read`);
+    if (view.noAnswer !== undefined) throw new ApiError(409, oneLine(view.noAnswer.why));
+    if (view.reading === null) throw new ApiError(409, "Nothing came back on the draft has been read yet. /draft reads it.");
+    const picked = view.picks.said.length + view.picks.failing.length;
+    if (picked === 0 && note === "") throw new ApiError(400, "Nothing is marked picked. Give a note that says what should change, or pick on the run's page.");
+    const what = picked === 0 ? "your note alone" : `the ${plural(picked, "thing")} /draft marks picked${note === "" ? "" : ", with your note"}`;
+    const question = `Start a run on github.com/${oneLine(view.reading.repo)} that answers ${what}, from the branch of pull request ${view.reading.number} as it was read? Its plan waits for your approval like any other, and nothing goes to GitHub until you push its work.`;
+    if (!(await this.confirm(question))) return this.note("No run was started.");
+    const next = await this.post<RunSummary>(`/api/runs/${run.id}/pull-request/answer`, { ...view.picks, note });
+    this.told.set(next.id, standing(next));
+    this.say(wrap(`Started "${clip(oneLine(next.title), 60)}". /watch follows it, and /plan reads its plan when it waits for you.`, this.width));
   }
 
   /**
