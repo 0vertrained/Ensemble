@@ -150,6 +150,31 @@ export function can(role: RoleId, capability: Capability): boolean {
   return ROLES[role].capabilities.includes(capability);
 }
 
+/**
+ * The most a role's standing instructions may say. They go with every call the role makes, so they are kept
+ * to what a person would write on a card: what this team does differently from any other.
+ */
+export const INSTRUCTION_CHARS = 4_000;
+
+/**
+ * What the person running the team tells a role for every job, on top of its charter. It is theirs, so it is an
+ * instruction and not material, but it cannot widen what a role may do: that is held in code.
+ */
+export type RoleInstructions = Partial<Record<RoleId, string>>;
+
+/** Instructions as given, with what is not a role or not text left out, each cut to its most, and blanks dropped. */
+export function cleanInstructions(given: unknown): RoleInstructions {
+  const out: RoleInstructions = {};
+  if (typeof given !== "object" || given === null) return out;
+  for (const id of Object.keys(ROLES) as RoleId[]) {
+    const text = (given as Record<string, unknown>)[id];
+    if (typeof text !== "string") continue;
+    const kept = text.replace(/\r\n?/g, "\n").trim().slice(0, INSTRUCTION_CHARS).trim();
+    if (kept !== "") out[id] = kept;
+  }
+  return out;
+}
+
 
 /** One member of a run's team: the name it goes by in the log and the role it plays. */
 export interface TeamMember {

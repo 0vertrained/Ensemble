@@ -63,6 +63,23 @@ const whom = (agent: string): string => {
 const GATES: Record<string, string> = { review: "The review", tests: "The test run", security: "The security check", plan_approval: "The plan" };
 
 /** What happened at one step of a run, as a sentence. */
+/** The roles a run's standing instructions went to, as a person names them. */
+const ROLE_NAMES: Record<string, string> = {
+  product_owner: "the product owner",
+  architect: "the architect",
+  designer: "the designer",
+  tech_lead: "the tech lead",
+  developer: "the developers",
+  reviewer: "the code reviewer",
+  qa: "the QA engineer",
+  security: "the security reviewer",
+  release: "the release engineer",
+};
+export const roleList = (roles: Record<string, string | undefined>): string => {
+  const names = Object.keys(roles).map((id) => ROLE_NAMES[id] ?? id);
+  return names.length <= 1 ? (names[0] ?? "nobody") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+};
+
 function describe(event: RunEvent | undefined): string {
   if (!event) return "The start";
   switch (event.type) {
@@ -114,6 +131,8 @@ function describe(event: RunEvent | undefined): string {
       return event.stack === undefined ? "The harness reads the project, and does not recognise what it is built with" : `The harness reads the project: ${event.stack}`;
     case "project.built":
       return `The harness builds the project once: it ${event.exitCode === 0 && !event.timedOut ? "builds" : event.timedOut ? "runs out of time" : "does not build"}`;
+    case "roles.instructed":
+      return `Your standing instructions go to ${roleList(event.roles)}`;
     case "team.sized":
       if (event.by === "you") return "The short path, as it was asked for: one developer and a reviewer";
       return event.size === "small" ? "The harness sizes the job: small, for one developer and a reviewer" : "The harness sizes the job: one for the whole team";

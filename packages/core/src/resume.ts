@@ -15,6 +15,7 @@
  * even when the process died in the middle of writing.
  */
 import type { ArtifactKind } from "./artifacts.js";
+import type { RoleId } from "./roles.js";
 import type { BudgetLimits, Spent } from "./budget.js";
 import type { EndCause, EventBody, ResumedLimits, RunEvent, RunStatus } from "./events.js";
 import type { CommandResult } from "./workspace.js";
@@ -230,6 +231,9 @@ function identity(body: EventBody): string | undefined {
     case "project.built":
       // Once a run. What was built is still in the run's folder when it is continued.
       return body.type;
+    case "roles.instructed":
+      // Once a run, at its start. What the roles were told is what they are told for as long as the run goes on.
+      return body.type;
     case "team.sized":
     case "plan.made":
       // Once a run. A run that is continued keeps the size it was given, and makes the same plan from the same design.
@@ -264,6 +268,8 @@ export class Replay {
   readonly touched = new Set<string>();
   /** The size the team was given for this job, when the log says. */
   sized: "small" | "whole" | undefined;
+  /** What the person running the team told each role, as the run was given it when it began. */
+  instructed: Partial<Record<RoleId, string>> = {};
   /** True when the design was finished: a job is sized before that, so one the log does not size went to the whole team. */
   designed = false;
 
@@ -309,6 +315,9 @@ export class Replay {
           break;
         case "team.sized":
           this.sized = event.size;
+          break;
+        case "roles.instructed":
+          this.instructed = event.roles;
           break;
         case "stage.completed":
           if (event.stage === "architecture") this.designed = true;

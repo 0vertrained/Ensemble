@@ -18,6 +18,7 @@ import { resolveConfig, runTeam, type TeamConfigInput } from "../engine.js";
 import { MemoryEventStore, type EventStore, type RunEvent, type RunStatus } from "../events.js";
 import { projectRun } from "../projection.js";
 import type { ModelProvider } from "../provider.js";
+import type { RoleInstructions } from "../roles.js";
 import { isIgnoredPath, Workspace } from "../workspace.js";
 
 const Check = z.object({
@@ -217,6 +218,11 @@ export interface BenchmarkOptions {
   onEvent?: (task: BenchmarkTask, event: RunEvent) => void;
   /** Called with each task's result, and a diff of what the team changed, as soon as it is scored. */
   onResult?: (result: BenchmarkTaskResult, diff: string) => void | Promise<void>;
+  /**
+   * What each role is told for every task, on top of its charter. Left out, the roles are told only what the
+   * harness tells them, which is what makes one benchmark comparable with the next.
+   */
+  instructions?: RoleInstructions;
   now?: () => Date;
 }
 
@@ -270,6 +276,7 @@ async function runOne(loaded: LoadedTask, options: BenchmarkOptions): Promise<{ 
       testTimeoutMs: task.testTimeoutSec * 1000,
     },
     approve: async () => ({ approved: true, by: "benchmark" }),
+    ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
     ...(options.onEvent === undefined ? {} : { onEvent: (event: RunEvent) => options.onEvent?.(task, event) }),
     ...(options.now === undefined ? {} : { now: options.now }),
   });

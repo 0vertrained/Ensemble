@@ -1,4 +1,4 @@
-import { ScriptedProvider, runTeam, type RunResult, type ScriptedReply, type TeamConfigInput, type Workspace } from "../src/index.js";
+import { ScriptedProvider, runTeam, type RunOptions, type RunResult, type ScriptedReply, type TeamConfigInput, type Workspace } from "../src/index.js";
 import { approveAll, tempWorkspace } from "./helpers.js";
 
 /**
@@ -143,6 +143,8 @@ export async function runShop(
   given?: Workspace,
   /** What this run is configured with beyond the usual. */
   config: TeamConfigInput = {},
+  /** What else the run is given: what the roles are told, for one. */
+  more: Partial<Pick<RunOptions, "instructions">> = {},
 ): Promise<{ result: RunResult; provider: ScriptedProvider; workspace: Workspace }> {
   const workspace = given ?? (await shop());
   const provider = new ScriptedProvider({ ...shopScript(), ...script });
@@ -152,6 +154,7 @@ export async function runShop(
     provider,
     config: { developers: 2, testCommand: "node --test", models: { fast: "f", strong: "s" }, ...config },
     approve: approveAll,
+    ...more,
   });
   return { result, provider, workspace };
 }

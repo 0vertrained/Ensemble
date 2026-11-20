@@ -43,7 +43,7 @@ import { inert } from "./inert.js";
 import type { Ledger } from "./ledger.js";
 import type { ModelProvider } from "./provider.js";
 import { Replay, resumeTerms, type ResumeOptions, type ResumeTerms } from "./resume.js";
-import { can, ROLES, teamOf, type Capability, type ModelTier, type RoleId, type TeamMember } from "./roles.js";
+import { can, cleanInstructions, ROLES, teamOf, type Capability, type ModelTier, type RoleId, type RoleInstructions, type TeamMember } from "./roles.js";
 import { CommandTools, RepoTools, Toolkit, WikiLookup, type ToolBox } from "./tools.js";
 import type { Wiki } from "./wiki.js";
 import { isSensitivePath, type CommandResult, type Workspace } from "./workspace.js";
@@ -287,6 +287,11 @@ export interface RunOptions {
    */
   permit?: PermitHandler;
   /**
+   * What the person running the team tells each role for every job, added to the role's charter. It goes in the
+   * log once, at the start, and a run that is continued keeps what it was given then.
+   */
+  instructions?: RoleInstructions;
+  /**
    * What was read of the project before the run: what it is built with, the commands it is installed and tested
    * with and where each came from, and the project's own instructions for agents. It goes in the log once, and
    * the instructions are handed to every role that plans, builds or reviews.
@@ -469,6 +474,8 @@ class TeamRun {
   private wikiTools: ToolBox | undefined;
   /** What each role is handed from outside the project, asked for once a run. */
   private readonly outside = new Map<RoleId, readonly ToolBox[]>();
+  /** What the person running the team tells each role for every job. */
+  private readonly instructions: RoleInstructions;
 
   constructor(private readonly options: RunOptions) {
     const given = resolveConfig(options.config);
@@ -505,6 +512,8 @@ class TeamRun {
       this.replay?.lastSeq ?? 0,
     );
     this.budget = new BudgetTracker(this.config.budget, this.replay?.at.spent);
+    // A run that is continued is told what it was told when it began, whatever has been changed since.
+    this.instructions = this.replay === undefined ? cleanInstructions(options.instructions) : this.replay.instructed;
     const replay = this.replay;
     this.agents = new AgentRunner({
       provider: options.provider,
@@ -518,6 +527,7 @@ class TeamRun {
       pricing: this.config.pricing,
       schemaRetries: this.config.limits.schemaRetries,
       lookups: this.config.limits.lookups,
+      instructions: this.instructions,
       ...(options.permit === undefined ? {} : { permit: options.permit }),
       ...(replay === undefined ? {} : { recorded: (kind: ArtifactKind, subject: string | undefined) => replay.artifact(kind, subject) }),
     });
@@ -545,6 +555,7 @@ class TeamRun {
         ...(this.options.startedBy === undefined ? {} : { by: this.options.startedBy }),
         ...(this.config.trial ? { trial: true } : {}),
       });
+      if (Object.keys(this.instructions).length > 0) this.recorder.emit({ type: "roles.instructed", roles: this.instructions });
       return;
     }
     // What a person had done to the agents still holds: a pause, another model, the notes they sent.
@@ -1405,6 +1416,14 @@ class TeamRun {
           });
         }
         if (removed.size > 0) context.push({ title: "Files your previous version removes", body: [...removed].map((path) => `- ${path}`).join("\n") });
+        // On a small job the developer writes the tests, so what the person running the team tells the tester is for it too.
+        const forTests = this.instructions.qa;
+        if (ownTests.length > 0 && forTests !== undefined) {
+          context.push({
+            title: "Standing instructions for tests, from the person running this team",
+            body: `They are written for whoever writes this team's tests, which on this job is you. Follow them in the tests you write.\n${forTests}`,
+          });
+        }
         if (reopenedFor.length > 0) {
           context.push({
             title: "Why this task was reopened",

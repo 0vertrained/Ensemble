@@ -224,6 +224,11 @@ export type EventBody =
       stoppedFor?: "disk";
     }
   /**
+   * What the person running the team told each role for every job, as this run was given it at its start. A run
+   * that is continued keeps these, whatever was changed since. Only roles that were told something are here.
+   */
+  | { type: "roles.instructed"; roles: Partial<Record<RoleId, string>> }
+  /**
    * Who works on this job, decided once the design is in. A small job goes to one developer, who writes the
    * change and its tests, and a reviewer who reads both: the tech lead, the designer and QA sit it out. Any
    * other goes to the whole team. `by` is the harness when it counted the design to decide, and "you" when

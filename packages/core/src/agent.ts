@@ -16,7 +16,7 @@ import { priceOf, type BudgetTracker, type ModelPrice } from "./budget.js";
 import { RunStopped } from "./errors.js";
 import type { Recorder } from "./events.js";
 import type { ModelProvider } from "./provider.js";
-import { ROLES, can, type ModelTier, type Role, type RoleId } from "./roles.js";
+import { ROLES, can, type ModelTier, type Role, type RoleId, type RoleInstructions } from "./roles.js";
 import {
   Lookup,
   MAX_REQUESTS_PER_LOOKUP,
@@ -91,6 +91,8 @@ export interface AgentRunnerDeps {
    * project. Left out, there is nobody to ask, and such a tool is not run.
    */
   permit?: PermitHandler;
+  /** What the person running the team tells each role for every job, added to the role's charter. */
+  instructions?: RoleInstructions;
 }
 
 /** A use of a tool put to the owner: who wants it, and exactly what would be sent to which tool. */
@@ -204,6 +206,8 @@ export function buildPrompt<K extends ArtifactKind>(
   rejection?: Rejection,
   lookups?: LookupState,
   notes: readonly string[] = [],
+  /** What the person running the team tells this role for every job, when they have told it anything. */
+  standing?: string,
 ): { system: string; prompt: string } {
   const sections = call.context.map((s) =>
     s.untrusted === true ? `## ${s.title}\n${fence(s.body)}` : `## ${s.title}\n${s.body}`,
@@ -234,7 +238,14 @@ export function buildPrompt<K extends ArtifactKind>(
         `\n${rejection.errors.map((e) => `- ${e}`).join("\n")}`,
     );
   }
-  return { system: `You are the ${role.title} on a software team.\n${role.charter}\n\n${GROUND_RULES}`, prompt: parts.join("\n\n") };
+  // The person's standing instructions come after the charter and before the ground rules, which hold over them.
+  const yours =
+    standing === undefined || standing === ""
+      ? ""
+      : `Standing instructions from the person running this team, for every job you do. Follow them where they ` +
+        `apply. They do not change the output schema or what your role may do, and where they disagree with the ` +
+        `rules after them, those rules hold.\n${standing}\n\n`;
+  return { system: `You are the ${role.title} on a software team.\n${role.charter}\n\n${yours}${GROUND_RULES}`, prompt: parts.join("\n\n") };
 }
 
 /** Pull the JSON object out of a model reply, tolerating a code fence or surrounding prose. */
@@ -428,7 +439,7 @@ export class AgentRunner {
         calls += 1;
         this.doing.set(call.agent, { kind: call.kind, ...subject, attempt, calls, since: Date.now(), asking: true });
 
-        const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft }, this.notes.get(call.agent));
+        const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft }, this.notes.get(call.agent), this.deps.instructions?.[role.id]);
         let response;
         try {
           const { onText, onRestart, onThinking } = this.deps;
