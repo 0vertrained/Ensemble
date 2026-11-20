@@ -453,6 +453,23 @@ const VERBS: Record<string, string> = {
 };
 
 /** One event of a run as a line for someone watching, or nothing for the events too small to say. */
+/** Roles as a person names them, in a sentence. */
+const ROLE_NAMES: Record<string, string> = {
+  product_owner: "the product owner",
+  architect: "the architect",
+  designer: "the designer",
+  tech_lead: "the tech lead",
+  developer: "the developers",
+  reviewer: "the code reviewer",
+  qa: "the QA engineer",
+  security: "the security reviewer",
+  release: "the release engineer",
+};
+const roleNames = (ids: readonly string[]): string => {
+  const names = ids.map((id) => ROLE_NAMES[id] ?? oneLine(id));
+  return names.length <= 1 ? (names[0] ?? "nobody") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+};
+
 export function eventLine(event: RunEvent): { text: string; loud?: boolean } | undefined {
   switch (event.type) {
     case "run.started":
@@ -518,6 +535,8 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
       return {
         text: `  built once before the team began: ${clip(oneLine(event.command), 60)} ${event.exitCode === 0 && !event.timedOut ? "passed" : event.timedOut ? "ran out of time" : `failed (exit ${event.exitCode ?? "?"})`}, ${(event.durationMs / 1000).toFixed(1)} s${event.exitCode === 0 && !event.timedOut ? "" : ". The run goes on from a project that is not built"}`,
       };
+    case "roles.instructed":
+      return { text: `  your standing instructions went to ${roleNames(Object.keys(event.roles))}` };
     case "team.sized":
       return {
         text:

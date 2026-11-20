@@ -164,6 +164,12 @@ describe("the case file built from a run's events", () => {
     expect(buildDocument([events[0] as RunEvent, mapped, ...events.slice(1)]).codeMap).toEqual({ files: 447, symbols: 1970, partial: true });
   });
 
+  it("keeps what each role was told by the owner, as the run was given it", () => {
+    expect(buildDocument(events).instructed).toBeUndefined();
+    const told = { type: "roles.instructed", roles: { developer: "Keep functions short.", reviewer: "Ask for tests." }, seq: 2, runId: "r", at: "2026-01-01T00:00:00Z" } as RunEvent;
+    expect(buildDocument([events[0] as RunEvent, told, ...events.slice(1)]).instructed).toEqual({ developer: "Keep functions short.", reviewer: "Ask for tests." });
+  });
+
   it("says who works on a small job, and whose its plan and its tests are", async () => {
     // A run where the whole team was asked for says nothing of its size.
     expect(buildDocument(events).team).toBeUndefined();

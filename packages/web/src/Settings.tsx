@@ -6,6 +6,7 @@ import { Key, Meter, Panel } from "./lcd/ui.js";
 import { ModelChoosing, ModelServices } from "./ModelSettings.js";
 import { DiscordBotPanel } from "./DiscordSettings.js";
 import { PullRequests } from "./GithubSettings.js";
+import { RoleInstructions } from "./RoleSettings.js";
 import { Notifications } from "./NotifySettings.js";
 import { ToolServers, WebAccess } from "./OutsideSettings.js";
 import { TerminalAccess } from "./TerminalSettings.js";
@@ -309,6 +310,7 @@ export function Settings() {
 
           <ModelServices state={state} onState={setState} onModels={() => void getModels().then(setModels, () => {})} />
           <ModelChoosing state={state} onState={setState} models={models} />
+          <RoleInstructions state={state} onState={setState} />
           <WebAccess state={state} onState={setState} />
           <ToolServers state={state} onState={setState} />
           <Notifications state={state} onState={setState} />

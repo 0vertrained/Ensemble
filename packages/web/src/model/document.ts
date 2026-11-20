@@ -163,6 +163,8 @@ export interface RunDocument {
   project?: ProjectView;
   /** The map of the code the team looks things up in, as it stood when the team began. */
   codeMap?: { files: number; symbols: number; partial: boolean };
+  /** What the person running the team told each role for every job, as this run was given it. */
+  instructed?: Partial<Record<string, string>>;
   /** Who works on this job, where the team is sized to it: a small job goes to one developer and a reviewer. */
   team?: { size: "small" | "whole"; by: "harness" | "you"; why: string };
   /** Who made the plan: the tech lead, or on a small job the harness, from the design. */
@@ -479,6 +481,9 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         break;
       case "team.sized":
         doc.team = { size: event.size, by: event.by, why: event.why };
+        break;
+      case "roles.instructed":
+        doc.instructed = { ...event.roles };
         break;
       case "plan.made":
         // The plan of a small job: the same tasks a tech lead's plan holds, and no role's work.

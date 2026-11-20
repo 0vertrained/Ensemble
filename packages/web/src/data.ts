@@ -74,6 +74,20 @@ export interface ServerState {
   github?: GithubView | null;
   /** The bot on Discord you talk to. Null where the app has none. */
   discord?: DiscordView | null;
+  /** Each role of the team, with what the harness tells it and what you add, and the folder the files are in. Null where the app keeps none. */
+  roles?: { list: RoleView[]; folder: string } | null;
+}
+
+/** One role as Settings shows it. */
+export interface RoleView {
+  id: string;
+  title: string;
+  /** What the harness itself tells the role. */
+  charter: string;
+  /** What you tell it for every run. Empty for nothing. */
+  text: string;
+  /** True when its file holds more than a run is given of it. */
+  cut: boolean;
 }
 
 /** The bot as a page may know it. Its token never is here: only whether one is saved. */
@@ -468,6 +482,8 @@ export const saveNotify = (notify: {
  */
 export const saveGithub = (github: { on?: boolean; token?: string; removeToken?: boolean; repos?: string[] }): Promise<ServerState & { checked?: RepoCheck[] }> =>
   call<ServerState & { checked?: RepoCheck[] }>("/api/settings/github", github);
+/** Set what one role is told on every run from the next one on. Empty text clears it. */
+export const saveRole = (role: string, text: string): Promise<ServerState> => call<ServerState>("/api/settings/roles", { role, text });
 /** Change the bot on Discord: its token, whether it is on, and whom it answers. Anything left out stays as it was. */
 export const saveDiscord = (discord: { on?: boolean; token?: string; removeToken?: boolean; pair?: boolean; unpair?: boolean }): Promise<ServerState> => call<ServerState>("/api/settings/discord", discord);
 /** Whether a pull request can be opened for a finished run. Asking changes nothing, here or on GitHub. */

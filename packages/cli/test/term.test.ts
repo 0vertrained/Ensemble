@@ -238,6 +238,9 @@ describe("what the terminal prints", () => {
     // The team said it could not do part of the request: said where the plan waits, and again at the end.
     expect(eventLine(event({ type: "approval.requested", gate: "plan", cannotDo: 1 }))?.text).toBe("The plan is ready, and waits for you. The team says it cannot do part of what was asked. /plan reads it.");
     expect(eventLine(event({ type: "run.finished", status: "succeeded", cannotDo: 1 }))?.text).toBe("Finished. Every check passed. Part of what was asked was not done: /plan says which.");
+    // Which roles were given the owner's standing instructions, as a person names them, and nothing of what they say.
+    expect(eventLine(event({ type: "roles.instructed", roles: { developer: "Keep functions short.", reviewer: "Ask for tests." } }))?.text).toBe("  your standing instructions went to the developers and the code reviewer");
+    expect(eventLine(event({ type: "roles.instructed", roles: { qa: "x", security: "y", release: "z" } }))?.text).toBe("  your standing instructions went to the QA engineer, the security reviewer and the release engineer");
     // Who works on the job, and why, where the team is sized to it. A small job's plan is the harness's own.
     expect(eventLine(event({ type: "team.sized", size: "small", by: "harness", why: "its design changes 2 files and names one test file to prove it" }))?.text).toBe(
       "  a small job, for one developer and a reviewer: its design changes 2 files and names one test file to prove it",

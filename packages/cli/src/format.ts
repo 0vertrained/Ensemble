@@ -49,6 +49,8 @@ export function describe(event: RunEvent): string | null {
       return `READ   ${event.stack ?? "a project nothing was recognised in"}: tests \`${event.test.command}\` (${event.test.from})${event.rules === undefined ? "" : event.rules.path === "" ? `, rules in ${event.rules.more} of its folders` : `, rules from ${event.rules.path}`}`;
     case "project.built":
       return `BUILT  \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.timedOut ? " (ran out of time)" : ""}`;
+    case "roles.instructed":
+      return `ROLES  your standing instructions: ${Object.keys(event.roles).join(", ")}`;
     case "team.sized":
       return `TEAM   ${event.size === "small" ? "a small job, for one developer and a reviewer" : "the whole team"}: ${event.why}${event.by === "you" ? " (asked for)" : " (counted by the harness)"}`;
     case "plan.made":

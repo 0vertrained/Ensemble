@@ -42,7 +42,7 @@ import {
 } from "./model/document.js";
 import { Shell, type DeviceSource } from "./Shell.js";
 import { useApp } from "./store.js";
-import { useRun, type LiveText } from "./useRun.js";
+import { roleList, useRun, type LiveText } from "./useRun.js";
 
 const WHO: Record<Ink, string> = {
   po: "Product owner",
@@ -80,6 +80,47 @@ function whereTests(tests: { dir: string; files: string[] }): string {
   const named = [...(names.length === 0 ? [] : [`in files named ${names.join(" or ")}`]), ...(folders.length === 0 ? [] : [`in a folder named ${folders.join(" or ")}`])].join(", or ");
   if (tests.dir === "") return `${named}, beside the code they test`;
   return named === "" ? `under ${tests.dir}` : `under ${tests.dir}, or ${named} beside the code they test`;
+}
+
+/** The roles in the order the work reaches them, with the names a person calls them by. */
+const ROLE_TITLES: [string, string][] = [
+  ["product_owner", "Product owner"],
+  ["architect", "Architect"],
+  ["designer", "Designer"],
+  ["tech_lead", "Tech lead"],
+  ["developer", "Developers"],
+  ["reviewer", "Code reviewer"],
+  ["qa", "QA engineer"],
+  ["security", "Security reviewer"],
+  ["release", "Release engineer"],
+];
+
+/** Which roles this run gave your standing instructions to, with what each was told folded away below. */
+function InstructedNote({ instructed }: { instructed: Partial<Record<string, string>> }): ReactNode {
+  return (
+    <>
+      <p className="facts-note">
+        <Labelled name="Yours">
+          Your standing instructions went to {roleList(instructed)}, on top of what the harness tells each role. This run keeps what it was given when it began,
+          whatever is changed in Settings since.
+        </Labelled>
+      </p>
+      <details className="more facts-more">
+        <summary>
+          <span className="fold-mark" aria-hidden="true" />
+          What they were told
+        </summary>
+        {ROLE_TITLES.filter(([id]) => instructed[id] !== undefined).map(([id, title]) => (
+          <div key={id}>
+            <p className="told">{title}</p>
+            <pre className="code plain wrap" tabIndex={0}>
+              {instructed[id]}
+            </pre>
+          </div>
+        ))}
+      </details>
+    </>
+  );
 }
 
 /**
@@ -1376,6 +1417,7 @@ export function RunView({ id }: { id: string }) {
             </Labelled>
           </p>
         )}
+        {doc.instructed && Object.keys(doc.instructed).length > 0 && <InstructedNote instructed={doc.instructed} />}
         {doc.wiki && (
           <p className="facts-note">
             <Labelled name="Wiki">

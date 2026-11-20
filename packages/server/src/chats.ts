@@ -243,6 +243,11 @@ export function runDigest(events: readonly RunEvent[]): string {
   if (architecture !== undefined) {
     lines.push(`\n## Architecture\n${architecture.approach ?? ""}\n${(architecture.decisions ?? []).map((d) => `- ${d.title}: ${d.decision} (${d.rationale})`).join("\n")}`);
   }
+  const instructed = events.find((event) => event.type === "roles.instructed");
+  if (instructed?.type === "roles.instructed") {
+    // Which roles, not what they were told: that is the owner's to read on the run's page.
+    lines.push(`\n## Standing instructions\nThe owner's standing instructions went to: ${Object.keys(instructed.roles).join(", ")}.`);
+  }
   const sized = events.findLast((event) => event.type === "team.sized");
   if (sized?.type === "team.sized") {
     lines.push(`\n## Team\n${sized.size === "small" ? "A small job: one developer wrote the change and its tests, and a reviewer read both. No tech lead, designer or QA was asked." : "The whole team."} ${sized.by === "you" ? "The short path was asked for." : `The harness counted the design: ${sized.why}.`}`);

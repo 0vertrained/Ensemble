@@ -408,6 +408,8 @@
 /* A command in a note is the one thing in it to read exactly, so it is lit like the body text around the notes. */
 .app .facts-note code { font: inherit; color: var(--ink); }
 .app .facts > .more { grid-column: 1 / -1; margin: 0; }
+/* Whose standing instructions are below, inside the fold of what each role was told. */
+.app .facts .told { margin: 12px 0 3px; font-size: 20px; line-height: 24px; font-weight: 400; text-transform: uppercase; color: var(--ink); }
 .app .track { position: sticky; top: 0; z-index: 5; display: flex; gap: 6px; margin: 12px 0 0; padding: 6px 0; overflow-x: auto; background: var(--bg); scrollbar-width: none; }
 .app .track::-webkit-scrollbar { display: none; }
 .app .track a { flex: 0 0 auto; display: inline-flex; align-items: center; min-height: 39px; padding: 0 9px; border: 3px solid var(--ghost); color: var(--mid); font-size: 20px; line-height: 20px; text-transform: uppercase; text-decoration: none; white-space: nowrap; }
