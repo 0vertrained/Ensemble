@@ -8,6 +8,10 @@
  * the run the team's own tests are set aside, the project's original tests
  * are put back exactly as they were, the hidden checks are added, and only
  * those decide whether the task was solved.
+ *
+ * The same tasks can be given to one agent working alone, with the same model,
+ * tools and budget (see solo.ts), and scored by the same checks. That is the
+ * comparison that says whether the team is worth its cost.
  */
 import { cp, mkdtemp, readFile, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,8 +22,13 @@ import { resolveConfig, runTeam, type TeamConfigInput } from "../engine.js";
 import { MemoryEventStore, type EventStore, type RunEvent, type RunStatus } from "../events.js";
 import { projectRun } from "../projection.js";
 import type { ModelProvider } from "../provider.js";
+import { machineOf, readWorkspace } from "../reading.js";
 import type { RoleInstructions } from "../roles.js";
 import { isIgnoredPath, Workspace } from "../workspace.js";
+import { runSolo } from "./solo.js";
+
+/** Who does a task: the team, or one agent working alone with the same model, tools and budget. */
+export type Crew = "team" | "alone";
 
 const Check = z.object({
   /** What the check establishes, in words a person scanning the report can use. */
@@ -62,6 +71,8 @@ export interface CheckResult {
 
 export interface BenchmarkTaskResult {
   id: string;
+  /** Who did the task. */
+  crew: Crew;
   kind: BenchmarkTask["kind"];
   title: string;
   /** How the team's run ended, or why there was no run to score. */
@@ -87,26 +98,34 @@ export interface BenchmarkTaskResult {
   filesChanged: string[];
 }
 
+export interface BenchmarkSummary {
+  /** Trials made over all tasks, how many of them a change failed, and the commands developers ran. */
+  trials: number;
+  trialsFailed: number;
+  commands: number;
+  scored: number;
+  solved: number;
+  reportedSuccess: number;
+  overclaimed: number;
+  checksPassed: number;
+  checksTotal: number;
+  modelCalls: number;
+  tokens: number;
+  durationSec: number;
+}
+
 export interface BenchmarkReport {
   startedAt: string;
   models: { strong: string; fast: string; roles: Record<string, string> };
   /** Whether changes were tried at a desk before review, and whether developers could run commands there. */
   desks: { trial: boolean; commands: boolean };
+  /** Who did the tasks, in the order they were given each one. */
+  crews: Crew[];
   tasks: BenchmarkTaskResult[];
-  summary: {
-    /** Trials made over all tasks, how many of them a change failed, and the commands developers ran. */
-    trials: number;
-    trialsFailed: number;
-    commands: number;
-    scored: number;
-    solved: number;
-    reportedSuccess: number;
-    overclaimed: number;
-    checksPassed: number;
-    checksTotal: number;
-    modelCalls: number;
-    tokens: number;
-  };
+  /** What the first of the crews did over all tasks: the team's, wherever it took part. */
+  summary: BenchmarkSummary;
+  /** What each crew did over all tasks. */
+  by: Partial<Record<Crew, BenchmarkSummary>>;
 }
 
 const exists = (target: string): Promise<boolean> =>
@@ -211,11 +230,16 @@ export interface BenchmarkOptions {
   provider: ModelProvider;
   /** Models and budget for every run. The test command and folder come from each task. */
   config?: TeamConfigInput;
+  /**
+   * Who does each task: the team, one agent alone, or both, each on a fresh copy, in the order given. Left out,
+   * the team.
+   */
+  crews?: readonly Crew[];
   /** Tasks run at the same time. */
   parallel?: number;
-  /** Where each task's event log goes. Defaults to memory. */
-  storeFor?: (task: BenchmarkTask) => EventStore;
-  onEvent?: (task: BenchmarkTask, event: RunEvent) => void;
+  /** Where each task's event log goes, for each crew that does it. Defaults to memory. */
+  storeFor?: (task: BenchmarkTask, crew: Crew) => EventStore;
+  onEvent?: (task: BenchmarkTask, event: RunEvent, crew: Crew) => void;
   /** Called with each task's result, and a diff of what the team changed, as soon as it is scored. */
   onResult?: (result: BenchmarkTaskResult, diff: string) => void | Promise<void>;
   /**
@@ -226,8 +250,9 @@ export interface BenchmarkOptions {
   now?: () => Date;
 }
 
-const empty = (loaded: LoadedTask, status: BenchmarkTaskResult["status"], reason: string): BenchmarkTaskResult => ({
+const empty = (loaded: LoadedTask, crew: Crew, status: BenchmarkTaskResult["status"], reason: string): BenchmarkTaskResult => ({
   id: loaded.task.id,
+  crew,
   kind: loaded.task.kind,
   title: loaded.task.title,
   status,
@@ -248,23 +273,27 @@ const empty = (loaded: LoadedTask, status: BenchmarkTaskResult["status"], reason
   filesChanged: [],
 });
 
-async function runOne(loaded: LoadedTask, options: BenchmarkOptions): Promise<{ result: BenchmarkTaskResult; diff: string }> {
+async function runOne(loaded: LoadedTask, crew: Crew, options: BenchmarkOptions): Promise<{ result: BenchmarkTaskResult; diff: string }> {
   const { task } = loaded;
   if (!(await exists(loaded.base))) {
-    return { result: empty(loaded, "skipped", `the starting project ${task.base} is not here`), diff: "" };
+    return { result: empty(loaded, crew, "skipped", `the starting project ${task.base} is not here`), diff: "" };
   }
   const started = Date.now();
-  const workspace = await prepareTask(loaded, await mkdtemp(path.join(tmpdir(), `ensemble-bench-${task.id}-`)));
+  const workspace = await prepareTask(loaded, await mkdtemp(path.join(tmpdir(), `ensemble-bench-${task.id}-${crew}-`)));
+  // The project is read as the app reads one before a run: what it is built with, its own instructions for
+  // agents, and what its tools need in their environment. Whoever does the task is told the same.
+  const reading = await readWorkspace(workspace, { testCommand: task.testCommand, testDir: task.testDir, ...(task.setup === undefined ? {} : { setup: task.setup }) }, await machineOf(workspace));
+  workspace.configure(reading.setting);
   if (task.setup !== undefined) {
     const setup = await workspace.run(task.setup, 900_000, { network: true });
     if (setup.exitCode !== 0) {
-      return { result: empty(loaded, "setup_failed", `\`${task.setup}\` failed: ${setup.outputTail.slice(-500)}`), diff: "" };
+      return { result: empty(loaded, crew, "setup_failed", `\`${task.setup}\` failed: ${setup.outputTail.slice(-500)}`), diff: "" };
     }
   }
   const before = await snapshot(workspace);
 
-  const store = options.storeFor?.(task) ?? new MemoryEventStore();
-  const run = await runTeam({
+  const store = options.storeFor?.(task, crew) ?? new MemoryEventStore();
+  const given = {
     request: { title: task.title, body: task.body },
     workspace,
     provider: options.provider,
@@ -273,13 +302,16 @@ async function runOne(loaded: LoadedTask, options: BenchmarkOptions): Promise<{ 
       ...options.config,
       testCommand: task.testCommand,
       testDir: task.testDir,
+      testFiles: reading.config.testFiles,
+      testStyle: reading.config.testStyle,
       testTimeoutMs: task.testTimeoutSec * 1000,
     },
-    approve: async () => ({ approved: true, by: "benchmark" }),
+    project: reading.facts,
     ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
-    ...(options.onEvent === undefined ? {} : { onEvent: (event: RunEvent) => options.onEvent?.(task, event) }),
+    ...(options.onEvent === undefined ? {} : { onEvent: (event: RunEvent) => options.onEvent?.(task, event, crew) }),
     ...(options.now === undefined ? {} : { now: options.now }),
-  });
+  };
+  const run = crew === "alone" ? await runSolo(given) : await runTeam({ ...given, approve: async () => ({ approved: true, by: "benchmark" }) });
 
   // What the team changed outside the tests, taken before scoring puts the test folder back.
   const after = await snapshot(workspace);
@@ -295,6 +327,7 @@ async function runOne(loaded: LoadedTask, options: BenchmarkOptions): Promise<{ 
   const solved = checks.every((c) => c.passed);
   const result: BenchmarkTaskResult = {
     id: task.id,
+    crew,
     kind: task.kind,
     title: task.title,
     status: run.status,
@@ -317,22 +350,45 @@ async function runOne(loaded: LoadedTask, options: BenchmarkOptions): Promise<{ 
   return { result, diff };
 }
 
+/** What a crew did over its tasks. */
+function summarize(tasks: readonly BenchmarkTaskResult[]): BenchmarkSummary {
+  const scored = tasks.filter((t) => t.checks.length > 0);
+  return {
+    trials: tasks.reduce((sum, t) => sum + t.trials.made, 0),
+    trialsFailed: tasks.reduce((sum, t) => sum + t.trials.failed, 0),
+    commands: tasks.reduce((sum, t) => sum + t.commands, 0),
+    scored: scored.length,
+    solved: scored.filter((t) => t.solved).length,
+    reportedSuccess: scored.filter((t) => t.status === "succeeded").length,
+    overclaimed: scored.filter((t) => t.overclaimed).length,
+    checksPassed: scored.reduce((sum, t) => sum + t.checks.filter((c) => c.passed).length, 0),
+    checksTotal: scored.reduce((sum, t) => sum + t.checks.length, 0),
+    modelCalls: tasks.reduce((sum, t) => sum + t.modelCalls, 0),
+    tokens: tasks.reduce((sum, t) => sum + t.tokens, 0),
+    durationSec: tasks.reduce((sum, t) => sum + t.durationSec, 0),
+  };
+}
+
 export async function runBenchmark(options: BenchmarkOptions): Promise<BenchmarkReport> {
   const startedAt = (options.now?.() ?? new Date()).toISOString();
+  const crews: Crew[] = options.crews === undefined || options.crews.length === 0 ? ["team"] : [...new Set(options.crews)];
   const results = new Map<string, BenchmarkTaskResult>();
-  const queue = [...options.tasks];
+  // Each crew does each task on a copy of its own. A task's crews are next to each other in the queue, so a
+  // benchmark that is cut short leaves pairs to compare.
+  const queue = options.tasks.flatMap((loaded) => crews.map((crew) => ({ loaded, crew })));
   const worker = async (): Promise<void> => {
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-      const { result, diff } = await runOne(next, options);
-      results.set(next.task.id, result);
+      const { result, diff } = await runOne(next.loaded, next.crew, options);
+      results.set(`${next.crew}/${next.loaded.task.id}`, result);
       await options.onResult?.(result, diff);
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, options.parallel ?? 1) }, worker));
 
-  const tasks = options.tasks.flatMap((t) => results.get(t.task.id) ?? []);
-  const scored = tasks.filter((t) => t.checks.length > 0);
+  const tasks = options.tasks.flatMap((t) => crews.flatMap((crew) => results.get(`${crew}/${t.task.id}`) ?? []));
   const given = resolveConfig(options.config);
+  const by: Partial<Record<Crew, BenchmarkSummary>> = {};
+  for (const crew of crews) by[crew] = summarize(tasks.filter((t) => t.crew === crew));
   return {
     startedAt,
     models: {
@@ -341,51 +397,88 @@ export async function runBenchmark(options: BenchmarkOptions): Promise<Benchmark
       roles: { ...options.config?.roleModels },
     },
     desks: { trial: given.trial, commands: given.commands },
+    crews,
     tasks,
-    summary: {
-      trials: tasks.reduce((sum, t) => sum + t.trials.made, 0),
-      trialsFailed: tasks.reduce((sum, t) => sum + t.trials.failed, 0),
-      commands: tasks.reduce((sum, t) => sum + t.commands, 0),
-      scored: scored.length,
-      solved: scored.filter((t) => t.solved).length,
-      reportedSuccess: scored.filter((t) => t.status === "succeeded").length,
-      overclaimed: scored.filter((t) => t.overclaimed).length,
-      checksPassed: scored.reduce((sum, t) => sum + t.checks.filter((c) => c.passed).length, 0),
-      checksTotal: scored.reduce((sum, t) => sum + t.checks.length, 0),
-      modelCalls: tasks.reduce((sum, t) => sum + t.modelCalls, 0),
-      tokens: tasks.reduce((sum, t) => sum + t.tokens, 0),
-    },
+    summary: by[crews[0] ?? "team"] ?? summarize([]),
+    by,
+  };
+}
+
+/** Who a crew is, in words. */
+export const CREW_WORDS: Record<Crew, string> = { team: "the team", alone: "one agent alone" };
+
+const minutes = (seconds: number): string => (seconds < 120 ? `${seconds} s` : `${Math.round(seconds / 60)} min`);
+
+/** How one crew did on one task: a word for it, the rest of its line, and the checks it failed. */
+function taskLine(task: BenchmarkTaskResult): { verdict: string; rest: string; failed: string[] } {
+  if (task.checks.length === 0) return { verdict: "--    ", rest: `${task.status} (${task.reason ?? "no reason given"})`, failed: [] };
+  const passed = task.checks.filter((c) => c.passed).length;
+  // One agent has no review to send work back from: what it went round on is the tests.
+  const rework = task.crew === "alone" ? `${task.testRuns} test run(s)` : `${task.reworkRounds} rework round(s)`;
+  return {
+    verdict: task.solved ? "SOLVED" : task.overclaimed ? "WRONG " : "FAILED",
+    rest: `${passed}/${task.checks.length} checks, run ${task.status}, ${task.modelCalls} calls, ${task.tokens} tokens, ${rework}`,
+    failed: task.checks.filter((c) => !c.passed).map((c) => c.name),
   };
 }
 
 export function summarizeBenchmark(report: BenchmarkReport): string {
   const { summary } = report;
+  // A report written before there was anyone but the team says nothing of who did the work.
+  const crews: readonly Crew[] = report.crews ?? ["team"];
   const roles = Object.entries(report.models.roles).map(([role, model]) => ` ${role}=${model}`);
-  const lines = [
-    `Models    strong=${report.models.strong} fast=${report.models.fast}${roles.join("")}`,
-    `Solved    ${summary.solved} of ${summary.scored} tasks (every hidden check passed)`,
-    `Checks    ${summary.checksPassed} of ${summary.checksTotal} passed`,
-    `Reported  the team called ${summary.reportedSuccess} of ${summary.scored} runs a success; ${summary.overclaimed} of those failed a hidden check`,
-    `Cost      ${summary.modelCalls} model calls, ${summary.tokens} tokens`,
+  const desks =
     // The same benchmark with desks off is the comparison that says what they bought.
     report.desks.trial || report.desks.commands
       ? `Desks     ${report.desks.trial ? `${summary.trials} change(s) tried before review, ${summary.trialsFailed} of them failing the project's tests` : "no trials"}; ` +
         `${report.desks.commands ? `${summary.commands} command(s) run by developers` : "no commands for developers"}`
-      : `Desks     off: no change was tried before review, and developers ran no commands`,
-    "",
-  ];
-  for (const task of report.tasks) {
-    if (task.checks.length === 0) {
-      lines.push(`  --      ${task.id}: ${task.status} (${task.reason ?? "no reason given"})`);
-      continue;
-    }
-    const passed = task.checks.filter((c) => c.passed).length;
-    const verdict = task.solved ? "SOLVED" : task.overclaimed ? "WRONG " : "FAILED";
+      : `Desks     off: no change was tried before review, and developers ran no commands`;
+  const lines = [`Models    strong=${report.models.strong} fast=${report.models.fast}${roles.join("")}`];
+
+  if (crews.length === 1) {
+    const who = CREW_WORDS[crews[0] ?? "team"];
     lines.push(
-      `  ${verdict}  ${task.id}: ${passed}/${task.checks.length} checks, run ${task.status}, ` +
-        `${task.modelCalls} calls, ${task.tokens} tokens, ${task.reworkRounds} rework round(s)`,
+      ...(crews[0] === "team" ? [] : [`Who       ${who}, with the same model, tools and budget a team would have`]),
+      `Solved    ${summary.solved} of ${summary.scored} tasks (every hidden check passed)`,
+      `Checks    ${summary.checksPassed} of ${summary.checksTotal} passed`,
+      `Reported  ${who} called ${summary.reportedSuccess} of ${summary.scored} runs a success; ${summary.overclaimed} of those failed a hidden check`,
+      `Cost      ${summary.modelCalls} model calls, ${summary.tokens} tokens`,
+      ...(crews[0] === "team" ? [desks] : []),
+      "",
     );
-    for (const check of task.checks) if (!check.passed) lines.push(`            failed: ${check.name}`);
+    for (const task of report.tasks) {
+      const { verdict, rest, failed } = taskLine(task);
+      lines.push(`  ${verdict}  ${task.id}: ${rest}`);
+      for (const name of failed) lines.push(`            failed: ${name}`);
+    }
+    return lines.join("\n");
+  }
+
+  // The comparison: the same tasks, each on a fresh copy, scored by the same checks.
+  const width = Math.max(...crews.map((crew) => CREW_WORDS[crew].length));
+  lines.push(`Who       ${crews.map((crew) => CREW_WORDS[crew]).join(", then ")}, each on a fresh copy of each task, with the same model, tools and budget`, "");
+  for (const crew of crews) {
+    const of = report.by[crew] ?? summary;
+    lines.push(
+      `${CREW_WORDS[crew].padEnd(width)}  solved ${of.solved} of ${of.scored}, ${of.checksPassed} of ${of.checksTotal} checks passed, ` +
+        `${of.overclaimed} called a success and wrong, ${of.modelCalls} model calls, ${of.tokens} tokens, ${minutes(of.durationSec)}`,
+    );
+  }
+  if (crews.includes("team")) lines.push(desks.replace(/^Desks     /, `${"desks".padEnd(width)}  `));
+  lines.push("");
+  const ids = [...new Set(report.tasks.map((task) => task.id))];
+  for (const id of ids) {
+    lines.push(`  ${id}`);
+    for (const crew of crews) {
+      const task = report.tasks.find((one) => one.id === id && one.crew === crew);
+      if (task === undefined) {
+        lines.push(`    ${CREW_WORDS[crew].padEnd(width)}  not run`);
+        continue;
+      }
+      const { verdict, rest, failed } = taskLine(task);
+      lines.push(`    ${CREW_WORDS[crew].padEnd(width)}  ${verdict}  ${rest}`);
+      for (const name of failed) lines.push(`    ${" ".repeat(width)}    failed: ${name}`);
+    }
   }
   return lines.join("\n");
 }

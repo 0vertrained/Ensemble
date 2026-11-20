@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  MemoryEventStore,
   ScriptedProvider,
   loadBenchmark,
   runBenchmark,
@@ -11,7 +12,10 @@ import {
   type ScriptedReply,
   type TeamConfigInput,
 } from "../src/index.js";
-import { CART, CART_TEST, shopScript } from "./shop.js";
+import { CART, CART_TEST, shopScript, smallShopScript } from "./shop.js";
+
+/** The whole change in one change set, its tests included, as one agent alone sends it. */
+const alone = (): ScriptedReply => structuredClone(smallShopScript()["change_set:T-1"]?.[0]) as ScriptedReply;
 
 const HIDDEN = `import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -147,6 +151,81 @@ describe("the benchmark", () => {
     const { result } = await run({}, {}, { setup: "echo no network >&2; exit 3" });
     expect(result).toMatchObject({ status: "setup_failed", modelCalls: 0 });
     expect(result.reason).toContain("no network");
+  });
+
+  it("gives each task to the team and to one agent alone, on copies of their own, and says how each did side by side", async () => {
+    const { tasks } = await fixture();
+    const stores: string[] = [];
+    const finished: string[] = [];
+    const report = await runBenchmark({
+      tasks,
+      crews: ["team", "alone"],
+      // The team's developers are scripted by task; the one agent's change sets have no task to be scripted by.
+      provider: new ScriptedProvider({ ...shopScript(), change_set: [alone()] }),
+      config: { models: { fast: "small", strong: "large" } },
+      storeFor: (task, crew) => {
+        stores.push(`${crew}/${task.id}`);
+        return new MemoryEventStore();
+      },
+      onResult: (result) => void finished.push(`${result.crew}/${result.id}`),
+    });
+    expect(report.crews).toEqual(["team", "alone"]);
+    expect(report.tasks.map((task) => [task.crew, task.id, task.solved, task.status])).toEqual([
+      ["team", "discount", true, "succeeded"],
+      ["alone", "discount", true, "succeeded"],
+    ]);
+    expect(stores).toEqual(["team/discount", "alone/discount"]);
+    expect(finished).toEqual(["team/discount", "alone/discount"]);
+    // Each was scored by the same checks, on what it changed, and counted apart.
+    expect(report.tasks[1]).toMatchObject({ checks: [{ passed: true }, { passed: true }], modelCalls: 1, testRuns: 1, filesChanged: ["src/cart.js", "src/discount.js"] });
+    expect(report.by.alone).toMatchObject({ scored: 1, solved: 1, reportedSuccess: 1, overclaimed: 0, modelCalls: 1 });
+    expect(report.by.team?.modelCalls).toBeGreaterThan(8);
+    expect(report.summary).toEqual(report.by.team);
+
+    const said = summarizeBenchmark(report);
+    expect(said).toContain("Who       the team, then one agent alone, each on a fresh copy of each task, with the same model, tools and budget");
+    expect(said).toMatch(/\nthe team         solved 1 of 1, 2 of 2 checks passed, 0 called a success and wrong, \d+ model calls/);
+    expect(said).toContain("\none agent alone  solved 1 of 1, 2 of 2 checks passed, 0 called a success and wrong, 1 model calls");
+    expect(said).toMatch(/\n  discount\n    the team         SOLVED  2\/2 checks, run succeeded, \d+ calls/);
+    expect(said).toContain("\n    one agent alone  SOLVED  2/2 checks, run succeeded, 1 calls");
+  });
+
+  it("reads the project before each task as the app does, and tells whoever does it the same", async () => {
+    const { root, tasks } = await fixture();
+    await put(path.join(root, "shop/AGENTS.md"), "Keep every price in cents.\n");
+    const logs = new Map<string, MemoryEventStore>();
+    const provider = new ScriptedProvider({ ...shopScript(), change_set: [alone()] });
+    await runBenchmark({
+      tasks,
+      crews: ["team", "alone"],
+      provider,
+      storeFor: (task, crew) => {
+        const store = new MemoryEventStore();
+        logs.set(crew, store);
+        return store;
+      },
+    });
+    for (const crew of ["team", "alone"]) {
+      const read = logs.get(crew)?.read().find((event) => event.type === "project.read");
+      expect(read, crew).toMatchObject({ test: { command: "node --test", from: "you" }, tests: { dir: "test/" }, rules: { path: "AGENTS.md" } });
+    }
+    // The one agent and the team's developers alike are shown the project's own instructions.
+    const shown = provider.requests.filter((request) => request.kind === "change_set").map((request) => request.prompt);
+    expect(shown.length).toBeGreaterThanOrEqual(3);
+    for (const prompt of shown) expect(prompt).toContain("Keep every price in cents.");
+  });
+
+  it("catches one agent alone that passed its own tests and is still wrong", async () => {
+    const change = alone() as { files: { path: string; content: string }[] };
+    for (const file of change.files) file.content = file.content.replace("0.1", "0.2").replace("900", "800");
+    const { tasks } = await fixture();
+    const report = await runBenchmark({ tasks, crews: ["alone"], provider: new ScriptedProvider({ change_set: [change as ScriptedReply] }) });
+    expect(report.tasks[0]).toMatchObject({ crew: "alone", status: "succeeded", solved: false, overclaimed: true });
+    const said = summarizeBenchmark(report);
+    expect(said).toContain("Who       one agent alone, with the same model, tools and budget a team would have");
+    expect(said).toContain("Reported  one agent alone called 1 of 1 runs a success; 1 of those failed a hidden check");
+    expect(said).toContain("WRONG   discount: 1/2 checks, run succeeded, 1 calls");
+    expect(said).not.toContain("Desks");
   });
 
   it("refuses a task file that does not fit", async () => {
