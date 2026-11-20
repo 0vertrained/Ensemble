@@ -1,0 +1,27 @@
+{
+  "id": "apostrophes",
+  "kind": "bugfix",
+  "title": "Keep words whole, and put ties in order",
+  "body": "Three things are wrong with how words are found and ranked. First, words that appear the same number of times come out of top in a different order from one run to the next: they should come out in alphabetical order, so that top(\"b a c a b c\", 2) is [(\"a\", 2), (\"b\", 2)] every time. Second, a word with an apostrophe in it is split in two: \"don't\" is counted as \"don\" and \"t\". An apostrophe between two letters is part of the word, so \"don't\", \"o'clock\" and \"rock'n'roll\" are words. One at the start or the end of a word is not, so \"'hello'\" is the word \"hello\" and \"dogs'\" is \"dogs\". The curly apostrophe (’) counts as the straight one, and a word that has one is counted in its straight form, so \"don’t\" and \"don't\" are the same word. Third, a number is not a word: a run of digits alone, such as 2026 or 42, is left out, while a word that has letters and digits, such as mp3, is kept. Hyphens still separate words, as they do now. words, counts and top keep their signatures, and everything that works today must keep working. No dependencies.",
+  "base": "examples/wordfreq",
+  "testCommand": "cargo test --offline",
+  "testDir": "tests/",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "cargo test --offline --test basics"
+    },
+    {
+      "name": "Words that appear as often come out in alphabetical order",
+      "command": "cargo test --offline --test hidden_ties"
+    },
+    {
+      "name": "An apostrophe between letters keeps a word whole, and nowhere else",
+      "command": "cargo test --offline --test hidden_apostrophes"
+    },
+    {
+      "name": "A number alone is not a word",
+      "command": "cargo test --offline --test hidden_numbers"
+    }
+  ]
+}

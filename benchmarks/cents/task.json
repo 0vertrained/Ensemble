@@ -1,0 +1,27 @@
+{
+  "id": "cents",
+  "kind": "bugfix",
+  "title": "Amounts come out a cent short",
+  "body": "Some amounts and totals are a cent short. An entry of 4.35 is shown as 4.34, and two entries of 0.29 in food make `python3 -m expenses total entries.csv food` print 0.57 instead of 0.58. Make every amount and every total exact to the cent, however many entries there are, for the command line and for format_amount, Ledger.total and Ledger.by_category alike. Amounts in the file have at most two decimal places. An amount with more, such as 1.234, is an error with the message \"Bad amount: 1.234\", as other bad amounts already are. Refunds keep working: a negative amount is shown with a minus sign, such as -2.50. The file format, the command line, and every function and its arguments stay as they are. Everything that works today must keep working. Use the standard library only.",
+  "base": "examples/expenses",
+  "testCommand": "python3 -m unittest discover -s tests -t .",
+  "testDir": "tests/",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "python3 -m unittest tests.test_ledger tests.test_cli"
+    },
+    {
+      "name": "Every amount and total is exact to the cent",
+      "command": "python3 -m unittest checks/test_exact.py"
+    },
+    {
+      "name": "The command line prints exact totals",
+      "command": "python3 -m unittest checks/test_command_line.py"
+    },
+    {
+      "name": "An amount with more than two decimal places is refused",
+      "command": "python3 -m unittest checks/test_places.py"
+    }
+  ]
+}

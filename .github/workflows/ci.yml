@@ -30,6 +30,10 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           node packages/cli/dist/main.js sandbox
       - run: npm run typecheck
+      - name: The languages of the benchmark's tasks
+        # Each task's answer key is checked by running it, in Python, Go and Rust as well as Node. A runner without
+        # one of them would skip its task's key without a word, so this says so instead.
+        run: python3 --version && go version && cargo --version
       - run: npm test
       - name: Build the web app
         run: npm run build:web

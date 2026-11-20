@@ -1,0 +1,27 @@
+{
+  "id": "expiry",
+  "kind": "feature",
+  "title": "Let a link expire",
+  "body": "A link can be given a lifetime. Add AddFor(raw string, ttl time.Duration) (string, error) to Store: it keeps the address as Add does, refuses a bad address with ErrBadURL as Add does, and the link stops working once ttl has passed. A ttl of zero or less is refused with a new error, ErrBadTTL, and keeps nothing. Resolving a link whose time is up gives a new error, ErrExpired, and a code that was never given out still gives ErrNotFound. A link is still live at the very moment its time runs out, and expired from the next instant on. Links from Add never expire. So that time can be moved, add NewStoreWithClock(now func() time.Time) *Store, which reads the time from now; NewStore reads the real clock. Add Purge() int, which removes every link whose time is up and returns how many it removed; a code that was purged then gives ErrNotFound. Len counts the links the store holds, expired ones included until they are purged. Codes keep being given out in order, by Add and AddFor alike, and a purged code is never given out again. The errors are compared with errors.Is. Everything that works today must keep working. Use the standard library only.",
+  "base": "examples/shortlinks",
+  "testCommand": "go test ./...",
+  "testDir": "tests/",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "go test ./tests/"
+    },
+    {
+      "name": "A link lives for its time and then says it expired",
+      "command": "go test ./checks/ -run TestLivesForItsTime"
+    },
+    {
+      "name": "A link from Add never expires, and a bad lifetime is refused",
+      "command": "go test ./checks/ -run TestForeverAndRefusals"
+    },
+    {
+      "name": "Purge removes what expired, says how many, and codes go on in order",
+      "command": "go test ./checks/ -run TestPurge"
+    }
+  ]
+}
