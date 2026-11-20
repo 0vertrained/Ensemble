@@ -590,6 +590,16 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
         // before anything leaves the machine, and what was opened goes into the run's log.
         if (options.github === undefined) throw new RunError(409, "This server opens no pull requests.");
         return send(res, 200, await options.github.openFor(id));
+      } else if (parts[2] === "pull-request" && parts[3] === "read" && parts[4] === undefined && method === "GET") {
+        // What came back on the run's draft as it was last read. GitHub is asked nothing.
+        return send(res, 200, options.github === undefined ? { ...(await manager.draftView(id)), noRead: "This server reads no pull requests." } : await options.github.draft(id));
+      } else if (parts[2] === "pull-request" && parts[3] === "read" && parts[4] === undefined && method === "POST") {
+        // Read it again from GitHub, on this press. Nothing there is written to.
+        if (options.github === undefined) throw new RunError(409, "This server reads no pull requests.");
+        return send(res, 200, await options.github.readDraft(id));
+      } else if (parts[2] === "pull-request" && parts[3] === "answer" && parts[4] === undefined && method === "POST") {
+        // A new run that answers what the owner picked from what came back. Its plan waits for them like any other.
+        return send(res, 201, await manager.answerDraft(id, await readJson<unknown>(req)));
       } else if (parts[2] === "agents" && parts[3] !== undefined && parts[4] !== undefined && parts[5] === undefined && method === "POST") {
         // What a person does to one agent from the monitor. Like every other change, it needs the page's token
         // and, where the server asks for one, the owner's sign-in: both were checked before this point.

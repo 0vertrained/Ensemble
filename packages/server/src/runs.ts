@@ -11,6 +11,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AccountReading } from "./account.js";
+import { followUpRequest, type DraftReading } from "./draft.js";
 import {
   DEFAULT_CONFIG,
   GitLedger,
@@ -83,6 +84,45 @@ export interface StartRequest {
    * the job, "short" one developer and a reviewer whatever the job. Left out, the machine's own setting holds.
    */
   team?: "sized" | "whole" | "short";
+  /**
+   * The draft pull request this run answers, when it is a follow-up. Set by the app from what was read on the
+   * draft and picked by the owner: the run starts from the draft's branch as it was read, and its commits go on
+   * top of it.
+   */
+  followUp?: FollowUp;
+}
+
+/** What a run that answers a draft pull request follows up. */
+export interface FollowUp {
+  /** The run whose draft this answers: the one that opened it, or the last one that pushed to it. */
+  of: string;
+  number: number;
+  url: string;
+  /** The draft's branch on the fork. */
+  branch: string;
+  /** The commit the branch stood at when what came back was read. The run starts from it. */
+  head: string;
+  /** What was answered, by the ids a reading gives it. */
+  answers: string[];
+  /** What the first run on the draft was asked, which every run that follows it up is about. */
+  asked: { title: string; body: string };
+}
+
+/** What came back on a run's draft, and whether it can be answered from this run. */
+export interface DraftView {
+  /** What came back when it was last read. Null before the first reading. */
+  reading: DraftReading | null;
+  /** Why it cannot be read now. Absent when a press would read it. */
+  noRead?: string;
+  /** Why it cannot be answered from this run, with the run it is answered from instead where there is one. Absent when it can be. */
+  noAnswer?: { why: string; run?: string };
+  /** The runs that took up what was said, by the id a reading gives each thing. */
+  answered: Record<string, string>;
+  /**
+   * What is picked to begin with: the checks that failed, and what was said by those who can write to the fork,
+   * apart from approvals, bots, and whatever a run took up already. The owner changes it as they like.
+   */
+  picks: { said: string[]; failing: string[] };
 }
 
 export interface RunSummary {
@@ -118,8 +158,10 @@ export interface RunSummary {
   /** How many commits the harness recorded for the run, and the branch they are on. */
   commits: number;
   branch?: string;
-  /** The pull request the owner had opened from the run's branch. */
-  pullRequest?: { repo: string; number: number; url: string; draft: boolean };
+  /** The pull request the run's work is on: one the owner had opened from its branch, or, with `updated`, one its work was pushed to. */
+  pullRequest?: { repo: string; number: number; url: string; draft: boolean; updated?: true };
+  /** The draft pull request the run answers, and the run whose draft it is. */
+  followUp?: { of: string; number: number; url: string };
 }
 
 /** A run's event as it happens, for whoever listens to every run at once. */
@@ -332,6 +374,8 @@ export class RunManager {
   private readonly fetching = new Map<string, Promise<string>>();
   /** Whoever listens to every run at once: what tells the owner that a run needs them. */
   private readonly watchers = new Set<(heard: Heard) => void>();
+  /** The runs whose drafts a run is being started to answer right now, so that two presses start one. */
+  private readonly answering = new Set<string>();
 
   constructor(private readonly options: RunManagerOptions) {}
 
@@ -580,6 +624,7 @@ export class RunManager {
       commits: view.commits.length,
       ...(view.branch === undefined ? {} : { branch: view.branch }),
       ...(view.pullRequest === undefined ? {} : { pullRequest: view.pullRequest }),
+      ...(meta.request?.followUp === undefined ? {} : { followUp: { of: meta.request.followUp.of, number: meta.request.followUp.number, url: meta.request.followUp.url } }),
     };
   }
 
@@ -588,13 +633,29 @@ export class RunManager {
    * words of the pull request are the engine's own, kept when the run ended: its release note, with what the
    * harness verified and what it looked up, from the run's log.
    */
-  async offer(id: string): Promise<{ id: string; repo: string; ledger: string; workspace: string; branch: string; title: string; body: string; commits: number }> {
+  async offer(id: string): Promise<{
+    id: string;
+    repo: string;
+    ledger: string;
+    workspace: string;
+    branch: string;
+    title: string;
+    body: string;
+    commits: number;
+    followUp?: { number: number; url: string; head: string };
+  }> {
     const run = await this.summary(id);
-    if (run.live) throw new RunError(409, "This run is still going. A pull request is opened from a run that has finished.");
-    if (run.status !== "succeeded") throw new RunError(409, "A pull request is opened from a run that finished with every check passed, and this one did not.");
+    const follow = (await this.meta(id)).request?.followUp;
+    if (run.live) throw new RunError(409, follow === undefined ? "This run is still going. A pull request is opened from a run that has finished." : "This run is still going. Its work is pushed to the draft once it has finished.");
+    if (run.status !== "succeeded") {
+      throw new RunError(409, follow === undefined ? "A pull request is opened from a run that finished with every check passed, and this one did not." : "Work is pushed to the draft from a run that finished with every check passed, and this one did not.");
+    }
+    if (run.pullRequest?.updated === true) throw new RunError(409, `This run's work is on pull request ${run.pullRequest.number} already: ${run.pullRequest.url}`);
     if (run.pullRequest !== undefined) throw new RunError(409, `A pull request is open for this run already: ${run.pullRequest.url}`);
     if (run.repo === undefined) throw new RunError(409, "This run was not started on a repository from GitHub, so there is nowhere to open a pull request.");
-    if (run.branch === undefined || run.commits === 0) throw new RunError(409, "This run recorded no commits, so there is nothing to open a pull request from.");
+    if (run.branch === undefined || run.commits === 0) {
+      throw new RunError(409, follow === undefined ? "This run recorded no commits, so there is nothing to open a pull request from." : "This run recorded no commits, so there is nothing to push to the draft.");
+    }
     const kept = await readFile(path.join(this.dir(id), "pull-request.json"), "utf8").then(
       (text) => JSON.parse(text) as { title?: unknown; body?: unknown },
       () => ({}) as { title?: unknown; body?: unknown },
@@ -608,7 +669,155 @@ export class RunManager {
       title: typeof kept.title === "string" && kept.title !== "" ? kept.title : run.title,
       body: typeof kept.body === "string" ? kept.body : "",
       commits: run.commits,
+      ...(follow === undefined ? {} : { followUp: { number: follow.number, url: follow.url, head: follow.head } }),
     };
+  }
+
+  /** Where what came back on a run's draft is kept, beside its log. */
+  private readingFile(id: string): string {
+    return path.join(this.dir(id), "draft.json");
+  }
+
+  /** What came back on a run's draft when it was last read, or undefined before the first reading. */
+  async drafted(id: string): Promise<DraftReading | undefined> {
+    await this.meta(id);
+    return readFile(this.readingFile(id), "utf8").then(
+      (text) => JSON.parse(text) as DraftReading,
+      () => undefined,
+    );
+  }
+
+  /** Keep what was just read on a run's draft, in place of what was read before. */
+  async keepReading(id: string, reading: DraftReading): Promise<void> {
+    await this.meta(id);
+    const file = this.readingFile(id);
+    const next = `${file}.${randomBytes(4).toString("hex")}.tmp`;
+    await writeFile(next, JSON.stringify(reading, null, 2) + "\n", "utf8");
+    await rename(next, file);
+  }
+
+  /** The runs that follow up a run's draft, oldest first: every run started to answer what came back on it. */
+  private async followUpsOf(id: string): Promise<{ id: string; follow: FollowUp }[]> {
+    const root = path.join(this.options.dataDir, "runs");
+    if (!(await exists(root))) return [];
+    const found: { id: string; startedAt: string; follow: FollowUp }[] = [];
+    for (const entry of await readdir(root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === id) continue;
+      const meta = await this.meta(entry.name).catch(() => undefined);
+      const follow = meta?.request?.followUp;
+      if (meta !== undefined && follow !== undefined && follow.of === id) found.push({ id: entry.name, startedAt: meta.startedAt, follow });
+    }
+    return found.sort((a, b) => a.startedAt.localeCompare(b.startedAt)).map(({ id: one, follow }) => ({ id: one, follow }));
+  }
+
+  /**
+   * Why what came back on a run's draft cannot be answered from it, or undefined when it can. The draft's
+   * branch carries the work of one run at a time: the last one that pushed to it is the one it is answered from.
+   */
+  private async cannotAnswer(id: string): Promise<{ why: string; run?: string } | undefined> {
+    const run = await this.summary(id);
+    if (run.live) return { why: "This run is still going." };
+    if (run.pullRequest === undefined) return { why: "This run's work is on no pull request, so nothing came back to answer." };
+    for (const later of await this.followUpsOf(id)) {
+      if (this.active.has(later.id)) return { why: "A run that answers this draft is going.", run: later.id };
+      if ((await this.summary(later.id)).pullRequest?.updated === true) return { why: "A later run pushed its work to this draft, so what came back is answered from there.", run: later.id };
+    }
+    return undefined;
+  }
+
+  /**
+   * What came back on a run's draft as it was last read, whether it can be answered from this run, and which
+   * runs took up what was said: this one and those it follows up, and those started from it. Nothing is asked
+   * of GitHub to say so.
+   */
+  async draftView(id: string): Promise<DraftView> {
+    const reading = await this.drafted(id);
+    const noAnswer = await this.cannotAnswer(id);
+    const answered: Record<string, string> = {};
+    // Up the line of runs on the draft: each answered what it was started with.
+    let at: string | undefined = id;
+    for (let depth = 0; at !== undefined && depth < 100; depth += 1) {
+      const follow: FollowUp | undefined = (await this.meta(at).catch(() => undefined))?.request?.followUp;
+      for (const answer of follow?.answers ?? []) answered[answer] ??= at;
+      at = follow?.of;
+    }
+    for (const later of await this.followUpsOf(id)) for (const answer of later.follow.answers) answered[answer] ??= later.id;
+    const open = (one: { id: string }): boolean => answered[one.id] === undefined;
+    const picks = {
+      said: (reading?.said ?? []).filter((one) => open(one) && one.writes && !one.bot && one.state !== "approved").map((one) => one.id),
+      failing: (reading?.failing ?? []).filter(open).map((one) => one.id),
+    };
+    return { reading: reading ?? null, ...(noAnswer === undefined ? {} : { noAnswer }), answered, picks };
+  }
+
+  /**
+   * Start a run that answers what came back on a run's draft: the things the owner picked, and what they add
+   * in their own words. It starts from the draft's branch as it was read, inherits how the first run was
+   * installed, tested and given its models, and waits for the owner's approval of its plan like any other run.
+   */
+  async answerDraft(id: string, given: unknown): Promise<RunSummary> {
+    const want = (typeof given === "object" && given !== null ? given : {}) as { said?: unknown; failing?: unknown; note?: unknown };
+    const ids = (value: unknown): string[] => (Array.isArray(value) ? [...new Set(value.filter((one): one is string => typeof one === "string"))] : []);
+    const note = typeof want.note === "string" ? want.note.trim() : "";
+    if (note.length > 2_000) throw new RunError(400, `Keep what you add to 2,000 characters. This is ${note.length.toLocaleString("en-US")}.`);
+    const reading = await this.drafted(id);
+    if (reading === undefined) throw new RunError(409, "Read what came back on the draft first. Nothing here says what came back.");
+    const said = ids(want.said);
+    const failing = ids(want.failing);
+    const unknown = [...said.filter((one) => !reading.said.some((kept) => kept.id === one)), ...failing.filter((one) => !reading.failing.some((kept) => kept.id === one))];
+    if (unknown.length > 0) throw new RunError(400, "Something picked is not in what came back when the draft was last read. Read it again, and pick from that.");
+    if (said.length === 0 && failing.length === 0 && note === "") throw new RunError(400, "Pick at least one thing to answer, or say in your own words what should change.");
+    if (reading.state !== "open") throw new RunError(409, `The draft was ${reading.state} on GitHub when it was last read, so there is nothing to answer on it.`);
+    const run = await this.summary(id);
+    const meta = await this.meta(id);
+    const from = meta.request;
+    if (run.branch === undefined) throw new RunError(409, "Nothing here says which branch the draft is on.");
+    const asked = from?.followUp?.asked ?? { title: from?.title ?? meta.title, body: from?.body ?? "" };
+    const words = followUpRequest(
+      reading,
+      { said: reading.said.filter((one) => said.includes(one.id)), failing: reading.failing.filter((one) => failing.includes(one.id)), note },
+      asked,
+    );
+    return this.start({
+      source: "github",
+      repo: reading.repo,
+      title: words.title,
+      body: words.body,
+      ...(from?.setup ? { setup: from.setup } : {}),
+      ...(from?.testCommand ? { testCommand: from.testCommand } : {}),
+      ...(from?.testDir ? { testDir: from.testDir } : {}),
+      ...(from?.models ? { models: from.models } : {}),
+      ...(from?.maxModelCalls ? { maxModelCalls: from.maxModelCalls } : {}),
+      ...(from?.team === undefined ? {} : { team: from.team }),
+      followUp: { of: id, number: reading.number, url: reading.url, branch: run.branch, head: reading.head, answers: [...said, ...failing], asked },
+    });
+  }
+
+  /** Check that a run may follow up the draft it says it answers, as things stand now. */
+  private async mayFollow(follow: FollowUp, repo: string): Promise<void> {
+    const shaped =
+      typeof follow === "object" &&
+      follow !== null &&
+      typeof follow.of === "string" &&
+      /^[a-z0-9-]+$/.test(follow.of) &&
+      Number.isInteger(follow.number) &&
+      typeof follow.url === "string" &&
+      typeof follow.branch === "string" &&
+      /^ensemble\/[A-Za-z0-9][A-Za-z0-9._-]*$/.test(follow.branch) &&
+      !follow.branch.includes("..") &&
+      typeof follow.head === "string" &&
+      /^[0-9a-f]{40}$/.test(follow.head) &&
+      Array.isArray(follow.answers) &&
+      typeof follow.asked?.title === "string" &&
+      typeof follow.asked.body === "string";
+    if (!shaped) throw new RunError(400, "That does not say which draft the run answers.");
+    const run = await this.summary(follow.of).catch(() => undefined);
+    if (run === undefined) throw new RunError(409, "The run whose draft this answers is not on this server any more.");
+    const refusal = await this.cannotAnswer(follow.of);
+    if (refusal !== undefined) throw new RunError(409, refusal.why);
+    if (run.pullRequest === undefined || run.pullRequest.number !== follow.number || run.pullRequest.repo.toLowerCase() !== repo.toLowerCase() || run.branch !== follow.branch) {
+      throw new RunError(409, `The run whose draft this answers is not on pull request ${follow.number} of ${repo}.`);
+    }
   }
 
   /** Write into a finished run's log something a person did to it afterwards, and tell whoever is watching. */
@@ -744,19 +953,32 @@ export class RunManager {
     if (request.source === "github" && !/^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/.test(repo)) {
       throw new RunError(400, "Give the repository as owner/name, for example octocat/hello-world.");
     }
+    // Absent and null are the same: no draft is answered.
+    const follow = request.followUp ?? undefined;
+    if (follow !== undefined) {
+      if (request.source !== "github") throw new RunError(400, "Only a run on a repository from GitHub can answer a draft pull request.");
+      if (this.answering.has(String(follow.of))) throw new RunError(409, "A run that answers this draft is starting.");
+      await this.mayFollow(follow, repo);
+    }
     // Every run executes a test command. Where that must be isolated and cannot be, nothing starts.
     const sandbox = await this.sandbox();
     if (sandbox.status.kind === "none" && sandbox.status.refuses) {
       throw new RunError(503, `Runs are switched off on this machine: the commands of a run must be isolated here, and ${sandbox.status.reason}.`);
     }
+    if (follow !== undefined) {
+      if (this.answering.has(follow.of)) throw new RunError(409, "A run that answers this draft is starting.");
+      this.answering.add(follow.of);
+    }
     const run: ActiveRun = { events: [], listeners: new Set(), abort: new AbortController(), asks: new Map(), allowance: 0 };
-    if (!demo) await this.admit(run);
     try {
+      if (!demo) await this.admit(run);
       return await this.begin(request, run, { demo, title, from, repo, sandbox, ...(options.by === undefined ? {} : { by: options.by }) });
     } catch (error) {
       // A run that never got going gives back what it was holding.
       this.holding.delete(run);
       throw error;
+    } finally {
+      if (follow !== undefined) this.answering.delete(follow.of);
     }
   }
 
@@ -914,6 +1136,7 @@ export class RunManager {
       ...(request.models ? { models: request.models } : {}),
       ...(request.maxModelCalls ? { maxModelCalls: request.maxModelCalls } : {}),
       ...(request.team === undefined || demo ? {} : { team: request.team }),
+      ...((request.followUp ?? undefined) === undefined || request.source !== "github" ? {} : { followUp: request.followUp as FollowUp }),
     };
     const meta = await this.create(title, sourceLabel, !demo, kept);
     const workspace = await Workspace.open(path.join(this.dir(meta.id), "workspace"), { sandbox });
@@ -921,7 +1144,14 @@ export class RunManager {
     // bundled samples and the demo are started the way they always are.
     let reading: Reading | undefined;
     try {
-      if (request.source === "github") await this.clone(repo, workspace.root, this.ledgerDir(meta.id));
+      if (request.source === "github") {
+        // A run that answers a draft starts where the draft's branch stood when what came back was read, and not
+        // anywhere it has moved to since: what was picked was said about that.
+        const at = await this.clone(repo, workspace.root, this.ledgerDir(meta.id), kept.followUp?.branch);
+        if (kept.followUp !== undefined && at !== kept.followUp.head) {
+          throw new RunError(409, `The branch of pull request ${kept.followUp.number} moved on GitHub after what came back on it was read. Read it again, and answer what it says now.`);
+        }
+      }
       if (request.source === "github" || request.source === "folder") {
         // A folder is read where it lies, so that what was installed in it is left behind when it is copied.
         const at = from === undefined ? workspace : await Workspace.open(from, { sandbox });
@@ -939,7 +1169,7 @@ export class RunManager {
       throw error;
     }
     // Before anything is installed, so that what installing fetches is never taken for the project.
-    const ledger = await this.ledger(meta.id, workspace);
+    const ledger = await this.ledger(meta.id, workspace, kept.followUp?.branch);
 
     const wired = this.wire(meta.id, run, title);
     const config = { ...this.configFor(kept, run.allowance), ...reading?.config };
@@ -1021,7 +1251,7 @@ export class RunManager {
       run.allowance = demo ? 0 : resumeTerms(events, { budget: given.budget, reviewRounds: given.limits.reviewRounds, testRounds: given.limits.testRounds }, tokensLeft).limits.maxTokens;
       const workspace = await Workspace.open(path.join(this.dir(id), "workspace"), { sandbox });
       if (reading !== undefined) workspace.configure(reading.setting);
-      const ledger = await this.ledger(id, workspace);
+      const ledger = await this.ledger(id, workspace, request.followUp?.branch);
       const wired = this.wire(id, run, started.request.title);
       this.go(id, run, wired, async () =>
         this.keep(
@@ -1090,23 +1320,39 @@ export class RunManager {
    * out to `keep`, beside the workspace, where it becomes the run's ledger: the commit the project stood at is
    * then the one the run's own commits build on, so its branch can be offered back to where the project came from.
    */
-  private async clone(repo: string, dest: string, keep?: string): Promise<void> {
+  private async clone(repo: string, dest: string, keep?: string, branch?: string): Promise<string> {
     const url = (this.options.cloneUrl ?? ((r: string) => `https://github.com/${r}.git`))(repo);
+    const env = { PATH: process.env["PATH"] ?? "/usr/bin:/bin", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", HOME: dest };
     await new Promise<void>((resolve, reject) => {
       execFile(
         "git",
-        ["clone", "--depth", "1", "--quiet", "--", url, dest],
-        { timeout: 180_000, env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", HOME: dest } },
-        (error) => (error ? reject(new RunError(400, `github.com/${repo} could not be fetched. Check the name, and that the repository is public.`)) : resolve()),
+        ["clone", "--depth", "1", "--quiet", ...(branch === undefined ? [] : ["--branch", branch, "--single-branch"]), "--", url, dest],
+        { timeout: 180_000, env },
+        (error) =>
+          error
+            ? reject(
+                new RunError(
+                  400,
+                  branch === undefined
+                    ? `github.com/${repo} could not be fetched. Check the name, and that the repository is public.`
+                    : `The branch ${branch} could not be fetched from github.com/${repo}. Check that it is still there, and that the repository is public.`,
+                ),
+              )
+            : resolve(),
       );
+    });
+    // The commit the project stands at, for whoever needs to know it was the one they asked for.
+    const head = await new Promise<string>((resolve) => {
+      execFile("git", [`--git-dir=${path.join(dest, ".git")}`, "rev-parse", "HEAD"], { timeout: 30_000, env }, (error, stdout) => resolve(error ? "" : String(stdout).trim()));
     });
     if (keep === undefined) {
       await rm(path.join(dest, ".git"), { recursive: true, force: true });
-      return;
+      return head;
     }
     await rm(keep, { recursive: true, force: true });
     // If it cannot be moved it is dropped, and the ledger starts from the project as it is.
     await rename(path.join(dest, ".git"), keep).catch(() => rm(path.join(dest, ".git"), { recursive: true, force: true }));
+    return head;
   }
 
   /**
@@ -1133,9 +1379,12 @@ export class RunManager {
     return path.join(this.dir(id), "ledger.git");
   }
 
-  /** The run's ledger, made if it is not there. Undefined where git will not work, and the run goes on without commits. */
-  private ledger(id: string, workspace: Workspace): Promise<GitLedger | undefined> {
-    return GitLedger.open(this.ledgerDir(id), workspace.root, { branch: `ensemble/${id}` });
+  /**
+   * The run's ledger, made if it is not there. Undefined where git will not work, and the run goes on without
+   * commits. A run's commits go on a branch of its own, or, for a run that answers a draft, on the draft's.
+   */
+  private ledger(id: string, workspace: Workspace, branch?: string): Promise<GitLedger | undefined> {
+    return GitLedger.open(this.ledgerDir(id), workspace.root, { branch: branch ?? `ensemble/${id}` });
   }
 
   /** Sign or decline the plan a run is waiting on. */
