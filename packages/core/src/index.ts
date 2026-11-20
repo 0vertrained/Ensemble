@@ -37,6 +37,7 @@ export * from "./calls.js";
 export * from "./evals/reviewer-cases.js";
 export * from "./evals/reviewer-check.js";
 export * from "./evals/benchmark.js";
+export * from "./evals/solo.js";
 export * from "./evals/tools-proof.js";
 export * from "./codemap.js";
 export * from "./project.js";

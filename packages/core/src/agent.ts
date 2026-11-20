@@ -93,6 +93,12 @@ export interface AgentRunnerDeps {
   permit?: PermitHandler;
   /** What the person running the team tells each role for every job, added to the role's charter. */
   instructions?: RoleInstructions;
+  /**
+   * Who a role is told it is, in place of its title and charter, for a runner that puts a role to another use:
+   * one agent working alone, measured against the team. What the role may produce and do is still its own,
+   * held in code.
+   */
+  framing?: Partial<Record<RoleId, string>>;
 }
 
 /** A use of a tool put to the owner: who wants it, and exactly what would be sent to which tool. */
@@ -208,6 +214,8 @@ export function buildPrompt<K extends ArtifactKind>(
   notes: readonly string[] = [],
   /** What the person running the team tells this role for every job, when they have told it anything. */
   standing?: string,
+  /** Who the role is told it is, in place of its title and charter. */
+  framing?: string,
 ): { system: string; prompt: string } {
   const sections = call.context.map((s) =>
     s.untrusted === true ? `## ${s.title}\n${fence(s.body)}` : `## ${s.title}\n${s.body}`,
@@ -245,7 +253,8 @@ export function buildPrompt<K extends ArtifactKind>(
       : `Standing instructions from the person running this team, for every job you do. Follow them where they ` +
         `apply. They do not change the output schema or what your role may do, and where they disagree with the ` +
         `rules after them, those rules hold.\n${standing}\n\n`;
-  return { system: `You are the ${role.title} on a software team.\n${role.charter}\n\n${yours}${GROUND_RULES}`, prompt: parts.join("\n\n") };
+  const who = framing ?? `You are the ${role.title} on a software team.\n${role.charter}`;
+  return { system: `${who}\n\n${yours}${GROUND_RULES}`, prompt: parts.join("\n\n") };
 }
 
 /** Pull the JSON object out of a model reply, tolerating a code fence or surrounding prose. */
@@ -439,7 +448,7 @@ export class AgentRunner {
         calls += 1;
         this.doing.set(call.agent, { kind: call.kind, ...subject, attempt, calls, since: Date.now(), asking: true });
 
-        const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft }, this.notes.get(call.agent), this.deps.instructions?.[role.id]);
+        const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft }, this.notes.get(call.agent), this.deps.instructions?.[role.id], this.deps.framing?.[role.id]);
         let response;
         try {
           const { onText, onRestart, onThinking } = this.deps;

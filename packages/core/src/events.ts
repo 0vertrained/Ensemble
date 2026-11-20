@@ -65,6 +65,8 @@ export type EventBody =
       by?: string;
       /** Whether each change is tried at a desk before review. Absent from logs written before changes were tried. */
       trial?: boolean;
+      /** One agent did the work alone, as the baseline the team is measured against. Absent from a team's run. */
+      alone?: true;
     }
   | { type: "stage.started"; stage: StageName }
   | { type: "stage.completed"; stage: StageName }
