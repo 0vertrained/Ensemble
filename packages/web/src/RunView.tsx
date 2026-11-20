@@ -5,22 +5,28 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   ApiError,
+  answerDraft,
   answerTool,
   continueRun,
   decide,
   getChanges,
+  getDraft,
   getOffer,
   isStatic,
   newChat,
   openPullRequest,
+  readDraft,
   sayToAide,
   startAgain,
   stopRun,
+  type DraftView,
   type EndCause,
+  type FailedCheck,
   type FileChange,
   type GithubView,
   type OfferStanding,
   type RunSummary,
+  type SaidOnDraft,
 } from "./data.js";
 import { stopChoices } from "./model/stopped.js";
 import { AskFirst, Key, Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
@@ -602,9 +608,9 @@ function Offer({ runId, doc, summary, github, canAct, atEnd, onOpened }: OfferPr
     return (
       <div className="seal arrive">
         <span className="ic ink" aria-hidden="true" style={{ backgroundPosition: "-144px 0" }} />
-        <span className="seal-big">{opened.draft ? "Draft pull request opened" : "Pull request opened"}</span>
+        <span className="seal-big">{opened.updated === true ? "Pushed to the draft" : opened.draft ? "Draft pull request opened" : "Pull request opened"}</span>
         <span className="seal-small">
-          number {opened.number} on <span className="path">{opened.repo}</span>, when you pressed for it. Nothing is merged.
+          {opened.updated === true ? "pull request" : "number"} {opened.number} on <span className="path">{opened.repo}</span>, when you pressed for it. Nothing is merged.
         </span>
         <p className="lines" ref={said} tabIndex={-1}>
           {safe ? (
@@ -642,11 +648,20 @@ function Offer({ runId, doc, summary, github, canAct, atEnd, onOpened }: OfferPr
     }
     setBusy(false);
   };
+  const pushTo = standing.pushTo;
   return (
     <div className="pull">
-      <h3 className="sub">A draft pull request</h3>
+      <h3 className="sub">{pushTo === undefined ? "A draft pull request" : "Back to the draft"}</h3>
       <p className="prose">
-        This run's {plural(standing.commits, "commit")} can be opened as a draft pull request on <span className="path">{standing.repo}</span>, the fork it worked on.
+        {pushTo === undefined ? (
+          <>
+            This run's {plural(standing.commits, "commit")} can be opened as a draft pull request on <span className="path">{standing.repo}</span>, the fork it worked on.
+          </>
+        ) : (
+          <>
+            This run's {plural(standing.commits, "commit")} can be pushed to pull request {pushTo.number} on <span className="path">{standing.repo}</span>, the draft it answers.
+          </>
+        )}
       </p>
       <div className="keys">
         <AskFirst
@@ -656,17 +671,275 @@ function Offer({ runId, doc, summary, github, canAct, atEnd, onOpened }: OfferPr
             setAsking(open);
           }}
           onYes={() => void open()}
-          ask="Open a draft pull request"
-          yes={busy ? "Pushing and opening it" : "Yes, push and open it"}
+          ask={pushTo === undefined ? "Open a draft pull request" : "Push to the draft"}
+          yes={pushTo === undefined ? (busy ? "Pushing and opening it" : "Yes, push and open it") : busy ? "Pushing" : `Yes, push ${standing.commits === 1 ? "it" : "them"}`}
           keep="Not now"
           busy={busy}
         />
       </div>
-      {asking && (
+      {asking && pushTo === undefined && (
         <p className="hint">
           This pushes the branch <span className="path">{standing.branch}</span> to github.com/{standing.repo}, where everyone who can see that repository can read it,
           and opens a draft pull request there. Nothing is merged. It cannot be taken back from here: closing the draft and deleting the branch are done on GitHub.
         </p>
+      )}
+      {asking && pushTo !== undefined && (
+        <p className="hint">
+          This pushes {standing.commits === 1 ? "the commit" : `the ${standing.commits} commits`} to the branch <span className="path">{standing.branch}</span> on github.com/{standing.repo}, on
+          top of the draft&apos;s work, where everyone who can see that repository can read {standing.commits === 1 ? "it" : "them"}. Nothing is forced: if the branch moved on GitHub after this run
+          started from it, nothing is pushed. Nothing is merged, and it cannot be taken back from here.
+        </p>
+      )}
+      {error && (
+        <p className="err" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const when = (iso: string): string => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+/** Who said something on a draft, in words: the reader weighs a passer-by as one. */
+function whoSaid(one: SaidOnDraft): string {
+  const who = one.bot ? "a bot" : one.writes ? "can write to the fork" : "cannot write to the fork";
+  if (one.kind === "review") return `review${one.state === "changes_requested" ? " asking for changes" : one.state === "approved" ? " approving" : ""}, ${who}`;
+  if (one.kind === "line") return `on a line, ${who}`;
+  return `comment, ${who}`;
+}
+
+interface CameBackProps {
+  runId: string;
+  /** The pull request the run's work is on. */
+  pull: { repo: string; number: number; url: string };
+  /** Whether pull requests are on. Null where the app reads none. */
+  github: GithubView | null;
+  onAnswered: (id: string) => void;
+}
+
+/**
+ * What came back on a run's draft: what people said on it and how its checks stand, read from GitHub on a
+ * press. Everything here is someone else's words, shown as text. The owner picks what a new run should answer,
+ * and that run starts from the draft's branch with its plan waiting for them.
+ */
+function CameBack({ runId, pull, github, onAnswered }: CameBackProps): ReactNode {
+  const [view, setView] = useState<DraftView | null>(null);
+  const [picked, setPicked] = useState<{ said: string[]; failing: string[] }>({ said: [], failing: [] });
+  const [note, setNote] = useState("");
+  const [reading, setReading] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const noteId = useId();
+  const settings = github === null ? "" : `${github.on}|${github.repos.join(",")}`;
+  useEffect(() => {
+    let current = true;
+    void getDraft(runId).then(
+      (found) => {
+        if (!current) return;
+        setView(found);
+        setPicked(found.picks);
+      },
+      () => current && setView(null),
+    );
+    return () => {
+      current = false;
+    };
+  }, [runId, settings]);
+  if (view === null) return null;
+  const came = view.reading;
+
+  const read = async (): Promise<void> => {
+    setError("");
+    setReading(true);
+    try {
+      const found = await readDraft(runId);
+      setView(found);
+      setPicked(found.picks);
+      setAsking(false);
+    } catch (problem) {
+      setError(problem instanceof ApiError ? problem.message : "That did not go through. Try again.");
+    }
+    setReading(false);
+  };
+  const answer = async (): Promise<void> => {
+    setError("");
+    setBusy(true);
+    try {
+      const started = await answerDraft(runId, { ...picked, note });
+      onAnswered(started.id);
+    } catch (problem) {
+      setError(problem instanceof ApiError ? problem.message : "That did not go through. Try again.");
+      setBusy(false);
+    }
+  };
+  const pick = (kind: "said" | "failing", id: string, on: boolean): void => {
+    setError("");
+    setPicked((now) => ({ ...now, [kind]: on ? [...now[kind], id] : now[kind].filter((one) => one !== id) }));
+  };
+  const canAnswer = came !== null && came.state === "open" && view.noAnswer === undefined && (came.said.length > 0 || came.failing.length > 0);
+  // Where nothing can be answered from this run, there is nothing to pick: the names are only names.
+  const picker = (kind: "said" | "failing", id: string, name: string): ReactNode =>
+    canAnswer ? (
+      <label className="check">
+        <input type="checkbox" checked={picked[kind].includes(id)} disabled={busy} onChange={(event) => pick(kind, id, event.target.checked)} />
+        <span className="path">{name}</span>
+      </label>
+    ) : (
+      <span className="path">{name}</span>
+    );
+  const taken = (id: string): ReactNode =>
+    view.answered[id] === undefined ? null : (
+      <p className="hint came-taken">
+        {view.answered[id] === runId ? "This run took it up." : <>Taken up by <a href={`#run-${view.answered[id]}`}>a run that answered it</a>.</>}
+      </p>
+    );
+  const count = picked.said.length + picked.failing.length;
+  const checksLine = (found: NonNullable<DraftView["reading"]>): string => {
+    const parts = [
+      found.failing.length > 0 ? `${plural(found.failing.length, "check")} did not pass` : "",
+      found.pending.length > 0 ? `${plural(found.pending.length, "check")} ${found.pending.length === 1 ? "was" : "were"} still going` : "",
+      found.passing > 0 ? `${number(found.passing)} passed` : "",
+    ].filter((part) => part !== "");
+    return parts.length === 0 ? "No checks had reported on its latest commit." : `On its latest commit, ${parts.join(", ")}.`;
+  };
+
+  return (
+    <div className="pull came">
+      <h3 className="sub">What came back</h3>
+      {came === null ? (
+        <p className="prose">
+          The reviews, comments and checks on pull request {pull.number} are read from GitHub when you press for it. Reading writes nothing there.
+        </p>
+      ) : (
+        <p className="prose">
+          Read {when(came.at)}. Pull request {came.number} was {came.state === "open" ? (came.draft ? "open, as a draft" : "open") : came.state}. {checksLine(came)}
+        </p>
+      )}
+      {view.noRead !== undefined ? (
+        <p className="hint">
+          <Labelled name="Reading">
+            {view.noRead} {github !== null && !github.on && <a href="#settings">Open Settings</a>}
+          </Labelled>
+        </p>
+      ) : (
+        <div className="keys">
+          <Key type="button" className="btn" busy={reading} onClick={() => void read()}>
+            {reading ? "Reading" : came === null ? "Read what came back" : "Read it again"}
+          </Key>
+        </div>
+      )}
+      {came !== null && (
+        <>
+          {came.unread.map((line) => (
+            <p className="warn" key={line}>
+              {line}
+            </p>
+          ))}
+          {came.failing.length > 0 && (
+            <>
+              <h4 className="told">Checks that did not pass</h4>
+              <ul className="tidy came-list">
+                {came.failing.map((check: FailedCheck) => (
+                  <li key={check.id}>
+                    {picker("failing", check.id, check.name)}
+                    <span className="lbl">{check.conclusion.replaceAll("_", " ")}</span>
+                    {check.summary !== "" && <pre className="code plain wrap">{check.summary}</pre>}
+                    {check.notes.length > 0 && (
+                      <ul className="came-notes">
+                        {check.notes.map((one, i) => (
+                          <li key={i}>
+                            <span className="path">
+                              {one.path}
+                              {one.line > 0 ? `, line ${one.line}` : ""}
+                            </span>
+                            : {one.message}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {check.log !== undefined && (
+                      <details className="more">
+                        <summary>
+                          <span className="fold-mark" aria-hidden="true" />
+                          The end of what it printed
+                        </summary>
+                        <pre className="code plain wrap" tabIndex={0}>
+                          {check.log}
+                        </pre>
+                      </details>
+                    )}
+                    {taken(check.id)}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {came.said.length > 0 && (
+            <>
+              <h4 className="told">What was said</h4>
+              <ul className="tidy came-list">
+                {came.said.map((one: SaidOnDraft) => (
+                  <li key={one.id}>
+                    {picker("said", one.id, one.author)}
+                    <span className="lbl">{whoSaid(one)}</span>
+                    {one.kind === "line" && (
+                      <p className="came-where">
+                        <span className="path">
+                          {one.path ?? "a file"}
+                          {one.line === undefined ? "" : `, line ${one.line}`}
+                        </span>
+                        {one.outdated === true ? ", as the file was before" : ""}
+                      </p>
+                    )}
+                    <pre className="code plain wrap">{one.body}</pre>
+                    {taken(one.id)}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {came.said.length === 0 && came.failing.length === 0 && <p className="prose">Nobody had said anything on it, and no check had failed.</p>}
+          {canAnswer && (
+            <>
+              <div className="fld">
+                <label htmlFor={noteId}>What you add, in your own words</label>
+                <p className="hint" id={`${noteId}-hint`}>
+                  Optional. The team reads what you picked as other people&apos;s words, and this as yours.
+                </p>
+                <textarea id={noteId} aria-describedby={`${noteId}-hint`} rows={3} maxLength={2000} value={note} disabled={busy} onChange={(event) => setNote(event.target.value)} />
+              </div>
+              <div className="keys">
+                <AskFirst
+                  asking={asking}
+                  onAsking={(open) => {
+                    setError("");
+                    setAsking(open);
+                  }}
+                  onYes={() => void answer()}
+                  ask={count === 0 ? "Answer in a new run" : `Answer ${count === 1 ? "it" : `these ${count}`} in a new run`}
+                  yes={busy ? "Starting it" : "Yes, start it"}
+                  keep="Not now"
+                  busy={busy}
+                />
+              </div>
+              {asking && (
+                <p className="hint">
+                  This starts a run on github.com/{came.repo} from the draft&apos;s branch as it was read, with what you picked as its request. Its plan waits for your approval like any
+                  other, and nothing goes to GitHub until you press to push its work.
+                </p>
+              )}
+            </>
+          )}
+          {view.noAnswer !== undefined && came.state === "open" && (
+            <p className="hint">
+              <Labelled name="Answering">
+                {view.noAnswer.why} {view.noAnswer.run !== undefined && <a href={`#run-${view.noAnswer.run}`}>Open that run</a>}
+              </Labelled>
+            </p>
+          )}
+        </>
       )}
       {error && (
         <p className="err" role="alert">
@@ -1390,6 +1663,15 @@ export function RunView({ id }: { id: string }) {
             {doc.limits ? "The run stops by itself at either limit." : ""}
           </p>
         )}
+        {summary?.followUp !== undefined && !isStatic && (
+          <p className="facts-note">
+            <Labelled name="Answers">
+              pull request {summary.followUp.number}
+              {summary.repo === undefined ? "" : <> on <span className="path">{summary.repo}</span></>}, from what came back on the draft of{" "}
+              <a href={`#run-${summary.followUp.of}`}>an earlier run</a>. It started from the draft&apos;s branch as it was read, and its work goes to that draft when you press for it.
+            </Labelled>
+          </p>
+        )}
         {doc.by !== undefined && (
           <p className="facts-note">
             <Labelled name="Started by">
@@ -1811,6 +2093,17 @@ export function RunView({ id }: { id: string }) {
                   // The run's log has one more line now, and so has the list of runs.
                   run.reopen();
                   refresh();
+                }}
+              />
+            )}
+            {doc.status === "succeeded" && atEnd && !isStatic && !run.live && (doc.pullRequest ?? summary?.pullRequest) !== undefined && (
+              <CameBack
+                runId={id}
+                pull={(doc.pullRequest ?? summary?.pullRequest) as { repo: string; number: number; url: string }}
+                github={state?.github ?? null}
+                onAnswered={(started) => {
+                  refresh();
+                  location.hash = `#run-${started}`;
                 }}
               />
             )}

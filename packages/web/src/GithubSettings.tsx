@@ -67,8 +67,11 @@ export function PullRequests({ state, onState }: { state: ServerState; onState: 
         when you press for it on that run's page, one run at a time. No agent can ask for it, and nothing does it by itself.
       </p>
       <p className="prose">
-        For now it writes to forks only: a copy of a project under your own account, where a mistake costs nothing. One new branch is pushed and one draft is opened.
-        Nothing is merged, and nothing else on GitHub is changed.
+        For now it writes to forks only: a copy of a project under your own account, where a mistake costs nothing. A run&apos;s branch is pushed and one draft is opened,
+        and a run that answers the draft adds its commits to that branch. Nothing is merged or forced, and nothing else on GitHub is changed.
+      </p>
+      <p className="prose">
+        What comes back on a draft, its reviews, comments and checks, is read when you press for it on the run&apos;s page. Reading writes nothing to GitHub.
       </p>
 
       <form
@@ -82,7 +85,8 @@ export function PullRequests({ state, onState }: { state: ServerState; onState: 
           <label htmlFor={`${id}-token`}>{github.token ? "Replace the GitHub token" : "A GitHub token"}</label>
           <p className="hint" id={`${id}-token-hint`}>
             On GitHub, open Settings, then Developer settings, then Personal access tokens, and make a fine-grained token. Give it access to the fork alone, with Contents
-            and Pull requests set to Read and write. Leave Workflows at No access.{github.token ? " One is saved now: leave this empty to keep it." : ""}
+            and Pull requests set to Read and write. Leave Workflows at No access. To read what the checks on a draft said, also set Checks, Commit statuses and Actions
+            to Read-only.{github.token ? " One is saved now: leave this empty to keep it." : ""}
           </p>
           <input
             id={`${id}-token`}

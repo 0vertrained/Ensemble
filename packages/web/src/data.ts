@@ -38,8 +38,68 @@ export interface RunSummary {
   /** How many commits the harness recorded for the run, and the branch they are on. */
   commits?: number;
   branch?: string;
-  /** The pull request you had opened from the run's branch. */
-  pullRequest?: { repo: string; number: number; url: string; draft: boolean };
+  /** The pull request the run's work is on: one you had opened from its branch, or, with `updated`, one its work was pushed to. */
+  pullRequest?: { repo: string; number: number; url: string; draft: boolean; updated?: true };
+  /** The draft pull request the run answers, and the run whose draft it is. */
+  followUp?: { of: string; number: number; url: string };
+}
+
+/** One thing said on a draft, by a person or a bot, as GitHub gave it. Someone else's words, shown as text. */
+export interface SaidOnDraft {
+  id: string;
+  kind: "review" | "line" | "comment";
+  author: string;
+  /** Whether the author can write to the fork. */
+  writes: boolean;
+  bot: boolean;
+  at: string;
+  body: string;
+  state?: "changes_requested" | "commented" | "approved";
+  path?: string;
+  line?: number;
+  hunk?: string;
+  outdated?: boolean;
+}
+
+/** A check that did not pass on the draft's latest commit. */
+export interface FailedCheck {
+  id: string;
+  name: string;
+  conclusion: string;
+  summary: string;
+  notes: { path: string; line: number; message: string }[];
+  log?: string;
+  url?: string;
+}
+
+/** What came back on a draft when it was read. */
+export interface DraftReading {
+  repo: string;
+  number: number;
+  url: string;
+  state: "open" | "closed" | "merged";
+  draft: boolean;
+  head: string;
+  at: string;
+  said: SaidOnDraft[];
+  failing: FailedCheck[];
+  pending: string[];
+  passing: number;
+  /** What could not be read, and the permission the token would need for it. */
+  unread: string[];
+}
+
+/** What came back on a run's draft as it was last read, and what can be done about it from this run. */
+export interface DraftView {
+  reading: DraftReading | null;
+  /** Why it cannot be read now. Absent when a press would read it. */
+  noRead?: string;
+  /** Why it cannot be answered from this run, and the run it is answered from instead. Absent when it can be. */
+  noAnswer?: { why: string; run?: string };
+  /** The runs that took up what was said, by the id of each thing. */
+  answered: Record<string, string>;
+  /** What is picked to begin with: failing checks, and what those who can write to the fork said, unless a run took it up already. */
+  picks: { said: string[]; failing: string[] };
 }
 
 export interface ServerState {
@@ -124,8 +184,11 @@ export interface RepoCheck {
   said: string;
 }
 
-/** Whether a pull request can be opened for a run as things stand, and why not when it cannot. */
-export type OfferStanding = { can: true; repo: string; branch: string; commits: number } | { can: false; why: string };
+/**
+ * Whether a run's work can be offered as things stand, and why not when it cannot: as a new draft, or, with
+ * `pushTo`, as commits on the draft the run answers.
+ */
+export type OfferStanding = { can: true; repo: string; branch: string; commits: number; pushTo?: { number: number; url: string } } | { can: false; why: string };
 
 /** What you can be sent a message about. */
 export type NotifyKind = "plan" | "tool" | "ended" | "orders";
@@ -488,8 +551,14 @@ export const saveRole = (role: string, text: string): Promise<ServerState> => ca
 export const saveDiscord = (discord: { on?: boolean; token?: string; removeToken?: boolean; pair?: boolean; unpair?: boolean }): Promise<ServerState> => call<ServerState>("/api/settings/discord", discord);
 /** Whether a pull request can be opened for a finished run. Asking changes nothing, here or on GitHub. */
 export const getOffer = (id: string): Promise<OfferStanding> => call<OfferStanding>(`/api/runs/${id}/pull-request`);
-/** Push a finished run's branch to its fork and open a draft pull request there. */
+/** Push a finished run's branch to its fork and open a draft pull request there, or push a follow-up's work to the draft it answers. */
 export const openPullRequest = (id: string): Promise<RunSummary> => call<RunSummary>(`/api/runs/${id}/pull-request`, {});
+/** What came back on a run's draft as it was last read. GitHub is asked nothing. */
+export const getDraft = (id: string): Promise<DraftView> => call<DraftView>(`/api/runs/${id}/pull-request/read`);
+/** Read what came back on a run's draft from GitHub now. Nothing there is written to. */
+export const readDraft = (id: string): Promise<DraftView> => call<DraftView>(`/api/runs/${id}/pull-request/read`, {});
+/** Start a run that answers what you picked from what came back, with what you add in your own words. */
+export const answerDraft = (id: string, picked: { said: string[]; failing: string[]; note: string }): Promise<RunSummary> => call<RunSummary>(`/api/runs/${id}/pull-request/answer`, picked);
 export const testNotify = (): Promise<ServerState> => call<ServerState>("/api/settings/notify/test", {});
 export const renameNotifyTopic = (): Promise<ServerState> => call<ServerState>("/api/settings/notify/topic", {});
 
