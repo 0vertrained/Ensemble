@@ -281,6 +281,12 @@ node packages/cli/dist/main.js bench --out ./bench-out --strong-model <name>
 - **Scoring.** After the run, tests the team added are removed, the project's original tests are put back exactly as they were, the hidden checks are copied in, and each check passes or fails on its exit code. A task is solved when every check passes.
 - **What the report shows.** Tasks solved, checks passed, cost, and how often the team called a run a success when a hidden check said otherwise.
 - **Answer key.** A test runs every task's checks against the starting project, where they must fail, and against a reference solution, where they must pass.
+- **Tasks from public repositories.** A task can start from a real project just before a real change, and be scored by the tests that came with that change (see `benchmarks/README.md`). Nothing of the project is kept here: `fetch-tasks` fetches it at its two commits with git and nothing else, and the benchmark runs its commands only inside the sandbox. Its answer key is the real change, and it is checked by `check-tasks`, which the **Check the benchmark's tasks** workflow runs on GitHub's machines, never on the machine that builds the app. That workflow needs no model and no key.
+
+```sh
+node packages/cli/dist/main.js fetch-tasks
+node packages/cli/dist/main.js check-tasks --out ./keys
+```
 
 ### Measure the team against one agent
 
@@ -395,7 +401,7 @@ The team works to a fixed process. The aide does not: it is one agent in a loop,
 packages/core   the orchestrator: artifacts, roles, engine, event log, workspace
 packages/server the local server behind the app: runs, live stream, approvals
 packages/web    the app: the team's room and everything a run wrote, live or replayed
-packages/cli    the ui, setup, doctor, term, run, bench, check-reviewer, models, sandbox, demo and replay commands
+packages/cli    the ui, setup, doctor, term, run, bench, fetch-tasks, check-tasks, check-reviewer, models, sandbox, demo and replay commands
 install.sh      builds the app on a computer, adds the ensemble command, and runs the setup
 examples        a small existing project for the team to work on
 benchmarks      tasks with hidden checks and reference solutions
@@ -460,6 +466,8 @@ benchmarks      tasks with hidden checks and reference solutions
 | `core/src/evals/tools-proof.ts` | What the proofs hold a run against: the house rules, the newest long-term-support line of Node.js, the page a release note names, and whether the team said it has no web |
 | `scripts/proof/` | The proofs' small tool server, the judging, a stand-in that plays the model from a script, and the rehearsal the check runs with it, the benchmark's comparison with one agent included |
 | `core/src/evals/solo.ts` | One agent alone, with the team's model, tools and budget: what the team is measured against |
+| `core/src/evals/sources.ts` | Fetching a benchmark task's project from a public repository: the commit it starts from, and the tests and code of the real change |
+| `core/src/evals/keys.ts` | Whether a benchmark task is a fair measure: its checks run before and after its known answer, with no model |
 | `examples/expenses`, `examples/shortlinks`, `examples/wordfreq` | The projects the benchmark's tasks beyond Node start from: Python, Go and Rust, each with tests of its own |
 | `web/src/know/graph.ts` | Where each page sits when the wiki is drawn: the same picture for the same wiki |
 | `web/src/know/talk.ts` | The runs put up in a conversation, as each stands, and where a link in an answer may lead |
