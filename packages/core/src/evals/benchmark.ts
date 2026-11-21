@@ -225,6 +225,30 @@ export async function loadBenchmark(dir: string, root: string): Promise<LoadedTa
   return loaded;
 }
 
+/** Whether a task's id is the one a person named, or fits a name in which * stands for any run of characters. */
+const named = (pattern: string, id: string): boolean => new RegExp(`^${pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(id);
+
+/**
+ * The tasks `only` names, each by its id or by a name with * in it, in the order they were loaded. All of them
+ * when it names none. A name that fits no task is a mistake, and is said to be one.
+ */
+export function pickTasks(all: readonly LoadedTask[], only: readonly string[]): LoadedTask[] {
+  const names = only.map((one) => one.trim()).filter((one) => one !== "");
+  if (names.length === 0) return [...all];
+  const unknown = names.filter((name) => !all.some((one) => named(name, one.task.id)));
+  if (unknown.length > 0) throw new Error(`no benchmark task is named ${unknown.join(", ")}. Tasks: ${all.map((one) => one.task.id).join(", ")}`);
+  return all.filter((one) => names.some((name) => named(name, one.task.id)));
+}
+
+/** The part of the tasks that falls to one of several machines, written "2/4": the second of four, by turns. */
+export function shareOf(tasks: readonly LoadedTask[], share: string): LoadedTask[] {
+  const match = /^(\d+)\/(\d+)$/.exec(share.trim());
+  const which = Number(match?.[1]);
+  const of = Number(match?.[2]);
+  if (match === null || which < 1 || which > of) throw new Error(`a share is written as 2/4, the second of four, not "${share}"`);
+  return tasks.filter((_, index) => index % of === which - 1);
+}
+
 /**
  * Copy a project's source into `dest`. What a language's tools installed or built is left behind, and so is
  * whatever `leftOut` names, which is how a project's own list of such folders is honoured.

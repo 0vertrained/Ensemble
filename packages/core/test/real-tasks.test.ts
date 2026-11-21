@@ -11,9 +11,11 @@ import {
   detectSandbox,
   fetchSource,
   loadBenchmark,
+  pickTasks,
   prepareTask,
   runBenchmark,
   keysReport,
+  shareOf,
   summarizeKeys,
   type LoadedTask,
 } from "../src/index.js";
@@ -244,5 +246,27 @@ describe("a task taken from a public repository", () => {
     await expect(taken(from, { base: "tiny" })).rejects.toThrow(/either a base folder or a source/);
     await expect(taken(from, { testDir: "" })).rejects.toThrow(/a folder for its tests, or testFiles to name them/);
     await expect(taken(from, { source: { repo: "someone/tiny", base: "main", fix: from.fix, link: "https://github.com/someone/tiny/pull/1", license: "MIT" } })).rejects.toThrow(/source.base: must be a full commit id/);
+  });
+});
+
+const repository = path.resolve(import.meta.dirname, "../../..");
+const all = await loadBenchmark(path.join(repository, "benchmarks"), repository);
+
+describe("choosing tasks", () => {
+  const ids = (tasks: readonly LoadedTask[]) => tasks.map((one) => one.task.id);
+
+  it("takes names, and names in which * stands for any run of characters", () => {
+    expect(ids(pickTasks(all, []))).toEqual(ids(all));
+    expect(ids(pickTasks(all, ["cents", " un* ", ""]))).toEqual(["cents", "undo"]);
+    expect(ids(pickTasks(all, ["*-*"])).every((id) => id.includes("-"))).toBe(true);
+    expect(() => pickTasks(all, ["cents", "nothing-*"])).toThrow(/^no benchmark task is named nothing-\*\. Tasks: /);
+  });
+
+  it("shares tasks out between machines by turns, each task to exactly one", () => {
+    const shares = [1, 2, 3].map((which) => ids(shareOf(all, `${which}/3`)));
+    expect(shares[0]?.[0]).toBe(all[0]?.task.id);
+    expect(shares.flat().sort()).toEqual(ids(all).sort());
+    expect(ids(shareOf(all, "1/1"))).toEqual(ids(all));
+    for (const wrong of ["0/3", "4/3", "two", "1/0"]) expect(() => shareOf(all, wrong)).toThrow(/a share is written as 2\/4/);
   });
 });

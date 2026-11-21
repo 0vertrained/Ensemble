@@ -23,6 +23,8 @@ import {
   describeSandbox,
   languagesHere,
   CREW_WORDS,
+  checkKey,
+  fetchSource,
   loadBenchmark,
   machineOf,
   projectRun,
@@ -31,7 +33,11 @@ import {
   runBenchmark,
   runReviewerCheck,
   runTeam,
+  pickTasks,
+  shareOf,
   summarizeBenchmark,
+  keysReport,
+  summarizeKeys,
   summarizeReviewerReport,
   type ApprovalHandler,
   type PlanApprovalRequest,
@@ -39,6 +45,8 @@ import {
   type RunEvent,
   type RunResult,
   type Crew,
+  type KeyCheck,
+  type LoadedTask,
   type TeamConfigInput,
 } from "@ensemble/core";
 import { ChatManager, DiscordBot, Notifier, Offering, OutsideAccess, Owner, RunManager, StandingInstructions, StandingOrders, WikiEmbedding, readCommit, readInstructions, startUiServer } from "@ensemble/server";
@@ -81,8 +89,25 @@ const USAGE = `ensemble <command>
         Run the team on every benchmark task and score each result with checks
         the team never sees. --who alone gives each task to one agent working
         alone instead, with the same model, tools and budget, and --who both
-        gives it to each, on copies of their own, to compare. Takes the same
+        gives it to each, on copies of their own, to compare. --only takes
+        task names, where * stands for any run of characters. Takes the same
         model flags as run.
+
+  fetch-tasks [--tasks <dir>] [--only <id,id>]
+        Fetch the projects that benchmark tasks take from public repositories:
+        each at the commit just before its real change, with the tests that
+        came with the change set aside to score it by. Uses git and nothing
+        else: none of the project runs. They go under external/tasks/.
+
+  check-tasks --out <path> [--tasks <dir>] [--only <id,id>] [--share <i/n>] [--parallel <n>]
+        Check each benchmark task's answer key, with no model: the project's
+        own tests pass as it starts, every other check fails there, and the
+        known answer (for a task from a public repository, the real change)
+        passes them all. A task from another project's repository is only
+        checked where its commands are isolated. --share 2/4 checks the
+        second of four parts, for spreading the work over machines. Leaves
+        with 1 when a key does not hold, a project cannot be installed, or
+        a task from a public repository could not be checked.
 
   models
         List the models the Ollama account can use.
@@ -459,11 +484,7 @@ async function bench(argv: string[]): Promise<number> {
   if (!values.out) throw new Error("bench needs --out");
   const root = process.cwd();
   const out = path.resolve(values.out);
-  const only = (values.only ?? "").split(",").map((id) => id.trim()).filter((id) => id !== "");
-  const all = await loadBenchmark(path.resolve(values.tasks ?? "benchmarks"), root);
-  const unknown = only.filter((id) => !all.some((t) => t.task.id === id));
-  if (unknown.length > 0) throw new Error(`no benchmark task named ${unknown.join(", ")}. Tasks: ${all.map((t) => t.task.id).join(", ")}`);
-  const tasks = only.length === 0 ? all : all.filter((t) => only.includes(t.task.id));
+  const tasks = pickTasks(await loadBenchmark(path.resolve(values.tasks ?? "benchmarks"), root), (values.only ?? "").split(","));
 
   const { provider, baseUrl } = ollama();
   const settings = modelSettings(values);
@@ -515,6 +536,61 @@ async function bench(argv: string[]): Promise<number> {
   await writeFile(path.join(out, "summary.txt"), `${said}\n`, "utf8");
   console.log(`\n${said}\n\nReport  ${file}`);
   return 0;
+}
+
+/** The benchmark's tasks a command was asked for: all of them, or the ones --only names, and of those the --share it was given. */
+async function chosenTasks(values: { tasks?: string | undefined; only?: string | undefined; share?: string | undefined }): Promise<LoadedTask[]> {
+  const picked = pickTasks(await loadBenchmark(path.resolve(values.tasks ?? "benchmarks"), process.cwd()), (values.only ?? "").split(","));
+  return values.share === undefined || values.share.trim() === "" ? picked : shareOf(picked, values.share);
+}
+
+async function fetchTasks(argv: string[]): Promise<number> {
+  const { values } = parseArgs({ args: argv, options: { tasks: { type: "string" }, only: { type: "string" }, share: { type: "string" } } });
+  const tasks = (await chosenTasks(values)).filter((one) => one.task.source !== undefined);
+  let failed = 0;
+  for (const loaded of tasks) {
+    const source = loaded.task.source;
+    if (source === undefined) continue;
+    try {
+      const { fetched, already } = await fetchSource(loaded);
+      const what = `${fetched.tests.length} test file(s) to score by, ${fetched.changed.length + fetched.removed.length} other file(s) in the real change`;
+      console.log(`${already ? "HERE   " : "FETCHED"}  ${loaded.task.id} from ${source.repo}: ${what}`);
+    } catch (error) {
+      failed += 1;
+      console.log(`FAILED   ${loaded.task.id} from ${source.repo}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  console.log(`\n${tasks.length - failed} of ${tasks.length} task(s) from public repositories are here, under ${path.join("external", "tasks")}`);
+  return failed === 0 ? 0 : 1;
+}
+
+async function checkTasks(argv: string[]): Promise<number> {
+  const { values } = parseArgs({ args: argv, options: { tasks: { type: "string" }, only: { type: "string" }, share: { type: "string" }, out: { type: "string" }, parallel: { type: "string" } } });
+  if (!values.out) throw new Error("check-tasks needs --out");
+  const out = path.resolve(values.out);
+  await mkdir(out, { recursive: true });
+  const tasks = await chosenTasks(values);
+  const startedAt = new Date().toISOString();
+  console.log(`ANSWER KEYS  ${tasks.length} task(s), no model\nIsolation    ${await isolation()}\n`);
+
+  const keys = new Map<string, KeyCheck>();
+  const queue = [...tasks];
+  const worker = async (): Promise<void> => {
+    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+      const key = await checkKey(next);
+      keys.set(key.id, key);
+      const said = key.status === "checked" ? (key.holds ? "holds" : `does not hold: ${key.problems.join("; ")}`) : key.status === "setup_failed" ? "could not be installed" : `was not checked: ${key.reason ?? ""}`;
+      console.log(`[${key.id}] ${said} (${key.durationSec} s)`);
+    }
+  };
+  await Promise.all(Array.from({ length: positiveInt(values.parallel, "--parallel") ?? 1 }, worker));
+
+  const report = keysReport(startedAt, tasks.flatMap((one) => keys.get(one.task.id) ?? []));
+  await writeFile(path.join(out, "keys.json"), JSON.stringify(report, null, 2) + "\n", "utf8");
+  const said = summarizeKeys(report);
+  await writeFile(path.join(out, "keys.txt"), `${said}\n`, "utf8");
+  console.log(`\n${said}\n\nReport  ${path.join(out, "keys.json")}`);
+  return report.failed.length === 0 ? 0 : 1;
 }
 
 async function models(): Promise<number> {
@@ -690,6 +766,12 @@ try {
       break;
     case "bench":
       process.exitCode = await bench(rest);
+      break;
+    case "fetch-tasks":
+      process.exitCode = await fetchTasks(rest);
+      break;
+    case "check-tasks":
+      process.exitCode = await checkTasks(rest);
       break;
     case "models":
       process.exitCode = await models();
