@@ -1,0 +1,90 @@
+name: Check the benchmark's tasks
+
+# Started by hand from the Actions tab. Runs no model and needs no secret.
+#
+# Most of the benchmark's tasks are taken from public repositories: the
+# project as it was just before a real change, the request that change
+# answered, and the tests that came with it, which score the work. This gets
+# each of those projects at its two commits and checks that the task is a
+# fair measure: the project's own tests pass at the start, every test that
+# came with the change fails there, and the real change passes them all. The
+# tasks written here are checked the same way, with their own known answer.
+#
+# Those projects' install steps and tests run in this job only: inside the
+# sandbox, on a machine that is thrown away, with read-only access to this
+# repository and no token on disk. They never run where the app runs, and
+# nothing is pushed anywhere. The work is split over four machines.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tasks:
+        description: Optional. Task names separated by commas, where * stands for any run of characters. Leave empty to check them all
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check part ${{ matrix.part }} of 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      # The same Python the benchmark uses, so a key that holds here holds there.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npm run build
+      - name: Set up the sandbox the projects' commands run in
+        # Without it no task from another repository is run, and the check fails saying so.
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y bubblewrap
+          # A runner is thrown away after the job. This lets its unprivileged account build the sandbox.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          node packages/cli/dist/main.js sandbox
+      - name: The languages of the tasks
+        run: python3 --version && node --version && go version && cargo --version
+      - name: Get the projects the tasks start from
+        env:
+          ONLY: ${{ inputs.tasks }}
+          PART: ${{ matrix.part }}
+        run: node packages/cli/dist/main.js fetch-tasks --tasks benchmarks --only "$ONLY" --share "$PART/4"
+      - name: Check each task's answer key
+        env:
+          ONLY: ${{ inputs.tasks }}
+          PART: ${{ matrix.part }}
+          # Nothing runs unless it runs in the sandbox.
+          ENSEMBLE_SANDBOX: required
+        run: node packages/cli/dist/main.js check-tasks --tasks benchmarks --only "$ONLY" --share "$PART/4" --parallel 2 --out "$RUNNER_TEMP/keys"
+      - name: Say what it came to
+        if: always()
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          if [ -f "$RUNNER_TEMP/keys/keys.txt" ]; then
+            { echo "## Answer keys, part $PART of 4"; echo; echo '```'; cat "$RUNNER_TEMP/keys/keys.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Part $PART did not finish, so it has nothing to say. Its log says where it stopped." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: answer-keys-${{ matrix.part }}
+          path: ${{ runner.temp }}/keys
+          if-no-files-found: ignore
