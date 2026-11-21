@@ -204,6 +204,21 @@ export class Workspace {
     }
   }
 
+  /** Files as they are, byte for byte, binary ones among them. */
+  async writeBytes(files: readonly { path: string; bytes: Uint8Array }[]): Promise<void> {
+    try {
+      for (const file of files) await writeFile(await this.resolve(file.path, true), file.bytes);
+    } finally {
+      this.changed += 1;
+    }
+  }
+
+  /** A file's bytes, or null when the file does not exist. */
+  async readBytes(relative: string): Promise<Buffer | null> {
+    const absolute = await this.resolve(relative, false);
+    return readFile(absolute).catch(() => null);
+  }
+
   async remove(paths: readonly string[]): Promise<void> {
     try {
       for (const p of paths) await rm(await this.resolve(p, false), { force: true });

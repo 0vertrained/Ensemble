@@ -12,18 +12,27 @@
  * The same tasks can be given to one agent working alone, with the same model,
  * tools and budget (see solo.ts), and scored by the same checks. That is the
  * comparison that says whether the team is worth its cost.
+ *
+ * Some tasks are written here, on a small project kept in this repository.
+ * Others are taken from public repositories: the project as it was just
+ * before a real change, the request that change answered, and the tests that
+ * came with it as the hidden checks. Such a project is fetched where the
+ * benchmark runs (see sources.ts) and never kept here, and its commands only
+ * ever run isolated.
  */
-import { cp, mkdtemp, readFile, readdir, stat } from "node:fs/promises";
+import { cp, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { unifiedDiff } from "../diff.js";
 import { resolveConfig, runTeam, type TeamConfigInput } from "../engine.js";
 import { MemoryEventStore, type EventStore, type RunEvent, type RunStatus } from "../events.js";
+import { isTestPath } from "../project.js";
 import { projectRun } from "../projection.js";
 import type { ModelProvider } from "../provider.js";
-import { machineOf, readWorkspace } from "../reading.js";
+import { machineOf, readWorkspace, type Reading } from "../reading.js";
 import type { RoleInstructions } from "../roles.js";
+import type { Sandbox } from "../sandbox.js";
 import { isIgnoredPath, Workspace } from "../workspace.js";
 import { runSolo } from "./solo.js";
 
@@ -35,23 +44,60 @@ const Check = z.object({
   name: z.string().min(1),
   /** Passes when this exits with 0. From the task file, never from a model. */
   command: z.string().min(1),
+  /**
+   * Run with the project's own tests as they were, before the hidden checks are written over them. A hidden
+   * test that uses something the task asks for keeps a whole package from compiling until it is there, so the
+   * project's original tests are run without them.
+   */
+  original: z.boolean().default(false),
 });
 
-export const BenchmarkTask = z.object({
-  id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
-  kind: z.enum(["feature", "bugfix"]),
-  title: z.string().min(1),
-  body: z.string().min(1),
-  /** Folder holding the starting project, relative to the repository root. */
-  base: z.string().min(1),
-  /** Installs the project's dependencies. Runs before the team starts. */
-  setup: z.string().optional(),
-  testCommand: z.string().min(1),
-  testDir: z.string().regex(/\/$/, 'must end with "/"'),
-  testTimeoutSec: z.int().positive().default(120),
-  checkTimeoutSec: z.int().positive().default(300),
-  checks: z.array(Check).min(1),
+const CommitId = z.string().regex(/^[0-9a-f]{40}$/, "must be a full commit id");
+
+/** Where a task taken from a public repository comes from. */
+export const TaskSource = z.object({
+  /** The repository on GitHub, as owner/name. */
+  repo: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "must be owner/name"),
+  /** The commit the task starts from: the project just before the real change. */
+  base: CommitId,
+  /** The commit that made the real change, with the tests that came with it. */
+  fix: CommitId,
+  /** Where the change was asked for or made: its issue or its pull request. */
+  link: z.url(),
+  /** The project's licence, by its SPDX name. */
+  license: z.string().min(1),
 });
+export type TaskSource = z.infer<typeof TaskSource>;
+
+export const BenchmarkTask = z
+  .object({
+    id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
+    kind: z.enum(["feature", "bugfix"]),
+    title: z.string().min(1),
+    body: z.string().min(1),
+    /** Folder holding the starting project, relative to the repository root. A task with a source has none. */
+    base: z.string().min(1).optional(),
+    /** The public repository the task is taken from, and the commits it starts from and is answered by. */
+    source: TaskSource.optional(),
+    /** Installs the project's dependencies. Runs before the team starts. */
+    setup: z.string().optional(),
+    testCommand: z.string().min(1),
+    /** The folder the project's tests are in. Empty for a project whose tests are beside its code. */
+    testDir: z.string().regex(/^(.*\/)?$/, 'must end with "/", or be empty where testFiles names the tests'),
+    /** Names that mark a file as a test wherever it is, such as "*_test.go". */
+    testFiles: z.array(z.string().min(1)).default([]),
+    testTimeoutSec: z.int().positive().default(120),
+    checkTimeoutSec: z.int().positive().default(300),
+    checks: z.array(Check).min(1),
+  })
+  .superRefine((task, context) => {
+    if ((task.base === undefined) === (task.source === undefined)) {
+      context.addIssue({ code: "custom", path: ["base"], message: "a task has either a base folder or a source, and not both" });
+    }
+    if (task.testDir === "" && task.testFiles.length === 0) {
+      context.addIssue({ code: "custom", path: ["testDir"], message: "a task needs a folder for its tests, or testFiles to name them" });
+    }
+  });
 export type BenchmarkTask = z.infer<typeof BenchmarkTask>;
 
 export interface LoadedTask {
@@ -60,7 +106,22 @@ export interface LoadedTask {
   dir: string;
   /** Absolute path of the starting project. */
   base: string;
+  /** The checks the work is scored by, written over the project before they run. */
+  hidden: string;
+  /** A known answer: the files it writes over the starting project. */
+  solution: string;
+  /** For a task with a source: where the copy fetched for it is kept. */
+  fetched?: string;
 }
+
+/** Where tasks taken from public repositories are fetched to, under the repository root. */
+export const FETCHED_DIR = path.join("external", "tasks");
+
+/** Where a task's tests are, and the files whose names make them tests. */
+export const testsOf = (task: BenchmarkTask): { dir: string; files: readonly string[] } => ({ dir: task.testDir, files: task.testFiles });
+
+/** Why a task from another project's repository did not run. */
+export const NEEDS_ISOLATION = "a task from another project's repository runs only where its commands are isolated (see ensemble sandbox)";
 
 export interface CheckResult {
   name: string;
@@ -75,6 +136,8 @@ export interface BenchmarkTaskResult {
   crew: Crew;
   kind: BenchmarkTask["kind"];
   title: string;
+  /** For a task taken from a public repository: the repository, and where the real change was asked for or made. */
+  source?: { repo: string; link: string };
   /** How the team's run ended, or why there was no run to score. */
   status: RunStatus | "skipped" | "setup_failed";
   reason?: string;
@@ -134,7 +197,10 @@ const exists = (target: string): Promise<boolean> =>
     () => false,
   );
 
-/** Every task under `dir`, sorted by id. `root` is what each task's base path is relative to. */
+/**
+ * Every task under `dir`, sorted by id. `root` is what each task's base path is relative to, and where tasks
+ * with a source are fetched to.
+ */
 export async function loadBenchmark(dir: string, root: string): Promise<LoadedTask[]> {
   const loaded: LoadedTask[] = [];
   for (const entry of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -145,8 +211,16 @@ export async function loadBenchmark(dir: string, root: string): Promise<LoadedTa
       const problems = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
       throw new Error(`${file} is not a valid benchmark task (${problems})`);
     }
-    if (parsed.data.id !== entry.name) throw new Error(`${file}: id "${parsed.data.id}" must match its folder name`);
-    loaded.push({ task: parsed.data, dir: path.join(dir, entry.name), base: path.resolve(root, parsed.data.base) });
+    const task = parsed.data;
+    if (task.id !== entry.name) throw new Error(`${file}: id "${task.id}" must match its folder name`);
+    const own = path.join(dir, entry.name);
+    if (task.source === undefined) {
+      loaded.push({ task, dir: own, base: path.resolve(root, task.base ?? ""), hidden: path.join(own, "hidden"), solution: path.join(own, "solution") });
+    } else {
+      // Fetched where the benchmark runs: the project at the start, the tests that came with the change, and the change.
+      const fetched = path.resolve(root, FETCHED_DIR, task.id);
+      loaded.push({ task, dir: own, base: path.join(fetched, "base"), hidden: path.join(fetched, "hidden"), solution: path.join(fetched, "solution"), fetched });
+    }
   }
   return loaded;
 }
@@ -169,24 +243,27 @@ async function copyInto(source: string, dest: string, leftOut?: (relative: strin
   });
 }
 
-/** Relative path and contents of every file under `dir`. */
-async function filesUnder(dir: string, prefix = ""): Promise<{ path: string; content: string }[]> {
+/** Relative path and bytes of every file under `dir`. */
+export async function filesUnder(dir: string, prefix = ""): Promise<{ path: string; bytes: Buffer }[]> {
   if (!(await exists(dir))) return [];
-  const out: { path: string; content: string }[] = [];
-  for (const entry of await readdir(dir, { withFileTypes: true })) {
+  const out: { path: string; bytes: Buffer }[] = [];
+  for (const entry of (await readdir(dir, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
     const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
     if (entry.isDirectory()) out.push(...(await filesUnder(path.join(dir, entry.name), relative)));
-    else if (entry.isFile()) out.push({ path: relative, content: await readFile(path.join(dir, entry.name), "utf8") });
+    else if (entry.isFile()) out.push({ path: relative, bytes: await readFile(path.join(dir, entry.name)) });
   }
   return out;
 }
 
-/** The starting project for a task: its base, with the task's overlay (a planted bug, say) on top. */
-export async function prepareTask(loaded: LoadedTask, dest: string): Promise<Workspace> {
+/**
+ * The starting project for a task: its base, with the task's overlay (a planted bug, say) on top. Its commands
+ * run in `sandbox`, or in the one this machine has.
+ */
+export async function prepareTask(loaded: LoadedTask, dest: string, sandbox?: Sandbox): Promise<Workspace> {
   await copyInto(loaded.base, dest);
   const overlay = path.join(loaded.dir, "overlay");
   if (await exists(overlay)) await copyInto(overlay, dest);
-  return Workspace.open(dest);
+  return Workspace.open(dest, sandbox === undefined ? {} : { sandbox });
 }
 
 /** The text files of a workspace, as a map from path to contents. */
@@ -203,26 +280,71 @@ async function snapshot(workspace: Workspace): Promise<Map<string, string>> {
   return files;
 }
 
-/**
- * Score a finished workspace. `before` is the snapshot taken before the team
- * started. Tests the team added are removed and the original tests restored
- * first, so the result cannot depend on anything the team did to the tests.
- */
-export async function scoreTask(loaded: LoadedTask, workspace: Workspace, before: ReadonlyMap<string, string>): Promise<CheckResult[]> {
-  const { task } = loaded;
-  const inTests = (file: string): boolean => file.startsWith(task.testDir);
-  const added = (await workspace.list(20_000)).filter((file) => inTests(file) && !before.has(file));
-  await workspace.remove(added);
-  await workspace.write([...before].filter(([file]) => inTests(file)).map(([file, content]) => ({ path: file, content })));
-  await workspace.write(await filesUnder(path.join(loaded.dir, "hidden")));
+/** How many files a project may have for its tests to be kept and scored. */
+const MOST_FILES = 50_000;
 
-  const results: CheckResult[] = [];
-  for (const check of task.checks) {
-    const run = await workspace.run(check.command, task.checkTimeoutSec * 1000);
-    const passed = run.exitCode === 0;
-    results.push(passed ? { name: check.name, passed } : { name: check.name, passed, output: run.outputTail.slice(-2_000) });
+/**
+ * The project's own tests, byte for byte, before anyone works on it: what scoring puts back. Fixtures that are
+ * not text are kept as well, so a test that reads one still finds it.
+ */
+export async function keepTests(loaded: LoadedTask, workspace: Workspace): Promise<Map<string, Buffer>> {
+  const tests = new Map<string, Buffer>();
+  for (const file of await workspace.list(MOST_FILES)) {
+    if (!isTestPath(testsOf(loaded.task), file)) continue;
+    const bytes = await workspace.readBytes(file);
+    if (bytes !== null) tests.set(file, bytes);
   }
-  return results;
+  return tests;
+}
+
+/**
+ * Score a finished workspace. `tests` are the project's tests as they were before the team started (see
+ * keepTests). Tests the team added are removed and the original tests restored first, so the result cannot
+ * depend on anything the team did to the tests. The checks that run on those come first; then the hidden
+ * checks are written over them and the rest run. The results are in the task's own order.
+ */
+export async function scoreTask(loaded: LoadedTask, workspace: Workspace, tests: ReadonlyMap<string, Uint8Array>): Promise<CheckResult[]> {
+  const { task } = loaded;
+  const added = (await workspace.list(MOST_FILES)).filter((file) => isTestPath(testsOf(task), file) && !tests.has(file));
+  await workspace.remove(added);
+  await workspace.writeBytes([...tests].map(([file, bytes]) => ({ path: file, bytes })));
+
+  const results = new Map<number, CheckResult>();
+  const runEach = async (original: boolean): Promise<void> => {
+    for (const [index, check] of task.checks.entries()) {
+      if (check.original !== original) continue;
+      const run = await workspace.run(check.command, task.checkTimeoutSec * 1000);
+      const passed = run.exitCode === 0;
+      results.set(index, passed ? { name: check.name, passed } : { name: check.name, passed, output: run.outputTail.slice(-2_000) });
+    }
+  };
+  await runEach(true);
+  await workspace.writeBytes(await filesUnder(loaded.hidden));
+  await runEach(false);
+  return task.checks.flatMap((_, index) => results.get(index) ?? []);
+}
+
+/**
+ * Read a project before it is worked on, as the app reads one before a run, and install it: what the reading
+ * found, which whoever does the task is told, and what went wrong if it could not be installed, in at most
+ * `said` characters of what the install printed last.
+ */
+export async function installTask(loaded: LoadedTask, workspace: Workspace, said = 500): Promise<{ reading: Reading; failed?: string }> {
+  const { task } = loaded;
+  const reading = await readWorkspace(workspace, { testCommand: task.testCommand, testDir: task.testDir, ...(task.setup === undefined ? {} : { setup: task.setup }) }, await machineOf(workspace));
+  workspace.configure(reading.setting);
+  if (task.setup === undefined) return { reading };
+  const setup = await workspace.run(task.setup, 900_000, { network: true });
+  return setup.exitCode === 0 ? { reading } : { reading, failed: `\`${task.setup}\` failed: ${setup.outputTail.slice(-said)}` };
+}
+
+/** Put a task's known answer into a workspace: the files it writes, and for a task with a source, the files the real change removed. */
+export async function answerTask(loaded: LoadedTask, workspace: Workspace): Promise<void> {
+  if (loaded.fetched !== undefined) {
+    const record = JSON.parse(await readFile(path.join(loaded.fetched, "fetched.json"), "utf8")) as { removed?: string[] };
+    await workspace.remove(record.removed ?? []);
+  }
+  await workspace.writeBytes(await filesUnder(loaded.solution));
 }
 
 export interface BenchmarkOptions {
@@ -247,14 +369,23 @@ export interface BenchmarkOptions {
    * harness tells them, which is what makes one benchmark comparable with the next.
    */
   instructions?: RoleInstructions;
+  /** Where the commands of every task run. Left out, in the sandbox this machine has. */
+  sandbox?: Sandbox;
   now?: () => Date;
 }
+
+const sourceOf = (task: BenchmarkTask): Pick<BenchmarkTaskResult, "source"> => (task.source === undefined ? {} : { source: { repo: task.source.repo, link: task.source.link } });
+
+/** Why a task's starting project is not here to work on. */
+export const notHere = (loaded: LoadedTask): string =>
+  loaded.task.source === undefined ? `the starting project ${loaded.task.base ?? ""} is not here` : `the project it starts from has not been fetched from ${loaded.task.source.repo} (see ensemble fetch-tasks)`;
 
 const empty = (loaded: LoadedTask, crew: Crew, status: BenchmarkTaskResult["status"], reason: string): BenchmarkTaskResult => ({
   id: loaded.task.id,
   crew,
   kind: loaded.task.kind,
   title: loaded.task.title,
+  ...sourceOf(loaded.task),
   status,
   reason,
   checks: [],
@@ -274,23 +405,28 @@ const empty = (loaded: LoadedTask, crew: Crew, status: BenchmarkTaskResult["stat
 });
 
 async function runOne(loaded: LoadedTask, crew: Crew, options: BenchmarkOptions): Promise<{ result: BenchmarkTaskResult; diff: string }> {
-  const { task } = loaded;
-  if (!(await exists(loaded.base))) {
-    return { result: empty(loaded, crew, "skipped", `the starting project ${task.base} is not here`), diff: "" };
+  if (!(await exists(loaded.base))) return { result: empty(loaded, crew, "skipped", notHere(loaded)), diff: "" };
+  const workspace = await prepareTask(loaded, await mkdtemp(path.join(tmpdir(), `ensemble-bench-${loaded.task.id}-${crew}-`)), options.sandbox);
+  try {
+    return await workOn(loaded, crew, options, workspace);
+  } finally {
+    // What it came to is in the result and the diff. A real project, installed and built, takes room a long
+    // benchmark cannot spare.
+    await workspace.dispose();
+    await rm(workspace.root, { recursive: true, force: true });
   }
+}
+
+async function workOn(loaded: LoadedTask, crew: Crew, options: BenchmarkOptions, workspace: Workspace): Promise<{ result: BenchmarkTaskResult; diff: string }> {
+  const { task } = loaded;
+  if (task.source !== undefined && !workspace.isolated) return { result: empty(loaded, crew, "skipped", NEEDS_ISOLATION), diff: "" };
   const started = Date.now();
-  const workspace = await prepareTask(loaded, await mkdtemp(path.join(tmpdir(), `ensemble-bench-${task.id}-${crew}-`)));
   // The project is read as the app reads one before a run: what it is built with, its own instructions for
   // agents, and what its tools need in their environment. Whoever does the task is told the same.
-  const reading = await readWorkspace(workspace, { testCommand: task.testCommand, testDir: task.testDir, ...(task.setup === undefined ? {} : { setup: task.setup }) }, await machineOf(workspace));
-  workspace.configure(reading.setting);
-  if (task.setup !== undefined) {
-    const setup = await workspace.run(task.setup, 900_000, { network: true });
-    if (setup.exitCode !== 0) {
-      return { result: empty(loaded, crew, "setup_failed", `\`${task.setup}\` failed: ${setup.outputTail.slice(-500)}`), diff: "" };
-    }
-  }
+  const { reading, failed } = await installTask(loaded, workspace);
+  if (failed !== undefined) return { result: empty(loaded, crew, "setup_failed", failed), diff: "" };
   const before = await snapshot(workspace);
+  const tests = await keepTests(loaded, workspace);
 
   const store = options.storeFor?.(task, crew) ?? new MemoryEventStore();
   const given = {
@@ -302,7 +438,8 @@ async function runOne(loaded: LoadedTask, crew: Crew, options: BenchmarkOptions)
       ...options.config,
       testCommand: task.testCommand,
       testDir: task.testDir,
-      testFiles: reading.config.testFiles,
+      // A task that names its test files is scored by those names, so the team is told the same ones.
+      testFiles: task.testFiles.length > 0 ? task.testFiles : reading.config.testFiles,
       testStyle: reading.config.testStyle,
       testTimeoutMs: task.testTimeoutSec * 1000,
     },
@@ -313,16 +450,16 @@ async function runOne(loaded: LoadedTask, crew: Crew, options: BenchmarkOptions)
   };
   const run = crew === "alone" ? await runSolo(given) : await runTeam({ ...given, approve: async () => ({ approved: true, by: "benchmark" }) });
 
-  // What the team changed outside the tests, taken before scoring puts the test folder back.
+  // What the team changed outside the tests, taken before scoring puts the tests back.
   const after = await snapshot(workspace);
   const changed = [...new Set([...before.keys(), ...after.keys()])]
-    .filter((file) => !file.startsWith(task.testDir) && before.get(file) !== after.get(file))
+    .filter((file) => !isTestPath(testsOf(task), file) && before.get(file) !== after.get(file))
     .sort();
   const diff = changed
     .map((file) => `### ${file}\n${unifiedDiff(before.get(file) ?? "", after.get(file) ?? "", 3)}`)
     .join("\n\n");
 
-  const checks = await scoreTask(loaded, workspace, before);
+  const checks = await scoreTask(loaded, workspace, tests);
   const view = projectRun(run.events);
   const solved = checks.every((c) => c.passed);
   const result: BenchmarkTaskResult = {
@@ -330,6 +467,7 @@ async function runOne(loaded: LoadedTask, crew: Crew, options: BenchmarkOptions)
     crew,
     kind: task.kind,
     title: task.title,
+    ...sourceOf(task),
     status: run.status,
     ...(run.reason === undefined ? {} : { reason: run.reason }),
     checks,
