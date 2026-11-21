@@ -1,0 +1,29 @@
+{
+  "id": "commander-unicode-variadic",
+  "kind": "bugfix",
+  "title": "Option placeholders in other scripts are not recognised as variadic",
+  "body": "An option takes several values when its value placeholder ends in three dots, as in [value...] or <value...>, but not when the dots follow a character that is not part of a word, as in <value,...>, which describes one value split on commas. Only ASCII word characters count today, so a placeholder written in another script is not variadic: program.option('-c,--comma [cafe\\u0301...]'), with the accent written as a combining character, gives an option whose variadic is false. Count any character that Unicode lets continue an identifier (the ID_Continue property): letters and combining marks in any script, digits and the underscore. <value,...> and placeholders like it stay not variadic. Everything that works today must keep working.",
+  "source": {
+    "repo": "tj/commander.js",
+    "base": "ae60352af7d216595055ef744111788b97f7416b",
+    "fix": "a9f06ddfe1a97c932579370a1b4e727f7fa511a7",
+    "link": "https://github.com/tj/commander.js/pull/2615",
+    "license": "MIT"
+  },
+  "setup": "npm ci",
+  "testCommand": "node --test",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "node --test --test-reporter=dot",
+      "original": true
+    },
+    {
+      "name": "A placeholder in any script before the dots is variadic",
+      "command": "node --test --test-name-pattern='non-ASCII character before dots' tests/options.variadic.test.js"
+    }
+  ]
+}

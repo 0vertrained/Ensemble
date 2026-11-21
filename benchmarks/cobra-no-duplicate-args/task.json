@@ -1,0 +1,32 @@
+{
+  "id": "cobra-no-duplicate-args",
+  "kind": "feature",
+  "title": "A validator that refuses repeated arguments",
+  "body": "Add a positional-argument validator, NoDuplicateArgs(cmd *Command, args []string) error, beside NoArgs, OnlyValidArgs and the others, for a command's Args. It returns nil when no argument repeats. Otherwise it returns an error for the first argument that is seen a second time, whose message is duplicate argument \"one\" for \"c\": the argument and the command's path (CommandPath), each quoted as fmt's %q quotes them. It can be combined with others through MatchAll, as in MatchAll(OnlyValidArgs, NoDuplicateArgs), where an argument that is not valid is still reported as OnlyValidArgs reports it. Everything that works today must keep working.",
+  "source": {
+    "repo": "spf13/cobra",
+    "base": "746ef07158728502482cea9f880a6f4b21ef29a9",
+    "fix": "ad460ea8f249db69c943a365fb84f3a59042d54e",
+    "link": "https://github.com/spf13/cobra/pull/2397",
+    "license": "Apache-2.0"
+  },
+  "setup": "go mod download && go test -count=1 -run '^$' ./...",
+  "testCommand": "go test ./...",
+  "testDir": "",
+  "testFiles": [
+    "*_test.go"
+  ],
+  "testTimeoutSec": 600,
+  "checkTimeoutSec": 900,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "go test ./...",
+      "original": true
+    },
+    {
+      "name": "NoDuplicateArgs refuses a repeated argument and allows the rest",
+      "command": "go test -count=1 -run '^TestNoDuplicateArgs' ."
+    }
+  ]
+}

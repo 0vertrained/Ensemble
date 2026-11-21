@@ -1,0 +1,29 @@
+{
+  "id": "click-prompt-ansi",
+  "kind": "bugfix",
+  "title": "prompt and confirm keep color codes when color is off",
+  "body": "click.echo removes ANSI color and style codes from what it writes when color is off (output that is not a terminal, or color=False) and keeps them when color is on. click.prompt and click.confirm do not: their prompt text is handed to input() rather than written with echo, so a prompt styled with click.style keeps its escape codes even when color is off. Make prompt and confirm treat the prompt text as echo treats output: strip the codes when color is off for the stream the prompt goes to (stderr when err=True, stdout otherwise), and keep them when color is on. This must also hold under click.testing.CliRunner: invoked with color=False, a command calling click.prompt(click.style(\"Name\", fg=\"green\")) and answered with Bob prints \"Name: Bob\\n\", and invoked with color=True it prints \"\\x1b[32mName\\x1b[0m: Bob\\n\". The same goes for confirm: click.confirm(click.style(\"Hello World!\", fg=\"green\")) answered with y prints \"Hello World! [y/N]: y\\n\" without color and keeps the codes with it. Everything that works today must keep working.",
+  "source": {
+    "repo": "pallets/click",
+    "base": "6ec99f89261b32f8a50848786eca055e1967659f",
+    "fix": "fe3ad76e5807e7a401ed7520f051071c6ae1fa6e",
+    "link": "https://github.com/pallets/click/pull/3653",
+    "license": "BSD-3-Clause"
+  },
+  "setup": "python3 -m venv .venv && .venv/bin/python -m pip install -q -e . pytest==9.0.2",
+  "testCommand": ".venv/bin/python -m pytest -q -p no:cacheprovider tests",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests",
+      "original": true
+    },
+    {
+      "name": "prompt and confirm drop color codes when color is off, and keep them when it is on",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests/test_termui.py::test_prompt_and_confirm_ansi_respects_color"
+    }
+  ]
+}

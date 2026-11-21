@@ -1,0 +1,29 @@
+{
+  "id": "yaml-empty-value-newlines",
+  "kind": "bugfix",
+  "title": "A blank line after an empty map value is doubled",
+  "body": "Reading a document in which a key with an empty value is followed by a blank line, and writing it out again, adds a blank line that was not there. For the document 'map:\\n  item:\\n\\nanothermap:\\n  anotheritem:\\n\\n', String(YAML.parseDocument(src)) should give the same text back, with one blank line after item: and one after anotheritem:. Where the empty value has a comment before it, the blank line and the comment are written as they are today. Everything that works today must keep working.",
+  "source": {
+    "repo": "eemeli/yaml",
+    "base": "92821f2b8164f9831ff5a51f6e5a575e06365742",
+    "fix": "70a8db37c3bd8d6db6e8dddd4a1e9e6fc5a9a3b0",
+    "link": "https://github.com/eemeli/yaml/pull/642",
+    "license": "ISC"
+  },
+  "setup": "npm ci",
+  "testCommand": "npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite",
+      "original": true
+    },
+    {
+      "name": "A key with an empty value keeps a single blank line after it",
+      "command": "npx jest --config config/jest.config.js tests/doc/stringify.ts -t 'Single newline after key with empty value'"
+    }
+  ]
+}

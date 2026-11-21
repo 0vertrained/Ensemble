@@ -1,0 +1,29 @@
+{
+  "id": "yaml-flow-key-blank-line",
+  "kind": "bugfix",
+  "title": "A flow collection key after a blank line or a comment is not read",
+  "body": "A block map can have a flow collection as a key, as in '1: 2\\n[3]: 4', and that is read without trouble. Put a blank line or a comment line before that key and it is not: YAML.parseDocument('1: 2\\n\\n[3]: 4') and YAML.parseDocument('1: 2\\n# c\\n[3]: 4') report errors. Both should be read without errors as a map with the pairs 1: 2 and [3]: 4, the key being a sequence holding 3. A document that starts with an empty explicit key, '?\\n[3]: 4', should likewise be read without errors, as a map whose first pair has an empty key and an empty value, followed by [3]: 4. Everything that works today must keep working.",
+  "source": {
+    "repo": "eemeli/yaml",
+    "base": "4ecbf764b11605e8e62ee3596f18b0a4f0f78c88",
+    "fix": "55e2079173b7389ef24e97592890c40f602078ad",
+    "link": "https://github.com/eemeli/yaml/pull/700",
+    "license": "ISC"
+  },
+  "setup": "npm ci",
+  "testCommand": "npx vitest run --exclude tests/yaml-test-suite.ts --exclude tests/json-test-suite.ts",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "npx vitest run --exclude tests/yaml-test-suite.ts --exclude tests/json-test-suite.ts",
+      "original": true
+    },
+    {
+      "name": "A flow collection key is read after a blank line, a comment or an empty explicit key",
+      "command": "npx vitest run tests/doc/parse.ts -t 'flow collection key after'"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "id": "click-command-suggestions",
+  "kind": "feature",
+  "title": "Suggest commands for a misspelled command name",
+  "body": "A mistyped option already gets suggestions, but a mistyped subcommand of a group only says \"No such command 'pause'.\" Suggest the closest command names, the way options are, and word both the same way. Add an exception class NoSuchCommand, a UsageError exported from the package as click.NoSuchCommand, which a group raises for a command name it does not have. Its arguments are the command name, an optional message, possibilities (any iterable of names, such as the group's commands) and the context. It keeps the name as command_name, and as its possibilities the names among those given that difflib.get_close_matches picks for the name with its default settings. Its message is \"No such command 'pause'.\", the name written as repr writes it. NoSuchOption works the same way: it is given every long option name the parser knows and picks the close matches itself, and its message becomes \"No such option '--cat'.\" instead of \"No such option: --cat\". For both, where there are close matches the message shown is followed by a space and, for one match, \"Did you mean 'push'?\", or for several, \"(Did you mean one of: 'declare', 'refine'?)\", the names sorted and written as repr writes them. With no close match only the message is shown. Everything else that works today must keep working.",
+  "source": {
+    "repo": "pallets/click",
+    "base": "19fd4d6e18bc9fce451f92f422696b11169faa57",
+    "fix": "831c8f0948af519e45b90801d7430ff25451f972",
+    "link": "https://github.com/pallets/click/pull/3228",
+    "license": "BSD-3-Clause"
+  },
+  "setup": "python3 -m venv .venv && .venv/bin/python -m pip install -q -e . pytest==9.0.2",
+  "testCommand": ".venv/bin/python -m pytest -q -p no:cacheprovider tests",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass, as far as the change leaves them",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests --deselect tests/test_commands.py::test_suggest_possible_commands --deselect tests/test_options.py::test_unknown_options --deselect tests/test_options.py::test_suggest_possible_options"
+    },
+    {
+      "name": "A misspelled command gets the closest command names",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests/test_commands.py::test_suggest_possible_commands"
+    },
+    {
+      "name": "An unknown option is worded the new way, with its suggestions",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests/test_options.py::test_unknown_options tests/test_options.py::test_suggest_possible_options"
+    }
+  ]
+}

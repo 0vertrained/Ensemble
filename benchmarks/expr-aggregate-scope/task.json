@@ -1,0 +1,32 @@
+{
+  "id": "expr-aggregate-scope",
+  "kind": "bugfix",
+  "title": "reduce and sortBy evaluate their third argument in the wrong scope",
+  "body": "In reduce(collection, predicate, initial) and sortBy(collection, predicate, order), the third argument is evaluated inside the builtin's own scope, as if it were part of the predicate, so # and #index, #acc and fields written as .name refer to the collection being reduced or sorted instead of to the enclosing expression. With groups a list of maps that each have items, initial and direction, map(groups, reduce(.items, #acc + .value, .initial)) should start each sum at that group's own initial, and map(groups, sortBy(#, #, #index == 0 ? \"asc\" : \"desc\")) should use the index map gives each group; reduce([10, 20], reduce([1, 2], #acc + #, #acc), 100) gives 106. Evaluate the third argument in the enclosing scope, once for each call of reduce or sortBy: after the collection argument and before the predicate runs for any item, and also when the collection is empty. This holds with and without the optimizer (expr.Optimize(true) and expr.Optimize(false)). reduce and sortBy given two arguments, and everything else that works today, must keep working.",
+  "source": {
+    "repo": "expr-lang/expr",
+    "base": "a100a446a45632eab42f25fd78ba1ecb6f62a36c",
+    "fix": "212baf4093f698ff959f211985c44684a47364a5",
+    "link": "https://github.com/expr-lang/expr/pull/1002",
+    "license": "MIT"
+  },
+  "setup": "go mod download && go test -count=1 -run '^$' ./...",
+  "testCommand": "go test ./...",
+  "testDir": "test/",
+  "testFiles": [
+    "*_test.go"
+  ],
+  "testTimeoutSec": 600,
+  "checkTimeoutSec": 900,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "go test ./...",
+      "original": true
+    },
+    {
+      "name": "The third argument of reduce and sortBy is evaluated in the enclosing scope, in order",
+      "command": "go test -count=1 -run '^TestCollectionBuiltinArguments' ."
+    }
+  ]
+}

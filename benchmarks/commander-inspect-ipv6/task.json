@@ -1,0 +1,29 @@
+{
+  "id": "commander-inspect-ipv6",
+  "kind": "bugfix",
+  "title": "The inspector port is not moved on for an IPv6 host",
+  "body": "When a program with executable subcommands runs under the Node inspector, commander passes the inspector option on to the subcommand's process with the port one higher, so the two do not clash: --inspect=localhost becomes --inspect=localhost:9230 (the default port, 9229, plus one) and --inspect=localhost:100 becomes --inspect=localhost:101, for --inspect, --inspect-brk, --inspect-wait and --inspect-port alike. A host written as an IPv6 address in square brackets is not understood: --inspect=[::1] should become --inspect=[::1]:9230, and --inspect=[::1]:100 should become --inspect=[::1]:101. Hosts in dotted IPv4 form and names keep working as they do. Everything that works today must keep working.",
+  "source": {
+    "repo": "tj/commander.js",
+    "base": "b2be0c76ceb565c0833aaeba8baed1d546f61bae",
+    "fix": "6320660fcbced18d458eac165f992440d45a1ae2",
+    "link": "https://github.com/tj/commander.js/pull/2636",
+    "license": "MIT"
+  },
+  "setup": "npm ci",
+  "testCommand": "node --test",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "node --test --test-reporter=dot",
+      "original": true
+    },
+    {
+      "name": "An IPv6 host keeps its brackets and gets the next port",
+      "command": "node --test --test-name-pattern='inspect=\\[::1\\]' tests/incrementNodeInspectorPort.test.cjs"
+    }
+  ]
+}

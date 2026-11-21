@@ -1,0 +1,32 @@
+{
+  "id": "goyaml-omitzero-unexported",
+  "kind": "bugfix",
+  "title": "OmitZero panics on an embedded unexported struct",
+  "body": "Encoding a struct that embeds a struct type which is not exported, such as struct{ unexportedStruct }{}, with the yaml.OmitZero() option panics, because the encoder asks reflect for the value of a field it is not allowed to read in order to call its IsZero method. It should encode as it does without the option, giving {} and a newline. A value whose interface cannot be had is judged zero or not by its kind, as values without an IsZero method are. Everything that works today must keep working.",
+  "source": {
+    "repo": "goccy/go-yaml",
+    "base": "8dd51ebb7f36f616b85f7b0e54539afa4341f22a",
+    "fix": "f167b933f7d06e0da807f29210d2095a67871c96",
+    "link": "https://github.com/goccy/go-yaml/pull/852",
+    "license": "MIT"
+  },
+  "setup": "go mod download && go test -count=1 -run '^$' ./...",
+  "testCommand": "go test ./...",
+  "testDir": "",
+  "testFiles": [
+    "*_test.go"
+  ],
+  "testTimeoutSec": 600,
+  "checkTimeoutSec": 900,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "go test ./...",
+      "original": true
+    },
+    {
+      "name": "OmitZero encodes an embedded unexported struct",
+      "command": "go test -count=1 -run '^TestEncoder$' ."
+    }
+  ]
+}

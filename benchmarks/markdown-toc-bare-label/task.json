@@ -1,0 +1,29 @@
+{
+  "id": "markdown-toc-bare-label",
+  "kind": "bugfix",
+  "title": "The table of contents fails on a heading with a valueless data-toc-label",
+  "body": "With the attr_list extension, a bare attribute such as {: data-toc-label } on a heading gives the heading a data-toc-label attribute with no value. The toc extension then fails with a TypeError. A valueless data-toc-label should be treated like a missing one: the heading's own text is its name in the table of contents, and the attribute is removed from the heading, as a data-toc-label always is. With the toc and attr_list extensions, '# Hello {: data-toc-label }' renders as '<h1 id=\"hello\">Hello</h1>' with a table of contents entry named Hello, and a [TOC] marker before '# Heading One {: data-toc-label }' lists Heading One. Everything that works today must keep working.",
+  "source": {
+    "repo": "Python-Markdown/markdown",
+    "base": "4177c1b8f38541b40111f0258919e000d1a76a50",
+    "fix": "2c96e36ba4750cf18583d62e2fcecff49e077419",
+    "link": "https://github.com/Python-Markdown/markdown/issues/1712",
+    "license": "BSD-3-Clause"
+  },
+  "setup": "python3 -m venv .venv && .venv/bin/python -m pip install -q -e '.[testing]'",
+  "testCommand": ".venv/bin/python -m unittest discover -s tests -t .",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": ".venv/bin/python -m unittest discover -s tests -t .",
+      "original": true
+    },
+    {
+      "name": "A valueless data-toc-label is treated like a missing one",
+      "command": ".venv/bin/python -m unittest tests.test_syntax.extensions.test_toc.TestTOCWithAttrList.testBareDataTocLabelAttribute tests.test_syntax.extensions.test_toc.TestTOCWithAttrList.testBareDataTocLabelAttributeWithTOCMarker"
+    }
+  ]
+}

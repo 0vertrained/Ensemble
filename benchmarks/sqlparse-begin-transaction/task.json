@@ -1,0 +1,29 @@
+{
+  "id": "sqlparse-begin-transaction",
+  "kind": "bugfix",
+  "title": "BEGIN TRANSACTION is split as if it began a block",
+  "body": "sqlparse.split treats BEGIN TRANSACTION as the start of a BEGIN ... END block, so a transaction written as BEGIN TRANSACTION;, then its statements, then END TRANSACTION; comes back as one statement. BEGIN followed by TRANSACTION, WORK, TRAN, DISTRIBUTED, DEFERRED, IMMEDIATE or EXCLUSIVE begins a transaction, not a block, so every statement in it is a statement of its own: 'BEGIN TRANSACTION;\\nDELETE FROM t WHERE id = 1;\\nINSERT INTO t SELECT * FROM u;\\nEND TRANSACTION;' splits into four statements, the first 'BEGIN TRANSACTION;' and the last 'END TRANSACTION;'. The same holds when the words are on lines of their own, as in 'BEGIN\\nTRANSACTION;' and 'END\\nTRANSACTION;', which stay whole statements as they are written. BEGIN ... END blocks in procedures and functions are split as they are today. Everything that works today must keep working.",
+  "source": {
+    "repo": "andialbrecht/sqlparse",
+    "base": "acd8e5817b5be5f9b9a7b159c1bacc45179f4e44",
+    "fix": "5ca50a2ee9b39e9efeea33e01f132d628144fb69",
+    "link": "https://github.com/andialbrecht/sqlparse/issues/826",
+    "license": "BSD-3-Clause"
+  },
+  "setup": "python3 -m venv .venv && .venv/bin/python -m pip install -q -e . pytest",
+  "testCommand": ".venv/bin/python -m pytest -q -p no:cacheprovider tests",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests",
+      "original": true
+    },
+    {
+      "name": "A transaction splits into its statements, on one line or several",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests/test_split.py::test_split_begin_transaction tests/test_split.py::test_split_begin_transaction_formatted"
+    }
+  ]
+}
