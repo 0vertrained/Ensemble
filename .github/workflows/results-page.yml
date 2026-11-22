@@ -1,0 +1,100 @@
+name: Publish the benchmark results
+
+# Builds the page of every benchmark run kept on the live-runs branch, and puts
+# it on the portfolio site at https://0vertrained.github.io/ensemble/results/.
+# It runs by itself when a run of the Benchmark workflow ends, and can be
+# started by hand from the Actions tab.
+#
+# Publishing needs a repository secret named PORTFOLIO_TOKEN: a fine-grained
+# token that can write the contents of 0vertrained/0vertrained.github.io and
+# nothing else. Without it the page is still built and kept with the run as
+# ensemble-results-page, and nothing is published.
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Benchmark]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: results-page
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Get the runs the Benchmark workflow kept
+        uses: actions/checkout@v6
+        with:
+          ref: live-runs
+          path: live-runs
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Build the page
+        run: node packages/cli/dist/main.js results --runs live-runs/runs --out "$RUNNER_TEMP/results"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ensemble-results-page
+          path: ${{ runner.temp }}/results
+          if-no-files-found: error
+
+  # This job holds the token that can write to the portfolio site. It copies the
+  # page the build made into ensemble/results/ there, and runs nothing from it.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ensemble-results-page
+          path: results
+      - name: Put the page on the portfolio site
+        env:
+          PORTFOLIO_TOKEN: ${{ secrets.PORTFOLIO_TOKEN }}
+        run: |
+          if [ -z "$PORTFOLIO_TOKEN" ]; then
+            echo "There is no PORTFOLIO_TOKEN secret, so nothing was published. The page is kept with this run as ensemble-results-page." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          runs=$(jq '.runs | length' results/results.json)
+
+          git init -q site
+          cd site
+          git remote add origin "https://x-access-token:${PORTFOLIO_TOKEN}@github.com/0vertrained/0vertrained.github.io.git"
+          git fetch -q --depth 1 origin main
+          git checkout -q -b main FETCH_HEAD
+
+          # The page says when it was built. A build with nothing else new is not published.
+          if [ -f ensemble/results/results.json ] && [ -f ensemble/results/index.html ] \
+            && [ "$(jq -S 'del(.builtAt)' ensemble/results/results.json)" = "$(jq -S 'del(.builtAt)' ../results/results.json)" ] \
+            && cmp -s <(grep -v '^<p>Built ' ensemble/results/index.html) <(grep -v '^<p>Built ' ../results/index.html); then
+            echo "The page on the portfolio site already shows these ${runs} runs." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Only this one folder of the site is ever written.
+          rm -rf ensemble/results
+          mkdir -p ensemble/results
+          cp ../results/index.html ../results/results.json ensemble/results/
+          if [ -f ../results/OFL.txt ]; then cp ../results/OFL.txt ensemble/results/; fi
+          git add -A ensemble/results
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              -c core.hooksPath=/dev/null \
+              commit -q -m "Update the Ensemble benchmark results: ${runs} runs"
+          git push -q origin main
+          echo "Published ${runs} runs to https://0vertrained.github.io/ensemble/results/" >> "$GITHUB_STEP_SUMMARY"
