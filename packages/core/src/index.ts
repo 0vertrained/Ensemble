@@ -40,6 +40,7 @@ export * from "./evals/benchmark.js";
 export * from "./evals/keys.js";
 export * from "./evals/sources.js";
 export * from "./evals/solo.js";
+export * from "./evals/outside.js";
 export * from "./evals/tools-proof.js";
 export * from "./codemap.js";
 export * from "./project.js";

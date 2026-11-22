@@ -83,12 +83,13 @@ const wrongButSelfConsistent = (): Record<string, ScriptedReply[]> => {
 };
 
 describe("who does the benchmark's work", () => {
-  it("is the team, one agent alone, both, the team without each role in turn, or crews named one by one", () => {
+  it("is the team, one agent alone, Aider, both, the team without each role in turn, or crews named one by one", () => {
     expect(crewsFrom(undefined)).toEqual(["team"]);
     expect(crewsFrom("both")).toEqual(["team", "alone"]);
     expect(crewsFrom("roles")).toEqual(["team", "without-tech_lead", "without-reviewer", "without-qa", "without-security", "without-release"]);
     expect(crewsFrom(" team, without-qa ,alone,team")).toEqual(["team", "without-qa", "alone"]);
-    expect(() => crewsFrom("without-architect")).toThrow(/^who does the work is "team", "alone", "both", "roles", or "without-tech_lead", .* not "without-architect"$/);
+    expect(crewsFrom("team,aider")).toEqual(["team", "aider"]);
+    expect(() => crewsFrom("without-architect")).toThrow(/^who does the work is "team", "alone", "aider", "both", "roles", or "without-tech_lead", .* not "without-architect"$/);
   });
 });
 

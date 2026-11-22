@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { unifiedDiff } from "../diff.js";
-import { ABLATABLE_ROLES, resolveConfig, runTeam, type AblatableRole, type TeamConfigInput } from "../engine.js";
+import { ABLATABLE_ROLES, resolveConfig, runTeam, type AblatableRole, type RunResult, type TeamConfigInput } from "../engine.js";
 import { MemoryEventStore, type EventStore, type RunEvent, type RunStatus } from "../events.js";
 import { isTestPath } from "../project.js";
 import { projectRun } from "../projection.js";
@@ -34,13 +34,14 @@ import { machineOf, readWorkspace, type Reading } from "../reading.js";
 import type { RoleInstructions } from "../roles.js";
 import type { Sandbox } from "../sandbox.js";
 import { isIgnoredPath, Workspace } from "../workspace.js";
+import { HarnessMissing, runOutside, type OutsideHarness } from "./outside.js";
 import { runSolo } from "./solo.js";
 
 /**
  * Who does a task: the team, one agent working alone with the same model, tools and budget, or the team with
  * one role left off, which says what that role is worth.
  */
-export type Crew = "team" | "alone" | `without-${AblatableRole}`;
+export type Crew = "team" | "alone" | "aider" | `without-${AblatableRole}`;
 
 /** Each role a team can be run without, as the crew that leaves it off. */
 export const WITHOUT_EACH: readonly Crew[] = ABLATABLE_ROLES.map((role) => `without-${role}` as const);
@@ -49,8 +50,8 @@ export const WITHOUT_EACH: readonly Crew[] = ABLATABLE_ROLES.map((role) => `with
 export const leftOff = (crew: Crew): AblatableRole | undefined => (crew.startsWith("without-") ? (crew.slice("without-".length) as AblatableRole) : undefined);
 
 /**
- * The crews a person asked for: "team", "alone", "both" for the two of them, "roles" for the team and then the
- * team without each role in turn, or crews named one by one and separated by commas.
+ * The crews a person asked for: "team", "alone", "aider", "both" for the team and one agent alone, "roles" for
+ * the team and then the team without each role in turn, or crews named one by one and separated by commas.
  */
 export function crewsFrom(who: string | undefined): Crew[] {
   const asked = (who ?? "").split(",").map((one) => one.trim()).filter((one) => one !== "");
@@ -58,8 +59,8 @@ export function crewsFrom(who: string | undefined): Crew[] {
   const crews = asked.flatMap((one): Crew[] => {
     if (one === "both") return ["team", "alone"];
     if (one === "roles") return ["team", ...WITHOUT_EACH];
-    if (one === "team" || one === "alone" || (WITHOUT_EACH as readonly string[]).includes(one)) return [one as Crew];
-    throw new Error(`who does the work is "team", "alone", "both", "roles", or ${WITHOUT_EACH.map((crew) => `"${crew}"`).join(", ")}, not "${one}"`);
+    if (one === "team" || one === "alone" || one === "aider" || (WITHOUT_EACH as readonly string[]).includes(one)) return [one as Crew];
+    throw new Error(`who does the work is "team", "alone", "aider", "both", "roles", or ${WITHOUT_EACH.map((crew) => `"${crew}"`).join(", ")}, not "${one}"`);
   });
   return [...new Set(crews)];
 }
@@ -444,6 +445,10 @@ export interface BenchmarkOptions {
    * same way twice, so one run of a task says little about the next.
    */
   repeats?: number;
+  /** Another harness, for the crew named after it: where its program is, and the model and service it uses. */
+  outside?: OutsideHarness;
+  /** What a run left to read besides its log, such as another harness's chat, as each task's run ends. */
+  onKept?: (task: BenchmarkTask, crew: Crew, round: number, name: string, text: string) => void | Promise<void>;
   now?: () => Date;
 }
 
@@ -494,6 +499,7 @@ async function runOne(loaded: LoadedTask, crew: Crew, round: number, options: Be
 async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: BenchmarkOptions, workspace: Workspace): Promise<{ result: BenchmarkTaskResult; diff: string }> {
   const { task } = loaded;
   if (task.source !== undefined && !workspace.isolated) return { result: empty(loaded, crew, "skipped", NEEDS_ISOLATION), diff: "" };
+  if (crew === "aider" && options.outside === undefined) return { result: empty(loaded, crew, "skipped", "Aider is not set up for this benchmark"), diff: "" };
   const started = Date.now();
   // The project is read as the app reads one before a run: what it is built with, its own instructions for
   // agents, and what its tools need in their environment. Whoever does the task is told the same.
@@ -523,14 +529,34 @@ async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: Be
     ...(options.now === undefined ? {} : { now: options.now }),
   };
   const without = leftOff(crew);
-  const run =
-    crew === "alone"
-      ? await runSolo(given)
-      : await runTeam({
-          ...given,
-          ...(without === undefined ? {} : { config: { ...given.config, without: [without] } }),
-          approve: async () => ({ approved: true, by: "benchmark" }),
-        });
+  const harness = options.outside;
+  let run: RunResult;
+  if (crew === "alone") run = await runSolo(given);
+  else if (crew === "aider" && harness !== undefined) {
+    try {
+      run = await runOutside({
+        request: given.request,
+        workspace,
+        harness,
+        config: given.config,
+        ...(reading.facts.rules === undefined || reading.facts.rules.path === "" ? {} : { rules: reading.facts.rules.path }),
+        store,
+        ...(options.onEvent === undefined ? {} : { onEvent: (event: RunEvent) => options.onEvent?.(task, event, crew, round) }),
+        ...(options.onKept === undefined ? {} : { keep: (name: string, text: string) => options.onKept?.(task, crew, round, name, text) }),
+        ...(options.now === undefined ? {} : { now: options.now }),
+      });
+    } catch (error) {
+      // A harness that is not on this machine did not do the task, so the task is left out for it, not failed.
+      if (error instanceof HarnessMissing) return { result: empty(loaded, crew, "skipped", error.message), diff: "" };
+      throw error;
+    }
+  } else {
+    run = await runTeam({
+      ...given,
+      ...(without === undefined ? {} : { config: { ...given.config, without: [without] } }),
+      approve: async () => ({ approved: true, by: "benchmark" }),
+    });
+  }
 
   // What the team changed outside the tests, taken before scoring puts the tests back.
   const after = await snapshot(workspace);
@@ -554,7 +580,9 @@ async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: Be
     ...(run.reason === undefined ? {} : { reason: run.reason }),
     checks,
     solved,
-    overclaimed: run.status === "succeeded" && !solved,
+    // Aider makes no claim of its own: it answers its one message and stops, so a run of its that ends is not a
+    // word that the work is right.
+    overclaimed: crew !== "aider" && run.status === "succeeded" && !solved,
     modelCalls: view.modelCalls,
     tokens: view.tokens,
     lookups: view.lookups,
@@ -647,6 +675,7 @@ const ROLE_WORDS: Record<AblatableRole, string> = { tech_lead: "tech lead", revi
 export const CREW_WORDS: Record<Crew, string> = {
   team: "the team",
   alone: "one agent alone",
+  aider: "Aider",
   ...(Object.fromEntries(ABLATABLE_ROLES.map((role) => [`without-${role}`, `the team without its ${ROLE_WORDS[role]}`])) as Record<`without-${AblatableRole}`, string>),
 };
 
@@ -660,9 +689,10 @@ function taskLine(runs: readonly BenchmarkTaskResult[]): { verdict: string; rest
   if (first === undefined) return { verdict: "--    ", rest: "not run", failed: [] };
   if (scored.length === 0) return { verdict: "--    ", rest: `${first.status} (${first.reason ?? "no reason given"})`, failed: [] };
   const average = (of: (run: BenchmarkTaskResult) => number): number => Math.round(scored.reduce((sum, run) => sum + of(run), 0) / scored.length);
-  // One agent has no review to send work back from: what it went round on is the tests.
-  const rework = (run: BenchmarkTaskResult): number => (run.crew === "alone" ? run.testRuns : run.reworkRounds);
-  const reworkWords = first.crew === "alone" ? "test run(s)" : "rework round(s)";
+  // One agent, or another harness, has no review to send work back from: what it went round on is the tests.
+  const byTests = first.crew === "alone" || first.crew === "aider";
+  const rework = (run: BenchmarkTaskResult): number => (byTests ? run.testRuns : run.reworkRounds);
+  const reworkWords = byTests ? "test run(s)" : "rework round(s)";
   if (runs.length === 1) {
     const passed = first.checks.filter((c) => c.passed).length;
     return {
@@ -715,12 +745,14 @@ export function summarizeBenchmark(report: BenchmarkReport): string {
     const who = CREW_WORDS[crew];
     const share = shareLine(summary);
     lines.push(
-      ...(crew === "team" ? [] : [`Who       ${who}, with the same model, tools and budget a team would have`]),
+      ...(crew === "team" ? [] : [crew === "aider" ? `Who       ${who}, with the model that writes the team's code and the same budget` : `Who       ${who}, with the same model, tools and budget a team would have`]),
       ...(repeats > 1 ? [`Repeats   every task ${repeats} times, each time on a fresh copy`] : []),
       `Solved    ${summary.solved} of ${summary.scored} ${runsWord} (every hidden check passed)`,
       ...(repeats > 1 && share !== "" ? [`Share     ${share}; ${summary.always ?? 0} task(s) solved every time, ${summary.never ?? 0} never, ${summary.sometimes ?? 0} some of the times`] : []),
       `Checks    ${summary.checksPassed} of ${summary.checksTotal} passed`,
-      `Reported  ${who} called ${summary.reportedSuccess} of ${summary.scored} runs a success; ${summary.overclaimed} of those failed a hidden check`,
+      crew === "aider"
+        ? `Reported  Aider makes no claim that its work is right: it answers the request and stops`
+        : `Reported  ${who} called ${summary.reportedSuccess} of ${summary.scored} runs a success; ${summary.overclaimed} of those failed a hidden check`,
       `Cost      ${summary.modelCalls} model calls, ${summary.tokens} tokens`,
       ...(crew === "alone" ? [] : [desks]),
       "",
@@ -735,7 +767,8 @@ export function summarizeBenchmark(report: BenchmarkReport): string {
 
   // The comparison: the same tasks, each on a fresh copy, scored by the same checks.
   const width = Math.max(...crews.map((crew) => CREW_WORDS[crew].length));
-  lines.push(`Who       ${crews.map((crew) => CREW_WORDS[crew]).join(", then ")}, each on a fresh copy of each task, with the same model, tools and budget`);
+  const same = crews.includes("aider") ? "with the same budget, and Aider with the model that writes the team's code" : "with the same model, tools and budget";
+  lines.push(`Who       ${crews.map((crew) => CREW_WORDS[crew]).join(", then ")}, each on a fresh copy of each task, ${same}`);
   if (repeats > 1) lines.push(`Repeats   every task ${repeats} times by each, each time on a fresh copy`);
   lines.push("");
   const team = report.by.team;
@@ -749,7 +782,7 @@ export function summarizeBenchmark(report: BenchmarkReport): string {
         : "";
     lines.push(
       `${CREW_WORDS[crew].padEnd(width)}  solved ${of.solved} of ${of.scored}${repeats > 1 ? " runs" : ""}, ${of.checksPassed} of ${of.checksTotal} checks passed, ` +
-        `${of.overclaimed} called a success and wrong, ${of.modelCalls} model calls, ${of.tokens} tokens, ${minutes(of.durationSec)}${against}`,
+        `${crew === "aider" ? "no claim of success" : `${of.overclaimed} called a success and wrong`}, ${of.modelCalls} model calls, ${of.tokens} tokens, ${minutes(of.durationSec)}${against}`,
     );
     if (repeats > 1 && shareLine(of) !== "") lines.push(`${" ".repeat(width)}  ${shareLine(of)}`);
   }

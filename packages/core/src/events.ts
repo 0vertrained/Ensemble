@@ -69,6 +69,8 @@ export type EventBody =
       alone?: true;
       /** Roles left off the team, to measure what each is worth. Absent from a run with the whole team. */
       without?: RoleId[];
+      /** Another harness did the work, with the team's model and budget, to measure the team against it. Absent from a run of the app's own. */
+      harness?: "aider";
     }
   | { type: "stage.started"; stage: StageName }
   | { type: "stage.completed"; stage: StageName }
