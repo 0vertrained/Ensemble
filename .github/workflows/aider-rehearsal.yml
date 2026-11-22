@@ -1,0 +1,51 @@
+name: Rehearse Aider on the benchmark
+
+# Started by hand from the Actions tab. Runs no model and needs no secret.
+#
+# The benchmark can give its tasks to Aider, the open-source pair programmer,
+# with the same model, budget and hidden checks as the team. This rehearses
+# that with real Aider and a stand-in that plays the model: Aider is started,
+# reaches the model only through the benchmark's count, writes in the task's
+# copy, has its test command run in the sandbox, and is scored like the team.
+# It says nothing about how well Aider does: the stand-in does not try.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      # Aider installs on the Python the benchmark uses, and not on a newer one.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: npm ci
+      - run: npm run build
+      - name: Set up the sandbox the task's commands run in
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y bubblewrap
+          # A runner is thrown away after the job. This lets its unprivileged account build the sandbox.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          node packages/cli/dist/main.js sandbox
+      - name: Install Aider, in a folder of its own
+        run: |
+          python3 -m venv "$RUNNER_TEMP/aider"
+          "$RUNNER_TEMP/aider/bin/python" -m pip install -q aider-chat==0.86.2
+          echo "ENSEMBLE_AIDER=$RUNNER_TEMP/aider/bin/aider" >> "$GITHUB_ENV"
+      - name: Rehearse
+        env:
+          ENSEMBLE_SANDBOX: required
+        run: node scripts/proof/rehearse-aider.mjs

@@ -13,6 +13,12 @@ name: Benchmark
 # without each of five roles, which says what each role is worth: it takes
 # about six times as long.
 #
+# "The team, then Aider" gives each task to the team and then to Aider, the
+# open-source pair programmer, with the model that writes the team's code,
+# the same budget and the same hidden checks. Aider is installed for it at a
+# fixed version, reaches the model only through the benchmark's count, and
+# has its test command run in the sandbox.
+#
 # "Times each task" has every task done that many times, each time on a
 # fresh copy. A model does not do the same work the same way twice, so the
 # report then says how often each task was solved, not only whether.
@@ -56,6 +62,7 @@ on:
           - "One agent alone"
           - "Both, to compare"
           - "The team, and without each role in turn"
+          - "The team, then Aider"
       repeats:
         description: Times each task is done, each time on a fresh copy
         required: true
@@ -128,6 +135,12 @@ jobs:
         env:
           ONLY: ${{ inputs.tasks }}
         run: node packages/cli/dist/main.js fetch-tasks --tasks benchmarks --only "$ONLY"
+      - name: Install Aider, for the comparison with another harness
+        if: inputs.who == 'The team, then Aider'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/aider"
+          "$RUNNER_TEMP/aider/bin/python" -m pip install -q aider-chat==0.86.2
+          echo "ENSEMBLE_AIDER=$RUNNER_TEMP/aider/bin/aider" >> "$GITHUB_ENV"
       - name: List the models the account offers
         continue-on-error: true
         env:
@@ -156,7 +169,7 @@ jobs:
           who="team"
           team=""
           # Leaving one role off is clearest when every job goes to the whole team, so that is what each crew has.
-          case "$WHO" in One*) who="alone" ;; Both*) who="both" ;; "The team, and"*) who="roles"; team="--team whole" ;; esac
+          case "$WHO" in One*) who="alone" ;; Both*) who="both" ;; "The team, and"*) who="roles"; team="--team whole" ;; "The team, then Aider") who="team,aider" ;; esac
           node packages/cli/dist/main.js bench \
             --tasks benchmarks \
             --out "$RUNNER_TEMP/bench" \

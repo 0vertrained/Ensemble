@@ -1,6 +1,7 @@
 // A stand-in for the model service, for rehearsing a proof without a model and without a key.
 //
-// It speaks the two calls of Ollama's API the app makes, and plays every seat of the team from a script: it reads
+// It speaks the two calls of Ollama's API the app makes, and the one OpenAI-style call Aider makes, and plays every
+// seat of the team from a script: it reads
 // which artifact a prompt asks for and answers with one written here for the sample project's `about` command.
 // Like a model, it does not know the team's house rules until it has asked the tool server for them, and it
 // reads a file before it changes it. So a rehearsal exercises the same path a real run takes: the app, the
@@ -177,6 +178,19 @@ export function startStandIn({ port = 0, seats = {} } = {}) {
     req.on("end", () => {
       if (req.method === "GET" && req.url === "/api/tags") {
         res.writeHead(200, { "content-type": "application/json" }).end(json({ models: [{ name: "stand-in" }] }));
+        return;
+      }
+      // The OpenAI-style call another harness makes, Aider's. It is answered as Aider asks a model to answer when
+      // it writes whole files: a path on a line of its own, then the file. The file is a new one, so the answer
+      // holds whatever the project is.
+      if (req.method === "POST" && req.url === "/v1/chat/completions") {
+        const request = JSON.parse(body);
+        asked.push("openai");
+        const reply = ["src/about.js", "```js", 'export const about = "TaskList keeps a list of tasks.";', "```", ""].join("\n");
+        const prompt = request.messages.map((message) => (typeof message.content === "string" ? message.content : "")).join("\n\n");
+        res
+          .writeHead(200, { "content-type": "application/json" })
+          .end(json({ id: "stand-in", object: "chat.completion", model: request.model, choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }], usage: { prompt_tokens: Math.ceil(prompt.length / 4), completion_tokens: Math.ceil(reply.length / 4), total_tokens: Math.ceil(prompt.length / 4) + Math.ceil(reply.length / 4) } }));
         return;
       }
       if (req.method !== "POST" || req.url !== "/api/chat") {
