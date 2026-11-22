@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   JsonlEventStore,
@@ -53,6 +54,7 @@ import {
 } from "@ensemble/core";
 import { ChatManager, DiscordBot, Notifier, Offering, OutsideAccess, Owner, RunManager, StandingInstructions, StandingOrders, WikiEmbedding, readCommit, readInstructions, startUiServer } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
+import { buildResults, resultsPage } from "./results.js";
 import { DEFAULT_MODEL, DEFAULT_SERVER, accessFor, defaultDataDir, doctor, keyboard, setup } from "./setup.js";
 import { runTerminal, serverAddress } from "./term.js";
 
@@ -119,6 +121,14 @@ const USAGE = `ensemble <command>
         second of four parts, for spreading the work over machines. Leaves
         with 1 when a key does not hold, a project cannot be installed, or
         a task from a public repository could not be checked.
+
+  results --runs <dir> --out <path> [--font <woff2>]
+        Build the page of benchmark results from every benchmark run kept
+        in <dir>, the runs folder of the live-runs branch: newest first,
+        what each crew solved, spent and took, and each model over every
+        run of the same tasks. Writes index.html, results.json and the
+        typeface's licence to --out. The page is one static file, drawn on
+        the app's display, with the typeface written into it.
 
   models
         List the models the Ollama account can use.
@@ -623,6 +633,32 @@ async function checkTasks(argv: string[]): Promise<number> {
   return report.failed.length === 0 ? 0 : 1;
 }
 
+/** VT323, the display's typeface, as the web app keeps it, with its licence beside it. */
+const DISPLAY_FONT = fileURLToPath(new URL("../../web/src/monitor/assets/fonts/vt323-latin-400-normal.woff2", import.meta.url));
+
+async function results(argv: string[]): Promise<number> {
+  const { values } = parseArgs({ args: argv, options: { runs: { type: "string" }, out: { type: "string" }, font: { type: "string" } } });
+  if (!values.runs || !values.out) throw new Error("results needs --runs and --out");
+  const out = path.resolve(values.out);
+  await mkdir(out, { recursive: true });
+  const built = await buildResults(path.resolve(values.runs));
+  // The typeface goes into the page only with its licence beside it.
+  const fontFile = path.resolve(values.font ?? DISPLAY_FONT);
+  const font = await readFile(fontFile).catch(() => undefined);
+  const licence = await readFile(path.join(path.dirname(fontFile), "VT323-LICENSE.txt"), "utf8").catch(() => undefined);
+  const withFont = font !== undefined && licence !== undefined;
+  await writeFile(path.join(out, "index.html"), resultsPage(built, withFont ? { font } : {}), "utf8");
+  await writeFile(path.join(out, "results.json"), `${JSON.stringify(built, null, 2)}\n`, "utf8");
+  if (withFont) await writeFile(path.join(out, "OFL.txt"), licence, "utf8");
+  const finished = built.runs.filter((run) => run.finished).length;
+  console.log(
+    `RESULTS  ${built.runs.length} run(s) of the benchmark, ${finished} of them finished, in ${built.groups.length} set(s) of tasks\n` +
+      `${withFont ? "" : `Typeface ${fontFile} or its licence was not found, so the page uses the reader's own monospace type\n`}` +
+      `Page     ${path.join(out, "index.html")}`,
+  );
+  return 0;
+}
+
 async function models(): Promise<number> {
   const { provider, baseUrl } = ollama();
   const names = await provider.listModels();
@@ -802,6 +838,9 @@ try {
       break;
     case "check-tasks":
       process.exitCode = await checkTasks(rest);
+      break;
+    case "results":
+      process.exitCode = await results(rest);
       break;
     case "models":
       process.exitCode = await models();
