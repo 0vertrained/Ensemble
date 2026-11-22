@@ -1,0 +1,29 @@
+{
+  "id": "ron-implicit-some",
+  "kind": "bugfix",
+  "title": "implicit_some drops a Some that has no parentheses",
+  "body": "With the implicit_some extension enabled, a Some that is not followed by an opening parenthesis is dropped without a word: (name: Some \"a\", limit: None) is read as if it said \"a\". Without the extension the same input is rejected with Error::ExpectedOption. Reject it with Error::ExpectedOption with the extension too, with these spans: for \"#![enable(implicit_some)]\\n(name: Some \\\"a\\\", limit: None)\" line 2, column 12 to column 13, for \"#![enable(implicit_some)]\\n(name: \\\"a\\\", limit: Some None)\" line 2, column 24 to column 25, and for \"#![enable(implicit_some)]\\n[Some 5]\" read into a ron::Value, line 2, column 6 to column 7. Whitespace and comments between Some and its parenthesis stay allowed: Some (\"a\") and Some /* x */ (None) read as before. Everything that works today must keep working.",
+  "source": {
+    "repo": "ron-rs/ron",
+    "base": "fb759b3f44d5ddb7e150ec4c4488f494b3fadfe6",
+    "fix": "280928edbc5f21624fae7237ea256fde73aefd60",
+    "link": "https://github.com/ron-rs/ron/pull/655",
+    "license": "MIT OR Apache-2.0"
+  },
+  "setup": "cargo fetch && cargo test --offline --no-run",
+  "testCommand": "cargo test --offline",
+  "testDir": "tests/",
+  "testTimeoutSec": 900,
+  "checkTimeoutSec": 1500,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "cargo test --offline",
+      "original": true
+    },
+    {
+      "name": "A Some with no parenthesis is refused with implicit_some",
+      "command": "cargo test --offline --test 367_implicit_some"
+    }
+  ]
+}

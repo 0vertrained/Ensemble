@@ -1,0 +1,32 @@
+{
+  "id": "cobra-completion-os-args",
+  "kind": "bugfix",
+  "title": "Shell completion writes into os.Args",
+  "body": "When shell completion runs (the __complete and __completeNoDesc commands a shell calls) on arguments the program reads from os.Args, with TraverseChildren set on the root command, working out the completions writes \"--\" into os.Args itself: completing root __completeNoDesc x leaves os.Args as root __completeNoDesc --. Completion must not change os.Args, or whatever slice of arguments it is given, in any way. Everything that works today must keep working.",
+  "source": {
+    "repo": "spf13/cobra",
+    "base": "f2878bab8c96afd6e36968af96343b35dbb82a82",
+    "fix": "746ef07158728502482cea9f880a6f4b21ef29a9",
+    "link": "https://github.com/spf13/cobra/pull/2356",
+    "license": "Apache-2.0"
+  },
+  "setup": "go mod download && go test -count=1 -run '^$' ./...",
+  "testCommand": "go test ./...",
+  "testDir": "",
+  "testFiles": [
+    "*_test.go"
+  ],
+  "testTimeoutSec": 600,
+  "checkTimeoutSec": 900,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "go test ./...",
+      "original": true
+    },
+    {
+      "name": "Completion leaves os.Args as it was",
+      "command": "go test -count=1 -run '^TestCompletionDoesNotMutateOsArgs$' ."
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "id": "goyaml-empty-sequence-item",
+  "kind": "bugfix",
+  "title": "An empty sequence item takes the next key of its map",
+  "body": "A sequence item with nothing after its dash takes what comes on the next line when that line is at the same indentation as the dash. Unmarshalling 'args:\\n- a\\n-\\ncommand:\\n- python' into a map[string]any makes the empty item swallow the command key. An empty item followed by a line at the dash's own indentation is null, and what follows belongs to the enclosing map: args is [a, nil] and command is [python]. The same goes for an indented sequence: 'parent:\\n  items:\\n    - a\\n    -\\n  other: val' gives items [a, nil] and other val. An empty dash followed by a more indented value on the next line still takes that value: 'items:\\n-\\n  key: val\\n- b' gives two items, the first the map key: val. Everything that works today must keep working.",
+  "source": {
+    "repo": "goccy/go-yaml",
+    "base": "18d36e38e365d3f63b4fe33a6612d1520c1b99da",
+    "fix": "8dd51ebb7f36f616b85f7b0e54539afa4341f22a",
+    "link": "https://github.com/goccy/go-yaml/pull/850",
+    "license": "MIT"
+  },
+  "setup": "go mod download && go test -count=1 -run '^$' ./...",
+  "testCommand": "go test ./...",
+  "testDir": "",
+  "testFiles": [
+    "*_test.go"
+  ],
+  "testTimeoutSec": 600,
+  "checkTimeoutSec": 900,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "go test ./...",
+      "original": true
+    },
+    {
+      "name": "An empty item is null and leaves the next key to its map",
+      "command": "go test -count=1 -run '^TestDecoder_EmptySequenceItem$' ."
+    }
+  ]
+}

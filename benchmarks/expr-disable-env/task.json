@@ -1,0 +1,32 @@
+{
+  "id": "expr-disable-env",
+  "kind": "feature",
+  "title": "Let DisableBuiltin hide the $env variable",
+  "body": "expr.DisableBuiltin(\"$env\") should hide the $env variable, the way DisableBuiltin hides a builtin function. With it, in a program compiled with an environment (expr.Env), $env, $env.foo, get($env, \"foo\") and $env() all fail to compile with an error that contains unknown name $env, as any name the environment does not have does. Compiled without an environment, $env is then an unknown name like any other, and evaluates to nil. Without DisableBuiltin(\"$env\"), $env works exactly as it does today: $env.foo gives the environment's foo, and $env alone the whole environment. Everything that works today must keep working.",
+  "source": {
+    "repo": "expr-lang/expr",
+    "base": "17809ba8a85c9d716da023c9c8b5a12cc3bf7320",
+    "fix": "60ff29b0117c06caf4bbdd7ab8437678cadda659",
+    "link": "https://github.com/expr-lang/expr/pull/949",
+    "license": "MIT"
+  },
+  "setup": "go mod download && go test -count=1 -run '^$' ./...",
+  "testCommand": "go test ./...",
+  "testDir": "test/",
+  "testFiles": [
+    "*_test.go"
+  ],
+  "testTimeoutSec": 600,
+  "checkTimeoutSec": 900,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "go test ./...",
+      "original": true
+    },
+    {
+      "name": "DisableBuiltin hides $env, and $env works without it",
+      "command": "go test -count=1 ./test/issues/710/"
+    }
+  ]
+}

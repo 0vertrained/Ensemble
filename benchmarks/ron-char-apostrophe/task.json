@@ -1,0 +1,29 @@
+{
+  "id": "ron-char-apostrophe",
+  "kind": "bugfix",
+  "title": "An unescaped apostrophe is accepted as a char and a byte literal",
+  "body": "RON reads ''' as the char ' and b''' as the byte ', though its grammar says an apostrophe in a char or byte literal must be escaped, as '\\'' and b'\\''. Refuse the unescaped form. ron::from_str::<char> of '', ''' or '''' fails with Error::ExpectedChar, and so does reading it into a ron::Value, the error's span starting at the literal and ending just after the apostrophe that should have been escaped: line 1, column 1 to column 3. ron::from_str::<u8> of b'', b''' or b'''' fails with Error::ExpectedByteLiteral, into a ron::Value too, with the span line 1, column 1 to column 4. In a list, \"[''', 'a']\" fails with ExpectedChar from column 2 to column 4. '\\'' and b'\\'' still read as the apostrophe, and the char ' is still written as '\\''. Everything that works today must keep working.",
+  "source": {
+    "repo": "ron-rs/ron",
+    "base": "56d10361e0b1132124165067de245346bbf45814",
+    "fix": "ce1a8b3a52f58f19f04519e4f45c6e1baf0680fa",
+    "link": "https://github.com/ron-rs/ron/pull/656",
+    "license": "MIT OR Apache-2.0"
+  },
+  "setup": "cargo fetch && cargo test --offline --no-run",
+  "testCommand": "cargo test --offline",
+  "testDir": "tests/",
+  "testTimeoutSec": 900,
+  "checkTimeoutSec": 1500,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "cargo test --offline",
+      "original": true
+    },
+    {
+      "name": "An apostrophe must be escaped in a char and a byte literal",
+      "command": "cargo test --offline --test 614_unescaped_apostrophe"
+    }
+  ]
+}

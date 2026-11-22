@@ -1,0 +1,32 @@
+{
+  "id": "expr-groupby-noncomparable",
+  "kind": "bugfix",
+  "title": "groupBy with a key Go cannot compare fails obscurely",
+  "body": "groupBy with a key that cannot be a key of a Go map, such as groupBy([1, 2, 3], [#, # + 1]), whose keys are arrays, fails with Go's own runtime error about hashing an unhashable type. Make it fail with a clear error instead: cannot use T as a key for groupBy: type is not comparable, where T is the key's Go type as fmt's %T writes it. A nil key stays allowed, and keys that can be compared group as they do today. Everything that works today must keep working.",
+  "source": {
+    "repo": "expr-lang/expr",
+    "base": "27acc2dd45bb2e91dcadadd947354f812fa5c776",
+    "fix": "851b241a301f7c74646e65e4009c69cf290993a8",
+    "link": "https://github.com/expr-lang/expr/pull/940",
+    "license": "MIT"
+  },
+  "setup": "go mod download && go test -count=1 -run '^$' ./...",
+  "testCommand": "go test ./...",
+  "testDir": "test/",
+  "testFiles": [
+    "*_test.go"
+  ],
+  "testTimeoutSec": 600,
+  "checkTimeoutSec": 900,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "go test ./...",
+      "original": true
+    },
+    {
+      "name": "groupBy says a key is not comparable",
+      "command": "go test -count=1 -run '^TestVM_GroupAndSortOperations$' ./vm/"
+    }
+  ]
+}
