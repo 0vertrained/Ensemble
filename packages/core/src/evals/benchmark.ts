@@ -251,7 +251,9 @@ export function shareOf(tasks: readonly LoadedTask[], share: string): LoadedTask
 
 /**
  * Copy a project's source into `dest`. What a language's tools installed or built is left behind, and so is
- * whatever `leftOut` names, which is how a project's own list of such folders is honoured.
+ * whatever `leftOut` names, which is how a project's own list of such folders is honoured. A link is copied as
+ * it is written: one to a file beside it still points beside it in the copy, and not back into the folder the
+ * copy was made from, which a command in the sandbox cannot see.
  */
 export async function copyProject(source: string, dest: string, leftOut?: (relative: string) => boolean): Promise<void> {
   return copyInto(source, dest, leftOut);
@@ -260,6 +262,7 @@ export async function copyProject(source: string, dest: string, leftOut?: (relat
 async function copyInto(source: string, dest: string, leftOut?: (relative: string) => boolean): Promise<void> {
   await cp(source, dest, {
     recursive: true,
+    verbatimSymlinks: true,
     filter: (from) => {
       const relative = path.relative(source, from).split(path.sep).join("/");
       return !isIgnoredPath(relative) && !(relative !== "" && leftOut?.(relative) === true);

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, readlink, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -137,6 +137,16 @@ describe("a task taken from a public repository", () => {
 
     // The same commits are not fetched twice.
     expect((await fetchSource(task, () => "file:///nowhere")).already).toBe(true);
+  });
+
+  it("is copied with its links as they are written, pointing beside them and not back where they came from", async () => {
+    const from = await upstream();
+    const { task } = await taken(from);
+    await fetchSource(task, () => `file://${from.repo}`);
+    await symlink("../src/slug.js", path.join(task.base, "test", "slug-link.js"));
+    const workspace = await prepareTask(task, await mkdtemp(path.join(tmpdir(), "ensemble-links-")));
+    expect(await readlink(path.join(workspace.root, "test", "slug-link.js"))).toBe("../src/slug.js");
+    expect(await readFile(path.join(workspace.root, "test", "slug-link.js"), "utf8")).toBe(SLUG_BEFORE);
   });
 
   it("puts the real change in place as the known answer, removing what it removed", async () => {
