@@ -1,0 +1,29 @@
+{
+  "id": "markdown-codehilite-escape",
+  "kind": "bugfix",
+  "title": "codehilite writes the language name into HTML unescaped",
+  "body": "When the codehilite extension does not use Pygments (use_pygments=False), it writes the code's language as a class on the code element, after lang_prefix ('language-' by default), without escaping it, so a language name containing \" or < or > breaks out of the attribute. Escape it as attribute values are escaped when this package writes HTML: & (where it does not begin an entity), <, > and \" become &amp;, &lt;, &gt; and &quot;. CodeHilite('text', lang='\"><script>', use_pygments=False).hilite() gives '<pre class=\"codehilite\"><code class=\"language-&quot;&gt;&lt;script&gt;\">text\\n</code></pre>'. Everything that works today must keep working.",
+  "source": {
+    "repo": "Python-Markdown/markdown",
+    "base": "b41e0aaf1181f1a8cb200cf5a815aad7c0020d23",
+    "fix": "3d70cfccdc0b54c0783edd5e7d168c5d8bfc0b1e",
+    "link": "https://github.com/Python-Markdown/markdown/commit/3d70cfccdc0b54c0783edd5e7d168c5d8bfc0b1e",
+    "license": "BSD-3-Clause"
+  },
+  "setup": "python3 -m venv .venv && .venv/bin/python -m pip install -q -e '.[testing]'",
+  "testCommand": ".venv/bin/python -m unittest discover -s tests -t .",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": ".venv/bin/python -m unittest discover -s tests -t .",
+      "original": true
+    },
+    {
+      "name": "The language name is escaped in the class attribute",
+      "command": ".venv/bin/python -m unittest tests.test_syntax.extensions.test_code_hilite.TestCodeHiliteClass.test_codehilite_lang_escaped"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "id": "click-default-map-nargs",
+  "kind": "bugfix",
+  "title": "A string in default_map is not split for options that take several values",
+  "body": "An option that takes several values can be given them in one string through an environment variable: \"3 4\" for an option with nargs=2 and type=int gives (3, 4). The same string given as the option's default in a context's default_map is not split, so the command fails or gets the wrong value. A string from default_map for a parameter that takes more than one value (nargs other than 1, which includes a tuple type such as type=(str, str)) should be split the way a string from an environment variable is split for that parameter, and then converted as usual. With default_map={\"point\": \"3 4\"}, --point with nargs=2 and type=int gets (3, 4); with default_map={\"point\": \"hello world\"}, --point with type=(str, str) gets (\"hello\", \"world\"). A tuple or a list in default_map is used as it is, as today, and values given on the command line still take precedence over default_map. Everything that works today must keep working.",
+  "source": {
+    "repo": "pallets/click",
+    "base": "8a2b48901a08b3d2ec3a9bbd151948a9765368c6",
+    "fix": "c8da1fcc2cb4523c1fb5bef7f0ca82394dde1efd",
+    "link": "https://github.com/pallets/click/pull/3364",
+    "license": "BSD-3-Clause"
+  },
+  "setup": "python3 -m venv .venv && .venv/bin/python -m pip install -q -e . pytest==9.0.2",
+  "testCommand": ".venv/bin/python -m pytest -q -p no:cacheprovider tests",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests",
+      "original": true
+    },
+    {
+      "name": "A default_map string is split for an option that takes several values",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests/test_defaults.py::test_default_map_nargs"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "id": "markdown-abbr-empty",
+  "kind": "bugfix",
+  "title": "An abbreviation with an empty definition is marked up after inline elements",
+  "body": "In the abbr extension, a glossary abbreviation whose definition is empty is left as plain text where it comes before an inline element in a paragraph, but after an inline element, such as *word*, it is wrapped in an abbr element all the same. Leave it as plain text everywhere. With AbbrExtension(glossary={'HTML': '', 'W3C': 'World Wide Web Consortium'}), 'HTML W3C HTML *word* HTML W3C HTML' renders as '<p>HTML <abbr title=\"World Wide Web Consortium\">W3C</abbr> HTML <em>word</em> HTML <abbr title=\"World Wide Web Consortium\">W3C</abbr> HTML</p>'. Everything that works today must keep working.",
+  "source": {
+    "repo": "Python-Markdown/markdown",
+    "base": "527b81ee8add2782e97db5c27e35ba46c1779b71",
+    "fix": "8bfb9aaa49399b3c5104bc85402097f6cd11b67d",
+    "link": "https://github.com/Python-Markdown/markdown/commit/8bfb9aaa49399b3c5104bc85402097f6cd11b67d",
+    "license": "BSD-3-Clause"
+  },
+  "setup": "python3 -m venv .venv && .venv/bin/python -m pip install -q -e '.[testing]'",
+  "testCommand": ".venv/bin/python -m unittest discover -s tests -t .",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": ".venv/bin/python -m unittest discover -s tests -t .",
+      "original": true
+    },
+    {
+      "name": "An abbreviation with no definition is left alone after an inline element",
+      "command": ".venv/bin/python -m unittest tests.test_syntax.extensions.test_abbr.TestAbbr.test_abbr_glossary_empty_definition"
+    }
+  ]
+}

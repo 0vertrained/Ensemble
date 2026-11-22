@@ -1,0 +1,29 @@
+{
+  "id": "sqlparse-compact",
+  "kind": "feature",
+  "title": "An option for more compact reindented output",
+  "body": "Reindented output puts every part of a CASE expression on a line of its own: sqlparse.format('case when foo then 1 else bar end', reindent=True) gives 'case\\n    when foo then 1\\n    else bar\\nend'. Add a compact option to sqlparse.format, False by default, that keeps such output on fewer lines: with reindent=True and compact=True, a CASE expression is not broken up, so the same SQL comes back as 'case when foo then 1 else bar end'. Without compact, output stays exactly as it is today. compact must be True or False: any other value makes format raise SQLParseError with the message compact requires a boolean value, as the other boolean options do. The sqlformat command line gets a matching --compact option. Everything that works today must keep working.",
+  "source": {
+    "repo": "andialbrecht/sqlparse",
+    "base": "8b0342730b2e53dcc7887e5b4563d479444ec0ba",
+    "fix": "bf74d8bc2c572b978997f7785747ad262025566c",
+    "link": "https://github.com/andialbrecht/sqlparse/issues/783",
+    "license": "BSD-3-Clause"
+  },
+  "setup": "python3 -m venv .venv && .venv/bin/python -m pip install -q -e . pytest",
+  "testCommand": ".venv/bin/python -m pytest -q -p no:cacheprovider tests",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests",
+      "original": true
+    },
+    {
+      "name": "compact keeps a CASE expression on one line, and leaves other output alone",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests/test_format.py::test_compact"
+    }
+  ]
+}

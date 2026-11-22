@@ -1,0 +1,29 @@
+{
+  "id": "sqlparse-dotted-names",
+  "kind": "bugfix",
+  "title": "The real name of a name with more than two dotted parts is wrong",
+  "body": "For an identifier with more than two dotted parts, Identifier.get_real_name() gives the part after the first dot rather than the object the name ends with. The real name is the part after the last dot: for sqlparse.parse(\"db.schema.tbl.col\")[0].tokens[0], get_real_name() and get_name() give 'col', while get_parent_name() still gives 'db'. For x.y.z AS w the real name is 'z' and the alias 'w'. Two-part names and function calls keep working: a.b gives the real name 'b', and mydb.sch.func(1) gives 'func'. Everything that works today must keep working.",
+  "source": {
+    "repo": "andialbrecht/sqlparse",
+    "base": "df8e28495a87954a9d52de70c33ef7225c53b28f",
+    "fix": "f66d12c245412f28c58f045b646eb53c0e691b8b",
+    "link": "https://github.com/andialbrecht/sqlparse/issues/332",
+    "license": "BSD-3-Clause"
+  },
+  "setup": "python3 -m venv .venv && .venv/bin/python -m pip install -q -e . pytest",
+  "testCommand": ".venv/bin/python -m pytest -q -p no:cacheprovider tests",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests",
+      "original": true
+    },
+    {
+      "name": "The real name of a long dotted name is its last part",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests/test_parse.py::test_get_real_name_multi_part_dotted"
+    }
+  ]
+}

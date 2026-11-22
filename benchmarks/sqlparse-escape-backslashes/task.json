@@ -1,0 +1,29 @@
+{
+  "id": "sqlparse-escape-backslashes",
+  "kind": "bugfix",
+  "title": "Python and PHP output can be broken out of with a backslash",
+  "body": "sqlparse.format(sql, output_format='python') writes the SQL as a Python string literal, and output_format='php' as a PHP one. Quotes in the SQL are escaped, but backslashes are not, so a backslash just before a quote escapes the escape and lets the rest of the SQL out of the literal. Escape every backslash in the SQL, doubling it, before the quotes are escaped. For the SQL select '\\foo\\' (with the backslashes in it), the Python output is sql = 'select \\'\\\\foo\\\\\\'' and the PHP output is $sql = \"select '\\\\foo\\\\'\"; with single quotes needing no escape in PHP's double-quoted string. Everything that works today must keep working.",
+  "source": {
+    "repo": "andialbrecht/sqlparse",
+    "base": "e7d95d494cebc66fd220198ea2eb2cf94a8bb5fe",
+    "fix": "53ff44b53e27cff78259acc1af015506fea60f63",
+    "link": "https://github.com/andialbrecht/sqlparse/commit/53ff44b53e27cff78259acc1af015506fea60f63",
+    "license": "BSD-3-Clause"
+  },
+  "setup": "python3 -m venv .venv && .venv/bin/python -m pip install -q -e . pytest",
+  "testCommand": ".venv/bin/python -m pytest -q -p no:cacheprovider tests",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests",
+      "original": true
+    },
+    {
+      "name": "Backslashes are escaped in Python and PHP output",
+      "command": ".venv/bin/python -m pytest -q -p no:cacheprovider tests/test_format.py::TestOutputFormat::test_python_escapes_backslashes tests/test_format.py::TestOutputFormat::test_php_escapes_backslashes"
+    }
+  ]
+}
