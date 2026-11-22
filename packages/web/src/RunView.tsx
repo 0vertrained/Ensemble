@@ -1679,6 +1679,13 @@ export function RunView({ id }: { id: string }) {
             </Labelled>
           </p>
         )}
+        {doc.without !== undefined && (
+          <p className="facts-note">
+            <Labelled name="Without">
+              This run&apos;s team went without {roleList(Object.fromEntries(doc.without.map((role) => [role, role])))}, as the benchmark&apos;s measure of what {doc.without.length === 1 ? "that role is" : "those roles are"} worth. The rest of the team did the work as it always does.
+            </Labelled>
+          </p>
+        )}
         {doc.by !== undefined && (
           <p className="facts-note">
             <Labelled name="Started by">

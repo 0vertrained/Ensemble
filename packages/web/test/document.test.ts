@@ -29,6 +29,12 @@ describe("the case file built from a run's events", () => {
     for (const odd of ["", 7, null]) expect(buildDocument(events.map((event) => (event.type === "run.started" ? ({ ...event, by: odd } as unknown as RunEvent) : event)))).not.toHaveProperty("by");
   });
 
+  it("says which roles a benchmark left off the team, and nothing for a whole team", () => {
+    expect(buildDocument(events)).not.toHaveProperty("without");
+    expect(buildDocument(events.map((event) => (event.type === "run.started" ? { ...event, without: ["reviewer" as const] } : event))).without).toEqual(["reviewer"]);
+    expect(buildDocument(events.map((event) => (event.type === "run.started" ? { ...event, without: [] } : event)))).not.toHaveProperty("without");
+  });
+
   it("says when one agent did the run alone, as a benchmark's measure of the team, and nothing for a team", () => {
     expect(buildDocument(events)).not.toHaveProperty("alone");
     expect(buildDocument(events.map((event) => (event.type === "run.started" ? { ...event, alone: true as const } : event))).alone).toBe(true);

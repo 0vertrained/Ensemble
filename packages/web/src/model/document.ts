@@ -5,7 +5,7 @@
  * makes replay work: the page at any moment of a run is this function
  * applied to the events before that moment.
  */
-import type { EndCause, RunEvent } from "@ensemble/core";
+import type { EndCause, RoleId, RunEvent } from "@ensemble/core";
 
 export type Ink = "po" | "ar" | "de" | "tl" | "d1" | "d2" | "rv" | "qa" | "se" | "re";
 export type StageKey = "requirements" | "architecture" | "design" | "planning" | "implementation" | "verification" | "security" | "release";
@@ -152,6 +152,8 @@ export interface RunDocument {
   by?: string;
   /** One agent did the work alone, as the baseline a benchmark measures the team against. */
   alone?: true;
+  /** Roles left off the team, as a benchmark does to see what each is worth. */
+  without?: RoleId[];
   status: "running" | "awaiting_approval" | "succeeded" | "failed" | "escalated" | "rejected";
   reason?: string;
   /** Why a run that stopped short ended, where the log says so in a form the page can explain. */
@@ -299,6 +301,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         doc.startedAt = event.at;
         if (typeof event.by === "string" && event.by !== "") doc.by = event.by;
         if (event.alone === true) doc.alone = true;
+        if (event.without !== undefined && event.without.length > 0) doc.without = [...event.without];
         if (event.limits) doc.limits = event.limits;
         if (event.models) doc.models = event.models;
         if (event.trial === true) doc.trials = true;
