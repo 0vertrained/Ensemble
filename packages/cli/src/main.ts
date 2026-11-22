@@ -48,6 +48,7 @@ import {
   type Crew,
   type KeyCheck,
   type LoadedTask,
+  type OutsideHarness,
   type TeamConfigInput,
 } from "@ensemble/core";
 import { ChatManager, DiscordBot, Notifier, Offering, OutsideAccess, Owner, RunManager, StandingInstructions, StandingOrders, WikiEmbedding, readCommit, readInstructions, startUiServer } from "@ensemble/server";
@@ -94,10 +95,14 @@ const USAGE = `ensemble <command>
         gives it to the team and then to the team without each role in turn
         (without-tech_lead, without-reviewer, without-qa, without-security,
         without-release, which can also be named one by one), to see what
-        each role is worth; it is clearest with --team whole. --repeats 3
-        has each do each task three times, each time on a fresh copy, and
-        says how often each was solved. --only takes task names, where *
-        stands for any run of characters. Takes the same model flags as run.
+        each role is worth; it is clearest with --team whole. --who aider
+        gives each task to Aider, the open-source pair programmer, with the
+        model that writes the team's code and the same budget: Aider must
+        be installed, or named by ENSEMBLE_AIDER, and its test command runs
+        in the sandbox. --repeats 3 has each do each task three times, each
+        time on a fresh copy, and says how often each was solved. --only
+        takes task names, where * stands for any run of characters. Takes
+        the same model flags as run.
 
   fetch-tasks [--tasks <dir>] [--only <id,id>]
         Fetch the projects that benchmark tasks take from public repositories:
@@ -510,12 +515,28 @@ async function bench(argv: string[]): Promise<number> {
   };
   for (let round = 1; round <= repeats; round++) for (const { task } of tasks) for (const crew of crews) await folder(task.id, crew, round);
 
+  // Aider works with the model that writes the team's code, through the same service, held to the same budget.
+  const aider: OutsideHarness | undefined = crews.includes("aider")
+    ? {
+        name: "aider",
+        program: process.env["ENSEMBLE_AIDER"]?.trim() || "aider",
+        upstream: { url: `${baseUrl.replace(/\/+$/, "")}/v1`, ...(process.env["OLLAMA_API_KEY"] ? { key: process.env["OLLAMA_API_KEY"] } : {}) },
+        model: settings.roleModels.developer ?? settings.models.strong,
+        timeoutMs: AIDER_MINUTES * 60_000,
+        ...(process.env["ENSEMBLE_AIDER_EDIT_FORMAT"]?.trim() ? { editFormat: process.env["ENSEMBLE_AIDER_EDIT_FORMAT"].trim() } : {}),
+      }
+    : undefined;
+
   const report = await runBenchmark({
     tasks,
     provider,
     config: { ...settings, ...(maxCalls === undefined ? {} : { budget: { maxModelCalls: maxCalls } }), ...(values["no-desks"] ? { trial: false, commands: false } : {}), ...(benchTeam === undefined ? {} : { team: benchTeam }) },
     crews,
     repeats,
+    ...(aider === undefined ? {} : { outside: aider }),
+    onKept: async (task, crew, round, name, text) => {
+      await writeFile(path.join(await folder(task.id, crew, round), name), text, "utf8");
+    },
     parallel: positiveInt(values.parallel, "--parallel") ?? 1,
     ...(values.roles === undefined ? {} : { instructions: await readInstructions(path.resolve(values.roles)) }),
     storeFor: (task, crew, round) => new JsonlEventStore(path.join(out, named(task.id, crew, round), "events.jsonl")),
@@ -543,6 +564,9 @@ async function bench(argv: string[]): Promise<number> {
   console.log(`\n${said}\n\nReport  ${file}`);
   return 0;
 }
+
+/** How long Aider may work on one benchmark task. */
+const AIDER_MINUTES = 30;
 
 /** The benchmark's tasks a command was asked for: all of them, or the ones --only names, and of those the --share it was given. */
 async function chosenTasks(values: { tasks?: string | undefined; only?: string | undefined; share?: string | undefined }): Promise<LoadedTask[]> {
