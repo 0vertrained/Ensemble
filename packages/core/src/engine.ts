@@ -106,7 +106,19 @@ export interface TeamConfig {
    * team whatever the job, and "short" the short path whatever the job.
    */
   team: "sized" | "whole" | "short";
+  /**
+   * Roles left off the team, to measure what each is worth: a benchmark runs the same tasks with and without
+   * one. Without the tech lead the design is one task, and a failing test goes back to its developer with
+   * nobody to judge whether the code or the test is wrong. Without the reviewer a change lands once its trial
+   * is over. Without QA nobody writes new tests, and the project's own are what is run. Without the security
+   * reviewer or the release engineer, that stage is skipped.
+   */
+  without: AblatableRole[];
 }
+
+/** The roles a team can be run without, in the order the work reaches them. */
+export const ABLATABLE_ROLES = ["tech_lead", "reviewer", "qa", "security", "release"] as const satisfies readonly RoleId[];
+export type AblatableRole = (typeof ABLATABLE_ROLES)[number];
 
 export const DEFAULT_CONFIG: TeamConfig = {
   developers: 2,
@@ -127,6 +139,7 @@ export const DEFAULT_CONFIG: TeamConfig = {
   commandTimeoutMs: 60_000,
   codeMap: true,
   team: "sized",
+  without: [],
 };
 
 /** How large a job the short path takes: the files its design changes, not counting tests, and its acceptance criteria. */
@@ -181,6 +194,8 @@ export function resolveConfig(input: TeamConfigInput = {}): TeamConfig {
   }
   if (config.testDir !== "" && !config.testDir.endsWith("/")) throw new Error('config.testDir must end with "/"');
   if (config.testDir === "" && config.testFiles.length === 0) throw new Error("config needs a folder for tests (testDir), or the names that mark a test file (testFiles)");
+  const unknown = config.without.filter((role) => !(ABLATABLE_ROLES as readonly string[]).includes(role));
+  if (unknown.length > 0) throw new Error(`a team cannot be run without ${unknown.join(", ")}: only without ${ABLATABLE_ROLES.join(", ")}`);
   return config;
 }
 
@@ -554,6 +569,7 @@ class TeamRun {
         models: { ...this.config.models, roles: this.config.roleModels },
         ...(this.options.startedBy === undefined ? {} : { by: this.options.startedBy }),
         ...(this.config.trial ? { trial: true } : {}),
+        ...(this.config.without.length === 0 ? {} : { without: [...this.config.without] }),
       });
       if (Object.keys(this.instructions).length > 0) this.recorder.emit({ type: "roles.instructed", roles: this.instructions });
       return;
@@ -727,8 +743,15 @@ class TeamRun {
     await this.stage("planning", () => this.planning());
     await this.stage("implementation", () => this.implementation());
     await this.stage("verification", () => this.verification());
-    await this.stage("security", () => this.securityReview());
-    await this.stage("release", () => this.release());
+    if (this.lacks("security")) this.emit({ type: "stage.skipped", stage: "security", reason: "this team has no security reviewer" });
+    else await this.stage("security", () => this.securityReview());
+    if (this.lacks("release")) this.emit({ type: "stage.skipped", stage: "release", reason: "this team has no release engineer" });
+    else await this.stage("release", () => this.release());
+  }
+
+  /** Whether a role was left off this team. */
+  private lacks(role: AblatableRole): boolean {
+    return this.config.without.includes(role);
   }
 
   /**
@@ -1237,11 +1260,13 @@ class TeamRun {
 
   private async planning(): Promise<void> {
     const prd = this.must(this.prd);
-    if (this.small) {
+    if (this.small || this.lacks("tech_lead")) {
       // A job this small is not split, so there is nothing for a tech lead to decide: the design is the one task.
+      // A team without a tech lead has nobody to split it either. Its tests are only the task's own on a small job.
       const design = this.must(this.architecture);
+      const files = [...new Set([...sourceFilesOf(design), ...(this.small ? (design.tests ?? []) : [])])];
       this.plan = {
-        tasks: [{ id: "T-1", title: prd.title, description: design.approach, files: [...new Set([...sourceFilesOf(design), ...(design.tests ?? [])])], dependsOn: [], criteria: prd.acceptanceCriteria.map((c) => c.id) }],
+        tasks: [{ id: "T-1", title: prd.title, description: design.approach, files, dependsOn: [], criteria: prd.acceptanceCriteria.map((c) => c.id) }],
       };
       this.emit({ type: "plan.made", plan: this.plan });
       return this.askForPlan(prd);
@@ -1538,6 +1563,16 @@ class TeamRun {
         }
         fromTrial = undefined;
 
+        const landIt = async (): Promise<void> => {
+          await this.land("developer", agent, "workspace.write", change.files, {
+            removed: change.deletes ?? [],
+            commit: { message: `${task.id}: ${task.title}\n\n${change.summary}`, taskId: task.id },
+          });
+          this.approved.set(task.id, change);
+        };
+        // A team without a reviewer lands a change once its trial is over: nobody reads it first.
+        if (this.lacks("reviewer")) return await landIt();
+
         const review = await this.agents.produce({
           ...reviewCall(this.spec(), task, change, plan.tasks.filter((t) => t.id !== task.id), {
             inRepository: this.tools !== undefined,
@@ -1567,14 +1602,7 @@ class TeamRun {
                 : `${blocking.length} finding(s)`,
         });
 
-        if (passed) {
-          await this.land("developer", agent, "workspace.write", change.files, {
-            removed: change.deletes ?? [],
-            commit: { message: `${task.id}: ${task.title}\n\n${change.summary}`, taskId: task.id },
-          });
-          this.approved.set(task.id, change);
-          return;
-        }
+        if (passed) return await landIt();
         if (reviewRound >= this.config.limits.reviewRounds) {
           throw new RunStopped(
             "escalated",
@@ -1637,7 +1665,9 @@ class TeamRun {
   private async verification(): Promise<void> {
     const plan = this.must(this.plan);
     if (this.small) return this.verifySmall(plan);
-    await this.writeSuite([]);
+    // Without QA nobody writes tests for the change: the project's own tests are what is run.
+    const qa = !this.lacks("qa");
+    if (qa) await this.writeSuite([]);
 
     for (let round = 0; ; round++) {
       const report = await this.runTests();
@@ -1652,29 +1682,51 @@ class TeamRun {
         throw new RunStopped("escalated", `tests were still failing after ${this.config.limits.testRounds} fix round(s)`, { kind: "tests" });
       }
 
+      if (this.lacks("tech_lead")) {
+        // Nobody on this team judges whether the code or a test is wrong, so a failure goes back to the code.
+        const reasons = [
+          `\`${this.config.testCommand}\` ${report.timedOut ? "ran out of time" : "failed"} on the work as it landed. What the tests printed, from the end:\n${report.outputTail.trimEnd().slice(-TRIAL_OUTPUT_CHARS)}`,
+        ];
+        for (const wave of this.must(computeWaves(plan) ?? undefined)) {
+          await this.inParallel(wave, async (task) => {
+            this.emit({ type: "rework.requested", taskId: task.id, source: "tests", round: round + 1, reasons });
+            await this.implementTask(task, reasons);
+          });
+        }
+        continue;
+      }
+
       // QA wrote the tests and has never seen the code, so it is not the one to say which of the two is wrong.
       const code = await this.landedCode();
       const triage = await this.agents.produce({
         role: "tech_lead",
         agent: "tech-lead",
         kind: "defect_report",
-        instructions:
-          'The test run failed. For each failure decide who owns the fix: the task whose code is wrong, or "qa" ' +
-          "when the test is wrong. A test is wrong when it contradicts the requirements, or when it uses the code " +
-          "in a way the contracts do not describe, such as importing a name that was never specified. Describe " +
-          "the expected and the actual behavior. For a wrong test, say exactly what it should do instead, because " +
-          "QA cannot see the code.",
+        instructions: qa
+          ? 'The test run failed. For each failure decide who owns the fix: the task whose code is wrong, or "qa" ' +
+            "when the test is wrong. A test is wrong when it contradicts the requirements, or when it uses the code " +
+            "in a way the contracts do not describe, such as importing a name that was never specified. Describe " +
+            "the expected and the actual behavior. For a wrong test, say exactly what it should do instead, because " +
+            "QA cannot see the code."
+          : "The test run failed. The tests are the project's own, and nobody on this team writes others, so each " +
+            "failure is owned by the task whose code is wrong. Describe the expected and the actual behavior.",
         context: [
           ...this.specSections(),
           { title: "Task plan", body: json(plan) },
           { title: "The code", body: renderFiles(code), untrusted: true },
-          { title: "The test suite", body: renderFiles(this.must(this.suite).files), untrusted: true },
+          ...(this.suite === undefined ? [] : [{ title: "The test suite", body: renderFiles(this.suite.files), untrusted: true }]),
           { title: "Test output", body: report.outputTail, untrusted: true },
         ],
         validate: (d) =>
-          d.defects
-            .filter((x) => x.owner !== "qa" && !plan.tasks.some((t) => t.id === x.owner))
-            .map((x) => `unknown task ${x.owner}`),
+          d.defects.flatMap((x) =>
+            x.owner === "qa"
+              ? qa
+                ? []
+                : ["there is no QA on this team: name the task whose code is wrong"]
+              : plan.tasks.some((t) => t.id === x.owner)
+                ? []
+                : [`unknown task ${x.owner}`],
+          ),
       });
 
       const byTask = new Map<string, string[]>();

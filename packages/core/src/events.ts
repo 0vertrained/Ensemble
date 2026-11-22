@@ -67,6 +67,8 @@ export type EventBody =
       trial?: boolean;
       /** One agent did the work alone, as the baseline the team is measured against. Absent from a team's run. */
       alone?: true;
+      /** Roles left off the team, to measure what each is worth. Absent from a run with the whole team. */
+      without?: RoleId[];
     }
   | { type: "stage.started"; stage: StageName }
   | { type: "stage.completed"; stage: StageName }
