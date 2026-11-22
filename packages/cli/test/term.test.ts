@@ -187,7 +187,8 @@ describe("what the terminal prints", () => {
     expect(eventLine(event({ type: "run.started", request: { title: "Add \u001b[31mcodes", body: "" }, developers: 2, by: "Morning check" }))?.text).toBe('Started by the standing order "Morning check": Add codes');
     // A benchmark's run by one agent alone says so, wherever its log is read.
     expect(eventLine(event({ type: "run.started", request: { title: "Add codes", body: "" }, developers: 1, alone: true }))?.text).toBe("Started, one agent alone: Add codes");
-    // So does a team that a benchmark ran without some of its roles.
+    // So does a run Aider did, and a team that a benchmark ran without some of its roles.
+    expect(eventLine(event({ type: "run.started", request: { title: "Add codes", body: "" }, developers: 1, harness: "aider" }))?.text).toBe("Started, by Aider: Add codes");
     expect(eventLine(event({ type: "run.started", request: { title: "Add codes", body: "" }, developers: 2, without: ["tech_lead", "qa"] }))?.text).toBe("Started, without the tech lead and the QA engineer: Add codes");
     expect(eventLine(event({ type: "stage.started", stage: "planning" }))).toEqual({ text: "Stage: planning", loud: true });
     expect(eventLine(event({ type: "agent.called", role: "tech_lead", agent: "tech-lead", kind: "task_plan", attempt: 2 }))?.text).toBe("  tech-lead is writing the plan (attempt 2)");

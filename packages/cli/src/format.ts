@@ -15,7 +15,7 @@ const TOOL_VERBS: Record<string, string> = {
 export function describe(event: RunEvent): string | null {
   switch (event.type) {
     case "run.started":
-      return `RUN    "${event.request.title}" with ${event.alone === true ? "one agent alone" : `${event.developers} developer${event.developers === 1 ? "" : "s"}`}${event.without === undefined || event.without.length === 0 ? "" : `, without its ${listed(event.without.map((role) => ROLES[role].title.replace(/^[A-Z][a-z]/, (first) => first.toLowerCase())))}`}${event.by === undefined ? "" : `, started by the standing order "${event.by}"`}`;
+      return `RUN    "${event.request.title}" with ${event.harness === "aider" ? "Aider" : event.alone === true ? "one agent alone" : `${event.developers} developer${event.developers === 1 ? "" : "s"}`}${event.without === undefined || event.without.length === 0 ? "" : `, without its ${listed(event.without.map((role) => ROLES[role].title.replace(/^[A-Z][a-z]/, (first) => first.toLowerCase())))}`}${event.by === undefined ? "" : `, started by the standing order "${event.by}"`}`;
     case "stage.started":
       return `STAGE  ${event.stage}`;
     case "stage.skipped":

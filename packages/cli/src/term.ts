@@ -475,7 +475,7 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     case "run.started":
       return {
         text:
-          `Started${event.by === undefined ? "" : ` by the standing order "${oneLine(event.by)}"`}${event.alone === true ? ", one agent alone" : ""}` +
+          `Started${event.by === undefined ? "" : ` by the standing order "${oneLine(event.by)}"`}${event.alone === true ? ", one agent alone" : ""}${event.harness === "aider" ? ", by Aider" : ""}` +
           `${event.without === undefined || event.without.length === 0 ? "" : `, without ${roleNames(event.without)}`}: ${oneLine(event.request.title)}`,
       };
     case "run.resumed":

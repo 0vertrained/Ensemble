@@ -29,6 +29,12 @@ describe("the case file built from a run's events", () => {
     for (const odd of ["", 7, null]) expect(buildDocument(events.map((event) => (event.type === "run.started" ? ({ ...event, by: odd } as unknown as RunEvent) : event)))).not.toHaveProperty("by");
   });
 
+  it("says when Aider did the run, as a benchmark's measure of the team against another harness", () => {
+    expect(buildDocument(events)).not.toHaveProperty("harness");
+    expect(buildDocument(events.map((event) => (event.type === "run.started" ? { ...event, harness: "aider" as const } : event))).harness).toBe("aider");
+    expect(buildDocument(events.map((event) => (event.type === "run.started" ? ({ ...event, harness: "other" } as unknown as RunEvent) : event)))).not.toHaveProperty("harness");
+  });
+
   it("says which roles a benchmark left off the team, and nothing for a whole team", () => {
     expect(buildDocument(events)).not.toHaveProperty("without");
     expect(buildDocument(events.map((event) => (event.type === "run.started" ? { ...event, without: ["reviewer" as const] } : event))).without).toEqual(["reviewer"]);

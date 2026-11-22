@@ -154,6 +154,8 @@ export interface RunDocument {
   alone?: true;
   /** Roles left off the team, as a benchmark does to see what each is worth. */
   without?: RoleId[];
+  /** Another harness did the run, as a benchmark's measure of the team against it. */
+  harness?: "aider";
   status: "running" | "awaiting_approval" | "succeeded" | "failed" | "escalated" | "rejected";
   reason?: string;
   /** Why a run that stopped short ended, where the log says so in a form the page can explain. */
@@ -302,6 +304,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         if (typeof event.by === "string" && event.by !== "") doc.by = event.by;
         if (event.alone === true) doc.alone = true;
         if (event.without !== undefined && event.without.length > 0) doc.without = [...event.without];
+        if (event.harness === "aider") doc.harness = "aider";
         if (event.limits) doc.limits = event.limits;
         if (event.models) doc.models = event.models;
         if (event.trial === true) doc.trials = true;

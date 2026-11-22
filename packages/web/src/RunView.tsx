@@ -1679,6 +1679,13 @@ export function RunView({ id }: { id: string }) {
             </Labelled>
           </p>
         )}
+        {doc.harness === "aider" && (
+          <p className="facts-note">
+            <Labelled name="Aider">
+              Aider, the open-source pair programmer, did this run as the benchmark&apos;s measure of the team against another harness, with the model that writes the team&apos;s code and the team&apos;s budget. Its calls to the model, its test runs and the files it changed are in this log. What it said to the model is kept beside the log, in aider.chat.md.
+            </Labelled>
+          </p>
+        )}
         {doc.without !== undefined && (
           <p className="facts-note">
             <Labelled name="Without">
