@@ -24,6 +24,7 @@ import {
   languagesHere,
   CREW_WORDS,
   checkKey,
+  crewsFrom,
   fetchSource,
   loadBenchmark,
   machineOf,
@@ -85,13 +86,18 @@ const USAGE = `ensemble <command>
         defect and three correct ones. Reports defects caught and false alarms.
         Takes the same model flags as run.
 
-  bench --out <path> [--tasks <dir>] [--only <id,id>] [--parallel <n>] [--max-calls <n>] [--no-desks] [--team <who>] [--roles <dir>] [--who team|alone|both]
+  bench --out <path> [--tasks <dir>] [--only <id,id>] [--parallel <n>] [--max-calls <n>] [--no-desks] [--team <who>] [--roles <dir>] [--who <crews>] [--repeats <n>]
         Run the team on every benchmark task and score each result with checks
         the team never sees. --who alone gives each task to one agent working
         alone instead, with the same model, tools and budget, and --who both
-        gives it to each, on copies of their own, to compare. --only takes
-        task names, where * stands for any run of characters. Takes the same
-        model flags as run.
+        gives it to each, on copies of their own, to compare. --who roles
+        gives it to the team and then to the team without each role in turn
+        (without-tech_lead, without-reviewer, without-qa, without-security,
+        without-release, which can also be named one by one), to see what
+        each role is worth; it is clearest with --team whole. --repeats 3
+        has each do each task three times, each time on a fresh copy, and
+        says how often each was solved. --only takes task names, where *
+        stands for any run of characters. Takes the same model flags as run.
 
   fetch-tasks [--tasks <dir>] [--only <id,id>]
         Fetch the projects that benchmark tasks take from public repositories:
@@ -320,14 +326,6 @@ function teamFlag(value: string | undefined): TeamConfigInput["team"] {
   return value;
 }
 
-/** Who does each benchmark task: the team, one agent alone, or both in turn. */
-function whoFlag(value: string | undefined): Crew[] {
-  if (value === undefined || value === "team") return ["team"];
-  if (value === "alone") return ["alone"];
-  if (value === "both") return ["team", "alone"];
-  throw new Error('--who is "team", "alone" or "both"');
-}
-
 function positiveInt(value: string | undefined, flag: string): number | undefined {
   if (value === undefined) return undefined;
   const n = Number(value);
@@ -476,8 +474,11 @@ async function bench(argv: string[]): Promise<number> {
       // without them say what they are worth.
       roles: { type: "string" },
       // Who does each task: the team, one agent alone with the same model, tools and budget, or both, each on a
-      // copy of its own. Both is the comparison that says whether the team is worth what it costs.
+      // copy of its own. Both is the comparison that says whether the team is worth what it costs. "roles" is
+      // the team and then the team without each role in turn, which says what each role is worth.
       who: { type: "string" },
+      // How many times each crew does each task. A model does not do the same work the same way twice.
+      repeats: { type: "string" },
       ...MODEL_FLAGS,
     },
   });
@@ -490,42 +491,47 @@ async function bench(argv: string[]): Promise<number> {
   const settings = modelSettings(values);
   const maxCalls = positiveInt(values["max-calls"], "--max-calls");
   const benchTeam = teamFlag(values.team);
-  const crews = whoFlag(values.who);
+  const crews = crewsFrom(values.who);
+  const repeats = positiveInt(values.repeats, "--repeats") ?? 1;
   console.log(
     `BENCHMARK  ${tasks.length} task(s), models ${describeModels(settings)} at ${baseUrl}\n` +
       `Who        ${crews.map((crew) => CREW_WORDS[crew]).join(", then ")}${crews.length > 1 ? ", each task on a copy of its own" : ""}\n` +
+      (repeats > 1 ? `Repeats    each task ${repeats} times${crews.length > 1 ? " by each" : ""}, each time on a fresh copy\n` : "") +
       `Isolation  ${await isolation()}\n`,
   );
 
-  // The team's work on a task is kept where it always was. One agent's is kept beside it.
-  const named = (id: string, crew: Crew): string => (crew === "team" ? id : `${id}-${crew}`);
-  const folder = async (id: string, crew: Crew): Promise<string> => {
-    const dir = path.join(out, named(id, crew));
+  // The team's first go at a task is kept where it always was. Anyone else's is kept beside it, and so is every
+  // later go, numbered.
+  const named = (id: string, crew: Crew, round: number): string => `${crew === "team" ? id : `${id}-${crew}`}${round > 1 ? `-${round}` : ""}`;
+  const folder = async (id: string, crew: Crew, round: number): Promise<string> => {
+    const dir = path.join(out, named(id, crew, round));
     await mkdir(dir, { recursive: true });
     return dir;
   };
-  for (const { task } of tasks) for (const crew of crews) await folder(task.id, crew);
+  for (let round = 1; round <= repeats; round++) for (const { task } of tasks) for (const crew of crews) await folder(task.id, crew, round);
 
   const report = await runBenchmark({
     tasks,
     provider,
     config: { ...settings, ...(maxCalls === undefined ? {} : { budget: { maxModelCalls: maxCalls } }), ...(values["no-desks"] ? { trial: false, commands: false } : {}), ...(benchTeam === undefined ? {} : { team: benchTeam }) },
     crews,
+    repeats,
     parallel: positiveInt(values.parallel, "--parallel") ?? 1,
     ...(values.roles === undefined ? {} : { instructions: await readInstructions(path.resolve(values.roles)) }),
-    storeFor: (task, crew) => new JsonlEventStore(path.join(out, named(task.id, crew), "events.jsonl")),
-    onEvent: (task, event, crew) => {
+    storeFor: (task, crew, round) => new JsonlEventStore(path.join(out, named(task.id, crew, round), "events.jsonl")),
+    onEvent: (task, event, crew, round) => {
       // Tasks run side by side, so every line says which one it belongs to. Plans are long and are in the log.
       const line = event.type === "approval.requested" ? null : describe(event);
-      if (line !== null) console.log(`[${named(task.id, crew)}] ${line}`);
+      if (line !== null) console.log(`[${named(task.id, crew, round)}] ${line}`);
     },
     // Saved as each task finishes, so a benchmark that is cut short still leaves what it had.
     onResult: async (result, diff) => {
-      const dir = await folder(result.id, result.crew);
+      const round = result.round ?? 1;
+      const dir = await folder(result.id, result.crew, round);
       await writeFile(path.join(dir, "result.json"), JSON.stringify(result, null, 2) + "\n", "utf8");
       await writeFile(path.join(dir, "changes.diff"), diff === "" ? "" : `${diff}\n`, "utf8");
       const passed = result.checks.filter((c) => c.passed).length;
-      console.log(`[${named(result.id, result.crew)}] SCORED ${passed}/${result.checks.length} hidden checks passed; the run itself ${result.status}`);
+      console.log(`[${named(result.id, result.crew, round)}] SCORED ${passed}/${result.checks.length} hidden checks passed; the run itself ${result.status}`);
     },
   });
 

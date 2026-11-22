@@ -1,9 +1,10 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   MemoryEventStore,
+  crewsFrom,
   ScriptedProvider,
   loadBenchmark,
   runBenchmark,
@@ -80,6 +81,16 @@ const wrongButSelfConsistent = (): Record<string, ScriptedReply[]> => {
   suite.files[0]!.content = suite.files[0]!.content.replace("900", "800");
   return { "change_set:T-1": [change], test_suite: [base["test_suite"]?.[0] as ScriptedReply, suite] };
 };
+
+describe("who does the benchmark's work", () => {
+  it("is the team, one agent alone, both, the team without each role in turn, or crews named one by one", () => {
+    expect(crewsFrom(undefined)).toEqual(["team"]);
+    expect(crewsFrom("both")).toEqual(["team", "alone"]);
+    expect(crewsFrom("roles")).toEqual(["team", "without-tech_lead", "without-reviewer", "without-qa", "without-security", "without-release"]);
+    expect(crewsFrom(" team, without-qa ,alone,team")).toEqual(["team", "without-qa", "alone"]);
+    expect(() => crewsFrom("without-architect")).toThrow(/^who does the work is "team", "alone", "both", "roles", or "without-tech_lead", .* not "without-architect"$/);
+  });
+});
 
 describe("the benchmark", () => {
   it("says what desks did, and says so when it was run without them", async () => {
@@ -226,6 +237,81 @@ describe("the benchmark", () => {
     expect(said).toContain("Reported  one agent alone called 1 of 1 runs a success; 1 of those failed a hidden check");
     expect(said).toContain("WRONG   discount: 1/2 checks, run succeeded, 1 calls");
     expect(said).not.toContain("Desks");
+  });
+
+  it("gives each task to the team and to the team without a role, and says what leaving it off did", async () => {
+    const { tasks } = await fixture();
+    const report = await runBenchmark({
+      tasks,
+      provider: new ScriptedProvider(shopScript()),
+      config: { models: { fast: "small", strong: "large" }, team: "whole", trial: false, commands: false },
+      crews: ["team", "without-reviewer"],
+    });
+    const [team, without] = report.tasks;
+    expect([team?.crew, without?.crew]).toEqual(["team", "without-reviewer"]);
+    expect([team?.solved, without?.solved]).toEqual([true, true]);
+    // Two changes, each read by a reviewer on the team, and by nobody without one.
+    expect((team?.modelCalls ?? 0) - (without?.modelCalls ?? 0)).toBe(2);
+    const said = summarizeBenchmark(report);
+    const fewer = Math.round((((report.by["without-reviewer"]?.tokens ?? 0) - (report.by.team?.tokens ?? 0)) / (report.by.team?.tokens ?? 1)) * 100);
+    expect(fewer).toBeLessThan(0);
+    expect(said).toContain("Who       the team, then the team without its reviewer, each on a fresh copy of each task");
+    expect(said).toContain(`(0 points of runs solved, \u2212${-fewer}% tokens, against the team)`);
+    expect(said).toContain("    the team without its reviewer  SOLVED  2/2 checks, run succeeded");
+  });
+
+  it("does each task as many times as it is asked, each on a fresh copy, and says how often each was solved", async () => {
+    const { tasks } = await fixture();
+    const right = shopScript()["change_set:T-1"]?.[0] as { files: { content: string }[] };
+    const wrong = structuredClone(right);
+    wrong.files[0]!.content = wrong.files[0]!.content.replace("0.1", "0.2");
+    const report = await runBenchmark({
+      tasks,
+      // One go at the module a round: right, wrong, right. Every other reply is the same each time.
+      provider: new ScriptedProvider({ ...shopScript(), "change_set:T-1": [right, wrong, right] }),
+      config: { models: { fast: "small", strong: "large" }, team: "whole", trial: false, commands: false },
+      repeats: 3,
+    });
+    expect(report.repeats).toBe(3);
+    expect(report.tasks.map((run) => [run.round, run.solved])).toEqual([
+      [1, true],
+      [2, false],
+      [3, true],
+    ]);
+    expect(report.summary).toMatchObject({ scored: 3, solved: 2, tasks: 1, always: 0, never: 0, sometimes: 1 });
+    expect(report.summary.rate).toBeCloseTo(2 / 3);
+    const said = summarizeBenchmark(report);
+    expect(said).toContain("Repeats   every task 3 times, each time on a fresh copy");
+    expect(said).toContain("Solved    2 of 3 runs (every hidden check passed)");
+    expect(said).toContain("Share     67% of each task's runs on average; 0 task(s) solved every time, 0 never, 1 some of the times");
+    expect(said).toContain("  2/3     discount: solved 2 of 3 runs; on average");
+    expect(said).toContain("            failed: SAVE10 takes ten percent off (in 1 of 3)");
+  });
+
+  it("says how sure the share solved is from how much the tasks differ, not from how many runs there were", async () => {
+    const { root, tasks } = await fixture();
+    // A second task on the same project, done right every time, beside the first, done wrong every time.
+    await put(path.join(root, "bench/zz-discount/task.json"), JSON.stringify({ ...JSON.parse(await readFile(path.join(root, "bench/discount/task.json"), "utf8")), id: "zz-discount" }));
+    await put(path.join(root, "bench/zz-discount/hidden/checks/discount.test.js"), HIDDEN);
+    const both = await loadBenchmark(path.join(root, "bench"), root);
+    expect(both.map((one) => one.task.id)).toEqual(["discount", "zz-discount"]);
+    const right = shopScript()["change_set:T-1"]?.[0] as { files: { content: string }[] };
+    const wrong = structuredClone(right);
+    wrong.files[0]!.content = wrong.files[0]!.content.replace("0.1", "0.2");
+    const report = await runBenchmark({
+      tasks: both,
+      // Each round does discount, then zz-discount: wrong for the first, right for the second, both times.
+      provider: new ScriptedProvider({ ...shopScript(), "change_set:T-1": [wrong, right, wrong, right] }),
+      config: { models: { fast: "small", strong: "large" }, team: "whole", trial: false, commands: false },
+      repeats: 2,
+    });
+    expect(report.tasks.map((run) => `${run.id} ${run.round} ${run.solved}`)).toEqual(["discount 1 false", "discount 2 false", "zz-discount 1 true", "zz-discount 2 true"]);
+    // Shares of 0 and 1: half on average, and two tasks that far apart leave it far from sure.
+    expect(report.summary).toMatchObject({ scored: 4, solved: 2, tasks: 2, always: 1, never: 1, sometimes: 0 });
+    expect(report.summary.rate).toBeCloseTo(0.5);
+    expect(report.summary.margin).toBeCloseTo(1.96 * Math.sqrt(0.5 / 2));
+    expect(summarizeBenchmark(report)).toContain("Share     50% of each task's runs on average, give or take 98% over tasks like these; 1 task(s) solved every time, 1 never, 0 some of the times");
+    expect(tasks).toHaveLength(1);
   });
 
   it("refuses a task file that does not fit", async () => {

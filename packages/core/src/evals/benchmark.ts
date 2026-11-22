@@ -25,7 +25,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { unifiedDiff } from "../diff.js";
-import { resolveConfig, runTeam, type TeamConfigInput } from "../engine.js";
+import { ABLATABLE_ROLES, resolveConfig, runTeam, type AblatableRole, type TeamConfigInput } from "../engine.js";
 import { MemoryEventStore, type EventStore, type RunEvent, type RunStatus } from "../events.js";
 import { isTestPath } from "../project.js";
 import { projectRun } from "../projection.js";
@@ -36,8 +36,33 @@ import type { Sandbox } from "../sandbox.js";
 import { isIgnoredPath, Workspace } from "../workspace.js";
 import { runSolo } from "./solo.js";
 
-/** Who does a task: the team, or one agent working alone with the same model, tools and budget. */
-export type Crew = "team" | "alone";
+/**
+ * Who does a task: the team, one agent working alone with the same model, tools and budget, or the team with
+ * one role left off, which says what that role is worth.
+ */
+export type Crew = "team" | "alone" | `without-${AblatableRole}`;
+
+/** Each role a team can be run without, as the crew that leaves it off. */
+export const WITHOUT_EACH: readonly Crew[] = ABLATABLE_ROLES.map((role) => `without-${role}` as const);
+
+/** The role a crew leaves off the team, if it leaves one off. */
+export const leftOff = (crew: Crew): AblatableRole | undefined => (crew.startsWith("without-") ? (crew.slice("without-".length) as AblatableRole) : undefined);
+
+/**
+ * The crews a person asked for: "team", "alone", "both" for the two of them, "roles" for the team and then the
+ * team without each role in turn, or crews named one by one and separated by commas.
+ */
+export function crewsFrom(who: string | undefined): Crew[] {
+  const asked = (who ?? "").split(",").map((one) => one.trim()).filter((one) => one !== "");
+  if (asked.length === 0) return ["team"];
+  const crews = asked.flatMap((one): Crew[] => {
+    if (one === "both") return ["team", "alone"];
+    if (one === "roles") return ["team", ...WITHOUT_EACH];
+    if (one === "team" || one === "alone" || (WITHOUT_EACH as readonly string[]).includes(one)) return [one as Crew];
+    throw new Error(`who does the work is "team", "alone", "both", "roles", or ${WITHOUT_EACH.map((crew) => `"${crew}"`).join(", ")}, not "${one}"`);
+  });
+  return [...new Set(crews)];
+}
 
 const Check = z.object({
   /** What the check establishes, in words a person scanning the report can use. */
@@ -134,6 +159,8 @@ export interface BenchmarkTaskResult {
   id: string;
   /** Who did the task. */
   crew: Crew;
+  /** Which time this crew did this task, counting from 1. Absent from reports written before tasks were done more than once. */
+  round?: number;
   kind: BenchmarkTask["kind"];
   title: string;
   /** For a task taken from a public repository: the repository, and where the real change was asked for or made. */
@@ -166,8 +193,20 @@ export interface BenchmarkSummary {
   trials: number;
   trialsFailed: number;
   commands: number;
+  /** Runs that were scored, and how many of them solved their task. With one run a task, these are tasks. */
   scored: number;
   solved: number;
+  /**
+   * Over the tasks that were scored: how many, the share of its runs each solved on average, and how far either
+   * side of that share the true one may lie for tasks like these, at 95%. Absent from older reports.
+   */
+  tasks?: number;
+  rate?: number;
+  margin?: number;
+  /** Tasks solved every time they were run, never, and some of the times. */
+  always?: number;
+  never?: number;
+  sometimes?: number;
   reportedSuccess: number;
   overclaimed: number;
   checksPassed: number;
@@ -184,6 +223,8 @@ export interface BenchmarkReport {
   desks: { trial: boolean; commands: boolean };
   /** Who did the tasks, in the order they were given each one. */
   crews: Crew[];
+  /** How many times each crew did each task. Absent from reports written before tasks were done more than once. */
+  repeats?: number;
   tasks: BenchmarkTaskResult[];
   /** What the first of the crews did over all tasks: the team's, wherever it took part. */
   summary: BenchmarkSummary;
@@ -386,9 +427,9 @@ export interface BenchmarkOptions {
   crews?: readonly Crew[];
   /** Tasks run at the same time. */
   parallel?: number;
-  /** Where each task's event log goes, for each crew that does it. Defaults to memory. */
-  storeFor?: (task: BenchmarkTask, crew: Crew) => EventStore;
-  onEvent?: (task: BenchmarkTask, event: RunEvent, crew: Crew) => void;
+  /** Where each task's event log goes, for each crew that does it, each time it does it. Defaults to memory. */
+  storeFor?: (task: BenchmarkTask, crew: Crew, round: number) => EventStore;
+  onEvent?: (task: BenchmarkTask, event: RunEvent, crew: Crew, round: number) => void;
   /** Called with each task's result, and a diff of what the team changed, as soon as it is scored. */
   onResult?: (result: BenchmarkTaskResult, diff: string) => void | Promise<void>;
   /**
@@ -398,6 +439,11 @@ export interface BenchmarkOptions {
   instructions?: RoleInstructions;
   /** Where the commands of every task run. Left out, in the sandbox this machine has. */
   sandbox?: Sandbox;
+  /**
+   * How many times each crew does each task, each time on a fresh copy. A model does not do the same work the
+   * same way twice, so one run of a task says little about the next.
+   */
+  repeats?: number;
   now?: () => Date;
 }
 
@@ -431,11 +477,12 @@ const empty = (loaded: LoadedTask, crew: Crew, status: BenchmarkTaskResult["stat
   filesChanged: [],
 });
 
-async function runOne(loaded: LoadedTask, crew: Crew, options: BenchmarkOptions): Promise<{ result: BenchmarkTaskResult; diff: string }> {
-  if (!(await exists(loaded.base))) return { result: empty(loaded, crew, "skipped", notHere(loaded)), diff: "" };
+async function runOne(loaded: LoadedTask, crew: Crew, round: number, options: BenchmarkOptions): Promise<{ result: BenchmarkTaskResult; diff: string }> {
+  if (!(await exists(loaded.base))) return { result: { ...empty(loaded, crew, "skipped", notHere(loaded)), round }, diff: "" };
   const workspace = await prepareTask(loaded, await mkdtemp(path.join(tmpdir(), `ensemble-bench-${loaded.task.id}-${crew}-`)), options.sandbox);
   try {
-    return await workOn(loaded, crew, options, workspace);
+    const done = await workOn(loaded, crew, round, options, workspace);
+    return { result: { ...done.result, round }, diff: done.diff };
   } finally {
     // What it came to is in the result and the diff. A real project, installed and built, takes room a long
     // benchmark cannot spare.
@@ -444,7 +491,7 @@ async function runOne(loaded: LoadedTask, crew: Crew, options: BenchmarkOptions)
   }
 }
 
-async function workOn(loaded: LoadedTask, crew: Crew, options: BenchmarkOptions, workspace: Workspace): Promise<{ result: BenchmarkTaskResult; diff: string }> {
+async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: BenchmarkOptions, workspace: Workspace): Promise<{ result: BenchmarkTaskResult; diff: string }> {
   const { task } = loaded;
   if (task.source !== undefined && !workspace.isolated) return { result: empty(loaded, crew, "skipped", NEEDS_ISOLATION), diff: "" };
   const started = Date.now();
@@ -455,7 +502,7 @@ async function workOn(loaded: LoadedTask, crew: Crew, options: BenchmarkOptions,
   const before = await snapshot(workspace);
   const tests = await keepTests(loaded, workspace);
 
-  const store = options.storeFor?.(task, crew) ?? new MemoryEventStore();
+  const store = options.storeFor?.(task, crew, round) ?? new MemoryEventStore();
   const given = {
     request: { title: task.title, body: task.body },
     workspace,
@@ -472,10 +519,18 @@ async function workOn(loaded: LoadedTask, crew: Crew, options: BenchmarkOptions,
     },
     project: reading.facts,
     ...(options.instructions === undefined ? {} : { instructions: options.instructions }),
-    ...(options.onEvent === undefined ? {} : { onEvent: (event: RunEvent) => options.onEvent?.(task, event, crew) }),
+    ...(options.onEvent === undefined ? {} : { onEvent: (event: RunEvent) => options.onEvent?.(task, event, crew, round) }),
     ...(options.now === undefined ? {} : { now: options.now }),
   };
-  const run = crew === "alone" ? await runSolo(given) : await runTeam({ ...given, approve: async () => ({ approved: true, by: "benchmark" }) });
+  const without = leftOff(crew);
+  const run =
+    crew === "alone"
+      ? await runSolo(given)
+      : await runTeam({
+          ...given,
+          ...(without === undefined ? {} : { config: { ...given.config, without: [without] } }),
+          approve: async () => ({ approved: true, by: "benchmark" }),
+        });
 
   // What the team changed outside the tests, taken before scoring puts the tests back.
   const after = await snapshot(workspace);
@@ -515,42 +570,58 @@ async function workOn(loaded: LoadedTask, crew: Crew, options: BenchmarkOptions,
   return { result, diff };
 }
 
-/** What a crew did over its tasks. */
-function summarize(tasks: readonly BenchmarkTaskResult[]): BenchmarkSummary {
-  const scored = tasks.filter((t) => t.checks.length > 0);
+/** What a crew did over its runs, and over its tasks: one run a task, or several. */
+function summarize(runs: readonly BenchmarkTaskResult[]): BenchmarkSummary {
+  const scored = runs.filter((t) => t.checks.length > 0);
+  // Each task's share of its runs that solved it. Tasks, not runs, are what the work is drawn from, so how sure
+  // the overall share is comes from how much the tasks differ, and a task done five times counts once.
+  const byTask = new Map<string, boolean[]>();
+  for (const run of scored) byTask.set(run.id, [...(byTask.get(run.id) ?? []), run.solved]);
+  const shares = [...byTask.values()].map((solved) => solved.filter(Boolean).length / solved.length);
+  const rate = shares.length === 0 ? 0 : shares.reduce((sum, share) => sum + share, 0) / shares.length;
+  const variance = shares.length < 2 ? 0 : shares.reduce((sum, share) => sum + (share - rate) ** 2, 0) / (shares.length - 1);
   return {
-    trials: tasks.reduce((sum, t) => sum + t.trials.made, 0),
-    trialsFailed: tasks.reduce((sum, t) => sum + t.trials.failed, 0),
-    commands: tasks.reduce((sum, t) => sum + t.commands, 0),
+    trials: runs.reduce((sum, t) => sum + t.trials.made, 0),
+    trialsFailed: runs.reduce((sum, t) => sum + t.trials.failed, 0),
+    commands: runs.reduce((sum, t) => sum + t.commands, 0),
     scored: scored.length,
     solved: scored.filter((t) => t.solved).length,
+    tasks: byTask.size,
+    rate,
+    margin: shares.length < 2 ? 0 : 1.96 * Math.sqrt(variance / shares.length),
+    always: shares.filter((share) => share === 1).length,
+    never: shares.filter((share) => share === 0).length,
+    sometimes: shares.filter((share) => share > 0 && share < 1).length,
     reportedSuccess: scored.filter((t) => t.status === "succeeded").length,
     overclaimed: scored.filter((t) => t.overclaimed).length,
     checksPassed: scored.reduce((sum, t) => sum + t.checks.filter((c) => c.passed).length, 0),
     checksTotal: scored.reduce((sum, t) => sum + t.checks.length, 0),
-    modelCalls: tasks.reduce((sum, t) => sum + t.modelCalls, 0),
-    tokens: tasks.reduce((sum, t) => sum + t.tokens, 0),
-    durationSec: tasks.reduce((sum, t) => sum + t.durationSec, 0),
+    modelCalls: runs.reduce((sum, t) => sum + t.modelCalls, 0),
+    tokens: runs.reduce((sum, t) => sum + t.tokens, 0),
+    durationSec: runs.reduce((sum, t) => sum + t.durationSec, 0),
   };
 }
 
 export async function runBenchmark(options: BenchmarkOptions): Promise<BenchmarkReport> {
   const startedAt = (options.now?.() ?? new Date()).toISOString();
   const crews: Crew[] = options.crews === undefined || options.crews.length === 0 ? ["team"] : [...new Set(options.crews)];
+  const repeats = Math.max(1, Math.floor(options.repeats ?? 1));
   const results = new Map<string, BenchmarkTaskResult>();
-  // Each crew does each task on a copy of its own. A task's crews are next to each other in the queue, so a
-  // benchmark that is cut short leaves pairs to compare.
-  const queue = options.tasks.flatMap((loaded) => crews.map((crew) => ({ loaded, crew })));
+  // Each crew does each task on a copy of its own, every time. One round of every task by every crew comes
+  // before the next, and a task's crews are next to each other in it, so a benchmark that is cut short leaves
+  // whole rounds and pairs to compare.
+  const queue = Array.from({ length: repeats }, (_, index) => index + 1).flatMap((round) => options.tasks.flatMap((loaded) => crews.map((crew) => ({ loaded, crew, round }))));
   const worker = async (): Promise<void> => {
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-      const { result, diff } = await runOne(next.loaded, next.crew, options);
-      results.set(`${next.crew}/${next.loaded.task.id}`, result);
+      const { result, diff } = await runOne(next.loaded, next.crew, next.round, options);
+      results.set(`${next.round}/${next.crew}/${next.loaded.task.id}`, result);
       await options.onResult?.(result, diff);
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, options.parallel ?? 1) }, worker));
 
-  const tasks = options.tasks.flatMap((t) => crews.flatMap((crew) => results.get(`${crew}/${t.task.id}`) ?? []));
+  const rounds = Array.from({ length: repeats }, (_, index) => index + 1);
+  const tasks = options.tasks.flatMap((t) => crews.flatMap((crew) => rounds.flatMap((round) => results.get(`${round}/${crew}/${t.task.id}`) ?? [])));
   const given = resolveConfig(options.config);
   const by: Partial<Record<Crew, BenchmarkSummary>> = {};
   for (const crew of crews) by[crew] = summarize(tasks.filter((t) => t.crew === crew));
@@ -563,34 +634,71 @@ export async function runBenchmark(options: BenchmarkOptions): Promise<Benchmark
     },
     desks: { trial: given.trial, commands: given.commands },
     crews,
+    repeats,
     tasks,
     summary: by[crews[0] ?? "team"] ?? summarize([]),
     by,
   };
 }
 
+const ROLE_WORDS: Record<AblatableRole, string> = { tech_lead: "tech lead", reviewer: "reviewer", qa: "QA", security: "security reviewer", release: "release engineer" };
+
 /** Who a crew is, in words. */
-export const CREW_WORDS: Record<Crew, string> = { team: "the team", alone: "one agent alone" };
+export const CREW_WORDS: Record<Crew, string> = {
+  team: "the team",
+  alone: "one agent alone",
+  ...(Object.fromEntries(ABLATABLE_ROLES.map((role) => [`without-${role}`, `the team without its ${ROLE_WORDS[role]}`])) as Record<`without-${AblatableRole}`, string>),
+};
 
 const minutes = (seconds: number): string => (seconds < 120 ? `${seconds} s` : `${Math.round(seconds / 60)} min`);
+const percent = (share: number): string => `${Math.round(share * 100)}%`;
 
-/** How one crew did on one task: a word for it, the rest of its line, and the checks it failed. */
-function taskLine(task: BenchmarkTaskResult): { verdict: string; rest: string; failed: string[] } {
-  if (task.checks.length === 0) return { verdict: "--    ", rest: `${task.status} (${task.reason ?? "no reason given"})`, failed: [] };
-  const passed = task.checks.filter((c) => c.passed).length;
+/** How one crew did on one task, in one run or over several: a word for it, the rest of its line, and the checks it failed. */
+function taskLine(runs: readonly BenchmarkTaskResult[]): { verdict: string; rest: string; failed: string[] } {
+  const scored = runs.filter((run) => run.checks.length > 0);
+  const first = runs[0];
+  if (first === undefined) return { verdict: "--    ", rest: "not run", failed: [] };
+  if (scored.length === 0) return { verdict: "--    ", rest: `${first.status} (${first.reason ?? "no reason given"})`, failed: [] };
+  const average = (of: (run: BenchmarkTaskResult) => number): number => Math.round(scored.reduce((sum, run) => sum + of(run), 0) / scored.length);
   // One agent has no review to send work back from: what it went round on is the tests.
-  const rework = task.crew === "alone" ? `${task.testRuns} test run(s)` : `${task.reworkRounds} rework round(s)`;
+  const rework = (run: BenchmarkTaskResult): number => (run.crew === "alone" ? run.testRuns : run.reworkRounds);
+  const reworkWords = first.crew === "alone" ? "test run(s)" : "rework round(s)";
+  if (runs.length === 1) {
+    const passed = first.checks.filter((c) => c.passed).length;
+    return {
+      verdict: first.solved ? "SOLVED" : first.overclaimed ? "WRONG " : "FAILED",
+      rest: `${passed}/${first.checks.length} checks, run ${first.status}, ${first.modelCalls} calls, ${first.tokens} tokens, ${rework(first)} ${reworkWords}`,
+      failed: first.checks.filter((c) => !c.passed).map((c) => c.name),
+    };
+  }
+  const solved = scored.filter((run) => run.solved).length;
+  const wrong = scored.filter((run) => run.overclaimed).length;
+  // A check that failed in any run is named, with how many runs it failed in.
+  const failedIn = new Map<string, number>();
+  for (const run of scored) for (const check of run.checks) if (!check.passed) failedIn.set(check.name, (failedIn.get(check.name) ?? 0) + 1);
   return {
-    verdict: task.solved ? "SOLVED" : task.overclaimed ? "WRONG " : "FAILED",
-    rest: `${passed}/${task.checks.length} checks, run ${task.status}, ${task.modelCalls} calls, ${task.tokens} tokens, ${rework}`,
-    failed: task.checks.filter((c) => !c.passed).map((c) => c.name),
+    verdict: `${solved}/${scored.length}`.padEnd(6),
+    rest:
+      `solved ${solved} of ${scored.length} runs${wrong === 0 ? "" : `, ${wrong} called a success and wrong`}` +
+      `${scored.length < runs.length ? `, ${runs.length - scored.length} not scored` : ""}; on average ${average((run) => run.modelCalls)} calls, ` +
+      `${average((run) => run.tokens)} tokens, ${average(rework)} ${reworkWords}`,
+    failed: [...failedIn].map(([name, count]) => `${name} (in ${count} of ${scored.length})`),
   };
+}
+
+/** How sure the share of tasks solved is, in words, for a summary over several runs or several tasks. */
+function shareLine(of: BenchmarkSummary): string {
+  if (of.rate === undefined || of.tasks === undefined || of.tasks === 0) return "";
+  // How far the share may be off can only be told from how much tasks differ, and one task cannot differ.
+  return `${percent(of.rate)} of each task's runs on average${of.tasks < 2 ? "" : `, give or take ${percent(of.margin ?? 0)} over tasks like these`}`;
 }
 
 export function summarizeBenchmark(report: BenchmarkReport): string {
   const { summary } = report;
   // A report written before there was anyone but the team says nothing of who did the work.
   const crews: readonly Crew[] = report.crews ?? ["team"];
+  const repeats = report.repeats ?? 1;
+  const runsWord = repeats > 1 ? "runs" : "tasks";
   const roles = Object.entries(report.models.roles).map(([role, model]) => ` ${role}=${model}`);
   const desks =
     // The same benchmark with desks off is the comparison that says what they bought.
@@ -599,21 +707,27 @@ export function summarizeBenchmark(report: BenchmarkReport): string {
         `${report.desks.commands ? `${summary.commands} command(s) run by developers` : "no commands for developers"}`
       : `Desks     off: no change was tried before review, and developers ran no commands`;
   const lines = [`Models    strong=${report.models.strong} fast=${report.models.fast}${roles.join("")}`];
+  const ids = [...new Set(report.tasks.map((task) => task.id))];
+  const runsOf = (id: string, crew: Crew): BenchmarkTaskResult[] => report.tasks.filter((one) => one.id === id && one.crew === crew);
 
   if (crews.length === 1) {
-    const who = CREW_WORDS[crews[0] ?? "team"];
+    const crew = crews[0] ?? "team";
+    const who = CREW_WORDS[crew];
+    const share = shareLine(summary);
     lines.push(
-      ...(crews[0] === "team" ? [] : [`Who       ${who}, with the same model, tools and budget a team would have`]),
-      `Solved    ${summary.solved} of ${summary.scored} tasks (every hidden check passed)`,
+      ...(crew === "team" ? [] : [`Who       ${who}, with the same model, tools and budget a team would have`]),
+      ...(repeats > 1 ? [`Repeats   every task ${repeats} times, each time on a fresh copy`] : []),
+      `Solved    ${summary.solved} of ${summary.scored} ${runsWord} (every hidden check passed)`,
+      ...(repeats > 1 && share !== "" ? [`Share     ${share}; ${summary.always ?? 0} task(s) solved every time, ${summary.never ?? 0} never, ${summary.sometimes ?? 0} some of the times`] : []),
       `Checks    ${summary.checksPassed} of ${summary.checksTotal} passed`,
       `Reported  ${who} called ${summary.reportedSuccess} of ${summary.scored} runs a success; ${summary.overclaimed} of those failed a hidden check`,
       `Cost      ${summary.modelCalls} model calls, ${summary.tokens} tokens`,
-      ...(crews[0] === "team" ? [desks] : []),
+      ...(crew === "alone" ? [] : [desks]),
       "",
     );
-    for (const task of report.tasks) {
-      const { verdict, rest, failed } = taskLine(task);
-      lines.push(`  ${verdict}  ${task.id}: ${rest}`);
+    for (const id of ids) {
+      const { verdict, rest, failed } = taskLine(runsOf(id, crew));
+      lines.push(`  ${verdict}  ${id}: ${rest}`);
       for (const name of failed) lines.push(`            failed: ${name}`);
     }
     return lines.join("\n");
@@ -621,29 +735,40 @@ export function summarizeBenchmark(report: BenchmarkReport): string {
 
   // The comparison: the same tasks, each on a fresh copy, scored by the same checks.
   const width = Math.max(...crews.map((crew) => CREW_WORDS[crew].length));
-  lines.push(`Who       ${crews.map((crew) => CREW_WORDS[crew]).join(", then ")}, each on a fresh copy of each task, with the same model, tools and budget`, "");
+  lines.push(`Who       ${crews.map((crew) => CREW_WORDS[crew]).join(", then ")}, each on a fresh copy of each task, with the same model, tools and budget`);
+  if (repeats > 1) lines.push(`Repeats   every task ${repeats} times by each, each time on a fresh copy`);
+  lines.push("");
+  const team = report.by.team;
   for (const crew of crews) {
     const of = report.by[crew] ?? summary;
+    // Beside the team, a crew that leaves a role off says what leaving it off did: the share of runs that solved
+    // their task, and what it spent.
+    const against =
+      team !== undefined && crew !== "team" && leftOff(crew) !== undefined && team.scored > 0 && of.scored > 0
+        ? ` (${signed(Math.round((of.solved / of.scored - team.solved / team.scored) * 100))} points of runs solved, ${signed(team.tokens === 0 ? 0 : Math.round(((of.tokens - team.tokens) / team.tokens) * 100))}% tokens, against the team)`
+        : "";
     lines.push(
-      `${CREW_WORDS[crew].padEnd(width)}  solved ${of.solved} of ${of.scored}, ${of.checksPassed} of ${of.checksTotal} checks passed, ` +
-        `${of.overclaimed} called a success and wrong, ${of.modelCalls} model calls, ${of.tokens} tokens, ${minutes(of.durationSec)}`,
+      `${CREW_WORDS[crew].padEnd(width)}  solved ${of.solved} of ${of.scored}${repeats > 1 ? " runs" : ""}, ${of.checksPassed} of ${of.checksTotal} checks passed, ` +
+        `${of.overclaimed} called a success and wrong, ${of.modelCalls} model calls, ${of.tokens} tokens, ${minutes(of.durationSec)}${against}`,
     );
+    if (repeats > 1 && shareLine(of) !== "") lines.push(`${" ".repeat(width)}  ${shareLine(of)}`);
   }
-  if (crews.includes("team")) lines.push(desks.replace(/^Desks     /, `${"desks".padEnd(width)}  `));
+  if (crews.some((crew) => crew !== "alone")) lines.push(desks.replace(/^Desks     /, `${"desks".padEnd(width)}  `));
   lines.push("");
-  const ids = [...new Set(report.tasks.map((task) => task.id))];
   for (const id of ids) {
     lines.push(`  ${id}`);
     for (const crew of crews) {
-      const task = report.tasks.find((one) => one.id === id && one.crew === crew);
-      if (task === undefined) {
+      const runs = runsOf(id, crew);
+      if (runs.length === 0) {
         lines.push(`    ${CREW_WORDS[crew].padEnd(width)}  not run`);
         continue;
       }
-      const { verdict, rest, failed } = taskLine(task);
+      const { verdict, rest, failed } = taskLine(runs);
       lines.push(`    ${CREW_WORDS[crew].padEnd(width)}  ${verdict}  ${rest}`);
       for (const name of failed) lines.push(`    ${" ".repeat(width)}    failed: ${name}`);
     }
   }
   return lines.join("\n");
 }
+
+const signed = (n: number): string => (n > 0 ? `+${n}` : n < 0 ? `\u2212${-n}` : "0");
