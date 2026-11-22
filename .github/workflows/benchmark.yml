@@ -8,7 +8,14 @@ name: Benchmark
 # "Who does the work" can give each task to one agent working alone instead,
 # with the same model, tools and budget, or to both, each on a copy of its
 # own: that is the comparison that says whether the team is worth its cost.
-# Both takes about twice as long and spends about twice as much.
+# Both takes about twice as long and spends about twice as much. "The team,
+# and without each role in turn" runs the whole team and then the team
+# without each of five roles, which says what each role is worth: it takes
+# about six times as long.
+#
+# "Times each task" has every task done that many times, each time on a
+# fresh copy. A model does not do the same work the same way twice, so the
+# report then says how often each task was solved, not only whether.
 #
 # Every task runs on a scratch copy. Most are taken from public
 # repositories: each starts from a project just before a real change, and is
@@ -48,6 +55,11 @@ on:
           - "The team"
           - "One agent alone"
           - "Both, to compare"
+          - "The team, and without each role in turn"
+      repeats:
+        description: Times each task is done, each time on a fresh copy
+        required: true
+        default: "1"
       tasks:
         description: Optional. Task names separated by commas, where * stands for any run of characters. Leave empty to run them all
         required: false
@@ -134,6 +146,7 @@ jobs:
           MAX_CALLS: ${{ inputs.max_calls }}
           DESKS: ${{ inputs.desks }}
           WHO: ${{ inputs.who }}
+          REPEATS: ${{ inputs.repeats }}
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/bench"
@@ -141,14 +154,17 @@ jobs:
           desks=""
           case "$DESKS" in Off*) desks="--no-desks" ;; esac
           who="team"
-          case "$WHO" in One*) who="alone" ;; Both*) who="both" ;; esac
+          team=""
+          # Leaving one role off is clearest when every job goes to the whole team, so that is what each crew has.
+          case "$WHO" in One*) who="alone" ;; Both*) who="both" ;; "The team, and"*) who="roles"; team="--team whole" ;; esac
           node packages/cli/dist/main.js bench \
             --tasks benchmarks \
             --out "$RUNNER_TEMP/bench" \
             --only "$ONLY" \
             --parallel "$PARALLEL" \
             --max-calls "$MAX_CALLS" \
-            --who "$who" $desks 2>&1 | tee "$RUNNER_TEMP/bench/console.log"
+            --repeats "$REPEATS" \
+            --who "$who" $team $desks 2>&1 | tee "$RUNNER_TEMP/bench/console.log"
       - name: Say what it came to
         if: always()
         run: |
@@ -187,7 +203,7 @@ jobs:
           MODEL: ${{ inputs.model }}
           STRONG: ${{ inputs.strong_model }}
         run: |
-          solved=$(jq -r 'if ((.crews // ["team"]) | length) > 1 then ([.crews[] as $c | "\($c) \(.by[$c].solved) of \(.by[$c].scored)"] | join(", ")) + " solved" else "\(.summary.solved) of \(.summary.scored) solved" end' out/benchmark.json 2>/dev/null || echo "unfinished")
+          solved=$(jq -r '(if ((.crews // ["team"]) | length) > 1 then ([.crews[] as $c | "\($c) \(.by[$c].solved) of \(.by[$c].scored)"] | join(", ")) + " solved" else "\(.summary.solved) of \(.summary.scored) solved" end) + (if (.repeats // 1) > 1 then ", each task \(.repeats) times" else "" end)' out/benchmark.json 2>/dev/null || echo "unfinished")
           dest="runs/$(date -u +%Y%m%d-%H%M%S)-benchmark${GITHUB_RUN_NUMBER}"
 
           git init -q repo

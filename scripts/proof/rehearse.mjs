@@ -221,5 +221,54 @@ try {
 check("what the workflow publishes says how each crew did", published === "team 0 of 1, alone 0 of 1 solved", published);
 await rm(out, { recursive: true, force: true });
 
+// The benchmark as it is started to see what a role is worth, with each task done twice: the team, and the team
+// without its reviewer, each on fresh copies. What is rehearsed is that both crews do the task each time, that a
+// run without a role says so in its log, and that what it came to is said and published as runs.
+const second = await startStandIn({ seats: { prd: answersAtOnce } });
+const rolesOut = await mkdtemp(path.join(tmpdir(), "ensemble-bench-rehearsal-"));
+const rolesRun = spawn(
+  process.execPath,
+  [path.join(root, "packages", "cli", "dist", "main.js"), "bench", "--who", "team,without-reviewer", "--repeats", "2", "--team", "whole", "--only", "rename", "--out", rolesOut, "--max-calls", "60"],
+  { cwd: root, env: { ...benchEnv, OLLAMA_HOST: second.host }, stdio: ["ignore", "pipe", "pipe"] },
+);
+let rolesSaid = "";
+rolesRun.stdout.on("data", (chunk) => (rolesSaid += chunk));
+rolesRun.stderr.on("data", (chunk) => (rolesSaid += chunk));
+const rolesCode = await new Promise((resolve) => rolesRun.on("exit", resolve));
+await second.stop();
+const readRoles = (file) => readFile(path.join(rolesOut, file), "utf8").then(JSON.parse, () => undefined);
+const keptRoles = async (file) => stat(path.join(rolesOut, file)).then(() => true, () => false);
+check("the team and the team without its reviewer each did the task twice", rolesCode === 0 && rolesSaid.includes("Repeats    each task 2 times by each, each time on a fresh copy"), rolesSaid.slice(-1500));
+check(
+  "each time is kept apart, and numbered after the first",
+  (await keptRoles("rename/events.jsonl")) && (await keptRoles("rename-2/events.jsonl")) && (await keptRoles("rename-without-reviewer/events.jsonl")) && (await keptRoles("rename-without-reviewer-2/events.jsonl")) && (await readRoles("rename-without-reviewer-2/result.json"))?.round === 2,
+);
+const withoutLog = await readFile(path.join(rolesOut, "rename-without-reviewer", "events.jsonl"), "utf8").catch(() => "");
+check("a run without the reviewer says so on its first line, and nobody reviewed it", withoutLog.split("\n")[0].includes('"without":["reviewer"]') && !withoutLog.includes('"gate":"review"') && (await readFile(path.join(rolesOut, "rename", "events.jsonl"), "utf8").catch(() => "")).includes('"gate":"review"'), withoutLog.slice(0, 400));
+const rolesReport = await readRoles("benchmark.json");
+check(
+  "both crews were scored every time, and leaving the reviewer off cost fewer calls",
+  rolesReport?.repeats === 2 &&
+    rolesReport.crews?.join() === "team,without-reviewer" &&
+    rolesReport.by?.team?.scored === 2 &&
+    rolesReport.by?.["without-reviewer"]?.scored === 2 &&
+    rolesReport.by?.team?.modelCalls > rolesReport.by?.["without-reviewer"]?.modelCalls,
+  JSON.stringify(rolesReport?.by ?? rolesReport ?? "no report"),
+);
+const rolesSummary = await readFile(path.join(rolesOut, "summary.txt"), "utf8").catch(() => "");
+check(
+  "what it came to is said in runs, with what leaving the reviewer off did",
+  rolesSummary.includes("the team without its reviewer  solved 0 of 2 runs, ") && rolesSummary.includes("(0 points of runs solved, ") && rolesSummary.includes("    the team without its reviewer  0/2     solved 0 of 2 runs"),
+  rolesSummary,
+);
+let publishedRoles = "";
+try {
+  publishedRoles = filter === undefined ? "" : execFileSync("jq", ["-r", filter, path.join(rolesOut, "benchmark.json")], { encoding: "utf8" }).trim();
+} catch (error) {
+  publishedRoles = `jq failed: ${error instanceof Error ? error.message : String(error)}`;
+}
+check("what the workflow publishes says how each crew did over its runs", publishedRoles === "team 0 of 2, without-reviewer 0 of 2 solved, each task 2 times", publishedRoles);
+await rm(rolesOut, { recursive: true, force: true });
+
 console.log(failed ? "\nThe rehearsal failed." : "\nThe rehearsal passed.");
 process.exit(failed ? 1 : 0);
