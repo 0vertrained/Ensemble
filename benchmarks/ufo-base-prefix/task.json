@@ -1,0 +1,29 @@
+{
+  "id": "ufo-base-prefix",
+  "kind": "bugfix",
+  "title": "withBase and withoutBase take a path for its base by its first letters",
+  "body": "withBase and withoutBase treat a path as being under a base whenever it starts with the same characters, so '/admin-dashboard' counts as under the base '/admin/': withBase('/admin-dashboard', '/admin/') returns it unchanged, and withoutBase('/admin-dashboard', '/admin/') gives '/-dashboard'. A path is under a base only when the base, without its trailing slash, is followed in the path by nothing, a '/' or a '?'. So withBase('/admin-dashboard', '/admin/') and withBase('/admin-dashboard', '/admin') give '/admin/admin-dashboard', withBase('/admin/admin-dashboard', '/admin/') and withBase('/admin/dashboard', '/admin/') are unchanged, withoutBase('/admin-dashboard', '/admin/') and withoutBase('/admin-dashboard', '/admin') are unchanged, withoutBase('/admin/admin-dashboard', '/admin/') gives '/admin-dashboard' and withoutBase('/admin/dashboard', '/admin/') gives '/dashboard'. Everything that works today must keep working.",
+  "source": {
+    "repo": "unjs/ufo",
+    "base": "5fb179d51384301ffb66b48e213863a27cadd1ff",
+    "fix": "eb29945470c8629309764f026a36e7f477a9a1ff",
+    "link": "https://github.com/unjs/ufo/pull/313",
+    "license": "MIT"
+  },
+  "setup": "corepack pnpm install --frozen-lockfile",
+  "testCommand": "npx vitest run",
+  "testDir": "test/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "npx vitest run",
+      "original": true
+    },
+    {
+      "name": "A path is under a base only up to a slash, a question mark or its end",
+      "command": "npx vitest run test/base.test.ts"
+    }
+  ]
+}

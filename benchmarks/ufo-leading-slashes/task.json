@@ -1,0 +1,29 @@
+{
+  "id": "ufo-leading-slashes",
+  "kind": "bugfix",
+  "title": "withoutBase can leave a protocol-relative URL",
+  "body": "withoutBase can return a path that starts with two slashes, which a browser reads as a link to another site: withoutBase('/legacy//evil.com', '/legacy') gives '//evil.com'. What is left once the base is taken off should start with exactly one slash, however many it had: '/legacy//evil.com' without '/legacy' or '/legacy/' gives '/evil.com', '/legacy///evil.com' without '/legacy' gives '/evil.com', and '/legacy//' without '/legacy' gives '/'. Everything that works today must keep working.",
+  "source": {
+    "repo": "unjs/ufo",
+    "base": "a7b94e69ff6159de8ddfd4940c90db4708c0d67e",
+    "fix": "5cd9e676711af3f4e4b5398ddf6ca8d52c1c7e1f",
+    "link": "https://github.com/unjs/ufo/pull/335",
+    "license": "MIT"
+  },
+  "setup": "corepack pnpm install --frozen-lockfile",
+  "testCommand": "npx vitest run",
+  "testDir": "test/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "npx vitest run",
+      "original": true
+    },
+    {
+      "name": "What is left after the base starts with one slash",
+      "command": "npx vitest run test/base.test.ts"
+    }
+  ]
+}

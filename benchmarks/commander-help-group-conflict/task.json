@@ -1,0 +1,29 @@
+{
+  "id": "commander-help-group-conflict",
+  "kind": "bugfix",
+  "title": "The help option leaves its group when one of its flags is taken",
+  "body": "When another option takes one of the help option's flags, the help lists the help option with only the flag that is still free, but the help option then loses the group it was given, with .helpGroup() or the command's .optionsGroup(), and is listed under the default Options: heading instead. It should stay in its group. With program.option('-h, --host <host>') and program.addHelpOption(new Option('-h, --help', 'display help').helpGroup('Information:')), the help lists --help, described as display help, under Information:. With program.option('--help <topic>'), then program.optionsGroup('Information:') and program.helpOption(true), it lists -h under Information:. Everything that works today must keep working.",
+  "source": {
+    "repo": "tj/commander.js",
+    "base": "3b4365777fe3df372c67226054b1021279b629cb",
+    "fix": "46c6f6b12829496c1bab71ab11fe00f140d4b3ff",
+    "link": "https://github.com/tj/commander.js/pull/2637",
+    "license": "MIT"
+  },
+  "setup": "npm ci",
+  "testCommand": "node --test",
+  "testDir": "tests/",
+  "testTimeoutSec": 300,
+  "checkTimeoutSec": 600,
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "command": "node --test --test-reporter=dot",
+      "original": true
+    },
+    {
+      "name": "The help option keeps its group when a flag of it is taken",
+      "command": "node --test --test-name-pattern='help option keeps its group' tests/helpGroup.test.js"
+    }
+  ]
+}
