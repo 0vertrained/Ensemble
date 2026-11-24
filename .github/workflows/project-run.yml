@@ -101,12 +101,6 @@ jobs:
           cp -R target/. "$RUNNER_TEMP/original/"
           cp -R target/. "$RUNNER_TEMP/workspace/"
           mkdir -p "$RUNNER_TEMP/workspace/.ensemble"
-      - name: Install the project's dependencies
-        if: inputs.setup != ''
-        working-directory: ${{ runner.temp }}/workspace
-        env:
-          SETUP: ${{ inputs.setup }}
-        run: bash -c "$SETUP"
       - name: Run the team
         env:
           OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
@@ -120,16 +114,15 @@ jobs:
         run: |
           set -o pipefail
           # Whatever was left empty above is read from the project: what it is built with, how it is installed
-          # and tested, where its tests live. A project the step above installed is not installed a second time.
-          install=""
-          if [ -n "$SETUP" ]; then install="--no-install"; fi
+          # and tested, where its tests live. Installing runs as the run's other commands do, in the sandbox set
+          # up above, away from the model key.
           node packages/cli/dist/main.js run \
             --dir "$RUNNER_TEMP/workspace" \
             --title "$TITLE" \
             --body "$BODY" \
+            --setup "$SETUP" \
             --test "$TEST" \
             --test-dir "$TEST_DIR" \
-            $install \
             --test-timeout 900 \
             --max-calls "$MAX_CALLS" \
             --verbose \
