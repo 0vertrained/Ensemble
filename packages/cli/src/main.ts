@@ -63,6 +63,7 @@ const USAGE = `ensemble <command>
   run --dir <path> --title <text> [options]
         Run the team on a directory with a real model (Ollama).
           --body <text> | --body-file <path>   Details of the request
+          --setup <command>                    Install command (default: found in the project)
           --test <command>                     Test command (default: found in the project)
           --test-dir <path>                    Where tests live (default: found in the project)
           --no-install                         Do not install the project first
@@ -356,6 +357,7 @@ async function run(argv: string[]): Promise<number> {
       title: { type: "string" },
       body: { type: "string" },
       "body-file": { type: "string" },
+      setup: { type: "string" },
       test: { type: "string" },
       "test-dir": { type: "string" },
       "test-timeout": { type: "string" },
@@ -392,7 +394,7 @@ async function run(argv: string[]): Promise<number> {
   const workspace = await Workspace.open(path.resolve(values.dir));
   const log = path.join(workspace.root, ".ensemble", "events.jsonl");
   // What the project is built with, and the commands that go with it. What was typed here wins over what is found.
-  const reading = await readWorkspace(workspace, { testCommand: values.test, testDir: values["test-dir"] }, await machineOf(workspace));
+  const reading = await readWorkspace(workspace, { setup: values.setup, testCommand: values.test, testDir: values["test-dir"] }, await machineOf(workspace));
   workspace.configure(reading.setting);
   const cannot = await cannotRunHere(workspace, reading);
   if (cannot !== undefined) throw new Error(cannot);
