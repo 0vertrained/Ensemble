@@ -1,0 +1,43 @@
+{
+  "id": "click-func-type-message",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "A parameter type function's error message is thrown away",
+  "source": {
+    "repo": "pallets/click",
+    "link": "https://github.com/pallets/click/pull/3211"
+  },
+  "status": "failed",
+  "reason": "model provider error for release: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 5b02712f-9523-4548-8ce8-78cbcdb5677c))",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A function's ValueError message is the error shown, and the value when there is none",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 18,
+  "tokens": 461943,
+  "lookups": 24,
+  "rejectedArtifacts": 2,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 1483,
+  "models": [
+    "glm-5.3"
+  ],
+  "filesChanged": [
+    "src/click/types.py"
+  ],
+  "round": 1
+}

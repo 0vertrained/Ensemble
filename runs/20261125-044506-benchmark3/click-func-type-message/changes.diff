@@ -1,0 +1,15 @@
+### src/click/types.py
+@@ -195,7 +195,12 @@
+     ) -> ParamTypeValue:
+         try:
+             return self.func(value)
+-        except ValueError:
++        except ValueError as e:
++            message = str(e)
++
++            if message:
++                self.fail(message, param, ctx)
++
+             try:
+                 value = str(value)
+             except UnicodeError:

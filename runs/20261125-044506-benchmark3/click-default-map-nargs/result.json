@@ -1,0 +1,42 @@
+{
+  "id": "click-default-map-nargs",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "A string in default_map is not split for options that take several values",
+  "source": {
+    "repo": "pallets/click",
+    "link": "https://github.com/pallets/click/pull/3364"
+  },
+  "status": "failed",
+  "reason": "model provider error for architect: Ollama returned an error: Internal Server Error (ref: 38fdec96-56df-4eac-b173-14b8493e63b6)",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A default_map string is split for an option that takes several values",
+      "passed": false,
+      "output": "\n        (\"default_map\", \"option_kwargs\", \"cli_args\", \"expected\"),\n        [\n            # String is split for nargs=2 option.\n            ({\"point\": \"3 4\"}, {\"nargs\": 2, \"type\": int}, [], (3, 4)),\n            # String is split for explicit Tuple type.\n            ({\"point\": \"hello world\"}, {\"type\": (str, str)}, [], (\"hello\", \"world\")),\n            # Already-structured tuple passes through unchanged.\n            ({\"point\": (\"a\", \"b\")}, {\"nargs\": 2}, [], (\"a\", \"b\")),\n            # Already-structured list passes through unchanged.\n            ({\"point\": [5, 6]}, {\"nargs\": 2, \"type\": int}, [], (5, 6)),\n            # CLI args override default_map for nargs > 1.\n            (\n                {\"point\": \"3 4\"},\n                {\"nargs\": 2, \"type\": int},\n                [\"--point\", \"10\", \"20\"],\n                (10, 20),\n            ),\n        ],\n    )\n    def test_default_map_nargs(runner, default_map, option_kwargs, cli_args, expected):\n        \"\"\"A string in ``default_map`` for an option with ``nargs > 1`` should be\n        split the same way an environment variable string is split.\n    \n        Regression test for https://github.com/pallets/click/issues/2745.\n        \"\"\"\n    \n        @click.command()\n        @click.option(\"--point\", **option_kwargs)\n        def cli(point):\n            click.echo(repr(point))\n    \n        result = runner.invoke(cli, cli_args, default_map=default_map)\n>       assert result.exit_code == 0\nE       assert 2 == 0\nE        +  where 2 = <Result SystemExit(2)>.exit_code\n\ntests/test_defaults.py:393: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_defaults.py::test_default_map_nargs[default_map0-option_kwargs0-cli_args0-expected0] - assert 2 == 0\n +  where 2 = <Result SystemExit(2)>.exit_code\nFAILED tests/test_defaults.py::test_default_map_nargs[default_map1-option_kwargs1-cli_args1-expected1] - assert 2 == 0\n +  where 2 = <Result SystemExit(2)>.exit_code\n2 failed, 3 passed in 0.08s\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 5,
+  "tokens": 136223,
+  "lookups": 10,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 0,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 601,
+  "models": [
+    "glm-5.3"
+  ],
+  "filesChanged": [],
+  "round": 1
+}

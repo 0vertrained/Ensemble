@@ -1,0 +1,40 @@
+{
+  "id": "click-func-type-message",
+  "crew": "alone",
+  "kind": "bugfix",
+  "title": "A parameter type function's error message is thrown away",
+  "source": {
+    "repo": "pallets/click",
+    "link": "https://github.com/pallets/click/pull/3211"
+  },
+  "status": "failed",
+  "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 97db0ae4-b187-4370-9b2b-4a1d05754181))",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A function's ValueError message is the error shown, and the value when there is none",
+      "passed": false,
+      "output": "F.                                                                       [100%]\n=================================== FAILURES ===================================\n_ test_func_param_type_uses_value_error_message[bad value: nope-bad value: nope] _\n\nerror_message = 'bad value: nope', expected = 'bad value: nope'\n\n    @pytest.mark.parametrize(\n        (\"error_message\", \"expected\"),\n        [\n            (\"bad value: nope\", \"bad value: nope\"),\n            (\"\", \"nope\"),\n        ],\n    )\n    def test_func_param_type_uses_value_error_message(error_message, expected):\n        def parse(value):\n            raise ValueError(error_message if error_message else \"\")\n    \n        func_type = click.types.FuncParamType(parse)\n    \n        with pytest.raises(click.BadParameter) as exc_info:\n            func_type.convert(\"nope\", None, None)\n    \n>       assert expected in exc_info.value.message\nE       AssertionError: assert 'bad value: nope' in 'nope'\nE        +  where 'nope' = BadParameter('nope').message\nE        +    where BadParameter('nope') = <ExceptionInfo BadParameter('nope') tblen=3>.value\n\ntests/test_types.py:70: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_types.py::test_func_param_type_uses_value_error_message[bad value: nope-bad value: nope] - AssertionError: assert 'bad value: nope' in 'nope'\n +  where 'nope' = BadParameter('nope').message\n +    where BadParameter('nope') = <ExceptionInfo BadParameter('nope') tblen=3>.value\n1 failed, 1 passed in 0.05s\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 0,
+  "tokens": 0,
+  "lookups": 0,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 0,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 16,
+  "models": [],
+  "filesChanged": [],
+  "round": 1
+}

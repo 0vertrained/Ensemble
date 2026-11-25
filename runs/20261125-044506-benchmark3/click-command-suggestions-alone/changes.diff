@@ -1,0 +1,197 @@
+### CHANGES.rst
+@@ -5,6 +5,17 @@
+ 
+ Unreleased
+ 
++-   Suggest close matches for a misspelled subcommand name, the way a
++    misspelled option already does. A :class:`Group` now raises the new
++    :class:`NoSuchCommand` exception, a :class:`UsageError` exported as
++    ``click.NoSuchCommand``, for a command name it does not have.
++    :class:`NoSuchCommand` and :class:`NoSuchOption` both pick the close
++    matches out of the given possibilities with
++    ``difflib.get_close_matches``, showing them as ``Did you mean
++    'push'?`` or ``(Did you mean one of: 'declare', 'refine'?)``, or
++    showing only the message if there is no close match. The
++    :class:`NoSuchOption` message is now ``No such option '--cat'.``
++    instead of ``No such option: --cat``.
+ -   :class:`ParamType` typing improvements. :pr:`3371`
+ 
+     -   :class:`ParamType` is now a generic abstract base class,
+
+### src/click/__init__.py
+@@ -33,6 +33,7 @@
+ from .exceptions import ClickException as ClickException
+ from .exceptions import FileError as FileError
+ from .exceptions import MissingParameter as MissingParameter
++from .exceptions import NoSuchCommand as NoSuchCommand
+ from .exceptions import NoSuchOption as NoSuchOption
+ from .exceptions import UsageError as UsageError
+ from .formatting import HelpFormatter as HelpFormatter
+
+### src/click/core.py
+@@ -29,6 +29,7 @@
+ from .exceptions import Exit
+ from .exceptions import MissingParameter
+ from .exceptions import NoArgsIsHelpError
++from .exceptions import NoSuchCommand
+ from .exceptions import UsageError
+ from .formatting import HelpFormatter
+ from .formatting import join_options
+@@ -1957,7 +1958,11 @@
+         if cmd is None and not ctx.resilient_parsing:
+             if _split_opt(cmd_name)[0]:
+                 self.parse_args(ctx, args)
+-            ctx.fail(_("No such command {name!r}.").format(name=original_cmd_name))
++            raise NoSuchCommand(
++                original_cmd_name,
++                possibilities=self.list_commands(ctx),
++                ctx=ctx,
++            )
+         return cmd_name if cmd else None, cmd, args[1:]
+ 
+     def shell_complete(self, ctx: Context, incomplete: str) -> list[CompletionItem]:
+
+### src/click/exceptions.py
+@@ -23,6 +23,36 @@
+     return param_hint
+ 
+ 
++def _close_matches(name: str, possibilities: cabc.Iterable[str] | None) -> list[str]:
++    """Return the names among *possibilities* that
++    ``difflib.get_close_matches`` picks for *name* with its default
++    settings.
++    """
++    if possibilities is None:
++        return []
++
++    # Imported here to keep ``import click`` light, as this is only
++    # needed when reporting an error.
++    from difflib import get_close_matches
++
++    return get_close_matches(name, list(possibilities))
++
++
++def _suggest_close_matches(possibilities: cabc.Sequence[str]) -> str:
++    """Return a suggestion for *possibilities*, preceded by a space, or
++    an empty string if there are none.
++    """
++    if not possibilities:
++        return ""
++
++    names = ", ".join(repr(name) for name in sorted(possibilities))
++    return " " + ngettext(
++        "Did you mean {name}?",
++        "(Did you mean one of: {names}?)",
++        len(possibilities),
++    ).format(name=names, names=names)
++
++
+ class ClickException(Exception):
+     """An exception that Click can handle and show to the user."""
+ 
+@@ -213,7 +243,23 @@
+     """Raised if click attempted to handle an option that does not
+     exist.
+ 
++    The possibilities are used to pick close matches to the option name,
++    which are suggested in the error message.
++
+     .. versionadded:: 4.0
++
++    .. versionchanged:: 8.4.0
++        The close matches are picked out of the given possibilities by
++        the exception itself, and the message is
++        ``No such option '--cat'.`` instead of ``No such option: --cat``.
++
++    :param option_name: the name of the option that does not exist.
++    :param message: an optional message to show instead of the default
++                    one.
++    :param possibilities: an iterable of names, such as every long
++                          option name the parser knows, that close
++                          matches are picked from.
++    :param ctx: optionally the context that caused this error.
+     """
+ 
+     def __init__(
+@@ -220,27 +266,53 @@
+         self,
+         option_name: str,
+         message: str | None = None,
+-        possibilities: cabc.Sequence[str] | None = None,
++        possibilities: cabc.Iterable[str] | None = None,
+         ctx: Context | None = None,
+     ) -> None:
+         if message is None:
+-            message = _("No such option: {name}").format(name=option_name)
++            message = _("No such option {name!r}.").format(name=option_name)
+ 
+         super().__init__(message, ctx)
+         self.option_name = option_name
+-        self.possibilities = possibilities
++        self.possibilities: list[str] = _close_matches(option_name, possibilities)
+ 
+     def format_message(self) -> str:
+-        if not self.possibilities:
+-            return self.message
++        return f"{self.message}{_suggest_close_matches(self.possibilities)}"
+ 
+-        possibility_str = ", ".join(sorted(self.possibilities))
+-        suggest = ngettext(
+-            "Did you mean {possibility}?",
+-            "(Possible options: {possibilities})",
+-            len(self.possibilities),
+-        ).format(possibility=possibility_str, possibilities=possibility_str)
+-        return f"{self.message} {suggest}"
++
++class NoSuchCommand(UsageError):
++    """Raised if a group was invoked with a command name that it does
++    not have.
++
++    The possibilities are used to pick close matches to the command
++    name, which are suggested in the error message.
++
++    .. versionadded:: 8.4.0
++
++    :param command_name: the name of the command that was not found.
++    :param message: an optional message to show instead of the default
++                    one.
++    :param possibilities: an iterable of names, such as the group's
++                          commands, that close matches are picked from.
++    :param ctx: optionally the context that caused this error.
++    """
++
++    def __init__(
++        self,
++        command_name: str,
++        message: str | None = None,
++        possibilities: cabc.Iterable[str] | None = None,
++        ctx: Context | None = None,
++    ) -> None:
++        if message is None:
++            message = _("No such command {name!r}.").format(name=command_name)
++
++        super().__init__(message, ctx)
++        self.command_name = command_name
++        self.possibilities: list[str] = _close_matches(command_name, possibilities)
++
++    def format_message(self) -> str:
++        return f"{self.message}{_suggest_close_matches(self.possibilities)}"
+ 
+ 
+ class BadOptionUsage(UsageError):
+
+### src/click/parser.py
+@@ -360,10 +360,9 @@
+         self, opt: str, explicit_value: str | None, state: _ParsingState
+     ) -> None:
+         if opt not in self._long_opt:
+-            from difflib import get_close_matches
+-
+-            possibilities = get_close_matches(opt, self._long_opt)
+-            raise NoSuchOption(opt, possibilities=possibilities, ctx=self.ctx)
++            # The exception picks the close matches to suggest from
++            # every long option name this parser knows.
++            raise NoSuchOption(opt, possibilities=self._long_opt.keys(), ctx=self.ctx)
+ 
+         option = self._long_opt[opt]
+         if option.takes_value:

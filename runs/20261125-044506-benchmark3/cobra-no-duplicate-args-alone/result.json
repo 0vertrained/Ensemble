@@ -1,0 +1,40 @@
+{
+  "id": "cobra-no-duplicate-args",
+  "crew": "alone",
+  "kind": "feature",
+  "title": "A validator that refuses repeated arguments",
+  "source": {
+    "repo": "spf13/cobra",
+    "link": "https://github.com/spf13/cobra/pull/2397"
+  },
+  "status": "failed",
+  "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 5df31dd4-d8dd-4cdd-9a9c-c0d109b35555))",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "NoDuplicateArgs refuses a repeated argument and allows the rest",
+      "passed": false,
+      "output": "# github.com/spf13/cobra [github.com/spf13/cobra.test]\n./args_test.go:170:18: undefined: NoDuplicateArgs\n./args_test.go:176:18: undefined: NoDuplicateArgs\n./args_test.go:182:18: undefined: NoDuplicateArgs\n./args_test.go:188:42: undefined: NoDuplicateArgs\nFAIL\tgithub.com/spf13/cobra [build failed]\nFAIL\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 0,
+  "tokens": 0,
+  "lookups": 0,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 0,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 46,
+  "models": [],
+  "filesChanged": [],
+  "round": 1
+}

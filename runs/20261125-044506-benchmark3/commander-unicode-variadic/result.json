@@ -1,0 +1,40 @@
+{
+  "id": "commander-unicode-variadic",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "Option placeholders in other scripts are not recognised as variadic",
+  "source": {
+    "repo": "tj/commander.js",
+    "link": "https://github.com/tj/commander.js/pull/2615"
+  },
+  "status": "failed",
+  "reason": "model provider error for product-owner: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 50789647-84c4-498a-92f3-1206d3a67e7f))",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A placeholder in any script before the dots is variadic",
+      "passed": false,
+      "output": "n flags has non-ASCII character before dots then is variadic\n          ---\n          duration_ms: 1.745707\n          type: 'test'\n          location: '/tmp/ensemble-bench-commander-unicode-variadic-team-MOMP6t/tests/options.variadic.test.js:172:5'\n          failureType: 'testCodeFailure'\n          error: |-\n            Expected values to be strictly equal:\n            \n            false !== true\n            \n          code: 'ERR_ASSERTION'\n          name: 'AssertionError'\n          expected: true\n          actual: false\n          operator: 'strictEqual'\n          stack: |-\n            TestContext.<anonymous> (file:///tmp/ensemble-bench-commander-unicode-variadic-team-MOMP6t/tests/options.variadic.test.js:176:14)\n            Test.runInAsyncScope (node:async_hooks:214:14)\n            Test.run (node:internal/test_runner/test:1047:25)\n            Test.start (node:internal/test_runner/test:944:17)\n            node:internal/test_runner/test:1440:71\n            node:internal/per_context/primordials:466:82\n            new Promise (<anonymous>)\n            new SafePromise (node:internal/per_context/primordials:435:3)\n            node:internal/per_context/primordials:466:9\n            Array.map (<anonymous>)\n          ...\n        1..1\n    not ok 1 - variadic special cases\n      ---\n      duration_ms: 2.389\n      type: 'suite'\n      location: '/tmp/ensemble-bench-commander-unicode-variadic-team-MOMP6t/tests/options.variadic.test.js:164:3'\n      failureType: 'subtestsFailed'\n      error: '1 subtest failed'\n      code: 'ERR_TEST_FAILURE'\n      stack: |-\n        async Promise.all (index 2)\n      ...\n    1..1\nnot ok 1 - variadic options\n  ---\n  duration_ms: 3.408748\n  type: 'suite'\n  location: '/tmp/ensemble-bench-commander-unicode-variadic-team-MOMP6t/tests/options.variadic.test.js:6:1'\n  failureType: 'subtestsFailed'\n  error: '1 subtest failed'\n  code: 'ERR_TEST_FAILURE'\n  ...\n1..1\n# tests 1\n# suites 2\n# pass 0\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 79.476622\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 0,
+  "tokens": 0,
+  "lookups": 0,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 0,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 93,
+  "models": [],
+  "filesChanged": [],
+  "round": 1
+}

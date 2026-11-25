@@ -1,0 +1,40 @@
+{
+  "id": "cobra-completion-os-args",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "Shell completion writes into os.Args",
+  "source": {
+    "repo": "spf13/cobra",
+    "link": "https://github.com/spf13/cobra/pull/2356"
+  },
+  "status": "failed",
+  "reason": "model provider error for product-owner: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 4bd7d5fb-b99c-4816-9aee-2da67ac5e620))",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "Completion leaves os.Args as it was",
+      "passed": false,
+      "output": "--- FAIL: TestCompletionDoesNotMutateOsArgs (0.00s)\n    completions_test.go:4127: os.Args[2] was mutated: expected \"x\", got \"--\"\nFAIL\nFAIL\tgithub.com/spf13/cobra\t0.009s\nFAIL\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 0,
+  "tokens": 0,
+  "lookups": 0,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 0,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 48,
+  "models": [],
+  "filesChanged": [],
+  "round": 1
+}

@@ -1,0 +1,40 @@
+{
+  "id": "click-prompt-ansi",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "prompt and confirm keep color codes when color is off",
+  "source": {
+    "repo": "pallets/click",
+    "link": "https://github.com/pallets/click/pull/3653"
+  },
+  "status": "failed",
+  "reason": "model provider error for product-owner: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 37ac81d2-fca2-43af-9047-2b72b052bcd5))",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "prompt and confirm drop color codes when color is off, and keep them when it is on",
+      "passed": false,
+      "output": "g=\"green\")),\n                \"y\",\n                True,\n                \"\\x1b[32mHello World!\\x1b[0m [y/N]: y\\n\",\n                id=\"confirm-color\",\n            ),\n            pytest.param(\n                lambda: click.prompt(click.style(\"Name\", fg=\"green\")),\n                \"Bob\",\n                False,\n                \"Name: Bob\\n\",\n                id=\"prompt-no-color\",\n            ),\n            pytest.param(\n                lambda: click.prompt(click.style(\"Name\", fg=\"green\")),\n                \"Bob\",\n                True,\n                \"\\x1b[32mName\\x1b[0m: Bob\\n\",\n                id=\"prompt-color\",\n            ),\n        ],\n    )\n    def test_prompt_and_confirm_ansi_respects_color(\n        runner, call, user_input, color, expect\n    ):\n        \"\"\"``confirm`` and ``prompt`` strip ANSI color and style codes from the\n        prompt when color is disabled and keep them when it is enabled, like\n        ``echo``. The prompt is written by ``input`` rather than ``echo``, so it\n        used to keep the codes regardless (issue 3572).\n        \"\"\"\n    \n        @click.command()\n        def cli():\n            call()\n    \n        result = runner.invoke(cli, input=user_input, color=color)\n>       assert result.output == expect\nE       AssertionError: assert '\\x1b[32mName\\x1b[0m: Bob\\n' == 'Name: Bob\\n'\nE         \nE         - Name: Bob\nE         + \u001b[32mName\u001b[0m: Bob\n\ntests/test_termui.py:1072: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_termui.py::test_prompt_and_confirm_ansi_respects_color[confirm-no-color] - AssertionError: assert '\\x1b[32mHell...0m [y/N]: y\\n' == 'Hello World! [y/N]: y\\n'\n  \n  - Hello World! [y/N]: y\n  + \u001b[32mHello World!\u001b[0m [y/N]: y\n  ? +++++            ++++\nFAILED tests/test_termui.py::test_prompt_and_confirm_ansi_respects_color[prompt-no-color] - AssertionError: assert '\\x1b[32mName\\x1b[0m: Bob\\n' == 'Name: Bob\\n'\n  \n  - Name: Bob\n  + \u001b[32mName\u001b[0m: Bob\n2 failed, 2 passed in 0.46s\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 0,
+  "tokens": 0,
+  "lookups": 0,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 0,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 21,
+  "models": [],
+  "filesChanged": [],
+  "round": 1
+}

@@ -1,0 +1,40 @@
+{
+  "id": "ron-char-apostrophe",
+  "crew": "alone",
+  "kind": "bugfix",
+  "title": "An unescaped apostrophe is accepted as a char and a byte literal",
+  "source": {
+    "repo": "ron-rs/ron",
+    "link": "https://github.com/ron-rs/ron/pull/656"
+  },
+  "status": "failed",
+  "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 0fe10761-dd09-482d-8ebc-afaaad5b2180))",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "An apostrophe must be escaped in a char and a byte literal",
+      "passed": false,
+      "output": "ciated constant on `f32`\n   --> src/parse.rs:530:64\n    |\n530 |             return Ok(Number::F32(crate::value::F32(core::f32::NAN)));\n    |                                                                ^^^\n\nwarning: use of deprecated constant `core::f64::NAN`: replaced by the `NAN` associated constant on `f64`\n   --> src/parse.rs:532:64\n    |\n532 |             return Ok(Number::F64(crate::value::F64(core::f64::NAN)));\n    |                                                                ^^^\n\nwarning: `ron` (lib) generated 8 warnings\n   Compiling ron v0.12.3 (/tmp/ensemble-bench-ron-char-apostrophe-alone-W9OQ63)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.29s\n     Running tests/614_unescaped_apostrophe.rs (target/debug/build/ron/6dea8fdfa41b882a/out/614_unescaped_apostrophe-6dea8fdfa41b882a)\n\nrunning 2 tests\ntest byte_literal_apostrophe_must_be_escaped ... FAILED\ntest char_apostrophe_must_be_escaped ... FAILED\n\nfailures:\n\n---- byte_literal_apostrophe_must_be_escaped stdout ----\n\nthread 'byte_literal_apostrophe_must_be_escaped' (21) panicked at tests/614_unescaped_apostrophe.rs:62:9:\nassertion `left == right` failed: b'''\n  left: Ok(39)\n right: Err(SpannedError { code: ExpectedByteLiteral, span: Span { start: Position { line: 1, col: 1 }, end: Position { line: 1, col: 4 } } })\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n---- char_apostrophe_must_be_escaped stdout ----\n\nthread 'char_apostrophe_must_be_escaped' (22) panicked at tests/614_unescaped_apostrophe.rs:13:9:\nassertion `left == right` failed: '''\n  left: Ok('\\'')\n right: Err(SpannedError { code: ExpectedChar, span: Span { start: Position { line: 1, col: 1 }, end: Position { line: 1, col: 3 } } })\n\n\nfailures:\n    byte_literal_apostrophe_must_be_escaped\n    char_apostrophe_must_be_escaped\n\ntest result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--test 614_unescaped_apostrophe`\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 0,
+  "tokens": 0,
+  "lookups": 0,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 0,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 142,
+  "models": [],
+  "filesChanged": [],
+  "round": 1
+}

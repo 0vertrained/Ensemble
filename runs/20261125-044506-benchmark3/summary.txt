@@ -1,0 +1,61 @@
+Models    strong=glm-5.3 fast=glm-5.3
+Who       the team, then one agent alone, each on a fresh copy of each task, with the same model, tools and budget
+
+the team         solved 1 of 11, 12 of 23 checks passed, 0 called a success and wrong, 49 model calls, 1467251 tokens, 86 min
+one agent alone  solved 1 of 11, 13 of 23 checks passed, 0 called a success and wrong, 34 model calls, 1796387 tokens, 85 min
+desks            4 change(s) tried before review, 3 of them failing the project's tests; 9 command(s) run by developers
+
+  click-command-suggestions
+    the team         FAILED  1/3 checks, run failed, 26 calls, 869085 tokens, 3 rework round(s)
+                       failed: A misspelled command gets the closest command names
+                       failed: An unknown option is worded the new way, with its suggestions
+    one agent alone  SOLVED  3/3 checks, run succeeded, 19 calls, 1136958 tokens, 1 test run(s)
+  click-default-map-nargs
+    the team         FAILED  1/2 checks, run failed, 5 calls, 136223 tokens, 0 rework round(s)
+                       failed: A default_map string is split for an option that takes several values
+    one agent alone  FAILED  1/2 checks, run failed, 15 calls, 659429 tokens, 0 test run(s)
+                       failed: A default_map string is split for an option that takes several values
+  click-func-type-message
+    the team         SOLVED  2/2 checks, run failed, 18 calls, 461943 tokens, 0 rework round(s)
+    one agent alone  FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 test run(s)
+                       failed: A function's ValueError message is the error shown, and the value when there is none
+  click-prompt-ansi
+    the team         FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 rework round(s)
+                       failed: prompt and confirm drop color codes when color is off, and keep them when it is on
+    one agent alone  FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 test run(s)
+                       failed: prompt and confirm drop color codes when color is off, and keep them when it is on
+  cobra-completion-os-args
+    the team         FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 rework round(s)
+                       failed: Completion leaves os.Args as it was
+    one agent alone  FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 test run(s)
+                       failed: Completion leaves os.Args as it was
+  cobra-no-duplicate-args
+    the team         FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 rework round(s)
+                       failed: NoDuplicateArgs refuses a repeated argument and allows the rest
+    one agent alone  FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 test run(s)
+                       failed: NoDuplicateArgs refuses a repeated argument and allows the rest
+  commander-help-group-conflict
+    the team         FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 rework round(s)
+                       failed: The help option keeps its group when a flag of it is taken
+    one agent alone  FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 test run(s)
+                       failed: The help option keeps its group when a flag of it is taken
+  commander-inspect-ipv6
+    the team         FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 rework round(s)
+                       failed: An IPv6 host keeps its brackets and gets the next port
+    one agent alone  FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 test run(s)
+                       failed: An IPv6 host keeps its brackets and gets the next port
+  commander-unicode-variadic
+    the team         FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 rework round(s)
+                       failed: A placeholder in any script before the dots is variadic
+    one agent alone  FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 test run(s)
+                       failed: A placeholder in any script before the dots is variadic
+  ron-char-apostrophe
+    the team         FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 rework round(s)
+                       failed: An apostrophe must be escaped in a char and a byte literal
+    one agent alone  FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 test run(s)
+                       failed: An apostrophe must be escaped in a char and a byte literal
+  ron-implicit-some
+    the team         FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 rework round(s)
+                       failed: A Some with no parenthesis is refused with implicit_some
+    one agent alone  FAILED  1/2 checks, run failed, 0 calls, 0 tokens, 0 test run(s)
+                       failed: A Some with no parenthesis is refused with implicit_some

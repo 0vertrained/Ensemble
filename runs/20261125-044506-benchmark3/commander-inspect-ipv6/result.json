@@ -1,0 +1,40 @@
+{
+  "id": "commander-inspect-ipv6",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "The inspector port is not moved on for an IPv6 host",
+  "source": {
+    "repo": "tj/commander.js",
+    "link": "https://github.com/tj/commander.js/pull/2636"
+  },
+  "status": "failed",
+  "reason": "model provider error for product-owner: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 69c726c9-617f-4675-baa4-962415ddd095))",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "An IPv6 host keeps its brackets and gets the next port",
+      "passed": false,
+      "output": "    new Promise (<anonymous>)\n        new SafePromise (node:internal/per_context/primordials:435:3)\n        node:internal/per_context/primordials:466:9\n        Array.map (<anonymous>)\n      ...\n    # Subtest: when --inspect=[::1]:100 then bump port\n    not ok 2 - when --inspect=[::1]:100 then bump port\n      ---\n      duration_ms: 0.897934\n      type: 'test'\n      location: '/tmp/ensemble-bench-commander-inspect-ipv6-team-EM6F0I/tests/incrementNodeInspectorPort.test.cjs:84:3'\n      failureType: 'testCodeFailure'\n      error: |-\n        Expected values to be strictly deep-equal:\n        + actual - expected\n        \n          [\n        +   '--inspect=[::1]:100'\n        -   '--inspect=[::1]:101'\n          ]\n        \n      code: 'ERR_ASSERTION'\n      name: 'AssertionError'\n      expected:\n        0: '--inspect=[::1]:101'\n      actual:\n        0: '--inspect=[::1]:100'\n      operator: 'deepStrictEqual'\n      stack: |-\n        TestContext.<anonymous> (/tmp/ensemble-bench-commander-inspect-ipv6-team-EM6F0I/tests/incrementNodeInspectorPort.test.cjs:90:12)\n        Test.runInAsyncScope (node:async_hooks:214:14)\n        Test.run (node:internal/test_runner/test:1047:25)\n        Suite.processPendingSubtests (node:internal/test_runner/test:744:18)\n        Test.postRun (node:internal/test_runner/test:1173:19)\n        Test.run (node:internal/test_runner/test:1101:12)\n        async Promise.all (index 4)\n        async Suite.run (node:internal/test_runner/test:1442:7)\n        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n      ...\n    1..2\nnot ok 1 - increment node inspector port in executable subcommands\n  ---\n  duration_ms: 8.954566\n  type: 'suite'\n  location: '/tmp/ensemble-bench-commander-inspect-ipv6-team-EM6F0I/tests/incrementNodeInspectorPort.test.cjs:9:1'\n  failureType: 'subtestsFailed'\n  error: '2 subtests failed'\n  code: 'ERR_TEST_FAILURE'\n  ...\n1..1\n# tests 2\n# suites 1\n# pass 0\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 82.070114\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 0,
+  "tokens": 0,
+  "lookups": 0,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 0,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 94,
+  "models": [],
+  "filesChanged": [],
+  "round": 1
+}

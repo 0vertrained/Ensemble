@@ -1,0 +1,47 @@
+{
+  "id": "click-command-suggestions",
+  "crew": "team",
+  "kind": "feature",
+  "title": "Suggest commands for a misspelled command name",
+  "source": {
+    "repo": "pallets/click",
+    "link": "https://github.com/pallets/click/pull/3228"
+  },
+  "status": "failed",
+  "reason": "developer-1 did not produce a valid change_set in 3 attempts: reply is not valid JSON (Expected ',' or '}' after property value in JSON at position 1768 (line 1 column 1769))",
+  "checks": [
+    {
+      "name": "The project's original tests still pass, as far as the change leaves them",
+      "passed": true
+    },
+    {
+      "name": "A misspelled command gets the closest command names",
+      "passed": false,
+      "output": ".testing.CliRunner object at 0x72d4a943b0b0>, value = 'decline'\nexpect = \"(Did you mean one of: 'declare', 'refine'?)\"\n\n    @pytest.mark.parametrize(\n        (\"value\", \"expect\"),\n        [\n            (\"pause\", \"Did you mean 'push'?\"),\n            (\"decline\", \"(Did you mean one of: 'declare', 'refine'?)\"),\n        ],\n    )\n    def test_suggest_possible_commands(runner, value, expect):\n        cli = click.Group()\n    \n        @cli.command()\n        def push():\n            pass\n    \n        @cli.command()\n        def declare():\n            pass\n    \n        @cli.command()\n        def refine():\n            pass\n    \n        result = runner.invoke(cli, [value])\n>       assert expect in result.output\nE       assert \"(Did you mean one of: 'declare', 'refine'?)\" in \"Usage: root [OPTIONS] COMMAND [ARGS]...\\nTry 'root --help' for help.\\n\\nError: No such command 'decline'.\\n\"\nE        +  where \"Usage: root [OPTIONS] COMMAND [ARGS]...\\nTry 'root --help' for help.\\n\\nError: No such command 'decline'.\\n\" = <Result SystemExit(2)>.output\n\ntests/test_commands.py:607: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_commands.py::test_suggest_possible_commands[pause-Did you mean 'push'?] - assert \"Did you mean 'push'?\" in \"Usage: root [OPTIONS] COMMAND [ARGS]...\\nTry 'root --help' for help.\\n\\nError: No such command 'pause'.\\n\"\n +  where \"Usage: root [OPTIONS] COMMAND [ARGS]...\\nTry 'root --help' for help.\\n\\nError: No such command 'pause'.\\n\" = <Result SystemExit(2)>.output\nFAILED tests/test_commands.py::test_suggest_possible_commands[decline-(Did you mean one of: 'declare', 'refine'?)] - assert \"(Did you mean one of: 'declare', 'refine'?)\" in \"Usage: root [OPTIONS] COMMAND [ARGS]...\\nTry 'root --help' for help.\\n\\nError: No such command 'decline'.\\n\"\n +  where \"Usage: root [OPTIONS] COMMAND [ARGS]...\\nTry 'root --help' for help.\\n\\nError: No such command 'decline'.\\n\" = <Result SystemExit(2)>.output\n2 failed in 0.10s\n"
+    },
+    {
+      "name": "An unknown option is worded the new way, with its suggestions",
+      "passed": false,
+      "output": "========== short test summary info ============================\nFAILED tests/test_options.py::test_unknown_options[--foo] - assert \"No such option '--foo'.\" in \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --foo\\n\"\n +  where \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --foo\\n\" = <Result SystemExit(2)>.output\nFAILED tests/test_options.py::test_unknown_options[-f] - assert \"No such option '-f'.\" in \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: -f\\n\"\n +  where \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: -f\\n\" = <Result SystemExit(2)>.output\nFAILED tests/test_options.py::test_suggest_possible_options[--cat-Did you mean '--count'?] - assert \"Did you mean '--count'?\" in \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --cat Did you mean --count?\\n\"\n +  where \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --cat Did you mean --count?\\n\" = <Result SystemExit(2)>.output\nFAILED tests/test_options.py::test_suggest_possible_options[--bounds-(Did you mean one of: '--bound', '--count'?)] - assert \"(Did you mean one of: '--bound', '--count'?)\" in \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --bounds (Possible options: --bound, --count)\\n\"\n +  where \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --bounds (Possible options: --bound, --count)\\n\" = <Result SystemExit(2)>.output\nFAILED tests/test_options.py::test_suggest_possible_options[--bount-(Did you mean one of: '--bound', '--count'?)] - assert \"(Did you mean one of: '--bound', '--count'?)\" in \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --bount (Possible options: --bound, --count)\\n\"\n +  where \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --bount (Possible options: --bound, --count)\\n\" = <Result SystemExit(2)>.output\n5 failed in 0.40s\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 26,
+  "tokens": 869085,
+  "lookups": 39,
+  "rejectedArtifacts": 5,
+  "reworkRounds": 3,
+  "testRuns": 0,
+  "trials": {
+    "made": 3,
+    "failed": 3
+  },
+  "commands": 9,
+  "durationSec": 2341,
+  "models": [
+    "glm-5.3"
+  ],
+  "filesChanged": [],
+  "round": 1
+}

@@ -1,0 +1,40 @@
+{
+  "id": "ron-implicit-some",
+  "crew": "alone",
+  "kind": "bugfix",
+  "title": "implicit_some drops a Some that has no parentheses",
+  "source": {
+    "repo": "ron-rs/ron",
+    "link": "https://github.com/ron-rs/ron/pull/655"
+  },
+  "status": "failed",
+  "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: abc95fbf-e57c-45d4-99ab-4da529804295))",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A Some with no parenthesis is refused with implicit_some",
+      "passed": false,
+      "output": "nstant on `f64`\n   --> src/parse.rs:528:64\n    |\n528 |             return Ok(Number::F64(crate::value::F64(core::f64::INFINITY)));\n    |                                                                ^^^^^^^^\n\nwarning: use of deprecated constant `core::f32::NAN`: replaced by the `NAN` associated constant on `f32`\n   --> src/parse.rs:530:64\n    |\n530 |             return Ok(Number::F32(crate::value::F32(core::f32::NAN)));\n    |                                                                ^^^\n\nwarning: use of deprecated constant `core::f64::NAN`: replaced by the `NAN` associated constant on `f64`\n   --> src/parse.rs:532:64\n    |\n532 |             return Ok(Number::F64(crate::value::F64(core::f64::NAN)));\n    |                                                                ^^^\n\nwarning: `ron` (lib) generated 8 warnings\n   Compiling ron v0.12.3 (/tmp/ensemble-bench-ron-implicit-some-alone-tKELFO)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.70s\n     Running tests/367_implicit_some.rs (target/debug/build/ron/b36b0ca8ab3664df/out/367_implicit_some-b36b0ca8ab3664df)\n\nrunning 4 tests\ntest fuzzer_found_issues ... ok\ntest test_implicit_some_requires_parens_after_some ... FAILED\ntest test_nested_implicit_some ... ok\ntest test_recursive_implicit_some ... ok\n\nfailures:\n\n---- test_implicit_some_requires_parens_after_some stdout ----\n\nthread 'test_implicit_some_requires_parens_after_some' (26) panicked at tests/367_implicit_some.rs:143:5:\nassertion `left == right` failed\n  left: Ok(Config { name: Some(\"a\"), limit: None })\n right: Err(SpannedError { code: ExpectedOption, span: Span { start: Position { line: 2, col: 12 }, end: Position { line: 2, col: 13 } } })\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    test_implicit_some_requires_parens_after_some\n\ntest result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--test 367_implicit_some`\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 0,
+  "tokens": 0,
+  "lookups": 0,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 0,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 141,
+  "models": [],
+  "filesChanged": [],
+  "round": 1
+}

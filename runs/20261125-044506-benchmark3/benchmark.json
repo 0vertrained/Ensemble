@@ -1,0 +1,985 @@
+{
+  "startedAt": "2026-11-25T03:19:30.098Z",
+  "models": {
+    "strong": "glm-5.3",
+    "fast": "glm-5.3",
+    "roles": {}
+  },
+  "desks": {
+    "trial": true,
+    "commands": true
+  },
+  "crews": [
+    "team",
+    "alone"
+  ],
+  "repeats": 1,
+  "tasks": [
+    {
+      "id": "click-command-suggestions",
+      "crew": "team",
+      "kind": "feature",
+      "title": "Suggest commands for a misspelled command name",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3228"
+      },
+      "status": "failed",
+      "reason": "developer-1 did not produce a valid change_set in 3 attempts: reply is not valid JSON (Expected ',' or '}' after property value in JSON at position 1768 (line 1 column 1769))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass, as far as the change leaves them",
+          "passed": true
+        },
+        {
+          "name": "A misspelled command gets the closest command names",
+          "passed": false,
+          "output": ".testing.CliRunner object at 0x72d4a943b0b0>, value = 'decline'\nexpect = \"(Did you mean one of: 'declare', 'refine'?)\"\n\n    @pytest.mark.parametrize(\n        (\"value\", \"expect\"),\n        [\n            (\"pause\", \"Did you mean 'push'?\"),\n            (\"decline\", \"(Did you mean one of: 'declare', 'refine'?)\"),\n        ],\n    )\n    def test_suggest_possible_commands(runner, value, expect):\n        cli = click.Group()\n    \n        @cli.command()\n        def push():\n            pass\n    \n        @cli.command()\n        def declare():\n            pass\n    \n        @cli.command()\n        def refine():\n            pass\n    \n        result = runner.invoke(cli, [value])\n>       assert expect in result.output\nE       assert \"(Did you mean one of: 'declare', 'refine'?)\" in \"Usage: root [OPTIONS] COMMAND [ARGS]...\\nTry 'root --help' for help.\\n\\nError: No such command 'decline'.\\n\"\nE        +  where \"Usage: root [OPTIONS] COMMAND [ARGS]...\\nTry 'root --help' for help.\\n\\nError: No such command 'decline'.\\n\" = <Result SystemExit(2)>.output\n\ntests/test_commands.py:607: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_commands.py::test_suggest_possible_commands[pause-Did you mean 'push'?] - assert \"Did you mean 'push'?\" in \"Usage: root [OPTIONS] COMMAND [ARGS]...\\nTry 'root --help' for help.\\n\\nError: No such command 'pause'.\\n\"\n +  where \"Usage: root [OPTIONS] COMMAND [ARGS]...\\nTry 'root --help' for help.\\n\\nError: No such command 'pause'.\\n\" = <Result SystemExit(2)>.output\nFAILED tests/test_commands.py::test_suggest_possible_commands[decline-(Did you mean one of: 'declare', 'refine'?)] - assert \"(Did you mean one of: 'declare', 'refine'?)\" in \"Usage: root [OPTIONS] COMMAND [ARGS]...\\nTry 'root --help' for help.\\n\\nError: No such command 'decline'.\\n\"\n +  where \"Usage: root [OPTIONS] COMMAND [ARGS]...\\nTry 'root --help' for help.\\n\\nError: No such command 'decline'.\\n\" = <Result SystemExit(2)>.output\n2 failed in 0.10s\n"
+        },
+        {
+          "name": "An unknown option is worded the new way, with its suggestions",
+          "passed": false,
+          "output": "========== short test summary info ============================\nFAILED tests/test_options.py::test_unknown_options[--foo] - assert \"No such option '--foo'.\" in \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --foo\\n\"\n +  where \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --foo\\n\" = <Result SystemExit(2)>.output\nFAILED tests/test_options.py::test_unknown_options[-f] - assert \"No such option '-f'.\" in \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: -f\\n\"\n +  where \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: -f\\n\" = <Result SystemExit(2)>.output\nFAILED tests/test_options.py::test_suggest_possible_options[--cat-Did you mean '--count'?] - assert \"Did you mean '--count'?\" in \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --cat Did you mean --count?\\n\"\n +  where \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --cat Did you mean --count?\\n\" = <Result SystemExit(2)>.output\nFAILED tests/test_options.py::test_suggest_possible_options[--bounds-(Did you mean one of: '--bound', '--count'?)] - assert \"(Did you mean one of: '--bound', '--count'?)\" in \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --bounds (Possible options: --bound, --count)\\n\"\n +  where \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --bounds (Possible options: --bound, --count)\\n\" = <Result SystemExit(2)>.output\nFAILED tests/test_options.py::test_suggest_possible_options[--bount-(Did you mean one of: '--bound', '--count'?)] - assert \"(Did you mean one of: '--bound', '--count'?)\" in \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --bount (Possible options: --bound, --count)\\n\"\n +  where \"Usage: cli [OPTIONS]\\nTry 'cli --help' for help.\\n\\nError: No such option: --bount (Possible options: --bound, --count)\\n\" = <Result SystemExit(2)>.output\n5 failed in 0.40s\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 26,
+      "tokens": 869085,
+      "lookups": 39,
+      "rejectedArtifacts": 5,
+      "reworkRounds": 3,
+      "testRuns": 0,
+      "trials": {
+        "made": 3,
+        "failed": 3
+      },
+      "commands": 9,
+      "durationSec": 2341,
+      "models": [
+        "glm-5.3"
+      ],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "click-command-suggestions",
+      "crew": "alone",
+      "kind": "feature",
+      "title": "Suggest commands for a misspelled command name",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3228"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass, as far as the change leaves them",
+          "passed": true
+        },
+        {
+          "name": "A misspelled command gets the closest command names",
+          "passed": true
+        },
+        {
+          "name": "An unknown option is worded the new way, with its suggestions",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 19,
+      "tokens": 1136958,
+      "lookups": 48,
+      "rejectedArtifacts": 2,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 17,
+      "durationSec": 2554,
+      "models": [
+        "glm-5.3"
+      ],
+      "filesChanged": [
+        "CHANGES.rst",
+        "src/click/__init__.py",
+        "src/click/core.py",
+        "src/click/exceptions.py",
+        "src/click/parser.py"
+      ],
+      "round": 1
+    },
+    {
+      "id": "click-default-map-nargs",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "A string in default_map is not split for options that take several values",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3364"
+      },
+      "status": "failed",
+      "reason": "model provider error for architect: Ollama returned an error: Internal Server Error (ref: 38fdec96-56df-4eac-b173-14b8493e63b6)",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A default_map string is split for an option that takes several values",
+          "passed": false,
+          "output": "\n        (\"default_map\", \"option_kwargs\", \"cli_args\", \"expected\"),\n        [\n            # String is split for nargs=2 option.\n            ({\"point\": \"3 4\"}, {\"nargs\": 2, \"type\": int}, [], (3, 4)),\n            # String is split for explicit Tuple type.\n            ({\"point\": \"hello world\"}, {\"type\": (str, str)}, [], (\"hello\", \"world\")),\n            # Already-structured tuple passes through unchanged.\n            ({\"point\": (\"a\", \"b\")}, {\"nargs\": 2}, [], (\"a\", \"b\")),\n            # Already-structured list passes through unchanged.\n            ({\"point\": [5, 6]}, {\"nargs\": 2, \"type\": int}, [], (5, 6)),\n            # CLI args override default_map for nargs > 1.\n            (\n                {\"point\": \"3 4\"},\n                {\"nargs\": 2, \"type\": int},\n                [\"--point\", \"10\", \"20\"],\n                (10, 20),\n            ),\n        ],\n    )\n    def test_default_map_nargs(runner, default_map, option_kwargs, cli_args, expected):\n        \"\"\"A string in ``default_map`` for an option with ``nargs > 1`` should be\n        split the same way an environment variable string is split.\n    \n        Regression test for https://github.com/pallets/click/issues/2745.\n        \"\"\"\n    \n        @click.command()\n        @click.option(\"--point\", **option_kwargs)\n        def cli(point):\n            click.echo(repr(point))\n    \n        result = runner.invoke(cli, cli_args, default_map=default_map)\n>       assert result.exit_code == 0\nE       assert 2 == 0\nE        +  where 2 = <Result SystemExit(2)>.exit_code\n\ntests/test_defaults.py:393: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_defaults.py::test_default_map_nargs[default_map0-option_kwargs0-cli_args0-expected0] - assert 2 == 0\n +  where 2 = <Result SystemExit(2)>.exit_code\nFAILED tests/test_defaults.py::test_default_map_nargs[default_map1-option_kwargs1-cli_args1-expected1] - assert 2 == 0\n +  where 2 = <Result SystemExit(2)>.exit_code\n2 failed, 3 passed in 0.08s\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 5,
+      "tokens": 136223,
+      "lookups": 10,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 601,
+      "models": [
+        "glm-5.3"
+      ],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "click-default-map-nargs",
+      "crew": "alone",
+      "kind": "bugfix",
+      "title": "A string in default_map is not split for options that take several values",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3364"
+      },
+      "status": "failed",
+      "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 3c5d92c9-83e3-45b1-925a-4401f36c1fc6))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A default_map string is split for an option that takes several values",
+          "passed": false,
+          "output": "\n        (\"default_map\", \"option_kwargs\", \"cli_args\", \"expected\"),\n        [\n            # String is split for nargs=2 option.\n            ({\"point\": \"3 4\"}, {\"nargs\": 2, \"type\": int}, [], (3, 4)),\n            # String is split for explicit Tuple type.\n            ({\"point\": \"hello world\"}, {\"type\": (str, str)}, [], (\"hello\", \"world\")),\n            # Already-structured tuple passes through unchanged.\n            ({\"point\": (\"a\", \"b\")}, {\"nargs\": 2}, [], (\"a\", \"b\")),\n            # Already-structured list passes through unchanged.\n            ({\"point\": [5, 6]}, {\"nargs\": 2, \"type\": int}, [], (5, 6)),\n            # CLI args override default_map for nargs > 1.\n            (\n                {\"point\": \"3 4\"},\n                {\"nargs\": 2, \"type\": int},\n                [\"--point\", \"10\", \"20\"],\n                (10, 20),\n            ),\n        ],\n    )\n    def test_default_map_nargs(runner, default_map, option_kwargs, cli_args, expected):\n        \"\"\"A string in ``default_map`` for an option with ``nargs > 1`` should be\n        split the same way an environment variable string is split.\n    \n        Regression test for https://github.com/pallets/click/issues/2745.\n        \"\"\"\n    \n        @click.command()\n        @click.option(\"--point\", **option_kwargs)\n        def cli(point):\n            click.echo(repr(point))\n    \n        result = runner.invoke(cli, cli_args, default_map=default_map)\n>       assert result.exit_code == 0\nE       assert 2 == 0\nE        +  where 2 = <Result SystemExit(2)>.exit_code\n\ntests/test_defaults.py:393: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_defaults.py::test_default_map_nargs[default_map0-option_kwargs0-cli_args0-expected0] - assert 2 == 0\n +  where 2 = <Result SystemExit(2)>.exit_code\nFAILED tests/test_defaults.py::test_default_map_nargs[default_map1-option_kwargs1-cli_args1-expected1] - assert 2 == 0\n +  where 2 = <Result SystemExit(2)>.exit_code\n2 failed, 3 passed in 0.08s\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 15,
+      "tokens": 659429,
+      "lookups": 49,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 24,
+      "durationSec": 1839,
+      "models": [
+        "glm-5.3"
+      ],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "click-func-type-message",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "A parameter type function's error message is thrown away",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3211"
+      },
+      "status": "failed",
+      "reason": "model provider error for release: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 5b02712f-9523-4548-8ce8-78cbcdb5677c))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A function's ValueError message is the error shown, and the value when there is none",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 18,
+      "tokens": 461943,
+      "lookups": 24,
+      "rejectedArtifacts": 2,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 1483,
+      "models": [
+        "glm-5.3"
+      ],
+      "filesChanged": [
+        "src/click/types.py"
+      ],
+      "round": 1
+    },
+    {
+      "id": "click-func-type-message",
+      "crew": "alone",
+      "kind": "bugfix",
+      "title": "A parameter type function's error message is thrown away",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3211"
+      },
+      "status": "failed",
+      "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 97db0ae4-b187-4370-9b2b-4a1d05754181))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A function's ValueError message is the error shown, and the value when there is none",
+          "passed": false,
+          "output": "F.                                                                       [100%]\n=================================== FAILURES ===================================\n_ test_func_param_type_uses_value_error_message[bad value: nope-bad value: nope] _\n\nerror_message = 'bad value: nope', expected = 'bad value: nope'\n\n    @pytest.mark.parametrize(\n        (\"error_message\", \"expected\"),\n        [\n            (\"bad value: nope\", \"bad value: nope\"),\n            (\"\", \"nope\"),\n        ],\n    )\n    def test_func_param_type_uses_value_error_message(error_message, expected):\n        def parse(value):\n            raise ValueError(error_message if error_message else \"\")\n    \n        func_type = click.types.FuncParamType(parse)\n    \n        with pytest.raises(click.BadParameter) as exc_info:\n            func_type.convert(\"nope\", None, None)\n    \n>       assert expected in exc_info.value.message\nE       AssertionError: assert 'bad value: nope' in 'nope'\nE        +  where 'nope' = BadParameter('nope').message\nE        +    where BadParameter('nope') = <ExceptionInfo BadParameter('nope') tblen=3>.value\n\ntests/test_types.py:70: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_types.py::test_func_param_type_uses_value_error_message[bad value: nope-bad value: nope] - AssertionError: assert 'bad value: nope' in 'nope'\n +  where 'nope' = BadParameter('nope').message\n +    where BadParameter('nope') = <ExceptionInfo BadParameter('nope') tblen=3>.value\n1 failed, 1 passed in 0.05s\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 16,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "click-prompt-ansi",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "prompt and confirm keep color codes when color is off",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3653"
+      },
+      "status": "failed",
+      "reason": "model provider error for product-owner: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 37ac81d2-fca2-43af-9047-2b72b052bcd5))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "prompt and confirm drop color codes when color is off, and keep them when it is on",
+          "passed": false,
+          "output": "g=\"green\")),\n                \"y\",\n                True,\n                \"\\x1b[32mHello World!\\x1b[0m [y/N]: y\\n\",\n                id=\"confirm-color\",\n            ),\n            pytest.param(\n                lambda: click.prompt(click.style(\"Name\", fg=\"green\")),\n                \"Bob\",\n                False,\n                \"Name: Bob\\n\",\n                id=\"prompt-no-color\",\n            ),\n            pytest.param(\n                lambda: click.prompt(click.style(\"Name\", fg=\"green\")),\n                \"Bob\",\n                True,\n                \"\\x1b[32mName\\x1b[0m: Bob\\n\",\n                id=\"prompt-color\",\n            ),\n        ],\n    )\n    def test_prompt_and_confirm_ansi_respects_color(\n        runner, call, user_input, color, expect\n    ):\n        \"\"\"``confirm`` and ``prompt`` strip ANSI color and style codes from the\n        prompt when color is disabled and keep them when it is enabled, like\n        ``echo``. The prompt is written by ``input`` rather than ``echo``, so it\n        used to keep the codes regardless (issue 3572).\n        \"\"\"\n    \n        @click.command()\n        def cli():\n            call()\n    \n        result = runner.invoke(cli, input=user_input, color=color)\n>       assert result.output == expect\nE       AssertionError: assert '\\x1b[32mName\\x1b[0m: Bob\\n' == 'Name: Bob\\n'\nE         \nE         - Name: Bob\nE         + \u001b[32mName\u001b[0m: Bob\n\ntests/test_termui.py:1072: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_termui.py::test_prompt_and_confirm_ansi_respects_color[confirm-no-color] - AssertionError: assert '\\x1b[32mHell...0m [y/N]: y\\n' == 'Hello World! [y/N]: y\\n'\n  \n  - Hello World! [y/N]: y\n  + \u001b[32mHello World!\u001b[0m [y/N]: y\n  ? +++++            ++++\nFAILED tests/test_termui.py::test_prompt_and_confirm_ansi_respects_color[prompt-no-color] - AssertionError: assert '\\x1b[32mName\\x1b[0m: Bob\\n' == 'Name: Bob\\n'\n  \n  - Name: Bob\n  + \u001b[32mName\u001b[0m: Bob\n2 failed, 2 passed in 0.46s\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 21,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "click-prompt-ansi",
+      "crew": "alone",
+      "kind": "bugfix",
+      "title": "prompt and confirm keep color codes when color is off",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3653"
+      },
+      "status": "failed",
+      "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 89fdfa93-6fb7-4cf6-8d54-b36757d83a40))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "prompt and confirm drop color codes when color is off, and keep them when it is on",
+          "passed": false,
+          "output": "g=\"green\")),\n                \"y\",\n                True,\n                \"\\x1b[32mHello World!\\x1b[0m [y/N]: y\\n\",\n                id=\"confirm-color\",\n            ),\n            pytest.param(\n                lambda: click.prompt(click.style(\"Name\", fg=\"green\")),\n                \"Bob\",\n                False,\n                \"Name: Bob\\n\",\n                id=\"prompt-no-color\",\n            ),\n            pytest.param(\n                lambda: click.prompt(click.style(\"Name\", fg=\"green\")),\n                \"Bob\",\n                True,\n                \"\\x1b[32mName\\x1b[0m: Bob\\n\",\n                id=\"prompt-color\",\n            ),\n        ],\n    )\n    def test_prompt_and_confirm_ansi_respects_color(\n        runner, call, user_input, color, expect\n    ):\n        \"\"\"``confirm`` and ``prompt`` strip ANSI color and style codes from the\n        prompt when color is disabled and keep them when it is enabled, like\n        ``echo``. The prompt is written by ``input`` rather than ``echo``, so it\n        used to keep the codes regardless (issue 3572).\n        \"\"\"\n    \n        @click.command()\n        def cli():\n            call()\n    \n        result = runner.invoke(cli, input=user_input, color=color)\n>       assert result.output == expect\nE       AssertionError: assert '\\x1b[32mName\\x1b[0m: Bob\\n' == 'Name: Bob\\n'\nE         \nE         - Name: Bob\nE         + \u001b[32mName\u001b[0m: Bob\n\ntests/test_termui.py:1072: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_termui.py::test_prompt_and_confirm_ansi_respects_color[confirm-no-color] - AssertionError: assert '\\x1b[32mHell...0m [y/N]: y\\n' == 'Hello World! [y/N]: y\\n'\n  \n  - Hello World! [y/N]: y\n  + \u001b[32mHello World!\u001b[0m [y/N]: y\n  ? +++++            ++++\nFAILED tests/test_termui.py::test_prompt_and_confirm_ansi_respects_color[prompt-no-color] - AssertionError: assert '\\x1b[32mName\\x1b[0m: Bob\\n' == 'Name: Bob\\n'\n  \n  - Name: Bob\n  + \u001b[32mName\u001b[0m: Bob\n2 failed, 2 passed in 0.45s\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 35,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "cobra-completion-os-args",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "Shell completion writes into os.Args",
+      "source": {
+        "repo": "spf13/cobra",
+        "link": "https://github.com/spf13/cobra/pull/2356"
+      },
+      "status": "failed",
+      "reason": "model provider error for product-owner: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 4bd7d5fb-b99c-4816-9aee-2da67ac5e620))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "Completion leaves os.Args as it was",
+          "passed": false,
+          "output": "--- FAIL: TestCompletionDoesNotMutateOsArgs (0.00s)\n    completions_test.go:4127: os.Args[2] was mutated: expected \"x\", got \"--\"\nFAIL\nFAIL\tgithub.com/spf13/cobra\t0.009s\nFAIL\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 48,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "cobra-completion-os-args",
+      "crew": "alone",
+      "kind": "bugfix",
+      "title": "Shell completion writes into os.Args",
+      "source": {
+        "repo": "spf13/cobra",
+        "link": "https://github.com/spf13/cobra/pull/2356"
+      },
+      "status": "failed",
+      "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: a3b43cbe-0781-43aa-b384-0924724e4b2b))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "Completion leaves os.Args as it was",
+          "passed": false,
+          "output": "--- FAIL: TestCompletionDoesNotMutateOsArgs (0.00s)\n    completions_test.go:4127: os.Args[2] was mutated: expected \"x\", got \"--\"\nFAIL\nFAIL\tgithub.com/spf13/cobra\t0.013s\nFAIL\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 53,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "cobra-no-duplicate-args",
+      "crew": "team",
+      "kind": "feature",
+      "title": "A validator that refuses repeated arguments",
+      "source": {
+        "repo": "spf13/cobra",
+        "link": "https://github.com/spf13/cobra/pull/2397"
+      },
+      "status": "failed",
+      "reason": "model provider error for product-owner: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: d27240ee-579b-4570-8289-0d6bec3de5e9))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "NoDuplicateArgs refuses a repeated argument and allows the rest",
+          "passed": false,
+          "output": "# github.com/spf13/cobra [github.com/spf13/cobra.test]\n./args_test.go:170:18: undefined: NoDuplicateArgs\n./args_test.go:176:18: undefined: NoDuplicateArgs\n./args_test.go:182:18: undefined: NoDuplicateArgs\n./args_test.go:188:42: undefined: NoDuplicateArgs\nFAIL\tgithub.com/spf13/cobra [build failed]\nFAIL\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 53,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "cobra-no-duplicate-args",
+      "crew": "alone",
+      "kind": "feature",
+      "title": "A validator that refuses repeated arguments",
+      "source": {
+        "repo": "spf13/cobra",
+        "link": "https://github.com/spf13/cobra/pull/2397"
+      },
+      "status": "failed",
+      "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 5df31dd4-d8dd-4cdd-9a9c-c0d109b35555))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "NoDuplicateArgs refuses a repeated argument and allows the rest",
+          "passed": false,
+          "output": "# github.com/spf13/cobra [github.com/spf13/cobra.test]\n./args_test.go:170:18: undefined: NoDuplicateArgs\n./args_test.go:176:18: undefined: NoDuplicateArgs\n./args_test.go:182:18: undefined: NoDuplicateArgs\n./args_test.go:188:42: undefined: NoDuplicateArgs\nFAIL\tgithub.com/spf13/cobra [build failed]\nFAIL\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 46,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "commander-help-group-conflict",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "The help option leaves its group when one of its flags is taken",
+      "source": {
+        "repo": "tj/commander.js",
+        "link": "https://github.com/tj/commander.js/pull/2637"
+      },
+      "status": "failed",
+      "reason": "model provider error for product-owner: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 7f3ff018-93bd-4b5d-89c4-bba850fb412c))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "The help option keeps its group when a flag of it is taken",
+          "passed": false,
+          "output": "ls:466:9\n        Array.map (<anonymous>)\n      ...\n    # Subtest: when help long flag conflicts then help option keeps its group\n    not ok 2 - when help long flag conflicts then help option keeps its group\n      ---\n      duration_ms: 0.523672\n      type: 'test'\n      location: '/tmp/ensemble-bench-commander-help-group-conflict-team-o0Wcql/tests/helpGroup.test.js:129:3'\n      failureType: 'testCodeFailure'\n      error: |-\n        The input did not match the regular expression /Information:\\n *-h +display help/. Input:\n        \n        'Usage:  [options]\\n' +\n          '\\n' +\n          'Options:\\n' +\n          '  --help <topic>\\n' +\n          '  -h              display help for command\\n'\n        \n      code: 'ERR_ASSERTION'\n      name: 'AssertionError'\n      expected:\n      actual: |-\n        Usage:  [options]\n        \n        Options:\n          --help <topic>\n          -h              display help for command\n        \n      operator: 'match'\n      stack: |-\n        TestContext.<anonymous> (file:///tmp/ensemble-bench-commander-help-group-conflict-team-o0Wcql/tests/helpGroup.test.js:136:12)\n        Test.runInAsyncScope (node:async_hooks:214:14)\n        Test.run (node:internal/test_runner/test:1047:25)\n        Suite.processPendingSubtests (node:internal/test_runner/test:744:18)\n        Test.postRun (node:internal/test_runner/test:1173:19)\n        Test.run (node:internal/test_runner/test:1101:12)\n        async Promise.all (index 9)\n        async Suite.run (node:internal/test_runner/test:1442:7)\n        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n      ...\n    1..2\nnot ok 1 - Command.optionsGroup\n  ---\n  duration_ms: 5.081048\n  type: 'suite'\n  location: '/tmp/ensemble-bench-commander-help-group-conflict-team-o0Wcql/tests/helpGroup.test.js:42:1'\n  failureType: 'subtestsFailed'\n  error: '2 subtests failed'\n  code: 'ERR_TEST_FAILURE'\n  ...\n1..1\n# tests 2\n# suites 1\n# pass 0\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 82.583877\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 102,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "commander-help-group-conflict",
+      "crew": "alone",
+      "kind": "bugfix",
+      "title": "The help option leaves its group when one of its flags is taken",
+      "source": {
+        "repo": "tj/commander.js",
+        "link": "https://github.com/tj/commander.js/pull/2637"
+      },
+      "status": "failed",
+      "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: f83b5520-d05b-4e2e-aee4-69b34378282f))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "The help option keeps its group when a flag of it is taken",
+          "passed": false,
+          "output": "66:9\n        Array.map (<anonymous>)\n      ...\n    # Subtest: when help long flag conflicts then help option keeps its group\n    not ok 2 - when help long flag conflicts then help option keeps its group\n      ---\n      duration_ms: 0.691035\n      type: 'test'\n      location: '/tmp/ensemble-bench-commander-help-group-conflict-alone-tF7n6r/tests/helpGroup.test.js:129:3'\n      failureType: 'testCodeFailure'\n      error: |-\n        The input did not match the regular expression /Information:\\n *-h +display help/. Input:\n        \n        'Usage:  [options]\\n' +\n          '\\n' +\n          'Options:\\n' +\n          '  --help <topic>\\n' +\n          '  -h              display help for command\\n'\n        \n      code: 'ERR_ASSERTION'\n      name: 'AssertionError'\n      expected:\n      actual: |-\n        Usage:  [options]\n        \n        Options:\n          --help <topic>\n          -h              display help for command\n        \n      operator: 'match'\n      stack: |-\n        TestContext.<anonymous> (file:///tmp/ensemble-bench-commander-help-group-conflict-alone-tF7n6r/tests/helpGroup.test.js:136:12)\n        Test.runInAsyncScope (node:async_hooks:214:14)\n        Test.run (node:internal/test_runner/test:1047:25)\n        Suite.processPendingSubtests (node:internal/test_runner/test:744:18)\n        Test.postRun (node:internal/test_runner/test:1173:19)\n        Test.run (node:internal/test_runner/test:1101:12)\n        async Promise.all (index 9)\n        async Suite.run (node:internal/test_runner/test:1442:7)\n        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n      ...\n    1..2\nnot ok 1 - Command.optionsGroup\n  ---\n  duration_ms: 7.581968\n  type: 'suite'\n  location: '/tmp/ensemble-bench-commander-help-group-conflict-alone-tF7n6r/tests/helpGroup.test.js:42:1'\n  failureType: 'subtestsFailed'\n  error: '2 subtests failed'\n  code: 'ERR_TEST_FAILURE'\n  ...\n1..1\n# tests 2\n# suites 1\n# pass 0\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 127.646157\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 93,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "commander-inspect-ipv6",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "The inspector port is not moved on for an IPv6 host",
+      "source": {
+        "repo": "tj/commander.js",
+        "link": "https://github.com/tj/commander.js/pull/2636"
+      },
+      "status": "failed",
+      "reason": "model provider error for product-owner: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 69c726c9-617f-4675-baa4-962415ddd095))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "An IPv6 host keeps its brackets and gets the next port",
+          "passed": false,
+          "output": "    new Promise (<anonymous>)\n        new SafePromise (node:internal/per_context/primordials:435:3)\n        node:internal/per_context/primordials:466:9\n        Array.map (<anonymous>)\n      ...\n    # Subtest: when --inspect=[::1]:100 then bump port\n    not ok 2 - when --inspect=[::1]:100 then bump port\n      ---\n      duration_ms: 0.897934\n      type: 'test'\n      location: '/tmp/ensemble-bench-commander-inspect-ipv6-team-EM6F0I/tests/incrementNodeInspectorPort.test.cjs:84:3'\n      failureType: 'testCodeFailure'\n      error: |-\n        Expected values to be strictly deep-equal:\n        + actual - expected\n        \n          [\n        +   '--inspect=[::1]:100'\n        -   '--inspect=[::1]:101'\n          ]\n        \n      code: 'ERR_ASSERTION'\n      name: 'AssertionError'\n      expected:\n        0: '--inspect=[::1]:101'\n      actual:\n        0: '--inspect=[::1]:100'\n      operator: 'deepStrictEqual'\n      stack: |-\n        TestContext.<anonymous> (/tmp/ensemble-bench-commander-inspect-ipv6-team-EM6F0I/tests/incrementNodeInspectorPort.test.cjs:90:12)\n        Test.runInAsyncScope (node:async_hooks:214:14)\n        Test.run (node:internal/test_runner/test:1047:25)\n        Suite.processPendingSubtests (node:internal/test_runner/test:744:18)\n        Test.postRun (node:internal/test_runner/test:1173:19)\n        Test.run (node:internal/test_runner/test:1101:12)\n        async Promise.all (index 4)\n        async Suite.run (node:internal/test_runner/test:1442:7)\n        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n      ...\n    1..2\nnot ok 1 - increment node inspector port in executable subcommands\n  ---\n  duration_ms: 8.954566\n  type: 'suite'\n  location: '/tmp/ensemble-bench-commander-inspect-ipv6-team-EM6F0I/tests/incrementNodeInspectorPort.test.cjs:9:1'\n  failureType: 'subtestsFailed'\n  error: '2 subtests failed'\n  code: 'ERR_TEST_FAILURE'\n  ...\n1..1\n# tests 2\n# suites 1\n# pass 0\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 82.070114\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 94,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "commander-inspect-ipv6",
+      "crew": "alone",
+      "kind": "bugfix",
+      "title": "The inspector port is not moved on for an IPv6 host",
+      "source": {
+        "repo": "tj/commander.js",
+        "link": "https://github.com/tj/commander.js/pull/2636"
+      },
+      "status": "failed",
+      "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: fcd716b1-641f-4378-960b-48228385257a))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "An IPv6 host keeps its brackets and gets the next port",
+          "passed": false,
+          "output": "ew Promise (<anonymous>)\n        new SafePromise (node:internal/per_context/primordials:435:3)\n        node:internal/per_context/primordials:466:9\n        Array.map (<anonymous>)\n      ...\n    # Subtest: when --inspect=[::1]:100 then bump port\n    not ok 2 - when --inspect=[::1]:100 then bump port\n      ---\n      duration_ms: 1.112115\n      type: 'test'\n      location: '/tmp/ensemble-bench-commander-inspect-ipv6-alone-ZvG9jF/tests/incrementNodeInspectorPort.test.cjs:84:3'\n      failureType: 'testCodeFailure'\n      error: |-\n        Expected values to be strictly deep-equal:\n        + actual - expected\n        \n          [\n        +   '--inspect=[::1]:100'\n        -   '--inspect=[::1]:101'\n          ]\n        \n      code: 'ERR_ASSERTION'\n      name: 'AssertionError'\n      expected:\n        0: '--inspect=[::1]:101'\n      actual:\n        0: '--inspect=[::1]:100'\n      operator: 'deepStrictEqual'\n      stack: |-\n        TestContext.<anonymous> (/tmp/ensemble-bench-commander-inspect-ipv6-alone-ZvG9jF/tests/incrementNodeInspectorPort.test.cjs:90:12)\n        Test.runInAsyncScope (node:async_hooks:214:14)\n        Test.run (node:internal/test_runner/test:1047:25)\n        Suite.processPendingSubtests (node:internal/test_runner/test:744:18)\n        Test.postRun (node:internal/test_runner/test:1173:19)\n        Test.run (node:internal/test_runner/test:1101:12)\n        async Promise.all (index 4)\n        async Suite.run (node:internal/test_runner/test:1442:7)\n        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n      ...\n    1..2\nnot ok 1 - increment node inspector port in executable subcommands\n  ---\n  duration_ms: 15.716016\n  type: 'suite'\n  location: '/tmp/ensemble-bench-commander-inspect-ipv6-alone-ZvG9jF/tests/incrementNodeInspectorPort.test.cjs:9:1'\n  failureType: 'subtestsFailed'\n  error: '2 subtests failed'\n  code: 'ERR_TEST_FAILURE'\n  ...\n1..1\n# tests 2\n# suites 1\n# pass 0\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 134.748779\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 93,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "commander-unicode-variadic",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "Option placeholders in other scripts are not recognised as variadic",
+      "source": {
+        "repo": "tj/commander.js",
+        "link": "https://github.com/tj/commander.js/pull/2615"
+      },
+      "status": "failed",
+      "reason": "model provider error for product-owner: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 50789647-84c4-498a-92f3-1206d3a67e7f))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A placeholder in any script before the dots is variadic",
+          "passed": false,
+          "output": "n flags has non-ASCII character before dots then is variadic\n          ---\n          duration_ms: 1.745707\n          type: 'test'\n          location: '/tmp/ensemble-bench-commander-unicode-variadic-team-MOMP6t/tests/options.variadic.test.js:172:5'\n          failureType: 'testCodeFailure'\n          error: |-\n            Expected values to be strictly equal:\n            \n            false !== true\n            \n          code: 'ERR_ASSERTION'\n          name: 'AssertionError'\n          expected: true\n          actual: false\n          operator: 'strictEqual'\n          stack: |-\n            TestContext.<anonymous> (file:///tmp/ensemble-bench-commander-unicode-variadic-team-MOMP6t/tests/options.variadic.test.js:176:14)\n            Test.runInAsyncScope (node:async_hooks:214:14)\n            Test.run (node:internal/test_runner/test:1047:25)\n            Test.start (node:internal/test_runner/test:944:17)\n            node:internal/test_runner/test:1440:71\n            node:internal/per_context/primordials:466:82\n            new Promise (<anonymous>)\n            new SafePromise (node:internal/per_context/primordials:435:3)\n            node:internal/per_context/primordials:466:9\n            Array.map (<anonymous>)\n          ...\n        1..1\n    not ok 1 - variadic special cases\n      ---\n      duration_ms: 2.389\n      type: 'suite'\n      location: '/tmp/ensemble-bench-commander-unicode-variadic-team-MOMP6t/tests/options.variadic.test.js:164:3'\n      failureType: 'subtestsFailed'\n      error: '1 subtest failed'\n      code: 'ERR_TEST_FAILURE'\n      stack: |-\n        async Promise.all (index 2)\n      ...\n    1..1\nnot ok 1 - variadic options\n  ---\n  duration_ms: 3.408748\n  type: 'suite'\n  location: '/tmp/ensemble-bench-commander-unicode-variadic-team-MOMP6t/tests/options.variadic.test.js:6:1'\n  failureType: 'subtestsFailed'\n  error: '1 subtest failed'\n  code: 'ERR_TEST_FAILURE'\n  ...\n1..1\n# tests 1\n# suites 2\n# pass 0\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 79.476622\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 93,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "commander-unicode-variadic",
+      "crew": "alone",
+      "kind": "bugfix",
+      "title": "Option placeholders in other scripts are not recognised as variadic",
+      "source": {
+        "repo": "tj/commander.js",
+        "link": "https://github.com/tj/commander.js/pull/2615"
+      },
+      "status": "failed",
+      "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: ad404273-c435-4d72-9de1-69a675eed7bf))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A placeholder in any script before the dots is variadic",
+          "passed": false,
+          "output": "has non-ASCII character before dots then is variadic\n          ---\n          duration_ms: 2.733783\n          type: 'test'\n          location: '/tmp/ensemble-bench-commander-unicode-variadic-alone-KzzuXm/tests/options.variadic.test.js:172:5'\n          failureType: 'testCodeFailure'\n          error: |-\n            Expected values to be strictly equal:\n            \n            false !== true\n            \n          code: 'ERR_ASSERTION'\n          name: 'AssertionError'\n          expected: true\n          actual: false\n          operator: 'strictEqual'\n          stack: |-\n            TestContext.<anonymous> (file:///tmp/ensemble-bench-commander-unicode-variadic-alone-KzzuXm/tests/options.variadic.test.js:176:14)\n            Test.runInAsyncScope (node:async_hooks:214:14)\n            Test.run (node:internal/test_runner/test:1047:25)\n            Test.start (node:internal/test_runner/test:944:17)\n            node:internal/test_runner/test:1440:71\n            node:internal/per_context/primordials:466:82\n            new Promise (<anonymous>)\n            new SafePromise (node:internal/per_context/primordials:435:3)\n            node:internal/per_context/primordials:466:9\n            Array.map (<anonymous>)\n          ...\n        1..1\n    not ok 1 - variadic special cases\n      ---\n      duration_ms: 3.753845\n      type: 'suite'\n      location: '/tmp/ensemble-bench-commander-unicode-variadic-alone-KzzuXm/tests/options.variadic.test.js:164:3'\n      failureType: 'subtestsFailed'\n      error: '1 subtest failed'\n      code: 'ERR_TEST_FAILURE'\n      stack: |-\n        async Promise.all (index 2)\n      ...\n    1..1\nnot ok 1 - variadic options\n  ---\n  duration_ms: 5.419045\n  type: 'suite'\n  location: '/tmp/ensemble-bench-commander-unicode-variadic-alone-KzzuXm/tests/options.variadic.test.js:6:1'\n  failureType: 'subtestsFailed'\n  error: '1 subtest failed'\n  code: 'ERR_TEST_FAILURE'\n  ...\n1..1\n# tests 1\n# suites 2\n# pass 0\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 149.849839\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 87,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "ron-char-apostrophe",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "An unescaped apostrophe is accepted as a char and a byte literal",
+      "source": {
+        "repo": "ron-rs/ron",
+        "link": "https://github.com/ron-rs/ron/pull/656"
+      },
+      "status": "failed",
+      "reason": "model provider error for product-owner: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 109fd6bd-4f4e-4786-b721-78a2a9230e75))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "An apostrophe must be escaped in a char and a byte literal",
+          "passed": false,
+          "output": "ociated constant on `f32`\n   --> src/parse.rs:530:64\n    |\n530 |             return Ok(Number::F32(crate::value::F32(core::f32::NAN)));\n    |                                                                ^^^\n\nwarning: use of deprecated constant `core::f64::NAN`: replaced by the `NAN` associated constant on `f64`\n   --> src/parse.rs:532:64\n    |\n532 |             return Ok(Number::F64(crate::value::F64(core::f64::NAN)));\n    |                                                                ^^^\n\nwarning: `ron` (lib) generated 8 warnings\n   Compiling ron v0.12.3 (/tmp/ensemble-bench-ron-char-apostrophe-team-gwb5Zg)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.28s\n     Running tests/614_unescaped_apostrophe.rs (target/debug/build/ron/6dea8fdfa41b882a/out/614_unescaped_apostrophe-6dea8fdfa41b882a)\n\nrunning 2 tests\ntest char_apostrophe_must_be_escaped ... FAILED\ntest byte_literal_apostrophe_must_be_escaped ... FAILED\n\nfailures:\n\n---- char_apostrophe_must_be_escaped stdout ----\n\nthread 'char_apostrophe_must_be_escaped' (22) panicked at tests/614_unescaped_apostrophe.rs:13:9:\nassertion `left == right` failed: '''\n  left: Ok('\\'')\n right: Err(SpannedError { code: ExpectedChar, span: Span { start: Position { line: 1, col: 1 }, end: Position { line: 1, col: 3 } } })\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n---- byte_literal_apostrophe_must_be_escaped stdout ----\n\nthread 'byte_literal_apostrophe_must_be_escaped' (21) panicked at tests/614_unescaped_apostrophe.rs:62:9:\nassertion `left == right` failed: b'''\n  left: Ok(39)\n right: Err(SpannedError { code: ExpectedByteLiteral, span: Span { start: Position { line: 1, col: 1 }, end: Position { line: 1, col: 4 } } })\n\n\nfailures:\n    byte_literal_apostrophe_must_be_escaped\n    char_apostrophe_must_be_escaped\n\ntest result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--test 614_unescaped_apostrophe`\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 155,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "ron-char-apostrophe",
+      "crew": "alone",
+      "kind": "bugfix",
+      "title": "An unescaped apostrophe is accepted as a char and a byte literal",
+      "source": {
+        "repo": "ron-rs/ron",
+        "link": "https://github.com/ron-rs/ron/pull/656"
+      },
+      "status": "failed",
+      "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 0fe10761-dd09-482d-8ebc-afaaad5b2180))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "An apostrophe must be escaped in a char and a byte literal",
+          "passed": false,
+          "output": "ciated constant on `f32`\n   --> src/parse.rs:530:64\n    |\n530 |             return Ok(Number::F32(crate::value::F32(core::f32::NAN)));\n    |                                                                ^^^\n\nwarning: use of deprecated constant `core::f64::NAN`: replaced by the `NAN` associated constant on `f64`\n   --> src/parse.rs:532:64\n    |\n532 |             return Ok(Number::F64(crate::value::F64(core::f64::NAN)));\n    |                                                                ^^^\n\nwarning: `ron` (lib) generated 8 warnings\n   Compiling ron v0.12.3 (/tmp/ensemble-bench-ron-char-apostrophe-alone-W9OQ63)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.29s\n     Running tests/614_unescaped_apostrophe.rs (target/debug/build/ron/6dea8fdfa41b882a/out/614_unescaped_apostrophe-6dea8fdfa41b882a)\n\nrunning 2 tests\ntest byte_literal_apostrophe_must_be_escaped ... FAILED\ntest char_apostrophe_must_be_escaped ... FAILED\n\nfailures:\n\n---- byte_literal_apostrophe_must_be_escaped stdout ----\n\nthread 'byte_literal_apostrophe_must_be_escaped' (21) panicked at tests/614_unescaped_apostrophe.rs:62:9:\nassertion `left == right` failed: b'''\n  left: Ok(39)\n right: Err(SpannedError { code: ExpectedByteLiteral, span: Span { start: Position { line: 1, col: 1 }, end: Position { line: 1, col: 4 } } })\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n---- char_apostrophe_must_be_escaped stdout ----\n\nthread 'char_apostrophe_must_be_escaped' (22) panicked at tests/614_unescaped_apostrophe.rs:13:9:\nassertion `left == right` failed: '''\n  left: Ok('\\'')\n right: Err(SpannedError { code: ExpectedChar, span: Span { start: Position { line: 1, col: 1 }, end: Position { line: 1, col: 3 } } })\n\n\nfailures:\n    byte_literal_apostrophe_must_be_escaped\n    char_apostrophe_must_be_escaped\n\ntest result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--test 614_unescaped_apostrophe`\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 142,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "ron-implicit-some",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "implicit_some drops a Some that has no parentheses",
+      "source": {
+        "repo": "ron-rs/ron",
+        "link": "https://github.com/ron-rs/ron/pull/655"
+      },
+      "status": "failed",
+      "reason": "model provider error for product-owner: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 26e61314-6f12-41a8-8802-be3175297f11))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A Some with no parenthesis is refused with implicit_some",
+          "passed": false,
+          "output": "onstant on `f64`\n   --> src/parse.rs:528:64\n    |\n528 |             return Ok(Number::F64(crate::value::F64(core::f64::INFINITY)));\n    |                                                                ^^^^^^^^\n\nwarning: use of deprecated constant `core::f32::NAN`: replaced by the `NAN` associated constant on `f32`\n   --> src/parse.rs:530:64\n    |\n530 |             return Ok(Number::F32(crate::value::F32(core::f32::NAN)));\n    |                                                                ^^^\n\nwarning: use of deprecated constant `core::f64::NAN`: replaced by the `NAN` associated constant on `f64`\n   --> src/parse.rs:532:64\n    |\n532 |             return Ok(Number::F64(crate::value::F64(core::f64::NAN)));\n    |                                                                ^^^\n\nwarning: `ron` (lib) generated 8 warnings\n   Compiling ron v0.12.3 (/tmp/ensemble-bench-ron-implicit-some-team-Yc9SUl)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.55s\n     Running tests/367_implicit_some.rs (target/debug/build/ron/b36b0ca8ab3664df/out/367_implicit_some-b36b0ca8ab3664df)\n\nrunning 4 tests\ntest fuzzer_found_issues ... ok\ntest test_implicit_some_requires_parens_after_some ... FAILED\ntest test_nested_implicit_some ... ok\ntest test_recursive_implicit_some ... ok\n\nfailures:\n\n---- test_implicit_some_requires_parens_after_some stdout ----\n\nthread 'test_implicit_some_requires_parens_after_some' (26) panicked at tests/367_implicit_some.rs:143:5:\nassertion `left == right` failed\n  left: Ok(Config { name: Some(\"a\"), limit: None })\n right: Err(SpannedError { code: ExpectedOption, span: Span { start: Position { line: 2, col: 12 }, end: Position { line: 2, col: 13 } } })\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    test_implicit_some_requires_parens_after_some\n\ntest result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--test 367_implicit_some`\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 141,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    },
+    {
+      "id": "ron-implicit-some",
+      "crew": "alone",
+      "kind": "bugfix",
+      "title": "implicit_some drops a Some that has no parentheses",
+      "source": {
+        "repo": "ron-rs/ron",
+        "link": "https://github.com/ron-rs/ron/pull/655"
+      },
+      "status": "failed",
+      "reason": "model provider error for engineer: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: abc95fbf-e57c-45d4-99ab-4da529804295))",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A Some with no parenthesis is refused with implicit_some",
+          "passed": false,
+          "output": "nstant on `f64`\n   --> src/parse.rs:528:64\n    |\n528 |             return Ok(Number::F64(crate::value::F64(core::f64::INFINITY)));\n    |                                                                ^^^^^^^^\n\nwarning: use of deprecated constant `core::f32::NAN`: replaced by the `NAN` associated constant on `f32`\n   --> src/parse.rs:530:64\n    |\n530 |             return Ok(Number::F32(crate::value::F32(core::f32::NAN)));\n    |                                                                ^^^\n\nwarning: use of deprecated constant `core::f64::NAN`: replaced by the `NAN` associated constant on `f64`\n   --> src/parse.rs:532:64\n    |\n532 |             return Ok(Number::F64(crate::value::F64(core::f64::NAN)));\n    |                                                                ^^^\n\nwarning: `ron` (lib) generated 8 warnings\n   Compiling ron v0.12.3 (/tmp/ensemble-bench-ron-implicit-some-alone-tKELFO)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.70s\n     Running tests/367_implicit_some.rs (target/debug/build/ron/b36b0ca8ab3664df/out/367_implicit_some-b36b0ca8ab3664df)\n\nrunning 4 tests\ntest fuzzer_found_issues ... ok\ntest test_implicit_some_requires_parens_after_some ... FAILED\ntest test_nested_implicit_some ... ok\ntest test_recursive_implicit_some ... ok\n\nfailures:\n\n---- test_implicit_some_requires_parens_after_some stdout ----\n\nthread 'test_implicit_some_requires_parens_after_some' (26) panicked at tests/367_implicit_some.rs:143:5:\nassertion `left == right` failed\n  left: Ok(Config { name: Some(\"a\"), limit: None })\n right: Err(SpannedError { code: ExpectedOption, span: Span { start: Position { line: 2, col: 12 }, end: Position { line: 2, col: 13 } } })\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    test_implicit_some_requires_parens_after_some\n\ntest result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--test 367_implicit_some`\n"
+        }
+      ],
+      "solved": false,
+      "overclaimed": false,
+      "modelCalls": 0,
+      "tokens": 0,
+      "lookups": 0,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 0,
+      "trials": {
+        "made": 0,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 141,
+      "models": [],
+      "filesChanged": [],
+      "round": 1
+    }
+  ],
+  "summary": {
+    "trials": 4,
+    "trialsFailed": 3,
+    "commands": 9,
+    "scored": 11,
+    "solved": 1,
+    "tasks": 11,
+    "rate": 0.09090909090909091,
+    "margin": 0.17818181818181816,
+    "always": 1,
+    "never": 10,
+    "sometimes": 0,
+    "reportedSuccess": 0,
+    "overclaimed": 0,
+    "checksPassed": 12,
+    "checksTotal": 23,
+    "modelCalls": 49,
+    "tokens": 1467251,
+    "durationSec": 5132
+  },
+  "by": {
+    "team": {
+      "trials": 4,
+      "trialsFailed": 3,
+      "commands": 9,
+      "scored": 11,
+      "solved": 1,
+      "tasks": 11,
+      "rate": 0.09090909090909091,
+      "margin": 0.17818181818181816,
+      "always": 1,
+      "never": 10,
+      "sometimes": 0,
+      "reportedSuccess": 0,
+      "overclaimed": 0,
+      "checksPassed": 12,
+      "checksTotal": 23,
+      "modelCalls": 49,
+      "tokens": 1467251,
+      "durationSec": 5132
+    },
+    "alone": {
+      "trials": 0,
+      "trialsFailed": 0,
+      "commands": 41,
+      "scored": 11,
+      "solved": 1,
+      "tasks": 11,
+      "rate": 0.09090909090909091,
+      "margin": 0.17818181818181816,
+      "always": 1,
+      "never": 10,
+      "sometimes": 0,
+      "reportedSuccess": 1,
+      "overclaimed": 0,
+      "checksPassed": 13,
+      "checksTotal": 23,
+      "modelCalls": 34,
+      "tokens": 1796387,
+      "durationSec": 5099
+    }
+  }
+}

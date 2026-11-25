@@ -1,0 +1,40 @@
+{
+  "id": "commander-help-group-conflict",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "The help option leaves its group when one of its flags is taken",
+  "source": {
+    "repo": "tj/commander.js",
+    "link": "https://github.com/tj/commander.js/pull/2637"
+  },
+  "status": "failed",
+  "reason": "model provider error for product-owner: Ollama request failed after 3 attempts (HTTP 429: you (0vertrainedexe) have reached your session usage limit, upgrade for higher limits: https://ollama.com/upgrade or add usage credits: https://ollama.com/settings (ref: 7f3ff018-93bd-4b5d-89c4-bba850fb412c))",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "The help option keeps its group when a flag of it is taken",
+      "passed": false,
+      "output": "ls:466:9\n        Array.map (<anonymous>)\n      ...\n    # Subtest: when help long flag conflicts then help option keeps its group\n    not ok 2 - when help long flag conflicts then help option keeps its group\n      ---\n      duration_ms: 0.523672\n      type: 'test'\n      location: '/tmp/ensemble-bench-commander-help-group-conflict-team-o0Wcql/tests/helpGroup.test.js:129:3'\n      failureType: 'testCodeFailure'\n      error: |-\n        The input did not match the regular expression /Information:\\n *-h +display help/. Input:\n        \n        'Usage:  [options]\\n' +\n          '\\n' +\n          'Options:\\n' +\n          '  --help <topic>\\n' +\n          '  -h              display help for command\\n'\n        \n      code: 'ERR_ASSERTION'\n      name: 'AssertionError'\n      expected:\n      actual: |-\n        Usage:  [options]\n        \n        Options:\n          --help <topic>\n          -h              display help for command\n        \n      operator: 'match'\n      stack: |-\n        TestContext.<anonymous> (file:///tmp/ensemble-bench-commander-help-group-conflict-team-o0Wcql/tests/helpGroup.test.js:136:12)\n        Test.runInAsyncScope (node:async_hooks:214:14)\n        Test.run (node:internal/test_runner/test:1047:25)\n        Suite.processPendingSubtests (node:internal/test_runner/test:744:18)\n        Test.postRun (node:internal/test_runner/test:1173:19)\n        Test.run (node:internal/test_runner/test:1101:12)\n        async Promise.all (index 9)\n        async Suite.run (node:internal/test_runner/test:1442:7)\n        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n      ...\n    1..2\nnot ok 1 - Command.optionsGroup\n  ---\n  duration_ms: 5.081048\n  type: 'suite'\n  location: '/tmp/ensemble-bench-commander-help-group-conflict-team-o0Wcql/tests/helpGroup.test.js:42:1'\n  failureType: 'subtestsFailed'\n  error: '2 subtests failed'\n  code: 'ERR_TEST_FAILURE'\n  ...\n1..1\n# tests 2\n# suites 1\n# pass 0\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 82.583877\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 0,
+  "tokens": 0,
+  "lookups": 0,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 0,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 102,
+  "models": [],
+  "filesChanged": [],
+  "round": 1
+}
