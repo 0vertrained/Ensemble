@@ -7,6 +7,12 @@ const KINDS = [
   { pick: "anthropic", kind: "anthropic", name: "Anthropic", hint: "Claude models. Make a key in the Claude Console." },
   { pick: "openai", kind: "openai", name: "OpenAI", hint: "Make a key on platform.openai.com." },
   { pick: "openrouter", kind: "openai", name: "OpenRouter", hint: "Many makers' models behind one key." },
+  {
+    pick: "switchyard",
+    kind: "switchyard",
+    name: "Switchyard",
+    hint: "Your own LLM gateway. Each call tells it which role made it and which run it is for, so it can show what each one cost.",
+  },
   { pick: "other", kind: "openai", name: "", hint: "Any service or server that speaks the OpenAI API: LM Studio, vLLM, Gemini's compatible address." },
 ] as const;
 
@@ -57,6 +63,8 @@ export function ModelServices({ state, onState, onModels }: Shared): ReactNode {
   const others = state.models.services.filter((service) => service.kind !== "ollama");
   const chosen = KINDS.find((kind) => kind.pick === pick) ?? KINDS[0];
   const other = pick === "other";
+  // Switchyard runs wherever its owner put it, so its address is asked for too.
+  const needsAddress = other || pick === "switchyard";
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
@@ -70,7 +78,7 @@ export function ModelServices({ state, onState, onModels }: Shared): ReactNode {
         kind: chosen.kind,
         id: short,
         name: other ? name.trim() : chosen.name,
-        ...(other ? { address: address.trim() } : {}),
+        ...(needsAddress ? { address: address.trim() } : {}),
         ...(key.trim() === "" ? {} : { key: key.trim() }),
       });
       onState(next);
@@ -80,7 +88,7 @@ export function ModelServices({ state, onState, onModels }: Shared): ReactNode {
     } catch (problem) {
       const text = problem instanceof ApiError ? problem.message : "The service could not be saved.";
       // The sentence says which field it is about. Focus goes there, so a correction starts where the trouble is.
-      const field = other && /short name|another name/i.test(text) ? "name" : other && /address|reached/i.test(text) ? "address" : "key";
+      const field = other && /short name|another name/i.test(text) ? "name" : needsAddress && /address|reached/i.test(text) ? "address" : "key";
       setError({ field, text });
       refs[field].current?.focus();
     }
@@ -166,47 +174,47 @@ export function ModelServices({ state, onState, onModels }: Shared): ReactNode {
           ))}
         </fieldset>
         {other && (
-          <>
-            <div className="fld">
-              <label htmlFor={`${id}-name`}>Short name for it</label>
-              <p className="hint" id={`${id}-name-hint`}>
-                Goes in front of its models' names. Lower-case letters, digits and dashes, such as <span className="path">lmstudio</span>.
-              </p>
-              <input
-                ref={refs.name}
-                id={`${id}-name`}
-                type="text"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                aria-describedby={describedBy("name")}
-                aria-invalid={error?.field === "name"}
-                autoComplete="off"
-                autoCapitalize="off"
-                spellCheck={false}
-              />
-              {errorFor("name")}
-            </div>
-            <div className="fld">
-              <label htmlFor={`${id}-address`}>Its address</label>
-              <p className="hint" id={`${id}-address-hint`}>
-                In full, up to the version: <span className="path">http://localhost:1234/v1</span>.
-              </p>
-              <input
-                ref={refs.address}
-                id={`${id}-address`}
-                type="text"
-                inputMode="url"
-                value={address}
-                onChange={(event) => setAddress(event.target.value)}
-                aria-describedby={describedBy("address")}
-                aria-invalid={error?.field === "address"}
-                autoComplete="off"
-                autoCapitalize="off"
-                spellCheck={false}
-              />
-              {errorFor("address")}
-            </div>
-          </>
+          <div className="fld">
+            <label htmlFor={`${id}-name`}>Short name for it</label>
+            <p className="hint" id={`${id}-name-hint`}>
+              Goes in front of its models' names. Lower-case letters, digits and dashes, such as <span className="path">lmstudio</span>.
+            </p>
+            <input
+              ref={refs.name}
+              id={`${id}-name`}
+              type="text"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              aria-describedby={describedBy("name")}
+              aria-invalid={error?.field === "name"}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+            />
+            {errorFor("name")}
+          </div>
+        )}
+        {needsAddress && (
+          <div className="fld">
+            <label htmlFor={`${id}-address`}>Its address</label>
+            <p className="hint" id={`${id}-address-hint`}>
+              In full, up to the version: <span className="path">{other ? "http://localhost:1234/v1" : "http://switchyard:8080/v1"}</span>.
+            </p>
+            <input
+              ref={refs.address}
+              id={`${id}-address`}
+              type="text"
+              inputMode="url"
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+              aria-describedby={describedBy("address")}
+              aria-invalid={error?.field === "address"}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+            />
+            {errorFor("address")}
+          </div>
         )}
         <div className="fld">
           <label htmlFor={`${id}-key`}>{other ? "Its key, if it needs one" : `${chosen.name} key`}</label>

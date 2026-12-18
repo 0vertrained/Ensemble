@@ -23,6 +23,7 @@ import {
   SERVICE_ID,
   joinModel,
   splitModel,
+  switchyardProvider,
   type ModelProvider,
   type RoleId,
 } from "@ensemble/core";
@@ -33,8 +34,11 @@ import { savedNotify, type SavedNotify } from "./notify.js";
 import { savedServers, savedWeb, type SavedToolServer, type SavedWeb } from "./outside.js";
 import { RunError } from "./runs.js";
 
-/** The two ways a service beside Ollama can be spoken to. */
-export type ServiceKind = "openai" | "anthropic";
+/**
+ * The ways a service beside Ollama can be spoken to. Switchyard speaks the OpenAI API and is also told, on each
+ * call, which role made it and which run it belongs to, for the account it keeps.
+ */
+export type ServiceKind = "openai" | "anthropic" | "switchyard";
 
 /** A model service beside Ollama, as it is kept. */
 export interface SavedService {
@@ -155,7 +159,7 @@ export class SettingsStore {
         typeof service.id === "string" &&
         SERVICE_ID.test(service.id) &&
         service.id !== STANDARD_SERVICE &&
-        (service.kind === "openai" || service.kind === "anthropic") &&
+        (service.kind === "openai" || service.kind === "anthropic" || service.kind === "switchyard") &&
         typeof service.name === "string" &&
         typeof service.baseUrl === "string",
     );
@@ -336,9 +340,9 @@ export class ModelAccess {
 
   private adapter(service: SavedService): AnthropicProvider | OpenAiProvider {
     const shared = this.options.fetch ? { fetch: this.options.fetch } : {};
-    return service.kind === "anthropic"
-      ? new AnthropicProvider({ ...shared, apiKey: service.apiKey ?? "", baseUrl: service.baseUrl })
-      : new OpenAiProvider({ ...shared, baseUrl: service.baseUrl, label: service.name, ...(service.apiKey ? { apiKey: service.apiKey } : {}) });
+    if (service.kind === "anthropic") return new AnthropicProvider({ ...shared, apiKey: service.apiKey ?? "", baseUrl: service.baseUrl });
+    const options = { ...shared, baseUrl: service.baseUrl, label: service.name, ...(service.apiKey ? { apiKey: service.apiKey } : {}) };
+    return service.kind === "switchyard" ? switchyardProvider(options) : new OpenAiProvider(options);
   }
 
   /**
@@ -441,7 +445,9 @@ export class ModelAccess {
   async setService(given: unknown): Promise<void> {
     const body = typeof given === "object" && given !== null ? (given as Record<string, unknown>) : {};
     const kind = body["kind"];
-    if (kind !== "openai" && kind !== "anthropic") throw new RunError(400, "Say which kind of service this is: Anthropic, or one that speaks the OpenAI API.");
+    if (kind !== "openai" && kind !== "anthropic" && kind !== "switchyard") {
+      throw new RunError(400, "Say which kind of service this is: Anthropic, Switchyard, or one that speaks the OpenAI API.");
+    }
     const id = typeof body["id"] === "string" ? body["id"].trim().toLowerCase() : "";
     if (!SERVICE_ID.test(id)) throw new RunError(400, "Give the service a short name to go in front of its models: lower-case letters, digits and dashes, starting with a letter, such as openrouter.");
     if (id === STANDARD_SERVICE) throw new RunError(400, "Ollama is set up with its own key, above. Give this service another name.");
@@ -449,7 +455,8 @@ export class ModelAccess {
       throw new RunError(409, `The service ${id} is set where this app was started, so it cannot be changed here.`);
     }
     const name = typeof body["name"] === "string" && body["name"].trim() !== "" ? body["name"].trim().slice(0, 40) : id;
-    const standard = kind === "anthropic" ? ANTHROPIC_URL : (ModelAccess.ADDRESSES[id] ?? "");
+    // Switchyard is wherever its owner runs it, so it has no address of its own to fall back on.
+    const standard = kind === "anthropic" ? ANTHROPIC_URL : kind === "switchyard" ? "" : (ModelAccess.ADDRESSES[id] ?? "");
     const address = typeof body["address"] === "string" && body["address"].trim() !== "" ? body["address"].trim() : standard;
     let baseUrl: string;
     try {
@@ -457,7 +464,12 @@ export class ModelAccess {
       if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("not http");
       baseUrl = url.toString().replace(/\/+$/, "");
     } catch {
-      throw new RunError(400, "Give the service's address in full, such as https://openrouter.ai/api/v1 or http://localhost:1234/v1.");
+      throw new RunError(
+        400,
+        kind === "switchyard"
+          ? "Give Switchyard's address in full, up to /v1, such as http://switchyard:8080/v1."
+          : "Give the service's address in full, such as https://openrouter.ai/api/v1 or http://localhost:1234/v1.",
+      );
     }
     const existing = this.options.store.services.find((service) => service.id === id);
     const typed = typeof body["key"] === "string" ? body["key"].trim() : "";
@@ -465,6 +477,7 @@ export class ModelAccess {
     // A key already kept stays when the form is sent without one, so an address can be changed without pasting it again.
     const apiKey = typed !== "" ? typed : existing?.baseUrl === baseUrl ? existing.apiKey : undefined;
     if (kind === "anthropic" && !apiKey) throw new RunError(400, "Paste the key first. Anthropic does not answer without one.");
+    if (kind === "switchyard" && !apiKey) throw new RunError(400, "Paste the key first. Switchyard answers only a key it made.");
     const service: SavedService = { id, kind, name, baseUrl, ...(apiKey ? { apiKey } : {}) };
     try {
       await this.adapter(service).listModels();

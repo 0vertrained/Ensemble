@@ -316,7 +316,7 @@ export interface OutsideView {
 export interface ServiceView {
   /** What it goes by in front of a model's name: anthropic/claude-sonnet-5-5. */
   id: string;
-  kind: "ollama" | "openai" | "anthropic";
+  kind: "ollama" | "openai" | "anthropic" | "switchyard";
   name: string;
   address: string;
   key: "environment" | "saved" | "none";
@@ -504,7 +504,7 @@ export const operate = (id: string, agent: string, action: OperatorAction, text?
   call(`/api/runs/${id}/agents/${encodeURIComponent(agent)}/${action}`, text === undefined ? {} : { text });
 export const saveBoostModel = (model: string): Promise<ServerState> => call<ServerState>("/api/settings/boost", { model });
 /** Add a model service, or change one. It is asked whether it takes the key before anything is kept. */
-export const saveService = (service: { kind: "openai" | "anthropic"; id: string; name: string; address?: string; key?: string }): Promise<ServerState> =>
+export const saveService = (service: { kind: "openai" | "anthropic" | "switchyard"; id: string; name: string; address?: string; key?: string }): Promise<ServerState> =>
   call<ServerState>("/api/settings/services", service);
 export const removeService = (id: string): Promise<ServerState> => call<ServerState>(`/api/settings/services/${encodeURIComponent(id)}/remove`, {});
 /** Choose which model does what. What is sent is the whole choice: a name left out is no choice. */
