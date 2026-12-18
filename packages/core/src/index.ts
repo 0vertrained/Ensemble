@@ -30,6 +30,7 @@ export * from "./schedule.js";
 export * from "./demo/scenario.js";
 export * from "./providers/ollama.js";
 export * from "./providers/openai.js";
+export * from "./providers/switchyard.js";
 export * from "./providers/anthropic.js";
 export * from "./providers/services.js";
 export * from "./providers/backup.js";
