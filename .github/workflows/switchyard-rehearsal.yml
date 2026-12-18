@@ -1,0 +1,104 @@
+name: Rehearse a run through Switchyard
+
+# Started by hand from the Actions tab. Runs no model and needs no secret.
+#
+# Switchyard is an LLM gateway the app can send its model calls through: it is added in Settings, or with
+# SWITCHYARD_URL and SWITCHYARD_API_KEY. This rehearses that with the real app and the real gateway.
+# Switchyard is installed at the commit given, with a database of its own, and put in front of a stand-in
+# that plays the team from a script. The tools proof then makes a whole run through it. Part-way through,
+# the stand-in's first service goes down, and the gateway must move the calls to its backup without the
+# run noticing. Then the gateway's ledger is held up against the run's log: the same calls and the same
+# tokens, each counted under the role and artifact it was for, and a sample of each kept. What it found is
+# written to the job's summary.
+#
+# Nothing in this repository is changed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      switchyard:
+        description: Switchyard commit to rehearse with (its full id)
+        required: true
+        default: "653710b584e9fd58d52a5efaa5d5f3384f7aec5a364f6a37d77ad43c3ae3aa01"
+
+permissions:
+  contents: read
+
+jobs:
+  # This job executes tests written by the stand-in, so it gets read-only access and does not keep the
+  # checkout token on disk.
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      # The gateway keeps its ledger here, as it does in production: the rehearsal checks what reaches it.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: switchyard
+          POSTGRES_PASSWORD: switchyard
+          POSTGRES_DB: switchyard
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U switchyard"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: npm ci
+      - run: npm run build
+      - run: npm run build:web
+      - name: Set up the sandbox for the commands a run executes
+        # Without it the proof still runs, with nothing isolated; the summary says which it was.
+        continue-on-error: true
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y bubblewrap
+          # A runner is thrown away after the job. This lets its unprivileged account build the sandbox.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          node packages/cli/dist/main.js sandbox
+      - name: Install Switchyard, in a folder of its own
+        env:
+          SWITCHYARD_COMMIT: ${{ inputs.switchyard }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/switchyard"
+          "$RUNNER_TEMP/switchyard/bin/python" -m pip install -q \
+            "switchyard-gateway @ git+https://github.com/0vertrained/Switchyard@${SWITCHYARD_COMMIT}#subdirectory=gateway"
+      - name: Start Switchyard in front of the stand-in
+        run: |
+          # An admin token for this job alone, kept out of the log.
+          token="$(openssl rand -hex 24)"
+          echo "::add-mask::$token"
+          echo "SWITCHYARD_ADMIN_TOKEN=$token" >> "$GITHUB_ENV"
+          SWITCHYARD_ADMIN_TOKEN="$token" \
+          SWITCHYARD_CONFIG_PATH=scripts/proof/switchyard-rehearsal.yaml \
+          SWITCHYARD_DATABASE_URL=postgresql://switchyard:switchyard@127.0.0.1:5432/switchyard \
+          SWITCHYARD_PROMPT_HASH_KEY="$(openssl rand -hex 24)" \
+          SWITCHYARD_REQUEST_LOG_DIR="$RUNNER_TEMP/switchyard-request-logs" \
+          SWITCHYARD_HOST=127.0.0.1 SWITCHYARD_PORT=8080 \
+          nohup "$RUNNER_TEMP/switchyard/bin/switchyard-gateway" > "$RUNNER_TEMP/switchyard.log" 2>&1 &
+          for _ in $(seq 60); do
+            if curl -sf http://127.0.0.1:8080/readyz > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          echo "Switchyard was not ready after a minute:"
+          cat "$RUNNER_TEMP/switchyard.log"
+          exit 1
+      - name: Rehearse
+        env:
+          SWITCHYARD_URL: http://127.0.0.1:8080/v1
+        run: node scripts/proof/rehearse-switchyard.mjs
+      - name: Show the gateway's log
+        if: failure()
+        run: cat "$RUNNER_TEMP/switchyard.log"

@@ -1,0 +1,33 @@
+# Switchyard's routing config for rehearsing a run through it (rehearse-switchyard.mjs).
+#
+# Both services are the stand-in model on port 11435, under two names, so the gateway has a first choice and a
+# backup that play the same script. The rehearsal takes the first one down part-way through a run.
+#
+# The prices are made up, so the gateway's ledger has something to add up.
+
+providers:
+  stand-in:
+    kind: openai
+    base_url: http://127.0.0.1:11435/primary/v1
+    timeouts: {connect: 2, first_token: 60, total: 300}
+    max_retries: 0
+  stand-in-backup:
+    kind: openai
+    base_url: http://127.0.0.1:11435/backup/v1
+    timeouts: {connect: 2, first_token: 60, total: 300}
+    max_retries: 0
+
+routes:
+  # The app is told to use switchyard/stand-in, which is this route.
+  stand-in:
+    targets:
+      - {provider: stand-in, model: stand-in}
+      - {provider: stand-in-backup, model: stand-in}
+
+pricing:
+  stand-in/stand-in: {input_per_mtok: 1.0, output_per_mtok: 5.0}
+  stand-in-backup/stand-in: {input_per_mtok: 1.0, output_per_mtok: 5.0}
+
+breaker:
+  failure_threshold: 2
+  cooldown_seconds: 5
