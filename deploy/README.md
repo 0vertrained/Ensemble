@@ -5,7 +5,7 @@ This puts the app on a small rented server that only your own devices can reach.
 - **Private.** The server accepts nothing from the internet. You reach it over [Tailscale](https://tailscale.com), a private network between your devices, at `http://ensemble:4317`.
 - **Separate from your computer.** The team's code and the tests it writes run on the server, not on your laptop.
 - **Shut in.** On the server, those tests run in a sandbox: no network, a read-only disk apart from the run's own copy, and no view of the model key, the app's settings or any other run. The app refuses to start a run it cannot isolate.
-- **One-way.** Your devices can open the app; the server cannot start connections to your devices.
+- **One-way.** Your devices can open the app; the server cannot start connections to your devices. The one exception is one you can choose to make, for Switchyard on your computer: see the section on it below.
 - **Self-updating.** Every hour it checks the `main` branch and rebuilds if something was merged. **Settings** → **Version** shows which version is running and since when, so you can see that a change has arrived. An update restarts the app. A run that is going at that moment goes on by itself once the app is back: everything it had finished is kept, and only the replies that were being written are asked for again. A plan that was waiting for you waits again.
 
 `setup.sh` does all of it on the server's first boot. You paste four lines when you create the server and never open a terminal.
@@ -99,6 +99,22 @@ Ollama is enough to start. To give the team a stronger model, or a model to fall
 3. Under **Backup models**, name the model a call should go to when its own does not answer. A backup on a different service still works when a whole service is down.
 
 The dollar limit under **Daily limits** reads Ollama's account only. Set the token limit with the other service in mind, and set a spending limit in that service's own console.
+
+## Model calls through Switchyard on your computer
+
+[Switchyard](https://github.com/0vertrained/Switchyard) is an LLM gateway. With the team's model calls going through it, every call is counted under the role and artifact it was for and the run it belongs to, with its tokens, cost and latency, and a share of them is kept, redacted, for grading. It can run on your Mac and be reached from this server over Tailscale.
+
+1. **On the Mac,** run the one line in Switchyard's [guide](https://github.com/0vertrained/Switchyard/blob/main/docs/ensemble.md#on-a-mac-for-ensembles-server) in Terminal. It needs Docker Desktop and the Tailscale app, signed in. It asks for an Ollama key of the Mac's own, starts Switchyard, shares its `/v1` with your tailnet at `http://<the Mac's Tailscale address>:8080/v1`, and prints the key this server will use.
+2. **Let this server reach the Mac.** Its firewall refuses every connection it would start over Tailscale. The script offers to add the single exception for you, over Tailscale SSH. To add it yourself, sign in as `root` (`ssh root@ensemble` from a device with Tailscale on, or the droplet's **Recovery Console**) and run, with the Mac's address in place:
+
+   ```bash
+   ufw insert 1 allow out on tailscale0 to 100.x.y.z port 8080 proto tcp
+   ```
+
+   This opens one address and one port. Behind it, only `/v1` answers, and only to a key; Switchyard's admin API and dashboards stay on the Mac. The key is kept with the other model keys, where runs' commands and tool servers cannot read it, and Switchyard stops it at $5 a day. To close it again: `ufw delete allow out on tailscale0 to 100.x.y.z port 8080 proto tcp`.
+3. **In Settings,** under **Other model services**, choose **Switchyard**, give the address and the key the script printed, and save. The service is asked whether it takes the key, so this is also the check that the server reaches the Mac.
+4. Under **Models**, put `switchyard/ensemble` in **Model that designs, writes and checks code**. The lighter roles and the aide use it too while their own fields are empty.
+5. Under **Backup models**, name the Ollama model the team used before, such as `gemma4:31b`. A Mac sleeps; while it does, the backup answers, and Switchyard is tried again five minutes later. Without a backup, a run would stop the first time the Mac did not answer.
 
 ## The web, and tools from other servers
 
