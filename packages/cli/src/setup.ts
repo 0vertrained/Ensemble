@@ -30,6 +30,25 @@ const GIT_NEEDED = [2, 32] as const;
 /** Where the app keeps what it knows, unless told otherwise. */
 export const defaultDataDir = (): string => path.join(homedir(), ".ensemble");
 
+/**
+ * Switchyard, where the environment names it: SWITCHYARD_URL for where its OpenAI API is, and SWITCHYARD_API_KEY
+ * for a key it made. Its models are then written switchyard/NAME, NAME being one of its routes.
+ */
+function switchyardFrom(env: NodeJS.ProcessEnv): SavedService[] {
+  const key = env["SWITCHYARD_API_KEY"]?.trim();
+  const url = env["SWITCHYARD_URL"]?.trim();
+  if (!key && !url) return [];
+  if (!key) throw new Error("SWITCHYARD_URL is set without SWITCHYARD_API_KEY. Switchyard answers only a key it made: set both, or neither.");
+  if (!url) throw new Error("SWITCHYARD_API_KEY is set without SWITCHYARD_URL. Set it to where Switchyard's API is, such as http://switchyard:8080/v1.");
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("not http");
+  } catch {
+    throw new Error(`SWITCHYARD_URL must be an address in full, up to /v1, such as http://switchyard:8080/v1. It is "${url}".`);
+  }
+  return [{ id: "switchyard", kind: "switchyard", name: "Switchyard", baseUrl: url.replace(/\/+$/, ""), apiKey: key }];
+}
+
 /** A model access as the app builds it: from what is kept, and from what the environment names. */
 export async function accessFor(dataDir: string, env: NodeJS.ProcessEnv, more: { fetch?: typeof fetch } = {}): Promise<{ store: SettingsStore; access: ModelAccess }> {
   const dailyTokens = env["ENSEMBLE_DAILY_TOKENS"]?.trim() ? Number(env["ENSEMBLE_DAILY_TOKENS"]) : undefined;
@@ -41,6 +60,7 @@ export async function accessFor(dataDir: string, env: NodeJS.ProcessEnv, more: {
     ...(env["ANTHROPIC_API_KEY"]?.trim() ? [{ id: "anthropic", kind: "anthropic" as const, name: "Anthropic", baseUrl: env["ANTHROPIC_BASE_URL"]?.trim() || ANTHROPIC_URL, apiKey: env["ANTHROPIC_API_KEY"].trim() }] : []),
     ...(env["OPENAI_API_KEY"]?.trim() ? [{ id: "openai", kind: "openai" as const, name: "OpenAI", baseUrl: env["OPENAI_BASE_URL"]?.trim() || "https://api.openai.com/v1", apiKey: env["OPENAI_API_KEY"].trim() }] : []),
     ...(env["OPENROUTER_API_KEY"]?.trim() ? [{ id: "openrouter", kind: "openai" as const, name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", apiKey: env["OPENROUTER_API_KEY"].trim() }] : []),
+    ...switchyardFrom(env),
   ];
   // Opening the settings reads them and makes nothing: no folder and no file until something is kept.
   const store = await SettingsStore.open(dataDir);
@@ -417,7 +437,7 @@ export async function setup(options: SetupOptions, desk: Desk): Promise<number> 
   const say = (text = "", lead = ""): void => desk.write(`${hang(lead, text, desk.columns)}\n`);
   if (!desk.interactive) {
     say("Setup asks a few questions, and nobody is here to answer them. Run it in a terminal.");
-    say("To set the app up without questions, name the model key where the app is started: OLLAMA_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY or OPENROUTER_API_KEY.");
+    say("To set the app up without questions, name the model key where the app is started: OLLAMA_API_KEY, ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY, or SWITCHYARD_API_KEY with SWITCHYARD_URL.");
     return 2;
   }
   // What is kept is read before a word is said, so that the first lines fit what is found. Reading makes nothing.
