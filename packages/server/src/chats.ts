@@ -26,6 +26,7 @@ import {
   TIDY_MOST,
   chatTurn,
   foldUpTo,
+  inSession,
   lookOverShelf,
   sumUpEarlier,
   projectRun,
@@ -624,7 +625,7 @@ export class ChatManager {
     const abort = new AbortController();
     live.abort = abort;
     await this.record(id, live, { type: "chat.said", text: message, ...(via === undefined ? {} : { via }) });
-    void this.answer(id, live, provider, abort).finally(() => {
+    void this.answer(id, live, inSession(provider, `chat:${id}`), abort).finally(() => {
       delete live.abort;
       this.tell(live, { type: "idle" });
     });

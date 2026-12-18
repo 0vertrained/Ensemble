@@ -18,6 +18,7 @@ import {
   JsonlEventStore,
   Recorder,
   ScriptedProvider,
+  inSession,
   Workspace,
   cannotRunHere,
   copyProject,
@@ -1197,7 +1198,8 @@ export class RunManager {
           request: { title, body },
           workspace,
           ...(ledger === undefined ? {} : { ledger }),
-          provider,
+          // Each call says which run it is for, so a service that keeps accounts can add up a whole run.
+          provider: demo ? provider : inSession(provider, `run:${meta.id}`),
           config,
           ...(reading === undefined ? {} : { project: reading.facts }),
           ...wired.wiring,
@@ -1260,7 +1262,8 @@ export class RunManager {
             request: started.request,
             workspace,
             ...(ledger === undefined ? {} : { ledger }),
-            provider,
+            // A run that goes on is the same run, so its calls are counted with the ones before.
+            provider: demo ? provider : inSession(provider, `run:${id}`),
             config,
             ...(reading === undefined ? {} : { project: reading.facts }),
             ...wired.wiring,
