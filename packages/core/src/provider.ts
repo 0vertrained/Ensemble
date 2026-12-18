@@ -51,6 +51,11 @@ export interface ModelRequest {
    * call short does so at once and does not ask again.
    */
   signal?: AbortSignal;
+  /**
+   * The run or conversation the call belongs to, such as `run:20261218173012-a1b2c3`. A service that keeps an
+   * account of its calls, such as Switchyard, is told it, so what a whole run cost can be read off in one place.
+   */
+  session?: string;
 }
 
 /** One model giving way to the next in line, and what the first one's service said was wrong. */
@@ -71,6 +76,17 @@ export interface ModelResponse {
 export interface ModelProvider {
   readonly name: string;
   complete(request: ModelRequest): Promise<ModelResponse>;
+}
+
+/**
+ * The same provider, with every call it is given said to belong to one session. A session already named on a
+ * call is kept.
+ */
+export function inSession(provider: ModelProvider, session: string): ModelProvider {
+  return {
+    name: provider.name,
+    complete: (request) => provider.complete({ session, ...request }),
+  };
 }
 
 export type ScriptedReply = string | object;
