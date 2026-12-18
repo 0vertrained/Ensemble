@@ -16,6 +16,13 @@ export interface OpenAiOptions extends WireOptions {
   apiKey?: string;
   /** What to call the service in a sentence about what went wrong. */
   label?: string;
+  /** Headers to send with one call, beside the key: what a service that keeps accounts is told about it. */
+  headersFor?: (request: ModelRequest) => Record<string, string>;
+  /**
+   * What to tell the person when the service answers a call with this status, before the words every
+   * OpenAI-style service gets. Nothing to leave it to those, and to asking again where that can help.
+   */
+  refuse?: (status: number, failure: string, request: ModelRequest) => string | undefined;
 }
 
 interface Chunk {
@@ -69,16 +76,25 @@ export class OpenAiProvider implements ModelProvider {
   private readonly apiKey: string | undefined;
   private readonly who: string;
   private readonly wire: Wire;
+  private readonly headersFor: ((request: ModelRequest) => Record<string, string>) | undefined;
+  private readonly refuse: ((status: number, failure: string, request: ModelRequest) => string | undefined) | undefined;
 
   constructor(options: OpenAiOptions) {
     this.base = options.baseUrl.replace(/\/+$/, "");
     this.apiKey = options.apiKey;
     this.who = options.label ?? "The model service";
     this.wire = new Wire(options);
+    this.headersFor = options.headersFor;
+    this.refuse = options.refuse;
   }
 
-  private headers(): Record<string, string> {
-    return { "Content-Type": "application/json", ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}) };
+  private headers(request?: ModelRequest): Record<string, string> {
+    return {
+      // The service's own headers first, so that nothing a call says can stand in for the key.
+      ...(request === undefined ? {} : this.headersFor?.(request)),
+      "Content-Type": "application/json",
+      ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
+    };
   }
 
   /** The model names this service offers to the account, sorted. */
@@ -103,7 +119,7 @@ export class OpenAiProvider implements ModelProvider {
     return this.wire.ask(request, {
       who: this.who,
       url: `${this.base}/chat/completions`,
-      headers: this.headers(),
+      headers: this.headers(request),
       body: JSON.stringify({
         model: request.model,
         stream: true,
@@ -114,11 +130,12 @@ export class OpenAiProvider implements ModelProvider {
         ],
       }),
       refusal: (status, failure) =>
-        status === 401 || status === 403
+        this.refuse?.(status, failure, request) ??
+        (status === 401 || status === 403
           ? `${this.who} did not accept the key (${failure}).`
           : status === 404
             ? `${this.who} has no model called "${request.model}" (${failure}).`
-            : undefined,
+            : undefined),
       read: reader(this.who),
     });
   }
