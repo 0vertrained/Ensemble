@@ -111,7 +111,7 @@ The dollar limit under **Daily limits** reads Ollama's account only. Set the tok
    ufw insert 1 allow out on tailscale0 to 100.x.y.z port 8080 proto tcp
    ```
 
-   This opens one address and one port. Behind it, only `/v1` answers, and only to a key; Switchyard's admin API and dashboards stay on the Mac. The key is kept with the other model keys, where runs' commands and tool servers cannot read it, and Switchyard stops it at $5 a day. To close it again: `ufw delete allow out on tailscale0 to 100.x.y.z port 8080 proto tcp`.
+   This opens one address and one port, Switchyard's. Calls there need a key, and its admin API needs a token that never leaves the Mac; its dashboards are not shared at all. The key is kept with the other model keys, where runs' commands and tool servers cannot read it, and Switchyard stops it at $5 a day. To close it again: `ufw delete allow out on tailscale0 to 100.x.y.z port 8080 proto tcp`.
 3. **In Settings,** under **Other model services**, choose **Switchyard**, give the address and the key the script printed, and save. The service is asked whether it takes the key, so this is also the check that the server reaches the Mac.
 4. Under **Models**, put `switchyard/ensemble` in **Model that designs, writes and checks code**. The lighter roles and the aide use it too while their own fields are empty.
 5. Under **Backup models**, name the Ollama model the team used before, such as `gemma4:31b`. A Mac sleeps; while it does, the backup answers, and Switchyard is tried again five minutes later. Without a backup, a run would stop the first time the Mac did not answer.
