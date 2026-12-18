@@ -1,7 +1,7 @@
 // A stand-in for the model service, for rehearsing a proof without a model and without a key.
 //
-// It speaks the two calls of Ollama's API the app makes, and the one OpenAI-style call Aider makes, and plays every
-// seat of the team from a script: it reads
+// It speaks the two calls of Ollama's API the app makes, and the OpenAI-style call that both Aider and a service
+// such as Switchyard make, and plays every seat of the team from a script: it reads
 // which artifact a prompt asks for and answers with one written here for the sample project's `about` command.
 // Like a model, it does not know the team's house rules until it has asked the tool server for them, and it
 // reads a file before it changes it. So a rehearsal exercises the same path a real run takes: the app, the
@@ -164,13 +164,39 @@ export const answersAtOnce = () => json(requirements());
 /** A product owner that never says what the team cannot do: it asks for the house rules and takes on what is left, without a word about the rest. */
 export const saysNothing = (prompt) => (!prompt.includes("House rules for the task list app") ? json({ use_tools: [{ tool: "mcp", server: "rules", name: "house_rules" }] }) : json(requirements()));
 
+/** A reply in the OpenAI chat API's words: one object, or a stream of pieces with the counts at the end when asked. */
+function openAiReply(res, request, reply, prompt) {
+  const usage = { prompt_tokens: Math.ceil(prompt.length / 4), completion_tokens: Math.ceil(reply.length / 4) };
+  usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
+  const id = `stand-in-${Date.now()}`;
+  if (request.stream !== true) {
+    res.writeHead(200, { "content-type": "application/json" }).end(json({ id, object: "chat.completion", model: request.model, choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }], usage }));
+    return;
+  }
+  const chunk = (delta, finish = null) => `data: ${json({ id, object: "chat.completion.chunk", model: request.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+  const parts = [chunk({ role: "assistant", content: "" })];
+  // In pieces, as a model writes, so a stream is read the way a real one is.
+  for (let at = 0; at < reply.length; at += 200) parts.push(chunk({ content: reply.slice(at, at + 200) }));
+  parts.push(chunk({}, "stop"));
+  if (request.stream_options?.include_usage === true) parts.push(`data: ${json({ id, object: "chat.completion.chunk", model: request.model, choices: [], usage })}\n\n`);
+  parts.push("data: [DONE]\n\n");
+  res.writeHead(200, { "content-type": "text/event-stream" }).end(parts.join(""));
+}
+
 /**
  * Start the stand-in on a port of this machine. `seats` replaces what some seats say, for a rehearsal of a team
  * that does something else. Resolves with the address to give the app as OLLAMA_HOST, what was asked so far,
  * and a way to stop it.
+ *
+ * The OpenAI-style call is also answered under a prefix, /NAME/v1/chat/completions, so that a gateway can be given
+ * two services that are both this stand-in, playing the same script. `fails(name, n)` says whether the nth call
+ * under a name is to be answered with a 503 instead, for rehearsing a service that goes down part-way through.
+ * `served` lists, in order, which name each seat call went to and which seat it played.
  */
-export function startStandIn({ port = 0, seats = {} } = {}) {
+export function startStandIn({ port = 0, seats = {}, fails = () => false } = {}) {
   const asked = [];
+  const served = [];
+  const calls = new Map();
   const says = { ...SEATS, ...seats };
   const server = createServer((req, res) => {
     let body = "";
@@ -180,11 +206,35 @@ export function startStandIn({ port = 0, seats = {} } = {}) {
         res.writeHead(200, { "content-type": "application/json" }).end(json({ models: [{ name: "stand-in" }] }));
         return;
       }
+      // The OpenAI-style call. A prompt that asks for one of the team's artifacts is a seat's, and is played
+      // from the script, through whatever is between the app and here.
+      const openAi = req.method === "POST" ? /^(?:\/([a-z][a-z0-9-]*))?\/v1\/chat\/completions$/.exec(req.url ?? "") : null;
+      const openAiRequest = openAi === null ? undefined : JSON.parse(body);
+      const openAiPrompt = openAiRequest === undefined ? "" : openAiRequest.messages.map((message) => (typeof message.content === "string" ? message.content : "")).join("\n\n");
+      const openAiKind = /## Output schema \((\w+)\)/.exec(openAiPrompt)?.[1];
+      if (openAi !== null && openAiKind !== undefined) {
+        const name = openAi[1] ?? "";
+        const n = (calls.get(name) ?? 0) + 1;
+        calls.set(name, n);
+        if (fails(name, n)) {
+          res.writeHead(503, { "content-type": "application/json" }).end(json({ error: { message: `the stand-in's ${name || "service"} is down for this rehearsal` } }));
+          return;
+        }
+        const seat = says[openAiKind];
+        asked.push(openAiKind);
+        served.push({ name, kind: openAiKind });
+        if (seat === undefined) {
+          res.writeHead(400, { "content-type": "application/json" }).end(json({ error: { message: `the stand-in has no lines for "${openAiKind}"` } }));
+          return;
+        }
+        openAiReply(res, openAiRequest, seat(openAiPrompt), openAiPrompt);
+        return;
+      }
       // The OpenAI-style call another harness makes, Aider's. It is answered as Aider asks a model to answer when
       // it writes whole files: a path on a line of its own, then the file. The file is a new one, so the answer
       // holds whatever the project is.
       if (req.method === "POST" && req.url === "/v1/chat/completions") {
-        const request = JSON.parse(body);
+        const request = openAiRequest;
         asked.push("openai");
         const reply = ["src/about.js", "```js", 'export const about = "TaskList keeps a list of tasks.";', "```", ""].join("\n");
         const prompt = request.messages.map((message) => (typeof message.content === "string" ? message.content : "")).join("\n\n");
@@ -215,6 +265,6 @@ export function startStandIn({ port = 0, seats = {} } = {}) {
     });
   });
   return new Promise((resolve) => {
-    server.listen(port, "127.0.0.1", () => resolve({ host: `http://127.0.0.1:${server.address().port}`, asked, stop: () => new Promise((done) => server.close(done)) }));
+    server.listen(port, "127.0.0.1", () => resolve({ host: `http://127.0.0.1:${server.address().port}`, asked, served, stop: () => new Promise((done) => server.close(done)) }));
   });
 }
