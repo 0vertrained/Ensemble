@@ -61,6 +61,35 @@ async function runsFolder(): Promise<string> {
   return runs;
 }
 
+/** How a report from before such runs were told apart has one the model service ended: scored, as a failure of the crew's. */
+const ended = (agent: string, more: Record<string, unknown> = {}) => ({
+  status: "failed",
+  reason: `model provider error for ${agent}: Ollama request failed after 3 attempts (HTTP 429: you (someone) have reached your session usage limit)`,
+  checks: [check(true), check(false)],
+  solved: false,
+  ...more,
+});
+
+/** A finished run, and after it one of the team and one agent alone that the end of a usage limit cut short. */
+async function cutShort(): Promise<string> {
+  const runs = path.join(await mkdtemp(path.join(tmpdir(), "ensemble-results-test-")), "runs");
+  const models = { strong: "the-model", fast: "the-model", roles: {} };
+  await put(path.join(runs, "20261111-072720-benchmark2", "benchmark.json"), { startedAt: "2026-11-11T06:46:00.000Z", models, tasks: [task("cents", "Show prices in cents")] });
+  await put(path.join(runs, "20261125-044506-benchmark3", "benchmark.json"), {
+    startedAt: "2026-11-25T03:19:00.000Z",
+    models,
+    crews: ["team", "alone"],
+    tasks: [
+      task("cents", "Show prices in cents", { crew: "team" }),
+      task("cents", "Show prices in cents", { crew: "alone", ...ended("engineer", { modelCalls: 15, tokens: 9000 }) }),
+      // Its work was done, and only its closing words were missing.
+      task("undo", "Add an undo command", { crew: "team", ...ended("release", { checks: [check(true), check(true)] }) }),
+      task("undo", "Add an undo command", { crew: "alone", ...ended("engineer", { modelCalls: 0, tokens: 0 }) }),
+    ],
+  });
+  return runs;
+}
+
 describe("the benchmark's results, from what its runs kept", () => {
   it("reads every run of the benchmark, newest first, and nothing else", async () => {
     const runs = await collectRuns(await runsFolder());
@@ -103,6 +132,40 @@ describe("the benchmark's results, from what its runs kept", () => {
     const run = (await collectRuns(await runsFolder())).find((one) => one.number === 8);
     expect(run).toMatchObject({ finished: false, models: { strong: "the-model" } });
     expect(run?.crews).toEqual([expect.objectContaining({ crew: "team", scored: 2, solved: 1 })]);
+  });
+
+  it("does not score what the model service cut off, though its report did, and takes the run as one that stopped short", async () => {
+    const { runs, groups } = await buildResults(await cutShort());
+    expect(runs[0]).toMatchObject({ number: 3, finished: false, cutOff: 2 });
+    expect(runs[0]?.crews).toEqual([
+      expect.objectContaining({ crew: "team", scored: 2, solved: 2, checksPassed: 4, checksTotal: 4, modelCalls: 20, tokens: 2000 }),
+      expect.objectContaining({ crew: "alone", scored: 0, solved: 0, checksPassed: 0, checksTotal: 0, modelCalls: 0, tokens: 0 }),
+    ]);
+    expect(groups.map((group) => group.runs)).toEqual([[2]]);
+  });
+
+  it("counts the rest of a run that went on after a task was cut off", async () => {
+    const runs = path.join(await mkdtemp(path.join(tmpdir(), "ensemble-results-test-")), "runs");
+    await put(path.join(runs, "20261201-120000-benchmark4", "benchmark.json"), {
+      startedAt: "2026-12-01T12:00:00.000Z",
+      models: { strong: "the-model", fast: "the-model", roles: {} },
+      crews: ["team"],
+      repeats: 2,
+      tasks: [
+        task("cents", "Show prices in cents", { round: 1, status: "cut_off", reason: "model provider error for qa: it went away", checks: [], solved: false, modelCalls: 4, tokens: 400 }),
+        task("cents", "Show prices in cents", { round: 2 }),
+        task("undo", "Add an undo command", { round: 1 }),
+        task("undo", "Add an undo command", { round: 2, checks: [check(false)], solved: false }),
+      ],
+    });
+    const built = await buildResults(runs);
+    expect(built.runs[0]).toMatchObject({ finished: true, cutOff: 1, crews: [{ scored: 3, solved: 2, tasks: 2, modelCalls: 30, tokens: 3000 }] });
+    // What a time at the task costs is told from the times that were scored.
+    expect(built.runs[0]?.tasks[0]).toMatchObject({ runs: 2, scored: 1, solved: 1, modelCalls: 10, tokens: 1000 });
+    const text = resultsPage(built).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    // Said beside the headline as well as where the run is told in full.
+    expect(text.split("1 of its 4 tries at a task is not counted: the model service stopped answering before it was done.")).toHaveLength(3);
+    expect(text).not.toContain("This run stopped");
   });
 
   it("puts side by side only the finished runs that gave the same tasks, the most solved first", async () => {
@@ -182,6 +245,20 @@ describe("the page of results", () => {
     expect(text).toContain("Built Nov 22, 2026 at 10:00 UTC from the reports the Benchmark workflow keeps, 4 runs in all.");
     // The graph is read out whole, in words: a column a run, oldest first.
     expect(page).toContain('aria-label="Share of tasks solved by the team, run by run, oldest first: Benchmark 1, 1 of 2; Benchmark 7, 3 of 4; Benchmark 8, 1 of 2, stopped short; Benchmark 9, nothing scored, stopped short."');
+  });
+
+  it("says which tasks a run the model service cut short never did, without repeating what the service said", async () => {
+    const page = resultsPage(await buildResults(await cutShort()));
+    const text = page.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("Latest result Benchmark 2, Nov 11, 2026.");
+    expect(text).toContain("This run stopped before it finished. 2 of its 4 tries at a task are not counted: the model service stopped answering before they were done.");
+    expect(text).toContain("the team 2 of 2 tasks solved");
+    expect(text).toContain("one agent alone nothing scored");
+    expect(text).toContain("Show prices in cents solved The team. 2 of 2 checks passed. 10 model calls, 1,000 tokens, 1 min. cut off One agent alone. Add an undo command solved The team.");
+    expect(text).toContain("not run One agent alone.");
+    expect(page).toContain("Benchmark 2, 1 of 1; Benchmark 3, 2 of 2, stopped short.");
+    // The service's own words can name an account.
+    expect(page).not.toMatch(/429|someone|usage limit/);
   });
 
   it("says so where no run has been kept", () => {

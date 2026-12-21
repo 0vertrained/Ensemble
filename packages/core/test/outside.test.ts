@@ -22,7 +22,7 @@ test("SAVE10 takes ten percent off", () => assert.equal(total([{ price: 1000, qu
 /**
  * A stand-in for Aider, the way the benchmark starts it: it reads its one message, asks the model through the
  * address it is given, writes what each reply says to write, runs its test command, keeps its chat where it is
- * told to, and leaves. A reply can ask it to ask again, or to wait.
+ * told to, and leaves. A reply can ask it to ask again, or to wait. A call that is not answered it makes once more.
  */
 const STAND_IN = `import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { execSync } from "node:child_process";
@@ -35,13 +35,13 @@ const read = args.flatMap((arg, i) => (arg === "--read" ? ["read: " + args[i + 1
 // A call without the key it was given goes nowhere.
 const unkeyed = await fetch(flag("--openai-api-base") + "/chat/completions", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
 writeFileSync(flag("--chat-history-file"), "# aider chat\\n" + message + "\\n" + execSync("git ls-files").toString() + read.join("") + "unkeyed: " + unkeyed.status + "\\n");
-for (;;) {
+for (let missed = 0; ; ) {
   const res = await fetch(flag("--openai-api-base") + "/chat/completions", {
     method: "POST",
     headers: { authorization: "Bearer " + flag("--openai-api-key"), "content-type": "application/json" },
     body: JSON.stringify({ model: flag("--model").replace(/^openai\\//, ""), messages: [{ role: "user", content: message }], seenKey: process.env.OLLAMA_API_KEY ?? "none", argsKey: flag("--openai-api-key") }),
   });
-  if (!res.ok) { console.error(await res.text()); process.exit(1); }
+  if (!res.ok) { console.error(await res.text()); if (missed++ === 0) continue; process.exit(1); }
   const plan = JSON.parse((await res.json()).choices[0].message.content);
   for (const file of plan.files ?? []) { mkdirSync(path.dirname(file.path), { recursive: true }); writeFileSync(file.path, file.content); }
   if (plan.wait) await new Promise((resolve) => setTimeout(resolve, plan.wait));
@@ -60,7 +60,7 @@ async function put(file: string, content: string): Promise<void> {
 const servers: { close: () => void }[] = [];
 afterEach(() => servers.splice(0).forEach((server) => server.close()));
 
-/** A model service that answers each call with the next of `plans`, and remembers what it was asked. */
+/** A model service that answers each call with the next of `plans`, or with the status one gives, and remembers what it was asked. */
 async function service(plans: object[]) {
   const asked: { authorization: string | undefined; body: { model: string; seenKey: string; argsKey: string } }[] = [];
   const server = createServer((req, res) => {
@@ -68,7 +68,8 @@ async function service(plans: object[]) {
     req.on("data", (chunk) => (text += chunk));
     req.on("end", () => {
       asked.push({ authorization: req.headers.authorization, body: JSON.parse(text) });
-      const plan = plans[Math.min(asked.length - 1, plans.length - 1)];
+      const plan = plans[Math.min(asked.length - 1, plans.length - 1)] as { refuse?: number };
+      if (plan.refuse !== undefined) return res.writeHead(plan.refuse).end(JSON.stringify({ error: { message: "not this time" } }));
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: JSON.stringify(plan) } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }));
     });
@@ -127,6 +128,8 @@ async function bench(plans: object[], harness: Partial<OutsideHarness> = {}, con
     outside: { name: "aider", program, upstream: { url: model.url, key: "the-real-key" }, model: "the-model", timeoutMs: 60_000, ...harness },
     onEvent: (_, event) => void events.push(event),
     onKept: (_, __, ___, name, text) => void (kept[name] = text),
+    // The team has no model here, which ends its run as a model service that does not answer would.
+    sleep: async () => {},
   }).finally(() => {
     if (had === undefined) delete process.env["OLLAMA_API_KEY"];
     else process.env["OLLAMA_API_KEY"] = had;
@@ -188,6 +191,17 @@ describe("another harness on the benchmark's tasks", () => {
     expect(result).toMatchObject({ status: "failed", reason: "Aider was stopped after 1 seconds" });
   });
 
+  it("leaves a run unscored when the model service stopped answering it, as it does a run of the team's", async () => {
+    const cut = await bench([{ ...RIGHT, again: true }, { refuse: 429 }]);
+    expect(cut.asked).toHaveLength(3);
+    expect(cut.result).toMatchObject({ status: "cut_off", reason: "model provider error for aider: the model service refused the call (HTTP 429: not this time)", checks: [], solved: false, modelCalls: 1 });
+    // One call missed and then answered is no matter, and a request the service will not take is Aider's own doing.
+    expect((await bench([{ refuse: 503 }, RIGHT])).result).toMatchObject({ status: "succeeded", solved: true });
+    const own = await bench([{ refuse: 400 }]);
+    expect(own.result).toMatchObject({ status: "failed", solved: false });
+    expect(own.result?.checks).toHaveLength(3);
+  });
+
   it("leaves a task out where the harness is not on the machine", async () => {
     const { result } = await bench([RIGHT], { program: "/nowhere/aider" });
     expect(result).toMatchObject({ status: "skipped", reason: "/nowhere/aider is not on this machine", modelCalls: 0 });
@@ -212,7 +226,7 @@ describe("another harness on the benchmark's tasks", () => {
     await put(path.join(root, "shop/package.json"), '{ "name": "shop", "type": "module" }\n');
     await put(path.join(root, "shop/src/cart.js"), CART);
     await put(path.join(root, "bench/discount/task.json"), JSON.stringify({ id: "discount", kind: "feature", title: "Add discount codes", body: "SAVE10 takes 10% off.", base: "shop", testCommand: "node --test", testDir: "test/", checks: [{ name: "It passes", command: "node --test" }] }));
-    const report = await runBenchmark({ tasks: await loadBenchmark(path.join(root, "bench"), root), provider: new ScriptedProvider({}), crews: ["team", "aider"] });
+    const report = await runBenchmark({ tasks: await loadBenchmark(path.join(root, "bench"), root), provider: new ScriptedProvider({}), crews: ["team", "aider"], sleep: async () => {} });
     expect(report.tasks.find((task) => task.crew === "aider")).toMatchObject({ status: "skipped", reason: "Aider is not set up for this benchmark", modelCalls: 0 });
   });
 });

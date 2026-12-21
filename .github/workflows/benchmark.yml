@@ -34,6 +34,10 @@ name: Benchmark
 # All the tasks take hours. "Tasks" can name some, with * standing for any
 # run of characters: "click-*,ron-*", or "cents" for one.
 #
+# Where the model service stops answering, as at the end of a usage limit,
+# the benchmark stops and this workflow shows as failed. What was done by
+# then is saved all the same, and its summary names the tasks still to do.
+#
 # The report is saved to the live-runs branch.
 # Needs a repository secret named OLLAMA_API_KEY.
 
@@ -216,7 +220,7 @@ jobs:
           MODEL: ${{ inputs.model }}
           STRONG: ${{ inputs.strong_model }}
         run: |
-          solved=$(jq -r '(if ((.crews // ["team"]) | length) > 1 then ([.crews[] as $c | "\($c) \(.by[$c].solved) of \(.by[$c].scored)"] | join(", ")) + " solved" else "\(.summary.solved) of \(.summary.scored) solved" end) + (if (.repeats // 1) > 1 then ", each task \(.repeats) times" else "" end)' out/benchmark.json 2>/dev/null || echo "unfinished")
+          solved=$(jq -r '(if ((.crews // ["team"]) | length) > 1 then ([.crews[] as $c | "\($c) \(.by[$c].solved) of \(.by[$c].scored)"] | join(", ")) + " solved" else "\(.summary.solved) of \(.summary.scored) solved" end) + (if (.repeats // 1) > 1 then ", each task \(.repeats) times" else "" end) + (if .tasks[-1].status == "cut_off" then ", stopped short" else "" end)' out/benchmark.json 2>/dev/null || echo "unfinished")
           dest="runs/$(date -u +%Y%m%d-%H%M%S)-benchmark${GITHUB_RUN_NUMBER}"
 
           git init -q repo

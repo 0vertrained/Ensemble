@@ -20,6 +20,7 @@ import { resolveConfig, type RunResult, type TeamConfigInput } from "../engine.j
 import { MemoryEventStore, Recorder, type EventStore, type RunEvent, type RunStatus } from "../events.js";
 import { TOOL_FOLDERS } from "../project.js";
 import { projectRun } from "../projection.js";
+import { said } from "../providers/wire.js";
 import type { Workspace } from "../workspace.js";
 
 export interface OutsideHarness {
@@ -170,6 +171,8 @@ export async function runOutside(options: OutsideOptions): Promise<RunResult> {
   let calls = 0;
   let tokens = 0;
   let refused = false;
+  /** What became of the last call to the model, where the model service did not answer it. */
+  let unanswered: string | undefined;
 
   // What the harness can reach: the model, through the count, and the project's tests, through the sandbox.
   const server = createServer((req, res) => {
@@ -197,23 +200,30 @@ export async function runOutside(options: OutsideOptions): Promise<RunResult> {
         headers: { "content-type": "application/json", ...(harness.upstream.key === undefined ? {} : { authorization: `Bearer ${harness.upstream.key}` }) },
         ...(text === undefined ? {} : { body: text }),
       }).catch((error: unknown) => error as Error);
-      if (answer instanceof Error) return send(res, 502, { error: { message: `the model service could not be reached: ${answer.message}`, type: "api_error" } });
-      const said = await answer.text();
+      if (answer instanceof Error) {
+        const message = `the model service could not be reached: ${answer.message}`;
+        if (asking) unanswered = message;
+        return send(res, 502, { error: { message, type: "api_error" } });
+      }
+      // Until it has been read to its end it is no answer.
+      if (asking) unanswered = "the model service broke its reply off";
+      const reply = await answer.text();
+      if (asking) unanswered = answer.ok ? undefined : `the model service refused the call (HTTP ${answer.status}: ${said(reply)})`;
       if (asking && answer.ok) {
         const usage = (() => {
           try {
-            return (JSON.parse(said) as { usage?: { prompt_tokens?: number; completion_tokens?: number } }).usage;
+            return (JSON.parse(reply) as { usage?: { prompt_tokens?: number; completion_tokens?: number } }).usage;
           } catch {
             return undefined;
           }
         })();
         const inputTokens = usage?.prompt_tokens ?? Math.ceil((text ?? "").length / 4);
-        const outputTokens = usage?.completion_tokens ?? Math.ceil(said.length / 4);
+        const outputTokens = usage?.completion_tokens ?? Math.ceil(reply.length / 4);
         tokens += inputTokens + outputTokens;
         recorder.emit({ type: "model.responded", role: "developer", agent: OUTSIDE_AGENT, kind: "change_set", model: harness.model, inputTokens, outputTokens, costUsd: 0 });
       }
       res.writeHead(answer.status, { "content-type": answer.headers.get("content-type") ?? "application/json" });
-      res.end(said);
+      res.end(reply);
     })().catch((error: unknown) => send(res, 500, { error: { message: error instanceof Error ? error.message : String(error), type: "api_error" } }));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -283,6 +293,11 @@ export async function runOutside(options: OutsideOptions): Promise<RunResult> {
     } else if (refused) {
       status = "failed";
       reason = `the budget was spent: ${calls} model calls and ${tokens} tokens`;
+    } else if (unanswered !== undefined) {
+      // Aider gives up after asking a few times, and leaves with what it had. A run of the team's that ends on a
+      // failed call says so in the same words, and the benchmark goes by them.
+      status = "failed";
+      reason = `model provider error for ${OUTSIDE_AGENT}: ${unanswered}`;
     } else if (ended.code !== 0) {
       status = "failed";
       reason = `Aider stopped with exit code ${ended.code ?? "none"}: ${ended.output.trim().split("\n").slice(-6).join(" ").slice(-600)}`;

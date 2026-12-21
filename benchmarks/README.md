@@ -11,6 +11,8 @@ There are two kinds of task.
 
 After the run, every test the team added is removed and the project's own tests are put back as they were, byte for byte. A check marked `original` runs now, on those tests. Then the hidden checks are written over them and every other check runs. A check passes when its command leaves with 0, and the task is solved when every check passes. What the team said about its own work does not count.
 
+A run the model service cut off before the work was done, as at the end of a usage limit, is not scored at all.
+
 The first check is always the project's own tests, so a change that breaks something that worked fails the task. Where the real change rewrote some of those tests, the first check leaves out by name the ones it rewrote, and the checks after it run them.
 
 ## A task's file

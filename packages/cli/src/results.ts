@@ -10,7 +10,7 @@
  */
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { CREW_WORDS, type Crew } from "@ensemble/core";
+import { CREW_WORDS, cutOff, type Crew } from "@ensemble/core";
 
 /** One task as one crew did it, as the page tells it: once, or over several times. */
 export interface ResultTask {
@@ -24,11 +24,11 @@ export interface ResultTask {
   /** Over the times it was scored. */
   checksPassed: number;
   checksTotal: number;
-  /** For one time the task was done: where it was done more than once, the average. */
+  /** For one time the task was done: where it was scored more than once, the average over those. */
   modelCalls: number;
   tokens: number;
   durationSec: number;
-  /** How the last time it was done ended, where none of them was scored: "skipped", "setup_failed". */
+  /** How the last time it was done ended, where none of them was scored: "skipped", "setup_failed", "cut_off". */
   status?: string;
   /** For a task taken from a public repository, where the real change was asked for or made. */
   source?: { repo: string; link: string };
@@ -46,6 +46,7 @@ export interface ResultCrew {
   margin: number;
   checksPassed: number;
   checksTotal: number;
+  /** What it spent on the times that were scored. */
   modelCalls: number;
   tokens: number;
   durationSec: number;
@@ -58,8 +59,13 @@ export interface ResultRun {
   /** The workflow's run number. */
   number: number;
   startedAt: string;
-  /** Whether it finished and wrote its report. One that stopped short is told from the tasks it had scored. */
+  /**
+   * Whether it got to its end: it wrote its report, and the model service answered up to its last task. One that
+   * stopped short is told from the tasks it had scored.
+   */
   finished: boolean;
+  /** Times a task was cut off, or never started, because the model service had stopped answering. None is scored. */
+  cutOff: number;
   models: { strong: string; fast: string; roles: Record<string, string> };
   repeats: number;
   crews: ResultCrew[];
@@ -121,14 +127,17 @@ function done(raw: unknown): Done | undefined {
   const task = loose(raw);
   const id = words(task["id"]).trim();
   if (id === "") return undefined;
-  const checks = listOf(task["checks"]).map(loose);
+  const status = words(task["status"], "unknown");
+  // Reports written before such runs were told apart scored them, as failures of the crew's.
+  const cut = cutOff({ status, reason: words(task["reason"]) });
+  const checks = cut ? [] : listOf(task["checks"]).map(loose);
   const source = loose(task["source"]);
   const link = words(source["link"]);
   return {
     id,
     title: words(task["title"], id),
     crew: words(task["crew"], "team"),
-    status: words(task["status"], "unknown"),
+    status: cut ? "cut_off" : status,
     scored: checks.length > 0,
     // A task with no checks run was not scored, whatever it says of itself.
     solved: checks.length > 0 && checks.every((check) => check["passed"] === true),
@@ -160,9 +169,9 @@ function crewOf(crew: string, tasks: readonly Done[]): ResultCrew {
     margin: shares.length < 2 ? 0 : 1.96 * Math.sqrt(variance / shares.length),
     checksPassed: scored.reduce((sum, task) => sum + task.checksPassed, 0),
     checksTotal: scored.reduce((sum, task) => sum + task.checksTotal, 0),
-    modelCalls: tasks.reduce((sum, task) => sum + task.modelCalls, 0),
-    tokens: tasks.reduce((sum, task) => sum + task.tokens, 0),
-    durationSec: tasks.reduce((sum, task) => sum + task.durationSec, 0),
+    modelCalls: scored.reduce((sum, task) => sum + task.modelCalls, 0),
+    tokens: scored.reduce((sum, task) => sum + task.tokens, 0),
+    durationSec: scored.reduce((sum, task) => sum + task.durationSec, 0),
   };
 }
 
@@ -170,7 +179,8 @@ function crewOf(crew: string, tasks: readonly Done[]): ResultCrew {
 function taskOf(times: readonly Done[]): ResultTask {
   const first = times[0] as Done;
   const scored = times.filter((time) => time.scored);
-  const mean = (of: (time: Done) => number): number => Math.round(times.reduce((sum, time) => sum + of(time), 0) / times.length);
+  const counted = scored.length > 0 ? scored : times;
+  const mean = (of: (time: Done) => number): number => Math.round(counted.reduce((sum, time) => sum + of(time), 0) / counted.length);
   return {
     id: first.id,
     title: first.title,
@@ -204,9 +214,9 @@ async function runIn(folder: string): Promise<ResultRun | undefined> {
   const named = RUN_FOLDER.exec(path.basename(folder));
   if (named === null) return undefined;
   const report = loose(await readJson(path.join(folder, "benchmark.json")));
-  const finished = Array.isArray(report["tasks"]);
+  const reported = Array.isArray(report["tasks"]);
   let tasks: Done[];
-  if (finished) tasks = listOf(report["tasks"]).flatMap((raw) => done(raw) ?? []);
+  if (reported) tasks = listOf(report["tasks"]).flatMap((raw) => done(raw) ?? []);
   else {
     // It stopped before writing its report: each task it finished wrote its own result beside its log.
     tasks = [];
@@ -231,7 +241,9 @@ async function runIn(folder: string): Promise<ResultRun | undefined> {
     name: path.basename(folder),
     number: Number(named[3]),
     startedAt: new Date(Number.isNaN(Date.parse(startedAt)) ? stamped(named[1] as string, named[2] as string) : startedAt).toISOString(),
-    finished,
+    // The last run in a report is the last to be started, so where that was cut off the benchmark stopped short.
+    finished: reported && tasks.at(-1)?.status !== "cut_off",
+    cutOff: tasks.filter((task) => task.status === "cut_off").length,
     models: { strong, fast: words(given["fast"], strong), roles },
     repeats: Math.max(1, Math.floor(amount(report["repeats"])) || 1),
     crews: (crews.length === 0 ? ["team"] : crews).map((crew) => crewOf(crew, tasks.filter((task) => task.crew === crew))),
@@ -349,12 +361,14 @@ function crewLine(run: ResultRun, crew: ResultCrew): string {
   );
 }
 
-const VERDICTS: Record<string, string> = { skipped: "not done", setup_failed: "not installed", unknown: "not scored" };
+const VERDICTS: Record<string, string> = { skipped: "not done", setup_failed: "not installed", cut_off: "cut off", unknown: "not scored" };
 
 /** How one crew did at a task: its verdict, and what it passed and spent. */
 function crewAtTask(run: ResultRun, task: ResultTask): string {
+  // One the model service never answered was not run at all.
+  const unscored = task.status === "cut_off" && task.modelCalls === 0 ? "not run" : VERDICTS[task.status ?? "unknown"] ?? "not scored";
   const verdict =
-    task.scored === 0 ? VERDICTS[task.status ?? "unknown"] ?? "not scored" : task.runs > 1 ? `${task.solved} of ${task.scored}` : task.solved === 1 ? "solved" : "failed";
+    task.scored === 0 ? unscored : task.runs > 1 ? `${task.solved} of ${task.scored}` : task.solved === 1 ? "solved" : "failed";
   const lit = task.scored > 0 && task.solved === task.scored;
   const who = run.crews.length > 1 ? `${escapeHtml(capital(crewWords(task.crew)))}. ` : "";
   const each = task.runs > 1 ? " each time, on average" : "";
@@ -375,17 +389,28 @@ const tasksOf = (run: ResultRun): ResultTask[][] => {
   return [...byId.values()];
 };
 
+/** What a reader has to know before a run's numbers: that it stopped short, and what of it the model service left undone. */
+function runNote(run: ResultRun): string {
+  const said: string[] = [];
+  if (!run.finished) said.push(run.tasks.length === 0 ? "This run stopped before it had done any task." : "This run stopped before it finished.");
+  if (run.cutOff > 0) {
+    const tries = run.tasks.reduce((sum, task) => sum + task.runs, 0);
+    const [are, they] = run.cutOff === 1 ? ["is", "it was"] : ["are", "they were"];
+    said.push(`${thousands(run.cutOff)} of its ${plural(tries, "try", "tries")} at a task ${are} not counted: the model service stopped answering before ${they} done.`);
+  } else if (!run.finished && run.tasks.length > 0) {
+    said.push(`What is here is what it had done of ${plural(tasksOf(run).length, "task")} by then.`);
+  }
+  return said.length === 0 ? "" : `<p class="note">${said.join(" ")}</p>`;
+}
+
 function runPanel(run: ResultRun, open: boolean): string {
-  const what = run.finished
-    ? ""
-    : `<p class="note">${run.tasks.length === 0 ? "This run stopped before it had done any task." : `This run stopped before it finished. What is here is what it had done of ${plural(run.tasks.length, "task")} by then.`}</p>`;
   const repeats = run.repeats > 1 ? ` Each task ${run.repeats} times, each time on a fresh copy.` : "";
   return (
     `<li><details class="pnl"${open ? " open" : ""}>` +
     `<summary class="pnl-head"><span class="pnl-names"><span class="pnl-title">Benchmark ${run.number}</span>` +
     `<span class="pnl-by">${escapeHtml(day(run.startedAt))}, ${escapeHtml(clock(run.startedAt))}. ${escapeHtml(modelsLine(run))}</span></span><span class="fold-mark" aria-hidden="true"></span></summary>` +
     // Who did the tasks, in the order each task was given them, where that is more than the team once.
-    `<div class="pnl-body">${what}${run.crews.length > 1 || run.repeats > 1 ? `<p class="pnl-line">${escapeHtml(capital(run.crews.map((crew) => crewWords(crew.crew)).join(", then ")))}.${escapeHtml(repeats)}</p>` : ""}` +
+    `<div class="pnl-body">${runNote(run)}${run.crews.length > 1 || run.repeats > 1 ? `<p class="pnl-line">${escapeHtml(capital(run.crews.map((crew) => crewWords(crew.crew)).join(", then ")))}.${escapeHtml(repeats)}</p>` : ""}` +
     (run.tasks.length === 0 ? "" : run.crews.map((crew) => crewLine(run, crew)).join("") + `<h3 class="sub">Each task</h3><ul class="tasks">${tasksOf(run).map((lines) => taskItem(run, lines)).join("")}</ul>`) +
     `</div></details></li>`
   );
@@ -445,7 +470,7 @@ function latest(run: ResultRun): string {
   return (
     `<section class="pnl" aria-labelledby="latest">` +
     `<div class="pnl-head"><span class="pnl-names"><h2 class="pnl-title" id="latest">Latest result</h2><span class="pnl-by">Benchmark ${run.number}, ${escapeHtml(day(run.startedAt))}. ${escapeHtml(modelsLine(run))}</span></span></div>` +
-    `<div class="pnl-body">${run.finished ? "" : `<p class="note">This run stopped before it finished.</p>`}` +
+    `<div class="pnl-body">${runNote(run)}` +
     `<p class="readout"><span class="big">${thousands(crew.solved)} of ${thousands(crew.scored)}</span> <span class="readout-what">${crew.scored === 1 ? (run.repeats > 1 ? "run" : "task") : run.repeats > 1 ? "runs" : "tasks"} solved by ${escapeHtml(crewWords(crew.crew))}</span></p>` +
     run.crews.map((one) => crewLine(run, one)).join("") +
     `</div></section>`

@@ -40,3 +40,15 @@ describe("a run on a folder", () => {
     expect(await readFile(path.join(dir, "installed.txt"), "utf8")).toBe("key=none\n");
   }, 60_000);
 });
+
+describe("the benchmark", () => {
+  it("scores nothing, says why and leaves with 1 when no model service answers it", async () => {
+    const out = await mkdtemp(path.join(tmpdir(), "ensemble-bench-cli-"));
+    const ran = await ensemble(["bench", "--only", "rename", "--out", out], { OLLAMA_HOST: "http://127.0.0.1:9" });
+
+    expect(ran.code).toBe(1);
+    expect(ran.out).toContain("[rename] NOT SCORED: cut_off (model provider error for product-owner: Ollama request failed after 3 attempts");
+    expect(await readFile(path.join(out, "summary.txt"), "utf8")).toContain("Cut off   1 of 1 runs, which are not scored: the model service stopped answering before they were done.");
+    expect(JSON.parse(await readFile(path.join(out, "benchmark.json"), "utf8"))).toMatchObject({ summary: { scored: 0, solved: 0 }, tasks: [{ id: "rename", status: "cut_off", checks: [] }] });
+  }, 60_000);
+});

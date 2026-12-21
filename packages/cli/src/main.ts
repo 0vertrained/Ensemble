@@ -564,7 +564,8 @@ async function bench(argv: string[]): Promise<number> {
       await writeFile(path.join(dir, "result.json"), JSON.stringify(result, null, 2) + "\n", "utf8");
       await writeFile(path.join(dir, "changes.diff"), diff === "" ? "" : `${diff}\n`, "utf8");
       const passed = result.checks.filter((c) => c.passed).length;
-      console.log(`[${named(result.id, result.crew, round)}] SCORED ${passed}/${result.checks.length} hidden checks passed; the run itself ${result.status}`);
+      const scored = result.checks.length > 0 ? `SCORED ${passed}/${result.checks.length} hidden checks passed; the run itself ${result.status}` : `NOT SCORED: ${result.status} (${result.reason ?? "no reason given"})`;
+      console.log(`[${named(result.id, result.crew, round)}] ${scored}`);
     },
   });
 
@@ -574,7 +575,8 @@ async function bench(argv: string[]): Promise<number> {
   const said = summarizeBenchmark(report);
   await writeFile(path.join(out, "summary.txt"), `${said}\n`, "utf8");
   console.log(`\n${said}\n\nReport  ${file}`);
-  return 0;
+  // A benchmark the model service stopped before its last run is not one that was done.
+  return report.tasks.at(-1)?.status === "cut_off" ? 1 : 0;
 }
 
 /** How long Aider may work on one benchmark task. */

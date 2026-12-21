@@ -5,11 +5,14 @@ import { describe, expect, it } from "vitest";
 import {
   MemoryEventStore,
   crewsFrom,
+  cutOff,
   ScriptedProvider,
   loadBenchmark,
   runBenchmark,
   summarizeBenchmark,
   type BenchmarkTaskResult,
+  type ModelProvider,
+  type ModelRequest,
   type ScriptedReply,
   type TeamConfigInput,
 } from "../src/index.js";
@@ -81,6 +84,22 @@ const wrongButSelfConsistent = (): Record<string, ScriptedReply[]> => {
   suite.files[0]!.content = suite.files[0]!.content.replace("900", "800");
   return { "change_set:T-1": [change], test_suite: [base["test_suite"]?.[0] as ScriptedReply, suite] };
 };
+
+const LIMIT = "Ollama request failed after 3 attempts (HTTP 429: you have reached your session usage limit)";
+
+/** A model service that answers from a script, but for the calls `refuse` gives it a reason not to answer. */
+function service(script: Record<string, ScriptedReply[]>, refuse: (request: ModelRequest, call: number) => string | undefined): ModelProvider {
+  const scripted = new ScriptedProvider(script);
+  let calls = 0;
+  return {
+    name: "ollama",
+    complete: async (request) => {
+      const why = refuse(request, (calls += 1));
+      if (why !== undefined) throw new Error(why);
+      return scripted.complete(request);
+    },
+  };
+}
 
 describe("who does the benchmark's work", () => {
   it("is the team, one agent alone, Aider, both, the team without each role in turn, or crews named one by one", () => {
@@ -270,7 +289,8 @@ describe("the benchmark", () => {
       tasks,
       // One go at the module a round: right, wrong, right. Every other reply is the same each time.
       provider: new ScriptedProvider({ ...shopScript(), "change_set:T-1": [right, wrong, right] }),
-      config: { models: { fast: "small", strong: "large" }, team: "whole", trial: false, commands: false },
+      // The wrong one fails the team's tests and ends there: the script has nothing for a round of fixes.
+      config: { models: { fast: "small", strong: "large" }, team: "whole", trial: false, commands: false, limits: { testRounds: 0 } },
       repeats: 3,
     });
     expect(report.repeats).toBe(3);
@@ -303,7 +323,7 @@ describe("the benchmark", () => {
       tasks: both,
       // Each round does discount, then zz-discount: wrong for the first, right for the second, both times.
       provider: new ScriptedProvider({ ...shopScript(), "change_set:T-1": [wrong, right, wrong, right] }),
-      config: { models: { fast: "small", strong: "large" }, team: "whole", trial: false, commands: false },
+      config: { models: { fast: "small", strong: "large" }, team: "whole", trial: false, commands: false, limits: { testRounds: 0 } },
       repeats: 2,
     });
     expect(report.tasks.map((run) => `${run.id} ${run.round} ${run.solved}`)).toEqual(["discount 1 false", "discount 2 false", "zz-discount 1 true", "zz-discount 2 true"]);
@@ -313,6 +333,94 @@ describe("the benchmark", () => {
     expect(report.summary.margin).toBeCloseTo(1.96 * Math.sqrt(0.5 / 2));
     expect(summarizeBenchmark(report)).toContain("Share     50% of each task's runs on average, give or take 98% over tasks like these; 1 task(s) solved every time, 1 never, 0 some of the times");
     expect(tasks).toHaveLength(1);
+  });
+
+  it("leaves a run unscored when the model service cut it off, and counts nothing it spent", async () => {
+    const { tasks } = await fixture();
+    const report = await runBenchmark({ tasks, provider: service({ ...shopScript(), change_set: [alone()] }, (request) => (request.kind === "review" ? LIMIT : undefined)), crews: ["team", "alone"], sleep: async () => {} });
+    const [team, one] = report.tasks as [BenchmarkTaskResult, BenchmarkTaskResult];
+    expect(team).toMatchObject({ status: "cut_off", reason: `model provider error for reviewer: ${LIMIT}`, checks: [], solved: false, overclaimed: false });
+    expect(team.modelCalls).toBeGreaterThan(3);
+    expect(report.by.team).toMatchObject({ scored: 0, solved: 0, modelCalls: 0, tokens: 0, durationSec: 0 });
+    // The one agent has no reviewer, so nothing it asked for was refused.
+    expect(one.checks).toHaveLength(2);
+    expect(report.by.alone).toMatchObject({ scored: 1 });
+
+    const said = summarizeBenchmark(report);
+    expect(said).toContain(`cut off          1 of 2 runs, which are not scored: the model service stopped answering before they were done. They used ${team.modelCalls} model calls and ${team.tokens} tokens`);
+    expect(said).toContain("\n                 To do them later: --only discount\n");
+    expect(said).toContain(`    the team         --      cut_off (model provider error for reviewer: ${LIMIT})`);
+    // Said of one crew as well, and not at all where nothing was cut off.
+    expect(summarizeBenchmark({ ...report, crews: ["team"], tasks: [team] })).toContain("Cut off   1 of 1 runs, which are not scored");
+    expect(summarizeBenchmark({ ...report, crews: ["alone"], tasks: [one] })).not.toContain("Cut off");
+  });
+
+  it("scores a run that ended on a failed call when its code was final by then, and when its own request was at fault", async () => {
+    const { tasks } = await fixture();
+    const closing = await runBenchmark({ tasks, provider: service(shopScript(), (request) => (request.kind === "release_note" ? LIMIT : undefined)) });
+    expect(closing.tasks[0]).toMatchObject({ status: "failed", reason: `model provider error for release: ${LIMIT}`, solved: true });
+    const tooLong = "Ollama request failed (HTTP 400: prompt too long)";
+    const own = await runBenchmark({ tasks, provider: service(shopScript(), (request) => (request.kind === "review" ? tooLong : undefined)) });
+    expect(own.tasks[0]).toMatchObject({ status: "failed", reason: `model provider error for reviewer: ${tooLong}`, solved: false });
+    expect(own.tasks[0]?.checks).toHaveLength(2);
+  });
+
+  it("stops when the model service has stopped answering, once it has had time to come back", async () => {
+    const { tasks } = await fixture();
+    // One agent alone asks once a run. The service misses two runs in a row and comes back, then misses three.
+    const answers = [true, false, false, true, false, false, false, true, true];
+    const waits: number[] = [];
+    const done: number[] = [];
+    const report = await runBenchmark({
+      tasks,
+      provider: service({ change_set: [alone()] }, (_, call) => (answers[call - 1] === true ? undefined : LIMIT)),
+      crews: ["alone"],
+      repeats: 9,
+      sleep: async (ms) => void waits.push(ms),
+      onResult: (result) => void done.push(result.round ?? 0),
+    });
+    expect(report.tasks.map((run) => run.status)).toEqual(["succeeded", "cut_off", "cut_off", "succeeded", "cut_off", "cut_off", "cut_off", "cut_off", "cut_off"]);
+    // Nothing was asked of it after the seventh run, and the two never started are in the report all the same.
+    expect(done).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(report.tasks[8]).toMatchObject({ round: 9, reason: "not started: the model service had stopped answering", checks: [], modelCalls: 0 });
+    expect(report.summary).toMatchObject({ scored: 2, solved: 2, modelCalls: 2 });
+    // A minute after each run it missed, but for the last: nothing is started after that one.
+    expect(waits).toEqual([60_000, 60_000, 60_000, 60_000]);
+  });
+
+  it("does not stop for one outage that cuts off every run there is at the time", async () => {
+    const { tasks } = await fixture();
+    const during = async (missed: number): Promise<{ statuses: string[]; started: number }> => {
+      let started = 0;
+      const report = await runBenchmark({
+        tasks,
+        provider: service({ change_set: [alone()] }, (_, call) => (call <= missed ? LIMIT : undefined)),
+        crews: ["alone"],
+        repeats: 12,
+        parallel: 4,
+        sleep: async () => {},
+        onResult: () => void (started += 1),
+      });
+      return { statuses: report.tasks.map((run) => run.status).sort(), started };
+    };
+    expect(await during(4)).toEqual({ statuses: [...Array(4).fill("cut_off"), ...Array(8).fill("succeeded")], started: 12 });
+    // One that goes on after the wait is no short one, and the first run it cuts off after that ends the benchmark.
+    const gone = await during(Infinity);
+    expect(gone.statuses).toEqual(Array(12).fill("cut_off"));
+    expect(gone.started).toBeLessThan(12);
+  });
+
+  it("tells a run the model service cut off by the reason a report kept for it", () => {
+    const failed = (reason: string): boolean => cutOff({ status: "failed", reason });
+    expect(failed(`model provider error for engineer: ${LIMIT}`)).toBe(true);
+    expect(failed("model provider error for architect: Ollama returned an error: Internal Server Error")).toBe(true);
+    expect(failed(`model provider error for security: ${LIMIT}`)).toBe(false);
+    expect(failed("model provider error for developer-1: Ollama request failed (HTTP 413: too large)")).toBe(false);
+    expect(failed("developer-1 did not produce a valid change_set in 3 attempts: reply is not valid JSON")).toBe(false);
+    expect(failed("budget: reached the limit of 90 model calls")).toBe(false);
+    expect(cutOff({ status: "succeeded" })).toBe(false);
+    expect(cutOff({ status: "skipped", reason: "the starting project shop is not here" })).toBe(false);
+    expect(cutOff({ status: "cut_off", reason: "not started: the model service had stopped answering" })).toBe(true);
   });
 
   it("refuses a task file that does not fit", async () => {

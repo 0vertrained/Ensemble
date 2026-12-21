@@ -13,6 +13,10 @@
  * tools and budget (see solo.ts), and scored by the same checks. That is the
  * comparison that says whether the team is worth its cost.
  *
+ * A run says how a crew did only when the model service answered it. One the
+ * service cut off part-way, as it does at the end of a usage limit, is not
+ * scored, and the benchmark stops when the service has stopped answering.
+ *
  * Some tasks are written here, on a small project kept in this repository.
  * Others are taken from public repositories: the project as it was just
  * before a real change, the request that change answered, and the tests that
@@ -30,6 +34,7 @@ import { MemoryEventStore, type EventStore, type RunEvent, type RunStatus } from
 import { isTestPath } from "../project.js";
 import { projectRun } from "../projection.js";
 import type { ModelProvider } from "../provider.js";
+import { endCause } from "../resume.js";
 import { machineOf, readWorkspace, type Reading } from "../reading.js";
 import type { RoleInstructions } from "../roles.js";
 import type { Sandbox } from "../sandbox.js";
@@ -167,7 +172,7 @@ export interface BenchmarkTaskResult {
   /** For a task taken from a public repository: the repository, and where the real change was asked for or made. */
   source?: { repo: string; link: string };
   /** How the team's run ended, or why there was no run to score. */
-  status: RunStatus | "skipped" | "setup_failed";
+  status: RunStatus | "skipped" | "setup_failed" | "cut_off";
   reason?: string;
   checks: CheckResult[];
   /** Every hidden check passed. This, not the run's own status, is the result. */
@@ -226,6 +231,10 @@ export interface BenchmarkReport {
   crews: Crew[];
   /** How many times each crew did each task. Absent from reports written before tasks were done more than once. */
   repeats?: number;
+  /**
+   * Every run asked for, whether it was started or not. The last of them is the last to be started, so a
+   * benchmark whose last run was cut off is one that stopped short.
+   */
   tasks: BenchmarkTaskResult[];
   /** What the first of the crews did over all tasks: the team's, wherever it took part. */
   summary: BenchmarkSummary;
@@ -450,6 +459,7 @@ export interface BenchmarkOptions {
   /** What a run left to read besides its log, such as another harness's chat, as each task's run ends. */
   onKept?: (task: BenchmarkTask, crew: Crew, round: number, name: string, text: string) => void | Promise<void>;
   now?: () => Date;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 const sourceOf = (task: BenchmarkTask): Pick<BenchmarkTaskResult, "source"> => (task.source === undefined ? {} : { source: { repo: task.source.repo, link: task.source.link } });
@@ -481,6 +491,25 @@ const empty = (loaded: LoadedTask, crew: Crew, status: BenchmarkTaskResult["stat
   models: [],
   filesChanged: [],
 });
+
+/** The agents who come in once the code is final. What they would have said changes nothing that is scored. */
+const AFTER_THE_CODE: ReadonlySet<string> = new Set(["security", "release"]);
+/** How a model service says that a request itself is at fault, as one too long for the model is. */
+const REQUEST_AT_FAULT = /\(HTTP (?:400|413|422)\b/;
+
+/**
+ * Whether the model service cut a run off before its work was done: a call failed for good, as every call does
+ * once a usage limit is reached. Nobody can say how the crew would have done, so such a run is not scored, and
+ * least of all as a failure of the crew's. Two that ended on a failed call are scored all the same: one whose
+ * code was final by then, and one whose own request the service could not take, which is the crew's doing.
+ *
+ * It goes by what a report keeps, so it tells the same of a report written before such runs were told apart.
+ */
+export function cutOff(run: { status: string; reason?: string }): boolean {
+  if (run.status === "cut_off") return true;
+  const cause = endCause({ status: run.status as RunStatus, ...(run.reason === undefined ? {} : { reason: run.reason }) });
+  return cause?.kind === "provider" && !AFTER_THE_CODE.has(cause.agent) && !REQUEST_AT_FAULT.test(run.reason ?? "");
+}
 
 async function runOne(loaded: LoadedTask, crew: Crew, round: number, options: BenchmarkOptions): Promise<{ result: BenchmarkTaskResult; diff: string }> {
   if (!(await exists(loaded.base))) return { result: { ...empty(loaded, crew, "skipped", notHere(loaded)), round }, diff: "" };
@@ -567,16 +596,17 @@ async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: Be
     .map((file) => `### ${file}\n${unifiedDiff(before.get(file) ?? "", after.get(file) ?? "", 3)}`)
     .join("\n\n");
 
-  const checks = await scoreTask(loaded, workspace, tests);
+  const cut = cutOff(run);
+  const checks = cut ? [] : await scoreTask(loaded, workspace, tests);
   const view = projectRun(run.events);
-  const solved = checks.every((c) => c.passed);
+  const solved = !cut && checks.every((c) => c.passed);
   const result: BenchmarkTaskResult = {
     id: task.id,
     crew,
     kind: task.kind,
     title: task.title,
     ...sourceOf(task),
-    status: run.status,
+    status: cut ? "cut_off" : run.status,
     ...(run.reason === undefined ? {} : { reason: run.reason }),
     checks,
     solved,
@@ -598,7 +628,10 @@ async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: Be
   return { result, diff };
 }
 
-/** What a crew did over its runs, and over its tasks: one run a task, or several. */
+/**
+ * What a crew did over its runs, and over its tasks: one run a task, or several. Only runs that were scored
+ * count, for what they spent as well: what half a run spent says nothing of what a task costs.
+ */
 function summarize(runs: readonly BenchmarkTaskResult[]): BenchmarkSummary {
   const scored = runs.filter((t) => t.checks.length > 0);
   // Each task's share of its runs that solved it. Tasks, not runs, are what the work is drawn from, so how sure
@@ -609,9 +642,9 @@ function summarize(runs: readonly BenchmarkTaskResult[]): BenchmarkSummary {
   const rate = shares.length === 0 ? 0 : shares.reduce((sum, share) => sum + share, 0) / shares.length;
   const variance = shares.length < 2 ? 0 : shares.reduce((sum, share) => sum + (share - rate) ** 2, 0) / (shares.length - 1);
   return {
-    trials: runs.reduce((sum, t) => sum + t.trials.made, 0),
-    trialsFailed: runs.reduce((sum, t) => sum + t.trials.failed, 0),
-    commands: runs.reduce((sum, t) => sum + t.commands, 0),
+    trials: scored.reduce((sum, t) => sum + t.trials.made, 0),
+    trialsFailed: scored.reduce((sum, t) => sum + t.trials.failed, 0),
+    commands: scored.reduce((sum, t) => sum + t.commands, 0),
     scored: scored.length,
     solved: scored.filter((t) => t.solved).length,
     tasks: byTask.size,
@@ -624,17 +657,28 @@ function summarize(runs: readonly BenchmarkTaskResult[]): BenchmarkSummary {
     overclaimed: scored.filter((t) => t.overclaimed).length,
     checksPassed: scored.reduce((sum, t) => sum + t.checks.filter((c) => c.passed).length, 0),
     checksTotal: scored.reduce((sum, t) => sum + t.checks.length, 0),
-    modelCalls: runs.reduce((sum, t) => sum + t.modelCalls, 0),
-    tokens: runs.reduce((sum, t) => sum + t.tokens, 0),
-    durationSec: runs.reduce((sum, t) => sum + t.durationSec, 0),
+    modelCalls: scored.reduce((sum, t) => sum + t.modelCalls, 0),
+    tokens: scored.reduce((sum, t) => sum + t.tokens, 0),
+    durationSec: scored.reduce((sum, t) => sum + t.durationSec, 0),
   };
 }
+
+/**
+ * How many runs in a row the model service may cut off before the benchmark stops: it has stopped answering. It
+ * takes one more than are done side by side where that is more, since one short outage can cut all of those off.
+ */
+const CUT_OFF_IN_A_ROW = 3;
+/** How long to wait after one before starting another, so that a short outage is over by then. */
+const CUT_OFF_WAIT_MS = 60_000;
 
 export async function runBenchmark(options: BenchmarkOptions): Promise<BenchmarkReport> {
   const startedAt = (options.now?.() ?? new Date()).toISOString();
   const crews: Crew[] = options.crews === undefined || options.crews.length === 0 ? ["team"] : [...new Set(options.crews)];
   const repeats = Math.max(1, Math.floor(options.repeats ?? 1));
   const results = new Map<string, BenchmarkTaskResult>();
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const parallel = Math.max(1, options.parallel ?? 1);
+  let cutInARow = 0;
   // Each crew does each task on a copy of its own, every time. One round of every task by every crew comes
   // before the next, and a task's crews are next to each other in it, so a benchmark that is cut short leaves
   // whole rounds and pairs to compare.
@@ -644,12 +688,20 @@ export async function runBenchmark(options: BenchmarkOptions): Promise<Benchmark
       const { result, diff } = await runOne(next.loaded, next.crew, next.round, options);
       results.set(`${next.round}/${next.crew}/${next.loaded.task.id}`, result);
       await options.onResult?.(result, diff);
+      if (result.status === "cut_off") {
+        cutInARow += 1;
+        // Every run after this one would end the same way, so none of them is started.
+        if (cutInARow >= Math.max(CUT_OFF_IN_A_ROW, parallel + 1)) queue.length = 0;
+        if (queue.length > 0) await sleep(CUT_OFF_WAIT_MS);
+      } else if (result.checks.length > 0) cutInARow = 0;
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, options.parallel ?? 1) }, worker));
+  await Promise.all(Array.from({ length: parallel }, worker));
 
   const rounds = Array.from({ length: repeats }, (_, index) => index + 1);
-  const tasks = options.tasks.flatMap((t) => crews.flatMap((crew) => rounds.flatMap((round) => results.get(`${round}/${crew}/${t.task.id}`) ?? [])));
+  const tasks = options.tasks.flatMap((t) =>
+    crews.flatMap((crew) => rounds.map((round) => results.get(`${round}/${crew}/${t.task.id}`) ?? { ...empty(t, crew, "cut_off", "not started: the model service had stopped answering"), round })),
+  );
   const given = resolveConfig(options.config);
   const by: Partial<Record<Crew, BenchmarkSummary>> = {};
   for (const crew of crews) by[crew] = summarize(tasks.filter((t) => t.crew === crew));
@@ -723,6 +775,17 @@ function shareLine(of: BenchmarkSummary): string {
   return `${percent(of.rate)} of each task's runs on average${of.tasks < 2 ? "" : `, give or take ${percent(of.margin ?? 0)} over tasks like these`}`;
 }
 
+/** What is said of the runs the model service cut off, which nothing else in a summary counts. */
+function cutOffLines(report: BenchmarkReport, label: (word: string) => string): string[] {
+  const cut = report.tasks.filter((run) => run.status === "cut_off");
+  if (cut.length === 0) return [];
+  const used = (of: (run: BenchmarkTaskResult) => number): number => cut.reduce((sum, run) => sum + of(run), 0);
+  return [
+    `${label("Cut off")}${cut.length} of ${report.tasks.length} runs, which are not scored: the model service stopped answering before they were done. They used ${used((run) => run.modelCalls)} model calls and ${used((run) => run.tokens)} tokens`,
+    `${label("")}To do them later: --only ${[...new Set(cut.map((run) => run.id))].join(",")}`,
+  ];
+}
+
 export function summarizeBenchmark(report: BenchmarkReport): string {
   const { summary } = report;
   // A report written before there was anyone but the team says nothing of who did the work.
@@ -755,6 +818,7 @@ export function summarizeBenchmark(report: BenchmarkReport): string {
         : `Reported  ${who} called ${summary.reportedSuccess} of ${summary.scored} runs a success; ${summary.overclaimed} of those failed a hidden check`,
       `Cost      ${summary.modelCalls} model calls, ${summary.tokens} tokens`,
       ...(crew === "alone" ? [] : [desks]),
+      ...cutOffLines(report, (word) => word.padEnd(10)),
       "",
     );
     for (const id of ids) {
@@ -787,7 +851,7 @@ export function summarizeBenchmark(report: BenchmarkReport): string {
     if (repeats > 1 && shareLine(of) !== "") lines.push(`${" ".repeat(width)}  ${shareLine(of)}`);
   }
   if (crews.some((crew) => crew !== "alone")) lines.push(desks.replace(/^Desks     /, `${"desks".padEnd(width)}  `));
-  lines.push("");
+  lines.push(...cutOffLines(report, (word) => word.toLowerCase().padEnd(width + 2)), "");
   for (const id of ids) {
     lines.push(`  ${id}`);
     for (const crew of crews) {
