@@ -153,6 +153,30 @@ describe("reading model replies", () => {
     expect(extractJson("no json here").ok).toBe(false);
   });
 
+  it("reads a reply with a closing bracket too many, and leaves the brackets in its strings alone", () => {
+    // As a model wrote it three times in a row, told each time that its reply was not valid JSON.
+    expect(extractJson('{"use_tools": [{"tool": "run", "command": "echo \\"a[0]}\\" ]"]}]}')).toEqual({ ok: true, value: { use_tools: [{ tool: "run", command: 'echo "a[0]}" ]' }] } });
+    // The same slip in every item of a list, in a fence, and at the very end.
+    expect(extractJson('```json\n{"list": [{"a": 1]}, {"a": 2]}]}\n```')).toEqual({ ok: true, value: { list: [{ a: 1 }, { a: 2 }] } });
+    expect(extractJson('{"a": {"b": 1}}}')).toEqual({ ok: true, value: { a: { b: 1 } } });
+  });
+
+  it("does not guess at what a reply is missing", () => {
+    // Cut off after its first file, a closing brace left out, a quote inside a string, and an object that ends too soon.
+    const missing = ['{"files": [{"path": "a.js"}', '{"files": [{"path": "a.js"], "summary": "s"}', '{"summary": "it says "no"]"}', '{"files": []}, "summary": "s"}'];
+    expect(missing.map((reply) => extractJson(reply).ok)).toEqual([false, false, false, false]);
+  });
+
+  it("says what is wrong with the object, not with the fence or the words around it", () => {
+    for (const reply of ['```json\n{"summary": "it says "no""}\n```', 'Here it is: {"summary": "it says "no""}']) {
+      const read = extractJson(reply);
+      expect(read.ok ? "" : read.error).toMatch(/^reply is not valid JSON \(Expected ',' or '\}' after property value in JSON at position 22 /);
+    }
+    // Nor with a fence that is part of the object, where its author broke the lines of a string.
+    const broken = extractJson('{"content": "# Start\n```\nnpm start\n```\n"}');
+    expect(broken.ok ? "" : broken.error).toMatch(/^reply is not valid JSON \(Bad control character in string literal in JSON at position 20 /);
+  });
+
   it("reports schema errors with their path", () => {
     const parsed = parseArtifact("review", JSON.stringify({ verdict: "request_changes", findings: [] }));
     expect(parsed).toEqual({

@@ -111,6 +111,41 @@ describe("an agent with repository tools", () => {
     expect(used().map((e) => e.ok)).toEqual([true, true, true]);
   });
 
+  it("reads a request with a closing bracket too many, however often it comes", async () => {
+    const slip = '{"use_tools": [{"tool": "read_file", "path": "src/price.js"]}]}';
+    const { runner, store, call, used } = await harness([slip, slip, slip, review]);
+    expect(await runner.produce(call)).toEqual(review);
+    expect(used().map((e) => [e.tool, e.ok])).toEqual([["read_file", true], ["read_file", true], ["read_file", true]]);
+    expect(store.read().filter((e) => e.type === "artifact.rejected")).toEqual([]);
+  });
+
+  it("reads a request among words that have braces of their own, before it or after it", async () => {
+    const request = '{"use_tools": [{"tool": "list_files"}]}';
+    const before = `Start with an opening brace \`{\`, end with a closing brace \`}\`.${request}`;
+    const after = `\`\`\`json\n${request}\n\`\`\`\nThen I can write {the change}.`;
+    const { runner, store, call, used } = await harness([before, after, review]);
+    expect(await runner.produce(call)).toEqual(review);
+    expect(used().map((e) => [e.tool, e.ok])).toEqual([["list_files", true], ["list_files", true]]);
+    expect(store.read().filter((e) => e.type === "artifact.rejected")).toEqual([]);
+  });
+
+  it("counts a request it cannot read as a lookup and not as a failed attempt, and still bounds the turn", async () => {
+    const unreadable = '{"use_tools": [{"tool": "search", "query": "say "hi""}]}';
+    const { runner, provider, store, call, used } = await harness([unreadable, unreadable, unreadable, review]);
+    expect(await runner.produce(call)).toEqual(review);
+    expect(store.read().flatMap((e) => (e.type === "agent.called" ? [e.attempt] : []))).toEqual([1, 1, 1, 1]);
+    expect(used()).toEqual([]);
+    // Its author is shown what it sent and what was wrong with it, and the log keeps both.
+    expect(provider.requests[1]?.prompt).toContain(`## Your previous reply\n${unreadable}`);
+    expect(provider.requests[1]?.prompt).toContain("- reply is not valid JSON (Expected ',' or '}'");
+    expect(store.read().filter((e) => e.type === "artifact.rejected")).toHaveLength(3);
+
+    // Two lookups, then three attempts.
+    const endless = await harness([unreadable], { lookups: 2 });
+    await expect(endless.runner.produce(endless.call)).rejects.toThrow(/did not produce a valid review in 3 attempts/);
+    expect(endless.budget.modelCalls).toBe(5);
+  });
+
   it("runs the first four requests when a lookup asks for more", async () => {
     const many = { use_tools: Array.from({ length: 6 }, () => ({ tool: "list_files" })) };
     const { runner, provider, call, used } = await harness([many, review]);

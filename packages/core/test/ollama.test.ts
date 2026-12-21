@@ -171,13 +171,26 @@ describe("OllamaProvider", () => {
     expect(JSON.parse(String(calls[0]?.init.body)).stream).toBe(true);
   });
 
-  it("reports an error that arrives in the middle of a stream", async () => {
-    const raw = JSON.stringify({ message: { content: "par" } }) + "\n" + JSON.stringify({ error: "model overloaded" }) + "\n";
-    const { impl, calls } = fakeFetch(new Response(raw, { status: 200 }));
+  it("asks again when an error of the service's own ends a reply part-way, and withdraws what it had shown of it", async () => {
+    const { impl, calls } = fakeFetch(
+      new Response(line({ message: { content: "par" } }) + line({ error: "Internal Server Error" }), { status: 200 }),
+      ok({ message: { content: "whole" }, prompt_eval_count: 3, eval_count: 2 }),
+    );
     const provider = new OllamaProvider({ apiKey: "k", fetch: impl, sleep: noSleep });
-    await expect(provider.complete({ ...request, onText: () => {} })).rejects.toThrow(/model overloaded/);
-    // The server said what was wrong, so asking again would only get the same answer.
-    expect(calls).toHaveLength(1);
+    const seen: string[] = [];
+
+    const response = await provider.complete({ ...request, onText: (chunk) => seen.push(chunk), onRestart: () => seen.push("<again>") });
+
+    expect(response).toEqual({ text: "whole", inputTokens: 3, outputTokens: 2 });
+    expect(seen).toEqual(["par", "<again>", "whole"]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("gives up on an error that ends the reply every time, in the service's own words", async () => {
+    const { impl, calls } = fakeFetch(new Response(line({ message: { content: "par" } }) + line({ error: "model overloaded" }), { status: 200 }));
+    const provider = new OllamaProvider({ apiKey: "k", fetch: impl, sleep: noSleep });
+    await expect(provider.complete(request)).rejects.toThrow(/failed after 3 attempts \(Ollama returned an error: model overloaded\)/);
+    expect(calls).toHaveLength(3);
   });
 
   it("lets a reply take as long as it likes while it keeps arriving", async () => {

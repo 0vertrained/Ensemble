@@ -257,20 +257,47 @@ export function buildPrompt<K extends ArtifactKind>(
   return { system: `${who}\n\n${yours}${GROUND_RULES}`, prompt: parts.join("\n\n") };
 }
 
-/** Pull the JSON object out of a model reply, tolerating a code fence or surrounding prose. */
+/** Pull the JSON object out of a model reply, tolerating a code fence, surrounding prose or a closing bracket too many. */
 export function extractJson(text: string): { ok: true; value: unknown } | { ok: false; error: string } {
   const fenced = /```(?:json)?\s*\n([\s\S]*?)\n```/.exec(text);
-  const candidates = [fenced?.[1], text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1), text];
-  let lastError = "empty reply";
+  const object = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
+  // The mended object comes last, so a reply that can be read as it stands is never read any other way.
+  const candidates = [fenced?.[1], object, text, withoutStrayClosers(object)];
+  let ofObject: string | undefined;
+  let ofRest: string | undefined;
   for (const candidate of candidates) {
     if (candidate === undefined || candidate.trim() === "") continue;
     try {
       return { ok: true, value: JSON.parse(candidate) };
     } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error ? error.message : String(error);
+      // What is wrong with the object itself is what its author needs to hear, and not that JSON does not start
+      // with a fence, with the words before it or with what a fence in one of its strings holds.
+      if (candidate.trimStart().startsWith("{")) ofObject ??= message;
+      else ofRest ??= message;
     }
   }
-  return { ok: false, error: `reply is not valid JSON (${lastError})` };
+  return { ok: false, error: `reply is not valid JSON (${ofObject ?? ofRest ?? "empty reply"})` };
+}
+
+/**
+ * A text without the closing brackets that close nothing, such as the first "]" in {"a": [{"b": 1]}]}. A model
+ * can write one time after time, and be told each time that its reply is not valid JSON without seeing why.
+ * Brackets inside a string are left alone. Nothing is ever added, so what a reply is missing is not guessed at,
+ * and one that was cut off stays unfinished.
+ */
+function withoutStrayClosers(text: string): string {
+  const due: string[] = [];
+  // A string is passed over whole, and so is one that never ends.
+  return text.replace(/"[^"\\]*(?:\\[^][^"\\]*)*"?|[[\]{}]/g, (token) => {
+    if (token === "{") due.push("}");
+    else if (token === "[") due.push("]");
+    else if (token === "}" || token === "]") {
+      if (due.at(-1) !== token) return "";
+      due.pop();
+    }
+    return token;
+  });
 }
 
 export function parseArtifact<K extends ArtifactKind>(
@@ -554,7 +581,10 @@ export class AgentRunner {
           reply: response.text.slice(0, REPLY_EXCERPT_CHARS),
         });
         rejection = { errors, reply: response.text };
-        attempt += 1;
+        // A request for the tools that cannot be read is no attempt at the artifact either. It uses up a lookup, as
+        // one that can be read does.
+        if (lookupsLeft > 0 && ASKING.test(response.text)) lookupsLeft -= 1;
+        else attempt += 1;
       }
     } finally {
       this.doing.delete(call.agent);
@@ -649,13 +679,18 @@ export class AgentRunner {
   }
 }
 
+/** Where a reply sets out to ask for the tools. */
+const ASKING = /\{\s*"use_tools"\s*:/;
+
 /**
  * The body of a lookup if the reply is one, otherwise undefined. No artifact
  * has a use_tools or tool key, so either one means the agent wants to look.
  * Models often send one request bare or outside a list; both are accepted.
  */
 function lookupIn(text: string): unknown {
-  const json = extractJson(text);
+  const whole = extractJson(text);
+  // Words before the request can have braces of their own, and then it is read from where it starts.
+  const json = whole.ok ? whole : extractJson(text.slice(Math.max(0, text.search(ASKING))));
   if (!json.ok || typeof json.value !== "object" || json.value === null || Array.isArray(json.value)) return undefined;
   const value = json.value as Record<string, unknown>;
   if ("use_tools" in value) return { use_tools: Array.isArray(value["use_tools"]) ? value["use_tools"] : [value["use_tools"]] };

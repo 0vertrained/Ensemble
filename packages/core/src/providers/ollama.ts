@@ -10,7 +10,7 @@
  * same for every model service and is in wire.ts.
  */
 import type { ModelProvider, ModelRequest, ModelResponse } from "../provider.js";
-import { count, readLines, Refused, Wire, type Read, type Watch, type WireOptions } from "./wire.js";
+import { Broken, count, readLines, Wire, type Read, type Watch, type WireOptions } from "./wire.js";
 
 export interface OllamaOptions extends WireOptions {
   /** Required for https://ollama.com, unused for a local server. */
@@ -38,7 +38,9 @@ async function readStream(response: Response, watch: Watch, onText: (chunk: stri
   await readLines(response, watch, "Ollama", (line) => {
     if (line.trim() === "") return;
     const part = JSON.parse(line) as ChatReply;
-    if (part.error !== undefined) throw new Refused(`Ollama returned an error: ${String(part.error).slice(0, 300)}`);
+    // A request Ollama will not take is answered with a status. What it says once a reply has begun is that the
+    // reply failed on its side, and the same request may well be answered in full the next time.
+    if (part.error !== undefined) throw new Broken(`Ollama returned an error: ${String(part.error).slice(0, 300)}`);
     const thought = typeof part.message?.thinking === "string" ? part.message.thinking.length : 0;
     if (thought > 0) onThinking?.(thought);
     const piece = typeof part.message?.content === "string" ? part.message.content : "";
