@@ -44,6 +44,8 @@ export function describe(event: RunEvent): string | null {
       return `  TRIED  ${event.taskId} at a desk: \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms (${event.before} before the change)`;
     case "commit.made":
       return `  COMMIT ${event.sha.slice(0, 7)} on ${event.branch}: ${event.message}`;
+    case "branch.added":
+      return `BRANCH ${event.branch} added in the project's folder: ${event.commits} commit(s) on top of ${event.base.slice(0, 7)}`;
     case "pull_request.opened":
       return `PULL REQUEST ${event.repo}#${event.number}${event.draft ? " (draft)" : ""}: ${event.url}`;
     case "pull_request.read":

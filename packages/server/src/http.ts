@@ -567,6 +567,17 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
         return stream(req, res, id);
       } else if (parts[2] === "changes" && method === "GET") {
         return send(res, 200, { changes: await manager.changes(id) });
+      } else if (parts[2] === "home" && parts[3] === undefined && method === "GET") {
+        // How the run's work can be taken out of the app as things stand. Nothing is changed by asking.
+        return send(res, 200, await manager.taking(id));
+      } else if (parts[2] === "home" && parts[3] === undefined && method === "POST") {
+        // Puts the work on a new branch in the folder the project was copied from, on this press and no other way.
+        return send(res, 200, await manager.takeHome(id));
+      } else if (parts[2] === "patch" && parts[3] === undefined && method === "GET") {
+        // The work as a file to keep. It can hold files of any kind, so it is sent as the bytes it is.
+        const { name, bytes } = await manager.patch(id);
+        res.writeHead(200, { "content-type": "text/x-patch", "content-disposition": `attachment; filename="${name}"`, "cache-control": "no-store", "x-content-type-options": "nosniff" });
+        return void res.end(bytes);
       } else if (parts[2] === "approval" && method === "POST") {
         manager.approve(id, await readJson<{ approved: boolean; note?: string }>(req));
         return send(res, 200, { ok: true });
@@ -586,8 +597,8 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
         // Whether a pull request can be opened for this run as things stand, and why not when it cannot.
         return send(res, 200, options.github === undefined ? { can: false, why: "This server opens no pull requests." } : await options.github.standing(id));
       } else if (parts[2] === "pull-request" && parts[3] === undefined && method === "POST") {
-        // The one thing the app writes outside its own folders, and only on this press. Every reason not to comes
-        // before anything leaves the machine, and what was opened goes into the run's log.
+        // The one way a run's commits ever leave the machine, and only on this press. Every reason not to comes
+        // before anything does, and what was opened goes into the run's log.
         if (options.github === undefined) throw new RunError(409, "This server opens no pull requests.");
         return send(res, 200, await options.github.openFor(id));
       } else if (parts[2] === "pull-request" && parts[3] === "read" && parts[4] === undefined && method === "GET") {

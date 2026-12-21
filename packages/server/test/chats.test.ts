@@ -173,6 +173,8 @@ describe("talking with the aide", () => {
     expect(last).toContain("# Add text utilities: slugify and truncate\nStatus: rejected (Too wide.)");
     expect(last).toContain("- AC-1: slugify lowercases its input");
     expect(last).toContain('There is no run with the id "nope".');
+    // It can say how the work is taken out of the app, and knows that it is not the one who does it.
+    expect(provider?.requests[2]?.system).toMatch(/takes its work out themselves.+\(\/branch\).+\(\/patch\).+\(\/pr\)\. You cannot do that for them\./);
   });
 
   it("is shown what the team said it could not do, so it never says that all of a request was done", () => {

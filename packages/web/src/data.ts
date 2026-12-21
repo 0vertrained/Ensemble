@@ -35,9 +35,13 @@ export interface RunSummary {
   cannotDo?: number;
   /** The repository on GitHub the run's project was fetched from. Absent when it came from anywhere else. */
   repo?: string;
+  /** The folder on the app's machine the run's project was copied from. Absent when it came from anywhere else. */
+  folder?: string;
   /** How many commits the harness recorded for the run, and the branch they are on. */
   commits?: number;
   branch?: string;
+  /** The branch you had the run's work put on in that folder, and the commit it starts at. */
+  home?: { branch: string; base: string; commits: number };
   /** The pull request the run's work is on: one you had opened from its branch, or, with `updated`, one its work was pushed to. */
   pullRequest?: { repo: string; number: number; url: string; draft: boolean; updated?: true };
   /** The draft pull request the run answers, and the run whose draft it is. */
@@ -189,6 +193,18 @@ export interface RepoCheck {
  * `pushTo`, as commits on the draft the run answers.
  */
 export type OfferStanding = { can: true; repo: string; branch: string; commits: number; pushTo?: { number: number; url: string } } | { can: false; why: string };
+
+/** How a finished run's work can be taken out of the app, as things stand. */
+export interface Taking {
+  /** The folder the run's project was copied from, and whether the work can go on a branch in it. Absent when the project came from anywhere else. */
+  home?: { folder: string } & (
+    | { can: true; branch: string; commits: number; /** Where the branch starts and what the team had that is not on it, in the app's words. */ says: string }
+    | { can: false; there: true; branch: string }
+    | { can: false; there: false; why: string }
+  );
+  /** The work as a patch: what the file is called, and what git is told to make its changes. Absent when there is none. */
+  patch?: { name: string; command: string };
+}
 
 /** What you can be sent a message about. */
 export type NotifyKind = "plan" | "tool" | "ended" | "orders";
@@ -549,6 +565,12 @@ export const saveGithub = (github: { on?: boolean; token?: string; removeToken?:
 export const saveRole = (role: string, text: string): Promise<ServerState> => call<ServerState>("/api/settings/roles", { role, text });
 /** Change the bot on Discord: its token, whether it is on, and whom it answers. Anything left out stays as it was. */
 export const saveDiscord = (discord: { on?: boolean; token?: string; removeToken?: boolean; pair?: boolean; unpair?: boolean }): Promise<ServerState> => call<ServerState>("/api/settings/discord", discord);
+/** How a finished run's work can be taken out of the app. Asking changes nothing. */
+export const getTaking = (id: string): Promise<Taking> => call<Taking>(`/api/runs/${id}/home`);
+/** Put a finished run's work on a new branch in the folder its project was copied from. Nothing else there is changed. */
+export const takeHome = (id: string): Promise<RunSummary> => call<RunSummary>(`/api/runs/${id}/home`, {});
+/** Where a finished run's work is as a patch, for a link that saves it. */
+export const patchAddress = (id: string): string => `/api/runs/${id}/patch`;
 /** Whether a pull request can be opened for a finished run. Asking changes nothing, here or on GitHub. */
 export const getOffer = (id: string): Promise<OfferStanding> => call<OfferStanding>(`/api/runs/${id}/pull-request`);
 /** Push a finished run's branch to its fork and open a draft pull request there, or push a follow-up's work to the draft it answers. */

@@ -197,7 +197,8 @@ export interface RunDocument {
   trials?: boolean;
   /** The commits the harness made for the run's landed work, oldest first. */
   commits: { seq: number; sha: string; message: string; branch: string; taskId?: string }[];
-  /** The pull request the owner had opened from the run's branch. */
+  /** The branch the owner had the run's work put on in the folder its project was copied from, and the commit it starts at. */
+  home?: { branch: string; base: string; commits: number };
   /** The pull request the run's work is on: one it opened, or, with `updated`, one it pushed a follow-up to. */
   pullRequest?: { repo: string; number: number; url: string; draft: boolean; updated?: true };
   /** The last time what came back on the draft was read, as the log says it. */
@@ -453,6 +454,9 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
       }
       case "commit.made":
         doc.commits.push({ seq: event.seq, sha: event.sha, message: event.message, branch: event.branch, ...(event.taskId === undefined ? {} : { taskId: event.taskId }) });
+        break;
+      case "branch.added":
+        doc.home = { branch: event.branch, base: event.base, commits: event.commits };
         break;
       case "pull_request.opened":
         doc.pullRequest = { repo: event.repo, number: event.number, url: event.url, draft: event.draft };

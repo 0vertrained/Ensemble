@@ -23,7 +23,7 @@ import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { RunEvent } from "@ensemble/core";
-import type { ChatEvent, ChatSummary, DraftView, OfferStanding, OrderView, OrdersView, RunSummary, SaidOnDraft, Went } from "@ensemble/server";
+import type { ChatEvent, ChatSummary, DraftView, OfferStanding, OrderView, OrdersView, RunSummary, SaidOnDraft, Taking, Went } from "@ensemble/server";
 
 /** The commit this copy was handed out at. The app writes it in when it serves the file; a copy run from the code has none. */
 const HANDED_OUT_AT = "__ENSEMBLE_COMMIT__";
@@ -326,6 +326,13 @@ export class Client {
     return this.answer<T>(await this.change(route, body));
   }
 
+  /** Something the app gives as a file: its bytes, as they are. */
+  async file(route: string): Promise<Uint8Array> {
+    const response = await this.send(route);
+    if (!response.ok) await this.answer(response);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
   session(): Promise<Session> {
     return this.get<Session>("/api/session");
   }
@@ -518,6 +525,8 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
       };
     case "commit.made":
       return { text: `  recorded as ${event.sha.slice(0, 7)} on ${oneLine(event.branch)}: ${clip(oneLine(event.message), 120)}` };
+    case "branch.added":
+      return { text: `The run's work was put on the branch ${oneLine(event.branch)} in your folder, ${plural(event.commits, "commit")} on top of ${event.base.slice(0, 7)}.`, loud: true };
     case "pull_request.opened":
       return { text: `A ${event.draft ? "draft " : ""}pull request was opened on ${oneLine(event.repo)}, number ${event.number}: ${clip(oneLine(event.url), 160)}`, loud: true };
     case "pull_request.read":
@@ -663,6 +672,8 @@ const HELP: [string, string][] = [
   ["/stop [n]", "Stop a run that is going."],
   ["/continue [n] [note]", "Pick up a run that stopped short, with a note to the team if you give one."],
   ["/again [n]", "Start a stopped run over, as a new run."],
+  ["/branch [n]", "Put a finished run's work on a new branch in the folder it worked on a copy of. It asks first."],
+  ["/patch [n] [file]", "Save a run's work as a patch, here on this computer."],
   ["/pr [n]", "Open a finished run's work as a draft pull request on the fork it worked on, or push the work of a run that answered a draft to that draft. It asks first."],
   ["/draft [n]", "Read what came back on a run's draft: reviews, comments and checks. Nothing on GitHub is changed."],
   ["/answer [n] [note]", "Start a run that answers what /draft marks picked, with a note to the team if you give one. It asks first."],
@@ -871,6 +882,10 @@ export class Terminal {
         return this.goOn(args);
       case "again":
         return this.again(args[0]);
+      case "branch":
+        return this.branch(args[0]);
+      case "patch":
+        return this.patch(args);
       case "pr":
         return this.pullRequest(args[0]);
       case "draft":
@@ -982,14 +997,25 @@ export class Terminal {
     for (const ask of run.live ? read.asks : []) this.loud(`${ask.agent} asks to use ${oneLine(ask.tool)} on ${oneLine(ask.server)}. /asks shows what would be sent.`);
     if (!run.live && run.canContinue) this.note("It can be picked up where it stopped: /continue.");
     else if (!run.live && run.whyNotContinue !== undefined && run.status !== "succeeded") this.note(oneLine(run.whyNotContinue));
+    if (run.home !== undefined) this.say(wrap(`Its work was put on the branch ${oneLine(run.home.branch)}${run.folder === undefined ? "" : ` in ${oneLine(run.folder)}`}.`, this.width));
     if (run.followUp !== undefined) this.note(`It answers pull request ${run.followUp.number}, from what came back on it.`);
     if (run.pullRequest?.updated === true) this.say(wrap(`Its work was pushed to pull request ${run.pullRequest.number}: ${oneLine(run.pullRequest.url)}`, this.width));
     else if (run.pullRequest !== undefined) this.say(wrap(`A ${run.pullRequest.draft ? "draft " : ""}pull request is open for it: ${oneLine(run.pullRequest.url)}`, this.width));
+    await this.takeable(run);
     const recent = events.flatMap((event) => eventLine(event) ?? []).slice(-6);
     if (recent.length > 0) {
       this.say();
       for (const line of recent) this.say(this.paint.dim(clip(line.text, this.width)));
     }
+  }
+
+  /** Say how the work of a run that is over can be taken from here, as the app says it stands. Nothing where there is none to take. */
+  private async takeable(run: RunSummary): Promise<void> {
+    if (run.live || run.commits === 0) return;
+    const taking = await this.get<Taking>(`/api/runs/${run.id}/home`).catch(() => undefined);
+    if (taking?.patch === undefined) return;
+    const branch = taking.home?.can === true ? `/branch puts its work on a new branch in ${oneLine(taking.home.folder)}. ` : "";
+    this.note(`${branch}/patch saves ${branch !== "" ? "it" : run.status === "succeeded" ? "its work" : "what had landed by then"} as a file on this computer.`);
   }
 
   private async plan(given: string | undefined): Promise<void> {
@@ -1113,9 +1139,70 @@ export class Terminal {
   }
 
   /**
+   * Put a finished run's work on a new branch in the folder its project was copied from, on the app's machine.
+   * That branch is all the app ever writes in a folder of the owner's, so the question says where it starts and
+   * what is not on it, and where nobody is there to answer it nothing is done.
+   */
+  private async branch(given: string | undefined): Promise<void> {
+    const run = await this.pick(given);
+    const title = clip(oneLine(run.title), 60);
+    const { home, patch } = await this.get<Taking>(`/api/runs/${run.id}/home`);
+    // The reasons are errors: a script that asked for a branch and got none has to be able to tell.
+    if (home === undefined) throw new ApiError(409, `"${title}" did not work on a copy of a folder, so there is no folder to put its work in. /patch saves it as a file.`);
+    if (!home.can && !home.there) throw new ApiError(409, `No branch for "${title}": ${oneLine(home.why)}${patch === undefined ? "" : " /patch saves its work as a file."}`);
+    const branch = oneLine(home.branch);
+    const folder = oneLine(home.folder);
+    if (home.can) {
+      const question = `Put the ${plural(home.commits, "commit")} of "${title}" on a new branch, ${branch}, in ${folder}? ${oneLine(home.says)} Your files there, and the branch you have checked out, stay as they are.`;
+      if (!(await this.confirm(question))) return this.note("No branch was added.");
+      await this.post(`/api/runs/${run.id}/home`);
+    }
+    if (this.options.json === true) return this.say(JSON.stringify({ folder: home.folder, branch: home.branch }, null, 2));
+    this.say(wrap(home.can ? `The branch ${branch} is in ${folder}.` : `The branch ${branch} is in ${folder} already.`, this.width));
+    this.note("In that folder:");
+    this.commands([
+      [`git switch ${branch}`, "tries it"],
+      [`git merge ${branch}`, "takes it"],
+      [`git branch -D ${branch}`, "drops it"],
+    ]);
+  }
+
+  /** Save a run's work as a patch on this computer, which need not be the app's: here, or where a name was given. */
+  private async patch(args: string[]): Promise<void> {
+    const named = args[0] !== undefined && (/^\d{1,3}$/.test(args[0]) || /^\d{14}-[0-9a-f]{6}$/.test(args[0]));
+    const run = await this.pick(named ? args[0] : undefined);
+    const given = args.slice(named ? 1 : 0).join(" ");
+    const { patch, home } = await this.get<Taking>(`/api/runs/${run.id}/home`);
+    if (patch === undefined) throw new ApiError(409, `No patch for "${clip(oneLine(run.title), 60)}": ${home !== undefined && !home.can && !home.there ? oneLine(home.why) : "it recorded no work the app has to give."}`);
+    // The name is made here and not taken from the app: nothing the app sends says where a file goes.
+    const usual = `ensemble-${run.id.replace(/[^0-9a-f-]/g, "")}.patch`;
+    const file = path.resolve(given === "" ? usual : given.startsWith("~/") ? path.join(homedir(), given.slice(2)) : given);
+    const bytes = await this.signedIn(() => this.client.file(`/api/runs/${run.id}/patch`));
+    try {
+      // A file that is there already is somebody's, and is left as it is.
+      await writeFile(file, bytes, { flag: "wx" });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      throw new ApiError(409, code === "EEXIST" ? `${plain(file)} is there already. Give another name: /patch ${run.id} <file>` : `It could not be saved as ${plain(file)}: ${plain(error instanceof Error ? error.message : String(error))}`);
+    }
+    if (this.options.json === true) return this.say(JSON.stringify({ file, bytes: bytes.length }, null, 2));
+    this.say(wrap(`Saved as ${plain(file)}`, this.width));
+    const told = oneLine(patch.command);
+    const how = told.endsWith(patch.name) ? `${told.slice(0, -patch.name.length)}${/^[\w@%+=:,./-]+$/.test(file) ? file : `'${plain(file).replaceAll("'", `'\\''`)}'`}` : told;
+    this.note("It makes the run's changes in any copy of the project. In the project's folder:");
+    this.commands([[how, ""]]);
+  }
+
+  /** Commands to type somewhere else, each on a line of its own that is never folded, so that it can be copied whole. */
+  private commands(lines: readonly [string, string][]): void {
+    const wide = Math.max(...lines.map(([command]) => command.length));
+    for (const [command, does] of lines) this.say(`  ${does === "" ? command : `${command.padEnd(wide)}  ${this.paint.dim(does)}`}`);
+  }
+
+  /**
    * Offer a finished run's work back to the fork it worked on: its branch pushed there, and a draft pull request
-   * opened. It is the one thing that leaves the app, so the question says exactly what would happen, and where
-   * nobody is there to answer it nothing is done.
+   * opened. It is the one way its commits leave the machine, so the question says exactly what would happen, and
+   * where nobody is there to answer it nothing is done.
    */
   private async pullRequest(given: string | undefined): Promise<void> {
     const run = await this.pick(given);
@@ -1290,6 +1377,7 @@ export class Terminal {
     this.told.set(after.id, standing(after));
     if (needs && after.live) this.note(after.status === "awaiting_approval" ? "It waits for you: /plan, then /approve or /sendback <why>." : "It waits for you: /asks, then /allow or /deny.");
     else if (after.live) this.note("Still going. /watch follows it again.");
+    else await this.takeable(after);
     return after;
   }
 
@@ -1579,8 +1667,9 @@ const USAGE = `Ensemble in a terminal. It talks to the app that is already runni
   ensemble.mjs [--server <address>]             Open it: talk to the aide, and type /help for the rest.
   ensemble.mjs [--server <address>] <command>   Do one thing and leave. The commands are the ones /help lists,
                                                 without the slash: runs, run, watch, plan, approve, sendback,
-                                                asks, allow, deny, start, stop, continue, again, orders, order,
-                                                wiki, status, and ask "<something for the aide>".
+                                                asks, allow, deny, start, stop, continue, again, branch, patch,
+                                                pr, draft, answer, orders, order, wiki, status, and
+                                                ask "<something for the aide>".
 
   --server <address>   Where the app is, such as http://ensemble:4317. Remembered once it has answered.
                        ENSEMBLE_SERVER says the same. Without either: the last one used, or http://localhost:4317.

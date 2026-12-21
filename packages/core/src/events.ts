@@ -161,8 +161,14 @@ export type EventBody =
   /** The harness recorded landed work as a commit on the run's own branch. `taskId` is left out for the tests. */
   | { type: "commit.made"; sha: string; message: string; branch: string; taskId?: string }
   /**
+   * The owner had the finished run's work put on a branch in the folder its project was copied from. One new
+   * branch in that folder's git repository is all that was written there. `base` is the commit the branch starts
+   * at. It happens only on a person's press, and it comes after the run has finished.
+   */
+  | { type: "branch.added"; branch: string; base: string; commits: number; by: string }
+  /**
    * The owner had the finished run's branch pushed to a repository and a pull request opened there. It is the
-   * one thing a run ever writes outside its own folder, it happens only on a person's press, and it is in the
+   * one way a run's commits ever leave the machine, it happens only on a person's press, and it is in the
    * log like every other time a person reached into a run. It comes after the run has finished.
    */
   | { type: "pull_request.opened"; repo: string; branch: string; number: number; url: string; draft: boolean; by: string }

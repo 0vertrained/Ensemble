@@ -14,10 +14,10 @@
  * forced. What is sent is the team's files and the team's words, and the words are written so that the place
  * they arrive reads nothing in them as a call on anyone (see `inert`).
  */
-import { execFile } from "node:child_process";
 import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { git, gitBytes, type GitCall } from "./git.js";
 import { inert } from "./inert.js";
 
 export interface Ledger {
@@ -216,36 +216,34 @@ export class GitLedger implements Ledger {
     return (await this.git(["rev-parse", this.branch])).trim();
   }
 
+  /** Where the repository keeps what is in it, for another that is to read it. */
+  get objects(): string {
+    return path.resolve(this.gitDir, "objects");
+  }
+
   /**
-   * Run git on this repository. The work tree and the repository are given by name, since neither is inside the
-   * other. The machine's and the person's own git settings are left out of it, no hook runs, and nothing is
-   * ever asked for at a prompt.
+   * Everything the run's commits changed, as one patch that `git apply` makes the changes of in any copy of the
+   * project, a folder that is not in git included. Every kind of file is in it whole. The team's words are not:
+   * a message can hold lines that read as a change to a file, and what is applied has to be what was landed and
+   * nothing more. Empty when the run recorded nothing.
    */
-  git(args: readonly string[], extra: { env?: Record<string, string>; timeoutMs?: number; config?: Record<string, string> } = {}): Promise<string> {
-    const fixed = [
-      `--git-dir=${this.gitDir}`,
-      `--work-tree=${this.workTree}`,
-      "-c", "core.hooksPath=/dev/null",
-      "-c", "core.fsmonitor=false",
-      "-c", "core.autocrlf=false",
-      "-c", "commit.gpgsign=false",
-      "-c", "gc.auto=0",
-      "-c", `user.name=${this.author.name}`,
-      "-c", `user.email=${this.author.email}`,
-      ...Object.entries(extra.config ?? {}).flatMap(([key, value]) => ["-c", `${key}=${value}`]),
-    ];
-    return new Promise((resolve, reject) => {
-      execFile(
-        "git",
-        [...fixed, ...args],
-        {
-          cwd: this.workTree,
-          timeout: extra.timeoutMs ?? 60_000,
-          maxBuffer: 16_000_000,
-          env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: this.gitDir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", ...extra.env },
-        },
-        (error, stdout, stderr) => (error ? reject(new Error(String(stderr || error.message).trim())) : resolve(String(stdout))),
-      );
-    });
+  async patch(): Promise<Buffer> {
+    const first = (await this.ahead())[0];
+    if (first === undefined) return Buffer.alloc(0);
+    return gitBytes([...this.here, "diff-tree", "-r", "-p", "--binary", "--full-index", `${first.sha}^`, `refs/heads/${this.branch}`], { ...this.call, most: 256_000_000 });
+  }
+
+  /** The work tree and the repository, given by name, since neither is inside the other. */
+  private get here(): string[] {
+    return [`--git-dir=${this.gitDir}`, `--work-tree=${this.workTree}`];
+  }
+
+  private get call(): GitCall {
+    return { cwd: this.workTree, home: this.gitDir, author: this.author };
+  }
+
+  /** Run git on this repository. */
+  git(args: readonly string[], extra: Pick<GitCall, "env" | "timeoutMs" | "config"> = {}): Promise<string> {
+    return git([...this.here, ...args], { ...this.call, ...extra });
   }
 }

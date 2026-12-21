@@ -121,6 +121,8 @@ function describe(event: RunEvent | undefined): string {
       return `The harness tries ${event.taskId} at a desk: the tests ${event.exitCode === 0 && !event.timedOut ? "pass" : "fail"}`;
     case "commit.made":
       return `The harness records ${event.taskId ?? "the tests"} as a commit`;
+    case "branch.added":
+      return "You put this run's work on a branch in your folder";
     case "pull_request.opened":
       return `You open a ${event.draft ? "draft " : ""}pull request on ${event.repo}`;
     case "pull_request.read":

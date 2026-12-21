@@ -47,6 +47,7 @@ import {
   type ToolAsk,
 } from "./model/document.js";
 import { Shell, type DeviceSource } from "./Shell.js";
+import { KeepLanded, TakeHome } from "./TakeHome.js";
 import { useApp } from "./store.js";
 import { roleList, useRun, type LiveText } from "./useRun.js";
 
@@ -1423,6 +1424,7 @@ function Stopped({ id, doc, cut, summary, onContinued }: StoppedProps) {
             {line}
           </p>
         ))}
+      {mode === "idle" && !goingOn && summary !== undefined && <KeepLanded runId={id} summary={summary} />}
       {error && (
         <p className="err stop-in" role="alert">
           {error}
@@ -2127,6 +2129,19 @@ export function RunView({ id }: { id: string }) {
                 onAnswered={(started) => {
                   refresh();
                   location.hash = `#run-${started}`;
+                }}
+              />
+            )}
+            {doc.status === "succeeded" && (
+              <TakeHome
+                runId={id}
+                doc={doc}
+                summary={isStatic ? undefined : summary}
+                atEnd={atEnd && !isStatic}
+                live={run.live}
+                onTaken={() => {
+                  run.reopen();
+                  refresh();
                 }}
               />
             )}

@@ -246,6 +246,12 @@ What to know:
 - **It is one line at a time.** There is no start form in it. Ask the aide to put up a run and type `/start`, or use the app.
 - **`ensemble` on the server is new.** It is written by `setup.sh` and was not part of the rehearsal below.
 
+## Taking a run's work with you
+
+At the end of a finished run's page, **Save as a patch** saves everything the run changed as one file, on the phone or laptop you are reading on. In your own copy of the project, `git apply` and the file's name make the changes. The page shows the whole command, and in the terminal `/patch` saves the same file. A run that stopped short offers what had landed by then.
+
+**Put it on a branch** is for a run on a folder of the machine the app runs on. The app's service may write nowhere on the server but under `/var/lib/ensemble`, so for a folder anywhere else the page says why it cannot, and offers the patch.
+
 ## A draft pull request on a fork
 
 A run that worked on a repository from GitHub can have its work opened there as a draft pull request. It is off until you turn it on, it writes to forks only, and it happens only when you press for it on a finished run's page. Nothing is merged.
@@ -286,7 +292,7 @@ What to know:
 - **Anyone can comment on a public fork's draft.** What a passer-by or a bot said is shown with who said it, and is not ticked unless you tick it. Read it before you do: whatever is ticked becomes what the team is asked.
 - **Nothing is forced.** If someone pushed to the draft's branch after the app read it, a new run will not start from it, and a finished one will not push: read what came back again, and answer that.
 - **Mentions and issue numbers arrive as plain text.** The team's words are written so that GitHub notifies nobody and links to no issue, with an invisible character after each `@` and `#`. Copy a command from the files, not from the pull request.
-- **A run that changed a workflow is not pushed.** Its work is still in the run's page.
+- **A run that changed a workflow is not pushed.** Its work can still be saved as a patch.
 - **It has not been tried against GitHub itself.** It was built and tested against a stand-in for GitHub. The first press on your fork is the first real one, and if GitHub says no, the app shows what it said.
 
 ## A project that is not JavaScript

@@ -4,7 +4,10 @@
  * waiting for an answer.
  *
  * A run never touches the folder it was pointed at. The folder is copied to
- * a scratch workspace under the data directory and the team works there.
+ * a scratch workspace under the data directory and the team works there. What
+ * it did goes back only once the run is over and the owner presses for it, as
+ * a new branch in the folder's git repository and nothing else (see `home` in
+ * core), or as a patch the owner takes away.
  */
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -20,15 +23,19 @@ import {
   ScriptedProvider,
   inSession,
   Workspace,
+  bringHome,
   cannotRunHere,
+  commitOf,
   copyProject,
   demoConfig,
   demoRequest,
   demoScript,
   detectSandbox,
+  homeStanding,
   isIgnoredBy,
   machineOf,
   parseSandboxMode,
+  patchCommand,
   projectEvent,
   projectRun,
   readJsonl,
@@ -46,6 +53,7 @@ import {
   type Embedder,
   type EndCause,
   type EventBody,
+  type HomeStanding,
   type Machine,
   type ModelProvider,
   type PermitDecision,
@@ -156,13 +164,25 @@ export interface RunSummary {
   cannotDo: number;
   /** The repository on GitHub the run's project was fetched from. Absent when it came from anywhere else. */
   repo?: string;
+  /** The folder on this machine the run's project was copied from. Absent when it came from anywhere else. */
+  folder?: string;
   /** How many commits the harness recorded for the run, and the branch they are on. */
   commits: number;
   branch?: string;
+  /** The branch the owner had the run's work put on in that folder, and the commit it starts at. */
+  home?: { branch: string; base: string; commits: number };
   /** The pull request the run's work is on: one the owner had opened from its branch, or, with `updated`, one its work was pushed to. */
   pullRequest?: { repo: string; number: number; url: string; draft: boolean; updated?: true };
   /** The draft pull request the run answers, and the run whose draft it is. */
   followUp?: { of: string; number: number; url: string };
+}
+
+/** How a finished run's work can be taken out of the app, as things stand. Finding out changes nothing. */
+export interface Taking {
+  /** The folder the run's project was copied from, and whether the work can be put on a branch in it. Absent when the project came from anywhere else. */
+  home?: { folder: string } & HomeStanding;
+  /** The work as a patch: the name of the file, and what git is told in the project's folder to make its changes there. Absent when there is none. */
+  patch?: { name: string; command: string };
 }
 
 /** A run's event as it happens, for whoever listens to every run at once. */
@@ -256,7 +276,12 @@ interface Meta {
   spends?: boolean;
   /** What the run was started with, for continuing it or starting it again. Absent from runs kept before this was recorded. */
   request?: StartRequest;
+  /** The commit the folder stood at in git when it was copied. Absent where git had none to give, and from runs kept before this was recorded. */
+  stood?: string;
 }
+
+/** The folder a run worked on a copy of, as the app itself wrote it down. A label or a log can come from elsewhere, and is not asked. */
+const folderOf = (meta: Meta): string | undefined => (meta.request?.source === "folder" && typeof meta.request.folder === "string" && meta.request.folder !== "" ? meta.request.folder : undefined);
 
 /** What a run's work needs to reach its log and the people watching it. */
 type Wiring = Pick<RunOptions, "store" | "runId" | "onEvent" | "onText" | "onRestart" | "onThinking" | "onControls" | "signal" | "approve" | "permit">;
@@ -350,6 +375,9 @@ const exists = (target: string): Promise<boolean> =>
 const READING_FRESH_MS = 10 * 60_000;
 const READING_KEPT = 6;
 
+/** Why the work of a run that ended short is not put in a folder of the owner's. What had landed can still be saved as a patch. */
+const NOT_FINISHED = "Work is put in your folder from a run that finished with every check passed, and this one did not.";
+
 export class RunError extends Error {
   constructor(
     readonly status: number,
@@ -377,6 +405,8 @@ export class RunManager {
   private readonly watchers = new Set<(heard: Heard) => void>();
   /** The runs whose drafts a run is being started to answer right now, so that two presses start one. */
   private readonly answering = new Set<string>();
+  /** The runs whose work is being put on a branch in a folder right now, so that two presses add one. */
+  private readonly homing = new Set<string>();
 
   constructor(private readonly options: RunManagerOptions) {}
 
@@ -622,8 +652,10 @@ export class RunManager {
       cannotDo: view.cannotDo,
       ...(view.by === undefined ? {} : { by: view.by }),
       ...(meta.request?.source === "github" && typeof meta.request.repo === "string" ? { repo: meta.request.repo } : {}),
+      ...(folderOf(meta) === undefined ? {} : { folder: folderOf(meta) as string }),
       commits: view.commits.length,
       ...(view.branch === undefined ? {} : { branch: view.branch }),
+      ...(view.home === undefined ? {} : { home: view.home }),
       ...(view.pullRequest === undefined ? {} : { pullRequest: view.pullRequest }),
       ...(meta.request?.followUp === undefined ? {} : { followUp: { of: meta.request.followUp.of, number: meta.request.followUp.number, url: meta.request.followUp.url } }),
     };
@@ -672,6 +704,63 @@ export class RunManager {
       commits: run.commits,
       ...(follow === undefined ? {} : { followUp: { number: follow.number, url: follow.url, head: follow.head } }),
     };
+  }
+
+  /** The record of a finished run's commits, to be read. Refused with the reason where there is none. */
+  private async recorded(id: string): Promise<{ run: RunSummary; meta: Meta; ledger: GitLedger }> {
+    const run = await this.summary(id);
+    const meta = await this.meta(id);
+    if (run.live) throw new RunError(409, "This run is still going. Its work can be taken once it has finished.");
+    if (run.branch === undefined || run.commits === 0) throw new RunError(409, "This run recorded no commits, so there is no work of it to take.");
+    const ledger = await GitLedger.existing(this.ledgerDir(id), path.join(this.dir(id), "workspace"), run.branch);
+    if (ledger === undefined) throw new RunError(409, "This run's record of its commits is not on this server, so there is no work of it to take.");
+    return { run, meta, ledger };
+  }
+
+  /**
+   * How a finished run's work can be taken out of the app as things stand: on a branch in the folder its project
+   * was copied from, and as a patch. The branch is worked out in full to say so, and nothing is changed anywhere.
+   */
+  async taking(id: string): Promise<Taking> {
+    const folder = folderOf(await this.meta(id));
+    try {
+      const { run, meta, ledger } = await this.recorded(id);
+      const name = `ensemble-${id}.patch`;
+      return {
+        ...(folder === undefined ? {} : { home: { folder, ...(run.status === "succeeded" ? await homeStanding(ledger, folder, meta.stood) : { can: false, there: false, why: NOT_FINISHED }) } }),
+        patch: { name, command: await patchCommand(name, folder) },
+      };
+    } catch (error) {
+      if (!(error instanceof RunError) || error.status !== 409) throw error;
+      return folder === undefined ? {} : { home: { folder, can: false, there: false, why: error.message } };
+    }
+  }
+
+  /**
+   * Put a finished run's work on a branch in the folder its project was copied from, and write into the run's
+   * log that it was done. The one new branch is all that is written there. Two presses at once add one.
+   */
+  async takeHome(id: string): Promise<RunSummary> {
+    if (this.homing.has(id)) throw new RunError(409, "This run's work is being put on a branch already.");
+    this.homing.add(id);
+    try {
+      const { run, meta, ledger } = await this.recorded(id);
+      const folder = folderOf(meta);
+      if (folder === undefined) throw new RunError(409, "This run did not work on a copy of a folder on this machine, so there is no folder to put its work in.");
+      if (run.status !== "succeeded") throw new RunError(409, NOT_FINISHED);
+      const done = await bringHome(ledger, folder, meta.stood);
+      if (done.can) await this.noted(id, { type: "branch.added", branch: done.branch, base: done.base.sha, commits: done.commits, by: "you" });
+      else if (!done.there) throw new RunError(409, done.why);
+      return await this.summary(id);
+    } finally {
+      this.homing.delete(id);
+    }
+  }
+
+  /** What a finished run's commits changed, as a patch, with the name it is saved under. */
+  async patch(id: string): Promise<{ name: string; bytes: Buffer }> {
+    const { ledger } = await this.recorded(id);
+    return { name: `ensemble-${id}.patch`, bytes: await ledger.patch() };
   }
 
   /** Where what came back on a run's draft is kept, beside its log. */
@@ -913,10 +1002,10 @@ export class RunManager {
     return { folders: [...folders], repos: [...repos] };
   }
 
-  private async create(title: string, source: string, spends: boolean, request?: StartRequest): Promise<Meta> {
+  private async create(title: string, source: string, spends: boolean, request?: StartRequest, stood?: string): Promise<Meta> {
     const startedAt = (this.options.now ?? (() => new Date()))().toISOString();
     const id = `${startedAt.slice(0, 19).replace(/[-:T]/g, "")}-${randomBytes(3).toString("hex")}`;
-    const meta: Meta = { id, title, source, startedAt, spends, ...(request === undefined ? {} : { request }) };
+    const meta: Meta = { id, title, source, startedAt, spends, ...(request === undefined ? {} : { request }), ...(stood === undefined ? {} : { stood }) };
     await mkdir(this.dir(id), { recursive: true });
     await writeFile(path.join(this.dir(id), "meta.json"), JSON.stringify(meta, null, 2), "utf8");
     return meta;
@@ -1139,7 +1228,9 @@ export class RunManager {
       ...(request.team === undefined || demo ? {} : { team: request.team }),
       ...((request.followUp ?? undefined) === undefined || request.source !== "github" ? {} : { followUp: request.followUp as FollowUp }),
     };
-    const meta = await this.create(title, sourceLabel, !demo, kept);
+    // Where the folder stands now is where a branch of the run's work will start, whatever is done in it meanwhile.
+    const stood = kept.folder === undefined ? undefined : await commitOf(kept.folder);
+    const meta = await this.create(title, sourceLabel, !demo, kept, stood);
     const workspace = await Workspace.open(path.join(this.dir(meta.id), "workspace"), { sandbox });
     // What a real project is built with, how it is installed and tested, and what it asks of agents. The
     // bundled samples and the demo are started the way they always are.

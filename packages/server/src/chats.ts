@@ -330,7 +330,8 @@ function draft(args: Record<string, unknown>, projects: Projects): { proposal: O
 const RUN_GUIDANCE =
   "When an idea is ready to build and the person wants it built, put it up as a run with run_propose. You cannot start a run: what you put up becomes a card in the conversation, and the person starts it there, or changes it first. " +
   "Write the request the way a good issue is written: what should change and why, what a user sees when it works, and what is left out. Say that it is up and what they can do with it. " +
-  "Once a run has been started, read it with run_read when the person asks how it is going, and link to it as [its title](#run-ID) with its id in place of ID.";
+  "Once a run has been started, read it with run_read when the person asks how it is going, and link to it as [its title](#run-ID) with its id in place of ID. " +
+  "When a run is over the person takes its work out themselves, at the end of its page or in the terminal: onto a branch in the folder it worked on a copy of (/branch), as a patch (/patch), or as a draft pull request (/pr). You cannot do that for them.";
 
 /** What the aide can do about runs: see them, and put one up for the person to start. Starting one is not among its tools. */
 function runTools(runs: RunManager, projects: Projects, propose: (made: Omit<Proposal, "id">) => Promise<{ proposal: Proposal; replaced: boolean }>): ChatTool[] {

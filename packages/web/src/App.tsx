@@ -397,8 +397,8 @@ function NewRun() {
     <Shell skip="Skip to the form" form>
       <Panel level={1} title="Start a run" seat="product-owner" stance="wait" by="The product owner reads your request first.">
         <p className="prose">
-          The team works on a copy. The folder you point it at is read and never changed; when the run is over you read what it did and decide what
-          to do with it.
+          The team works on a copy, and the folder you point it at stays as it is while it does. When the run is over you read what it did and decide
+          what to do with it: a press puts it on a branch of its own in that folder.
         </p>
 
         {offered !== undefined && (
@@ -416,8 +416,8 @@ function NewRun() {
           <fieldset className="fld">
             <legend>What should the team work on?</legend>
             {state?.canRunModels && state.samples.length > 0 && choice("sample", "The sample project", "A small to-do list with its own tests. A good first run.")}
-            {state?.canRunModels && choice("folder", "A copy of a folder on this computer", "The folder is copied first. Nothing in it is changed.")}
-            {state?.canRunModels && choice("github", "A copy of a public GitHub repository", "Fetched without any sign-in, so it can only be read. Nothing is pushed back.")}
+            {state?.canRunModels && choice("folder", "A copy of a folder on this computer", "The folder is copied first. Your files in it are never changed.")}
+            {state?.canRunModels && choice("github", "A copy of a public GitHub repository", "Fetched without any sign-in, so it can only be read. Nothing is pushed back unless you press for it.")}
             {choice("demo", "The demo", "Scripted replies, no key and no cost. The checks, files and test run are real.")}
           </fieldset>
 

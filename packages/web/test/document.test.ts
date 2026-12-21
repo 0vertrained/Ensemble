@@ -319,6 +319,16 @@ describe("a change the harness tried, in the case file", () => {
     ]);
   });
 
+  it("keeps the branch the owner had the work put on in their folder, which comes after the run's end and leaves the run as it ended", () => {
+    const ended = [...story, at(13, { type: "run.finished", status: "succeeded" })];
+    expect(buildDocument(ended)).not.toHaveProperty("home");
+    const base = "f".repeat(40);
+    const taken = buildDocument([...ended, at(14, { type: "branch.added", branch: "ensemble/r", base, commits: 2, by: "you" })]);
+    expect(taken.home).toEqual({ branch: "ensemble/r", base, commits: 2 });
+    expect(taken.status).toBe("succeeded");
+    expect(taken.commits).toHaveLength(2);
+  });
+
   it("keeps the pull request the owner had opened, which comes after the run's end and leaves the run as it ended", () => {
     const ended = [...story, at(13, { type: "run.finished", status: "succeeded" })];
     expect(buildDocument(ended)).not.toHaveProperty("pullRequest");

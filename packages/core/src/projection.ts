@@ -32,7 +32,8 @@ export interface RunView {
   /** The commits the harness made for the run, oldest first, and the branch they are on. */
   commits: { sha: string; message: string; taskId?: string }[];
   branch?: string;
-  /** The pull request the owner had opened from the run's branch, when they did. */
+  /** The branch the owner had the run's work put on in the folder its project was copied from, and the commit it starts at. */
+  home?: { branch: string; base: string; commits: number };
   /** The pull request the run's work is on: one it opened, or, with `updated`, one it pushed a follow-up to. */
   pullRequest?: { repo: string; number: number; url: string; draft: boolean; updated?: true };
   /** Times the run was picked up again after it had stopped. */
@@ -148,6 +149,9 @@ export function projectRun(events: readonly RunEvent[]): RunView {
       case "commit.made":
         view.commits.push({ sha: event.sha, message: event.message, ...(event.taskId === undefined ? {} : { taskId: event.taskId }) });
         view.branch = event.branch;
+        break;
+      case "branch.added":
+        view.home = { branch: event.branch, base: event.base, commits: event.commits };
         break;
       case "pull_request.opened":
         view.pullRequest = { repo: event.repo, number: event.number, url: event.url, draft: event.draft };
