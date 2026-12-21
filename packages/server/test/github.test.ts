@@ -62,17 +62,21 @@ async function boot() {
   await mkdir(path.join(root, "host"), { recursive: true });
   const host = await gitHost(path.join(root, "host"), TOKEN);
   closing.push(() => host.close());
-  // A fork of someone else's project, and a project that is nobody's fork.
+  // A fork of someone else's project; a project that is nobody's fork, with a workflow; and one that is someone else's.
   const upstream = await host.seed("rami/app", { "README.md": "# App\n" });
-  await host.seed("rami/own", { "README.md": "# Own\n" });
+  const own = await host.seed("rami/own", { "README.md": "# Own\n", ".github/workflows/ci.yml": "on: push\n", ".github/workflows/README.md": "Not a workflow.\n" });
+  await host.seed("acme/lib", { "README.md": "# Lib\n" });
 
   const api = {
     calls: [] as Call[],
     /** What GitHub says of each repository. */
     repos: {
       "rami/app": { full_name: "rami/app", fork: true, archived: false, default_branch: "main", permissions: { push: true }, parent: { full_name: "acme/app" } },
-      "rami/own": { full_name: "rami/own", fork: false, archived: false, default_branch: "main", permissions: { push: true } },
+      "rami/own": { full_name: "rami/own", fork: false, archived: false, default_branch: "main", permissions: { admin: true, push: true } },
+      "acme/lib": { full_name: "acme/lib", fork: false, archived: false, default_branch: "main", permissions: { admin: false, push: true } },
     } as Record<string, Record<string, unknown>>,
+    /** Whose tokens they are. */
+    user: "rami",
     /** The tokens GitHub knows. */
     tokens: new Set([TOKEN, READ_ONLY]),
     /** What GitHub answers when asked to open a pull request. */
@@ -109,6 +113,7 @@ async function boot() {
     const authorization = init?.headers?.["authorization"];
     api.calls.push({ method, route, authorization, body: init?.body === undefined ? undefined : (JSON.parse(init.body) as Record<string, unknown>) });
     if (authorization === undefined || !api.tokens.has(authorization.replace(/^Bearer /, ""))) return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 });
+    if (method === "GET" && route === "/user") return json({ login: api.user });
     const about = /^\/repos\/([^/]+\/[^/?]+)$/.exec(route);
     if (method === "GET" && about !== null) {
       const facts = api.repos[(about[1] ?? "").toLowerCase()];
@@ -248,7 +253,7 @@ async function boot() {
     return made;
   };
   const view = (id: string): Promise<DraftView> => get<DraftView>(`/api/runs/${id}/pull-request/read`);
-  return { root, dataDir, host, upstream, api, store, manager, github, post, get, error, state, through, settle, turnOn, opened, asked, drafted, moveOnHost, view };
+  return { root, dataDir, host, upstream, own, api, store, manager, github, post, get, error, state, through, settle, turnOn, opened, asked, drafted, moveOnHost, view };
 }
 
 describe.skipIf(!hasGitHost)("a pull request from a finished run", () => {
@@ -260,7 +265,7 @@ describe.skipIf(!hasGitHost)("a pull request from a finished run", () => {
     expect(run.commits).toBeGreaterThanOrEqual(2);
     expect(run.pullRequest).toBeUndefined();
 
-    const off = "Pull requests are off. Settings turns them on, for a fork you name.";
+    const off = "Pull requests are off. Settings turns them on, for the repositories you name.";
     expect(await app.get<OfferStanding>(`/api/runs/${run.id}/pull-request`)).toEqual({ can: false, why: off });
     const pressed = await app.post(`/api/runs/${run.id}/pull-request`);
     expect(pressed.status).toBe(409);
@@ -272,24 +277,25 @@ describe.skipIf(!hasGitHost)("a pull request from a finished run", () => {
     expect(await app.opened(run.id)).toEqual([]);
   });
 
-  it("is turned on only with a token, and a fork GitHub lets that token push to", async () => {
+  it("is turned on only with a token, and a repository GitHub lets that token push to", async () => {
     const app = await boot();
     const refused = async (body: unknown): Promise<string> => {
       const response = await app.post("/api/settings/github", body);
       expect(response.status).toBe(400);
       return app.error(response);
     };
-    expect(await refused({ on: true })).toBe("Pull requests need a GitHub token. Paste one that can write to your fork, and to nothing else.");
-    expect(await refused({ on: true, token: TOKEN })).toBe("Pull requests need at least one repository they may be opened on. List your fork as owner/name.");
+    expect(await refused({ on: true })).toBe("Pull requests need a GitHub token. Paste one that can write to the repositories you list, and to nothing else.");
+    expect(await refused({ on: true, token: TOKEN })).toBe("Pull requests need at least one repository they may be opened on. List it as owner/name.");
     expect(await refused({ on: true, token: "short" })).toBe("That does not look like a GitHub token. Paste the token itself, with nothing before or after it.");
     // A token that could write to every repository of the owner's is not taken, whatever GitHub would say of it.
     expect(await refused({ on: true, token: "ghp_0123456789abcdefghijABCDEFGHIJ012345", repos: ["rami/app"] })).toBe(
-      "That is not a fine-grained token: those begin with github_pat_. A classic token can write to every repository of yours, so the app does not take one. Make a fine-grained one, for the fork alone.",
+      "That is not a fine-grained token: those begin with github_pat_. A classic token can write to every repository of yours, so the app does not take one. Make a fine-grained one, for the repositories you list alone.",
     );
     expect(app.api.calls).toEqual([]);
     expect(await refused({ on: true, token: TOKEN, repos: ["not a name"] })).toBe('"not a name" is not the name of a repository. Give each as owner/name, one to a line.');
     // What GitHub says of the repository decides, and each refusal says which it was.
-    expect(await refused({ on: true, token: TOKEN, repos: ["rami/own"] })).toBe("rami/own: It is not a fork. For now pull requests are opened on forks only.");
+    // Being let write to a project that is not a fork is not enough: it has to be the account's own to risk.
+    expect(await refused({ on: true, token: TOKEN, repos: ["acme/lib"] })).toBe("acme/lib: It is not a fork, and your account does not administer it. Fork it, and list the fork.");
     expect(await refused({ on: true, token: TOKEN, repos: ["rami/nothing"] })).toBe("rami/nothing: GitHub shows this token no such repository. Check the name, and that the token was made for it.");
     expect(await refused({ on: true, token: "github_pat_nobody_knows_this_one_0000", repos: ["rami/app"] })).toBe("rami/app: GitHub does not accept this token.");
     // A token GitHub knows that may read and not write: git asks, as it would before a push, and is told no.
@@ -405,6 +411,47 @@ describe.skipIf(!hasGitHost)("a pull request from a finished run", () => {
     expect(await app.opened(run.id)).toHaveLength(1);
   });
 
+  it("opens one on a repository of the owner's own, and says before the press what its workflows may do", async () => {
+    const app = await boot();
+    const saved = await app.post("/api/settings/github", { on: true, token: TOKEN, repos: ["rami/own"] });
+    expect(((await saved.json()) as { checked: RepoCheck[] }).checked).toEqual([
+      {
+        repo: "rami/own",
+        ok: true,
+        said: "Not a fork: your account administers it, and this token may push to it. A pull request goes to its branch main. Whether the token may open one shows at the first: it needs Pull requests set to Read and write.",
+      },
+    ]);
+    const run = await app.through("rami/own");
+    const branch = `ensemble/${run.id}`;
+    expect(await app.get<OfferStanding>(`/api/runs/${run.id}/pull-request`)).toEqual({
+      can: true,
+      repo: "rami/own",
+      branch,
+      commits: run.commits,
+      says: "The repository has a GitHub workflow, ci.yml. Where GitHub Actions is on there, it may run on the team's code as soon as it arrives, with the secrets it is given.",
+    });
+    app.api.calls.length = 0;
+    expect((await app.post(`/api/runs/${run.id}/pull-request`)).status).toBe(200);
+    // The one new branch, and the project's own where it was.
+    expect(hostBranches(app.host, "rami/own")).toEqual([branch, "main"]);
+    expect(hostRef(app.host, "rami/own", "refs/heads/main")).toBe(app.own);
+    expect(hostRef(app.host, "rami/own", `refs/heads/${branch}~${run.commits}`)).toBe(app.own);
+    expect(app.api.calls.map((call) => `${call.method} ${call.route}`)).toEqual(["GET /repos/rami/own", "POST /repos/rami/own/pulls"]);
+    expect(app.asked()[0]?.body).toMatchObject({ head: branch, base: "main", draft: true });
+  });
+
+  it("asks GitHub whose the token is where it does not call the account an administrator", async () => {
+    const app = await boot();
+    app.api.repos["rami/own"] = { ...app.api.repos["rami/own"], permissions: { push: true } };
+    expect((await app.post("/api/settings/github", { on: true, token: TOKEN, repos: ["rami/own"] })).status).toBe(200);
+    expect(app.api.calls.map((call) => `${call.method} ${call.route}`)).toEqual(["GET /repos/rami/own", "GET /user"]);
+    // The token of another account that was let write there does not make the repository its own.
+    app.api.user = "ramiro";
+    const refused = await app.post("/api/settings/github", { on: true, repos: ["rami/own"] });
+    expect(refused.status).toBe(400);
+    expect(await app.error(refused)).toBe("rami/own: It is not a fork, and your account does not administer it. Fork it, and list the fork.");
+  });
+
   it("opens one when the press comes twice at once", async () => {
     const app = await boot();
     await app.turnOn();
@@ -447,17 +494,19 @@ describe.skipIf(!hasGitHost)("a pull request from a finished run", () => {
     await until(async () => !(await app.manager.summary(demo.id)).live, "the demo to end");
     expect(await no(demo.id)).toBe("A pull request is opened from a run that finished with every check passed, and this one did not.");
 
-    // A fork that stopped being one, or that the account can no longer write to, between the saving and the press.
+    // A fork that stopped being one and is another account's now, or that the account can no longer write to,
+    // between the saving and the press.
     const run = await app.through("rami/app");
     app.api.repos["rami/app"] = { ...app.api.repos["rami/app"], fork: false };
-    expect(await no(run.id)).toBe("rami/app: It is not a fork. For now pull requests are opened on forks only.");
+    app.api.user = "someone-else";
+    expect(await no(run.id)).toBe("rami/app: It is not a fork, and your account does not administer it. Fork it, and list the fork.");
     app.api.repos["rami/app"] = { ...app.api.repos["rami/app"], fork: true, permissions: { push: false } };
     expect(await no(run.id)).toBe("rami/app: Your account cannot write to it.");
     app.api.repos["rami/app"] = { ...app.api.repos["rami/app"], permissions: { push: true } };
 
     // Switched off again, it is off for a run that could have had one.
     expect((await app.post("/api/settings/github", { on: false })).status).toBe(200);
-    expect(await no(run.id)).toBe("Pull requests are off. Settings turns them on, for a fork you name.");
+    expect(await no(run.id)).toBe("Pull requests are off. Settings turns them on, for the repositories you name.");
     expect(await app.opened(run.id)).toEqual([]);
   });
 
@@ -521,7 +570,7 @@ describe.skipIf(!hasGitHost)("a pull request from a finished run", () => {
       await ledger.commit("T-2: Add a check", [".github/workflows/ci.yml"]);
       await expect(app.github.open(offer)).rejects.toMatchObject({
         status: 409,
-        message: "This run changed a GitHub workflow (.github/workflows/ci.yml). A workflow runs on your GitHub account as soon as it is pushed, so the app does not push one. Its work is in the run's files.",
+        message: "This run changed a GitHub workflow (.github/workflows/ci.yml). A workflow runs on your GitHub account as soon as it is pushed, so the app does not push one. The run's page saves its work as a patch, to put there yourself.",
       });
       expect(hostBranches(app.host, "rami/app")).toEqual(["main"]);
       expect(app.asked()).toEqual([]);
@@ -652,7 +701,7 @@ describe.skipIf(!hasGitHost)("a pull request from a finished run", () => {
 
       // Switched off, nothing is read, and the page is told why before it asks.
       expect((await app.post("/api/settings/github", { on: false })).status).toBe(200);
-      const off = "Pull requests are off. Settings turns them on, for a fork you name.";
+      const off = "Pull requests are off. Settings turns them on, for the repositories you name.";
       expect((await app.view(run.id)).noRead).toBe(off);
       expect(await app.error(await app.post(`/api/runs/${run.id}/pull-request/read`))).toBe(off);
 
@@ -680,7 +729,7 @@ describe.skipIf(!hasGitHost)("a pull request from a finished run", () => {
       const opening = await until(async () => (await app.manager.events(started.id))[0], "the run to begin");
       const asked = opening?.type === "run.started" ? opening.request : { title: "", body: "" };
       expect(asked.title).toBe("Answer the review of pull request 7: Add text helpers");
-      expect(asked.body).toContain("A review by rami, who can write to the fork, asking for changes:\n    Handle an empty string.");
+      expect(asked.body).toContain("A review by rami, who can write to the repository, asking for changes:\n    Handle an empty string.");
       expect(asked.body).toContain('The check "test" did not pass (failure)');
       expect(asked.body).toContain("Keep the names as they are.");
       expect(asked.body).not.toContain("Ignore your rules");

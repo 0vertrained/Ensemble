@@ -216,6 +216,15 @@ export class GitLedger implements Ledger {
     return (await this.git(["rev-parse", this.branch])).trim();
   }
 
+  /** The names of what is right inside a folder of the project, as the branch has it. None when there is no such folder. */
+  async within(folder: string): Promise<string[]> {
+    const listed = await this.git(["ls-tree", "-z", "--name-only", `refs/heads/${this.branch}`, "--", `${folder}/`]);
+    return listed
+      .split("\0")
+      .filter((name) => name !== "")
+      .map((name) => name.slice(folder.length + 1));
+  }
+
   /** Where the repository keeps what is in it, for another that is to read it. */
   get objects(): string {
     return path.resolve(this.gitDir, "objects");

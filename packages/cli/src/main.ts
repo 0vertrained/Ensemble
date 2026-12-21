@@ -715,7 +715,7 @@ async function ui(argv: string[]): Promise<number> {
   // What tells the owner that a run needs them: it hears every run, and says nothing until they turn it on.
   const notify = new Notifier({ store });
   manager.watchAll((heard) => notify.heard(heard));
-  // What offers a finished run back as a draft pull request on a fork. It does nothing until the owner turns
+  // What offers a finished run back as a draft pull request on GitHub. It does nothing until the owner turns
   // it on in Settings, and then only on their press, one run at a time.
   const github = new Offering({ store, runs: manager });
   // The bot on Discord the owner talks to, when they have set one up. It hears every run, as the messages do,

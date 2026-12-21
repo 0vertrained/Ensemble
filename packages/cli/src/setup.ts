@@ -196,7 +196,7 @@ export function checkUp(facts: Facts): Finding[] {
     if (facts.discord.answers) found("discord", "ok", "The bot on Discord is on, and knows whom it answers.");
     else found("discord", "note", "The bot on Discord is on and answers nobody yet. Settings shows the code to send it.");
   }
-  if (facts.github.on) found("github", "ok", `Pull requests on GitHub are on, for ${facts.github.repos === 1 ? "one fork" : `${facts.github.repos} forks`}.`);
+  if (facts.github.on) found("github", "ok", `Pull requests on GitHub are on, for ${facts.github.repos === 1 ? "one repository" : `${facts.github.repos} repositories`}.`);
 
   if (facts.app === undefined) found("app", "note", `The app did not answer at ${facts.server}. Start it with: ensemble ui. If it runs somewhere else, say where with --server.`);
   else if (facts.app.version !== undefined && facts.version !== undefined && facts.app.version !== facts.version) {

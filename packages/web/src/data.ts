@@ -53,7 +53,7 @@ export interface SaidOnDraft {
   id: string;
   kind: "review" | "line" | "comment";
   author: string;
-  /** Whether the author can write to the fork. */
+  /** Whether the author can write to the repository. */
   writes: boolean;
   bot: boolean;
   at: string;
@@ -102,7 +102,7 @@ export interface DraftView {
   noAnswer?: { why: string; run?: string };
   /** The runs that took up what was said, by the id of each thing. */
   answered: Record<string, string>;
-  /** What is picked to begin with: failing checks, and what those who can write to the fork said, unless a run took it up already. */
+  /** What is picked to begin with: failing checks, and what those who can write to the repository said, unless a run took it up already. */
   picks: { said: string[]; failing: string[] };
 }
 
@@ -134,7 +134,7 @@ export interface ServerState {
   outside: OutsideView | null;
   /** Whether you are sent a message when something needs you, and where it goes. Null where the app sends none. */
   notify: NotifyView | null;
-  /** Whether a finished run can be opened as a draft pull request on a fork of yours. Null where the app opens none. */
+  /** Whether a finished run can be opened as a draft pull request on GitHub, and where. Null where the app opens none. */
   github?: GithubView | null;
   /** The bot on Discord you talk to. Null where the app has none. */
   discord?: DiscordView | null;
@@ -192,7 +192,17 @@ export interface RepoCheck {
  * Whether a run's work can be offered as things stand, and why not when it cannot: as a new draft, or, with
  * `pushTo`, as commits on the draft the run answers.
  */
-export type OfferStanding = { can: true; repo: string; branch: string; commits: number; pushTo?: { number: number; url: string } } | { can: false; why: string };
+export type OfferStanding =
+  | {
+      can: true;
+      repo: string;
+      branch: string;
+      commits: number;
+      pushTo?: { number: number; url: string };
+      /** What GitHub may do with the work the moment it arrives, in the app's words, where the project has workflows. Absent when it has none. */
+      says?: string;
+    }
+  | { can: false; why: string };
 
 /** How a finished run's work can be taken out of the app, as things stand. */
 export interface Taking {
@@ -573,7 +583,7 @@ export const takeHome = (id: string): Promise<RunSummary> => call<RunSummary>(`/
 export const patchAddress = (id: string): string => `/api/runs/${id}/patch`;
 /** Whether a pull request can be opened for a finished run. Asking changes nothing, here or on GitHub. */
 export const getOffer = (id: string): Promise<OfferStanding> => call<OfferStanding>(`/api/runs/${id}/pull-request`);
-/** Push a finished run's branch to its fork and open a draft pull request there, or push a follow-up's work to the draft it answers. */
+/** Push a finished run's branch to the repository it worked on and open a draft pull request there, or push a follow-up's work to the draft it answers. */
 export const openPullRequest = (id: string): Promise<RunSummary> => call<RunSummary>(`/api/runs/${id}/pull-request`, {});
 /** What came back on a run's draft as it was last read. GitHub is asked nothing. */
 export const getDraft = (id: string): Promise<DraftView> => call<DraftView>(`/api/runs/${id}/pull-request/read`);

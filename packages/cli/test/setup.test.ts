@@ -114,7 +114,7 @@ describe("the check-up", () => {
       "note: There is 300 MB free where the app keeps its runs. A run works on copies of its project, so a large project may not fit.",
       "note: No model service is set up, so only the demo runs. Run ensemble setup, or add a key in the app's Settings.",
       "note: The bot on Discord is on and answers nobody yet. Settings shows the code to send it.",
-      "ok: Pull requests on GitHub are on, for one fork.",
+      "ok: Pull requests on GitHub are on, for one repository.",
       "note: The app did not answer at http://localhost:4317. Start it with: ensemble ui. If it runs somewhere else, say where with --server.",
     ]);
     expect(report(checkUp(facts))).toMatch(/\n\nNothing has to be fixed\. 6 things are worth knowing, marked note above\.\n$/);
@@ -125,7 +125,7 @@ describe("the check-up", () => {
       "ok: Model services are set up: Ollama, Anthropic and Local. They were not asked.",
     );
     expect(says({ ...fine(), discord: { on: true, answers: true } })).toContain("ok: The bot on Discord is on, and knows whom it answers.");
-    expect(says({ ...fine(), github: { on: true, repos: 3 } })).toContain("ok: Pull requests on GitHub are on, for 3 forks.");
+    expect(says({ ...fine(), github: { on: true, repos: 3 } })).toContain("ok: Pull requests on GitHub are on, for 3 repositories.");
   });
 
   it("folds what it says to a screen's width, and leaves it whole for a program that reads it", () => {

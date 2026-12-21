@@ -674,7 +674,7 @@ const HELP: [string, string][] = [
   ["/again [n]", "Start a stopped run over, as a new run."],
   ["/branch [n]", "Put a finished run's work on a new branch in the folder it worked on a copy of. It asks first."],
   ["/patch [n] [file]", "Save a run's work as a patch, here on this computer."],
-  ["/pr [n]", "Open a finished run's work as a draft pull request on the fork it worked on, or push the work of a run that answered a draft to that draft. It asks first."],
+  ["/pr [n]", "Open a finished run's work as a draft pull request on the repository it worked on, or push the work of a run that answered a draft to that draft. It asks first."],
   ["/draft [n]", "Read what came back on a run's draft: reviews, comments and checks. Nothing on GitHub is changed."],
   ["/answer [n] [note]", "Start a run that answers what /draft marks picked, with a note to the team if you give one. It asks first."],
   ["/orders", "List the standing orders. /order now|on|off <n> acts on one."],
@@ -1200,9 +1200,9 @@ export class Terminal {
   }
 
   /**
-   * Offer a finished run's work back to the fork it worked on: its branch pushed there, and a draft pull request
-   * opened. It is the one way its commits leave the machine, so the question says exactly what would happen, and
-   * where nobody is there to answer it nothing is done.
+   * Offer a finished run's work back to the repository it worked on: its branch pushed there, and a draft pull
+   * request opened. It is the one way its commits leave the machine, so the question says exactly what would happen,
+   * and where nobody is there to answer it nothing is done.
    */
   private async pullRequest(given: string | undefined): Promise<void> {
     const run = await this.pick(given);
@@ -1213,10 +1213,11 @@ export class Terminal {
     // The app's own reason, as an error: a script that asked for a pull request and got none has to be able to tell.
     if (!offer.can) throw new ApiError(409, `No pull request for "${title}": ${oneLine(offer.why)}`);
     const where = `github.com/${oneLine(offer.repo)}`;
+    const workflows = offer.says === undefined ? "" : ` ${oneLine(offer.says)}`;
     const question =
       offer.pushTo === undefined
-        ? `Push the ${plural(offer.commits, "commit")} of "${title}" to ${where}, as the branch ${oneLine(offer.branch)}, and open a draft pull request there? Everyone who can see that repository can read it. Nothing is merged, and it cannot be taken back from here.`
-        : `Push the ${plural(offer.commits, "commit")} of "${title}" to pull request ${offer.pushTo.number} on ${where}, on top of the draft's work on the branch ${oneLine(offer.branch)}? Everyone who can see that repository can read ${offer.commits === 1 ? "it" : "them"}. Nothing is forced: if the branch moved on GitHub after this run started from it, nothing is pushed. Nothing is merged, and it cannot be taken back from here.`;
+        ? `Push the ${plural(offer.commits, "commit")} of "${title}" to ${where}, as the branch ${oneLine(offer.branch)}, and open a draft pull request there? Everyone who can see that repository can read it.${workflows} Nothing is merged, and it cannot be taken back from here.`
+        : `Push the ${plural(offer.commits, "commit")} of "${title}" to pull request ${offer.pushTo.number} on ${where}, on top of the draft's work on the branch ${oneLine(offer.branch)}? Everyone who can see that repository can read ${offer.commits === 1 ? "it" : "them"}.${workflows} Nothing is forced: if the branch moved on GitHub after this run started from it, nothing is pushed. Nothing is merged, and it cannot be taken back from here.`;
     if (!(await this.confirm(question))) return this.note("Nothing was pushed.");
     const after = await this.post<RunSummary>(`/api/runs/${run.id}/pull-request`);
     if (this.options.json === true) return this.say(JSON.stringify(after.pullRequest ?? null, null, 2));
@@ -1226,7 +1227,7 @@ export class Terminal {
 
   /**
    * Read what came back on a run's draft now, and show it: the checks that did not pass, and what was said, each
-   * with who said it and whether they can write to the fork. It is other people's words, printed as text.
+   * with who said it and whether they can write to the repository. It is other people's words, printed as text.
    */
   private async draft(given: string | undefined): Promise<void> {
     const run = await this.pick(given);
@@ -1261,7 +1262,7 @@ export class Terminal {
       }
     }
     const who = (one: SaidOnDraft): string => {
-      const can = one.bot ? "a bot" : one.writes ? "can write to the fork" : "cannot write to the fork";
+      const can = one.bot ? "a bot" : one.writes ? "can write to the repository" : "cannot write to the repository";
       if (one.kind === "review") return `review${one.state === "changes_requested" ? " asking for changes" : one.state === "approved" ? " approving" : ""}, ${can}`;
       if (one.kind === "line") return `on ${oneLine(one.path ?? "a file")}${one.line === undefined ? "" : `, line ${one.line}`}, ${can}`;
       return `comment, ${can}`;

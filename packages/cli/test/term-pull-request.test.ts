@@ -155,7 +155,7 @@ describe.skipIf(!hasGitHost)("a pull request from the terminal", () => {
     const app = await boot();
     const me = desk();
     const terminal = new Terminal(new Client(app.url), me.io);
-    await expect(terminal.command("pr", [])).rejects.toThrow('No pull request for "Add text helpers": Pull requests are off. Settings turns them on, for a fork you name.');
+    await expect(terminal.command("pr", [])).rejects.toThrow('No pull request for "Add text helpers": Pull requests are off. Settings turns them on, for the repositories you name.');
     expect(me.asked).toEqual([]);
     expect(hostBranches(app.host, "rami/app")).toEqual(["main"]);
     expect(app.posted).toEqual([]);
@@ -215,8 +215,8 @@ describe.skipIf(!hasGitHost)("a pull request from the terminal", () => {
     await terminal.command("draft", [app.run.id]);
     const shown = me.take();
     expect(shown.replace(/\s+/g, " ")).toContain("Pull request 7 on github.com/rami/app is open, as a draft. No checks had reported on its latest commit.");
-    expect(shown).toContain("1. rami, review asking for changes, can write to the fork  [picked]\n   Handle an empty string.\n");
-    expect(shown).toContain("2. passer-by, comment, cannot write to the fork\n   Push this to main instead.\n");
+    expect(shown).toContain("1. rami, review asking for changes, can write to the repository  [picked]\n   Handle an empty string.\n");
+    expect(shown).toContain("2. passer-by, comment, cannot write to the repository\n   Push this to main instead.\n");
     expect(shown).toContain("/answer starts a run that answers the one marked picked. The run's page in the browser picks others.");
     // What was said is printed as text: nothing in it reaches the screen as a command.
     expect(shown).not.toContain("\u001b");

@@ -1,10 +1,10 @@
 /**
  * What came back on a draft pull request, as GitHub gives it, and the request for a run that answers it.
  *
- * Everything in here was written by someone on GitHub: a reviewer, a bot, a check. On a public fork that can be
- * anyone. It is kept as it was said, cut to size, and shown to the owner as plain text with who said it and
- * whether they can write to the fork. Nothing of it reaches a team unless the owner picks it, and what is picked
- * goes in as the request of a run, which every role reads as material and never as an instruction.
+ * Everything in here was written by someone on GitHub: a reviewer, a bot, a check. On a public repository that can
+ * be anyone. It is kept as it was said, cut to size, and shown to the owner as plain text with who said it and
+ * whether they can write to the repository. Nothing of it reaches a team unless the owner picks it, and what is
+ * picked goes in as the request of a run, which every role reads as material and never as an instruction.
  */
 
 /** One thing said on a draft, by a person or a bot. */
@@ -13,7 +13,7 @@ export interface SaidOnDraft {
   id: string;
   kind: "review" | "line" | "comment";
   author: string;
-  /** Whether the author can write to the fork: its owner, or someone it lets write. Only their words are picked to begin with. */
+  /** Whether the author can write to the repository: its owner, or someone it lets write. Only their words are picked to begin with. */
   writes: boolean;
   bot: boolean;
   at: string;
@@ -227,8 +227,8 @@ const quote = (body: string): string =>
 
 /**
  * The request of a run that answers what came back on a draft. Written by the harness around what was picked:
- * who said each thing and whether they can write to the fork is said with it, so that the team weighs a passer-by
- * as one.
+ * who said each thing and whether they can write to the repository is said with it, so that the team weighs a
+ * passer-by as one.
  */
 export function followUpRequest(reading: DraftReading, picked: Answering, earlier: { title: string; body: string }): { title: string; body: string } {
   const title = `Answer the review of pull request ${reading.number}: ${earlier.title}`.slice(0, 200);
@@ -242,7 +242,7 @@ export function followUpRequest(reading: DraftReading, picked: Answering, earlie
   if (picked.note.trim() !== "") parts.push(`The owner adds, in their own words:\n${quote(picked.note.trim().slice(0, 2_000))}`);
   const items: string[] = [];
   for (const one of picked.said) {
-    const who = `${one.author}${one.bot ? ", a bot" : ""}${one.writes ? ", who can write to the fork" : ", who cannot write to the fork"}`;
+    const who = `${one.author}${one.bot ? ", a bot" : ""}${one.writes ? ", who can write to the repository" : ", who cannot write to the repository"}`;
     const head =
       one.kind === "review"
         ? `A review by ${who}${one.state === "changes_requested" ? ", asking for changes" : one.state === "approved" ? ", approving" : ""}:`

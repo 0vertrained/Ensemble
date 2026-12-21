@@ -1,10 +1,11 @@
 /**
  * Pull requests on GitHub: whether a finished run can be opened there as a draft, with which token, and on
- * which forks.
+ * which repositories.
  *
- * This is the one thing the app writes outside its own folders, so the panel says exactly what it does and what
- * it never does before anything is asked for. The token goes one way: it is typed here, kept on the server, and
- * never shown again. Turning it on asks GitHub about each fork first, and what GitHub said is shown.
+ * This is the one way a run's commits ever leave the machine, so the panel says exactly what it does, what it
+ * risks and what it never does before anything is asked for. The token goes one way: it is typed here, kept on
+ * the server, and never shown again. Turning it on asks GitHub about each repository first, and what GitHub said
+ * is shown.
  */
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, saveGithub, type RepoCheck, type ServerState } from "./data.js";
@@ -56,7 +57,7 @@ export function PullRequests({ state, onState }: { state: ServerState; onState: 
       .map((line) => line.trim())
       .filter((line) => line !== "");
   const save = (): Promise<void> =>
-    run(github.on ? "save" : "on", { on: true, repos: listed(), ...(token.trim() === "" ? {} : { token: token.trim() }) }, github.on ? "Saved. GitHub was asked about each fork again." : "Pull requests are on.");
+    run(github.on ? "save" : "on", { on: true, repos: listed(), ...(token.trim() === "" ? {} : { token: token.trim() }) }, github.on ? "Saved. GitHub was asked about each repository again." : "Pull requests are on.");
   const off = (): Promise<void> => run("off", { on: false }, "Pull requests are off. Nothing is sent to GitHub, from this moment.");
   const forget = (): Promise<void> => run("forget", { on: false, removeToken: true }, "The token is forgotten, and pull requests are off.");
 
@@ -67,8 +68,12 @@ export function PullRequests({ state, onState }: { state: ServerState; onState: 
         when you press for it on that run's page, one run at a time. No agent can ask for it, and nothing does it by itself.
       </p>
       <p className="prose">
-        For now it writes to forks only: a copy of a project under your own account, where a mistake costs nothing. A run&apos;s branch is pushed and one draft is opened,
-        and a run that answers the draft adds its commits to that branch. Nothing is merged or forced, and nothing else on GitHub is changed.
+        It writes only to the repositories you list here: a fork, where a mistake costs nothing, or a repository your account administers. A run&apos;s branch is pushed and one
+        draft is opened, and a run that answers the draft adds its commits to that branch. Nothing is merged or forced, and nothing else on GitHub is changed.
+      </p>
+      <p className="prose">
+        If a repository has workflows, GitHub may run them on the team&apos;s code as soon as its branch arrives, with the secrets they are given. A new fork has them off. A repository
+        of your own may well have them on, so list one only where that is all right with you. A run that changed a workflow itself is never pushed.
       </p>
       <p className="prose">
         What comes back on a draft, its reviews, comments and checks, is read when you press for it on the run&apos;s page. Reading writes nothing to GitHub.
@@ -84,9 +89,9 @@ export function PullRequests({ state, onState }: { state: ServerState; onState: 
         <div className="fld">
           <label htmlFor={`${id}-token`}>{github.token ? "Replace the GitHub token" : "A GitHub token"}</label>
           <p className="hint" id={`${id}-token-hint`}>
-            On GitHub, open Settings, then Developer settings, then Personal access tokens, and make a fine-grained token. Give it access to the fork alone, with Contents
-            and Pull requests set to Read and write. Leave Workflows at No access. To read what the checks on a draft said, also set Checks, Commit statuses and Actions
-            to Read-only.{github.token ? " One is saved now: leave this empty to keep it." : ""}
+            On GitHub, open Settings, then Developer settings, then Personal access tokens, and make a fine-grained token. Give it access to the repositories you list below and
+            no others, with Contents and Pull requests set to Read and write. Leave Workflows at No access. To read what the checks on a draft said, also set Checks, Commit
+            statuses and Actions to Read-only.{github.token ? " One is saved now: leave this empty to keep it." : ""}
           </p>
           <input
             id={`${id}-token`}
@@ -99,7 +104,7 @@ export function PullRequests({ state, onState }: { state: ServerState; onState: 
             spellCheck={false}
           />
           <p className="hint" id={`${id}-token-care`} style={{ marginTop: 9 }}>
-            Whoever has the token can write to that fork, so it is kept in a file on this machine that no run can read, sent to GitHub alone, and never shown again.
+            Whoever has the token can write to those repositories, so it is kept in a file on this machine that no run can read, sent to GitHub alone, and never shown again.
           </p>
           {github.token && (
             <>
@@ -123,9 +128,9 @@ export function PullRequests({ state, onState }: { state: ServerState; onState: 
         </div>
 
         <div className="fld">
-          <label htmlFor={`${id}-repos`}>The forks a pull request may be opened on</label>
+          <label htmlFor={`${id}-repos`}>The repositories a pull request may be opened on</label>
           <p className="hint" id={`${id}-repos-hint`}>
-            As owner/name, one to a line. A run on any other repository is refused, whatever the token could reach.
+            As owner/name, one to a line: a fork, or one your account administers. A run on any other repository is refused, whatever the token could reach.
           </p>
           <textarea id={`${id}-repos`} className="low" rows={3} value={repos} onChange={(event) => setRepos(event.target.value)} aria-describedby={`${id}-repos-hint`} autoComplete="off" autoCapitalize="off" spellCheck={false} />
         </div>
@@ -146,15 +151,15 @@ export function PullRequests({ state, onState }: { state: ServerState; onState: 
           )}
         </div>
         <p className="hint">
-          {github.on ? "Saving asks GitHub about each fork again." : "Turning them on asks GitHub about each fork first."} It is asked whether the fork is yours to write to and
-          whether a push would be let in. Nothing is sent to it.
+          {github.on ? "Saving asks GitHub about each repository again." : "Turning them on asks GitHub about each repository first."} It is asked whether the repository is yours to
+          write to and whether a push would be let in. Nothing is sent to it.
         </p>
       </form>
       <p className="saved" role="status">
         {note}
       </p>
       {checked.length > 0 && (
-        <ul className="lines" aria-label="What GitHub said about each fork">
+        <ul className="lines" aria-label="What GitHub said about each repository">
           {checked.map((one) => (
             <li key={one.repo} className="hang">
               <span className="path">{one.repo}</span>

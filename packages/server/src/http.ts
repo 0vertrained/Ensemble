@@ -49,7 +49,7 @@ export interface UiServerOptions {
   orders?: StandingOrders;
   /** What tells the owner that something needs them. Left out, nothing does. */
   notify?: Notifier;
-  /** What offers a finished run back as a pull request on a fork. Left out, the app writes nothing to GitHub at all. */
+  /** What offers a finished run back as a draft pull request. Left out, the app writes nothing to GitHub at all. */
   github?: Offering;
   /** The bot on Discord the owner talks to. Left out, the app has none. */
   discord?: DiscordBot;

@@ -570,9 +570,9 @@ interface OfferProps {
 
 /**
  * A finished run's work, offered back to where its project came from. One key pushes the run's branch to the
- * fork and opens a draft pull request, and it asks first: this is the one thing the app does outside its own
- * folders, and it cannot be taken back from here. Until then the page says whether it can be done, and why not
- * when it cannot, in the server's words.
+ * repository and opens a draft pull request, and it asks first: this is the one way a run's commits ever leave
+ * the machine, and it cannot be taken back from here. Until then the page says whether it can be done, and why
+ * not when it cannot, in the server's words.
  */
 function Offer({ runId, doc, summary, github, canAct, atEnd, onOpened }: OfferProps): ReactNode {
   const [standing, setStanding] = useState<OfferStanding | null>(null);
@@ -656,7 +656,7 @@ function Offer({ runId, doc, summary, github, canAct, atEnd, onOpened }: OfferPr
       <p className="prose">
         {pushTo === undefined ? (
           <>
-            This run's {plural(standing.commits, "commit")} can be opened as a draft pull request on <span className="path">{standing.repo}</span>, the fork it worked on.
+            This run's {plural(standing.commits, "commit")} can be opened as a draft pull request on <span className="path">{standing.repo}</span>, the repository it worked on.
           </>
         ) : (
           <>
@@ -681,14 +681,15 @@ function Offer({ runId, doc, summary, github, canAct, atEnd, onOpened }: OfferPr
       {asking && pushTo === undefined && (
         <p className="hint">
           This pushes the branch <span className="path">{standing.branch}</span> to github.com/{standing.repo}, where everyone who can see that repository can read it,
-          and opens a draft pull request there. Nothing is merged. It cannot be taken back from here: closing the draft and deleting the branch are done on GitHub.
+          and opens a draft pull request there. {standing.says === undefined ? "" : `${standing.says} `}Nothing is merged. It cannot be taken back from here: closing the draft and
+          deleting the branch are done on GitHub.
         </p>
       )}
       {asking && pushTo !== undefined && (
         <p className="hint">
           This pushes {standing.commits === 1 ? "the commit" : `the ${standing.commits} commits`} to the branch <span className="path">{standing.branch}</span> on github.com/{standing.repo}, on
-          top of the draft&apos;s work, where everyone who can see that repository can read {standing.commits === 1 ? "it" : "them"}. Nothing is forced: if the branch moved on GitHub after this run
-          started from it, nothing is pushed. Nothing is merged, and it cannot be taken back from here.
+          top of the draft&apos;s work, where everyone who can see that repository can read {standing.commits === 1 ? "it" : "them"}. {standing.says === undefined ? "" : `${standing.says} `}Nothing is
+          forced: if the branch moved on GitHub after this run started from it, nothing is pushed. Nothing is merged, and it cannot be taken back from here.
         </p>
       )}
       {error && (
@@ -704,7 +705,7 @@ const when = (iso: string): string => new Date(iso).toLocaleString([], { month: 
 
 /** Who said something on a draft, in words: the reader weighs a passer-by as one. */
 function whoSaid(one: SaidOnDraft): string {
-  const who = one.bot ? "a bot" : one.writes ? "can write to the fork" : "cannot write to the fork";
+  const who = one.bot ? "a bot" : one.writes ? "can write to the repository" : "cannot write to the repository";
   if (one.kind === "review") return `review${one.state === "changes_requested" ? " asking for changes" : one.state === "approved" ? " approving" : ""}, ${who}`;
   if (one.kind === "line") return `on a line, ${who}`;
   return `comment, ${who}`;

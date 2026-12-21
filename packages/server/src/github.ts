@@ -1,14 +1,15 @@
 /**
- * Offering a finished run back to where its project came from: its branch pushed to a fork, and a draft pull
- * request opened there. And staying with it: what came back on the draft read on the owner's press, and the
- * work of a run that answered it pushed to the same branch, on the owner's press again.
+ * Offering a finished run back to where its project came from: its branch pushed there, and a draft pull request
+ * opened. And staying with it: what came back on the draft read on the owner's press, and the work of a run that
+ * answered it pushed to the same branch, on the owner's press again.
  *
- * This is the one thing the app ever writes outside its own folders, so it is hedged on every side.
+ * This is the one way a run's commits ever leave the machine, so it is hedged on every side.
  *
  *  - It is off until the owner turns it on, with a token they enter here and a list of the repositories it may
  *    write to. A repository that is not on the list is refused, whatever a run was started on.
- *  - It writes to forks only. A repository GitHub does not call a fork is refused, on the list or not: the
- *    team's work is tried where a mistake costs nothing before it goes anywhere that matters.
+ *  - It writes to forks, where a mistake costs nothing, and to repositories the owner's account administers,
+ *    which are theirs to risk. Any other is refused, on the list or not. What is risked is said before the press:
+ *    a repository's own workflows may run on what the team wrote, with the secrets they are given.
  *  - It happens only on a person's press, for one finished run at a time. No agent can ask for it, no standing
  *    order does it, and nothing does it by itself.
  *  - One new branch is pushed, never forced, and one draft is opened. Nothing is merged, and nothing else on
@@ -19,7 +20,7 @@
  *  - The token is kept on this server, readable by this account only. It is never sent to a page, never written
  *    to a log, and never put on a command line, where another program could read it.
  */
-import { GitLedger, inert, isInert, type EventBody } from "@ensemble/core";
+import { GitLedger, fewNames, inert, isInert, type EventBody } from "@ensemble/core";
 import { checksOf, logTail, notesOf, saidOf, type DraftReading } from "./draft.js";
 import { RunError, type DraftView, type RunSummary } from "./runs.js";
 import type { SettingsStore } from "./settings.js";
@@ -65,7 +66,17 @@ export interface Offer {
  * Whether a run's work can be offered as things stand, said without asking GitHub anything: as a new draft, or,
  * with `pushTo`, as commits on the draft the run answered.
  */
-export type OfferStanding = { can: true; repo: string; branch: string; commits: number; pushTo?: { number: number; url: string } } | { can: false; why: string };
+export type OfferStanding =
+  | {
+      can: true;
+      repo: string;
+      branch: string;
+      commits: number;
+      pushTo?: { number: number; url: string };
+      /** What GitHub may do with the work the moment it arrives, in words, where the project has workflows. Absent when it has none. */
+      says?: string;
+    }
+  | { can: false; why: string };
 
 /** The runs an offer is made from. */
 export interface OfferedRuns {
@@ -87,7 +98,8 @@ export interface OfferingOptions {
 
 type Opened = Extract<EventBody, { type: "pull_request.opened" }>;
 type Updated = Extract<EventBody, { type: "pull_request.updated" }>;
-type Looked = { ok: true; base: string; parent: string } | { ok: false; why: string };
+/** What GitHub says of a repository that can be written to: its main branch, and what it is a fork of, if it is one. */
+type Looked = { ok: true; base: string; parent?: string } | { ok: false; why: string };
 /** What GitHub gave back when asked for something. A status of 0 is GitHub not answering at all. */
 type Got = { ok: true; value: unknown; last?: string } | { ok: false; status: number };
 type PullFacts = {
@@ -143,7 +155,13 @@ const MOST_REPOS = 20;
 const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 const named = (repo: string): boolean => REPO.test(repo) && !/\/\.{1,2}$/.test(repo);
 /** Where GitHub keeps its workflows. A file here is run by GitHub as soon as it is pushed. */
-const isWorkflow = (file: string): boolean => file.toLowerCase().startsWith(".github/workflows/");
+const WORKFLOWS = ".github/workflows";
+const isWorkflow = (file: string): boolean => file.toLowerCase().startsWith(`${WORKFLOWS}/`);
+/** What a project's own workflows mean for work that is about to be pushed, for whoever is asked whether to. */
+const workflowsSay = (files: readonly string[]): string =>
+  files.length === 1
+    ? `The repository has a GitHub workflow, ${fewNames(files)}. Where GitHub Actions is on there, it may run on the team's code as soon as it arrives, with the secrets it is given.`
+    : `The repository has ${files.length} GitHub workflows, ${fewNames(files)}. Where GitHub Actions is on there, they may run on the team's code as soon as it arrives, with the secrets they are given.`;
 
 /**
  * Said under every pull request this opens. Whoever reads it on GitHub was not here when it was made, and is
@@ -194,9 +212,9 @@ export class Offering {
     const now = this.saved;
     const typed = typeof want["token"] === "string" ? want["token"].trim() : "";
     if (typed !== "" && (typed.length < 20 || typed.length > 400 || /[^\x21-\x7e]/.test(typed))) throw new RunError(400, "That does not look like a GitHub token. Paste the token itself, with nothing before or after it.");
-    // A classic token can write to every repository its owner can. This is given one that can reach the fork alone.
+    // A classic token can write to every repository its owner can. This is given one that can reach those listed alone.
     if (typed !== "" && !typed.startsWith("github_pat_")) {
-      throw new RunError(400, "That is not a fine-grained token: those begin with github_pat_. A classic token can write to every repository of yours, so the app does not take one. Make a fine-grained one, for the fork alone.");
+      throw new RunError(400, "That is not a fine-grained token: those begin with github_pat_. A classic token can write to every repository of yours, so the app does not take one. Make a fine-grained one, for the repositories you list alone.");
     }
     const token = want["removeToken"] === true ? undefined : typed !== "" ? typed : now.token;
     const listed = Array.isArray(want["repos"]) ? want["repos"] : now.repos;
@@ -209,8 +227,8 @@ export class Offering {
     }
     if (repos.length > MOST_REPOS) throw new RunError(400, `At most ${MOST_REPOS} repositories can be listed.`);
     const on = want["on"] === undefined ? now.on : want["on"] === true;
-    if (on && token === undefined) throw new RunError(400, "Pull requests need a GitHub token. Paste one that can write to your fork, and to nothing else.");
-    if (on && repos.length === 0) throw new RunError(400, "Pull requests need at least one repository they may be opened on. List your fork as owner/name.");
+    if (on && token === undefined) throw new RunError(400, "Pull requests need a GitHub token. Paste one that can write to the repositories you list, and to nothing else.");
+    if (on && repos.length === 0) throw new RunError(400, "Pull requests need at least one repository they may be opened on. List it as owner/name.");
 
     // GitHub is asked only where pull requests are to be on. Turning them off needs nobody's leave, and has to
     // work when GitHub cannot be reached.
@@ -222,7 +240,7 @@ export class Offering {
           repo,
           ok: found.ok,
           said: found.ok
-            ? `A fork of ${found.parent}, and this token may push to it. A pull request goes to its branch ${found.base}. Whether the token may open one shows at the first: it needs Pull requests set to Read and write.`
+            ? `${found.parent === undefined ? "Not a fork: your account administers it" : `A fork of ${found.parent}`}, and this token may push to it. A pull request goes to its branch ${found.base}. Whether the token may open one shows at the first: it needs Pull requests set to Read and write.`
             : found.why,
         });
       }
@@ -238,7 +256,7 @@ export class Offering {
   /** Why a pull request cannot be opened on this repository as the settings stand, or undefined when it can be tried. */
   private refuses(repo: string): string | undefined {
     const { on, token, repos } = this.saved;
-    if (!on || token === undefined) return "Pull requests are off. Settings turns them on, for a fork you name.";
+    if (!on || token === undefined) return "Pull requests are off. Settings turns them on, for the repositories you name.";
     if (!repos.some((kept) => same(kept, repo))) return `${repo} is not on the list of repositories a pull request may be opened on. Settings holds the list.`;
     return undefined;
   }
@@ -249,12 +267,15 @@ export class Offering {
       const offer = await this.options.runs.offer(id);
       const refusal = this.refuses(offer.repo);
       if (refusal !== undefined) return { can: false, why: refusal };
+      const ledger = await GitLedger.existing(offer.ledger, offer.workspace, offer.branch);
+      const workflows = ((await ledger?.within(WORKFLOWS).catch(() => [])) ?? []).filter((file) => /\.ya?ml$/i.test(file));
       return {
         can: true,
         repo: offer.repo,
         branch: offer.branch,
         commits: offer.commits,
         ...(offer.followUp === undefined ? {} : { pushTo: { number: offer.followUp.number, url: offer.followUp.url } }),
+        ...(workflows.length === 0 ? {} : { says: workflowsSay(workflows) }),
       };
     } catch (error) {
       if (error instanceof RunError && error.status === 409) return { can: false, why: error.message };
@@ -285,7 +306,18 @@ export class Offering {
       .slice(0, 300);
   }
 
-  /** Ask GitHub about a repository with the token: whether it is a fork the owner's account can write to, and its main branch. */
+  /**
+   * Whether the token belongs to the very account a repository is under. GitHub says beside a repository what is
+   * allowed there, and does not say whether that is the account's part or only the token's, so where it does not
+   * call the account an administrator, the account's name settles whose repository it is.
+   */
+  private async owns(repo: string, token: string): Promise<boolean> {
+    const me = await this.got("/user", token);
+    const login = me.ok ? (me.value as { login?: unknown } | null)?.login : undefined;
+    return typeof login === "string" && same(login, repo.slice(0, repo.indexOf("/")));
+  }
+
+  /** Ask GitHub about a repository with the token: whether it is one the team's work may go to, and its main branch. */
   private async look(repo: string, token: string): Promise<Looked> {
     let response: Response;
     try {
@@ -301,18 +333,22 @@ export class Offering {
       fork?: unknown;
       archived?: unknown;
       default_branch?: unknown;
-      permissions?: { push?: unknown };
+      permissions?: { admin?: unknown; push?: unknown };
       parent?: { full_name?: unknown };
     };
     // A repository that was renamed still answers to its old name. What is listed is what is written to.
     if (typeof found.full_name !== "string" || !same(found.full_name, repo)) {
       return { ok: false, why: typeof found.full_name === "string" ? `GitHub knows it as ${found.full_name} now. List it by that name.` : "GitHub did not say which repository this is." };
     }
-    // The team's work is tried on a fork before it goes anywhere that matters.
-    if (found.fork !== true) return { ok: false, why: "It is not a fork. For now pull requests are opened on forks only." };
     if (found.archived === true) return { ok: false, why: "It is archived, and takes no changes." };
     if (found.permissions?.push !== true) return { ok: false, why: "Your account cannot write to it." };
-    return { ok: true, base: typeof found.default_branch === "string" && found.default_branch !== "" ? found.default_branch : "main", parent: typeof found.parent?.full_name === "string" ? found.parent.full_name : "another repository" };
+    const base = typeof found.default_branch === "string" && found.default_branch !== "" ? found.default_branch : "main";
+    if (found.fork === true) return { ok: true, base, parent: typeof found.parent?.full_name === "string" ? found.parent.full_name : "another repository" };
+    // Not a fork, so it is the real thing, and being let write to it is not enough: it has to be the owner's to risk.
+    if (found.permissions.admin !== true && !(await this.owns(repo, token))) {
+      return { ok: false, why: "It is not a fork, and your account does not administer it. Fork it, and list the fork." };
+    }
+    return { ok: true, base };
   }
 
   /** What a refused push means, in words about the token. */
@@ -361,12 +397,12 @@ export class Offering {
 
     const ledger = await GitLedger.existing(offer.ledger, offer.workspace, offer.branch);
     if (ledger === undefined) throw new RunError(409, "This run's record of its commits is not on this server any more, so there is nothing to push.");
-    // A run's own commits: those on its branch that are on no other branch, here or on the fork as it was fetched.
+    // A run's own commits: those on its branch that are on no other branch, here or on the repository as it was fetched.
     const own = await ledger.ahead().catch(() => []);
     if (own.length === 0) throw new RunError(409, offer.followUp === undefined ? "This run recorded no commits, so there is nothing to open a pull request from." : "This run recorded no commits, so there is nothing to push to the draft.");
     const workflows = [...new Set(own.flatMap((commit) => commit.paths).filter(isWorkflow))];
     if (workflows.length > 0) {
-      throw new RunError(409, `This run changed ${workflows.length === 1 ? "a GitHub workflow" : "GitHub workflows"} (${workflows.slice(0, 3).join(", ")}). A workflow runs on your GitHub account as soon as it is pushed, so the app does not push one. Its work is in the run's files.`);
+      throw new RunError(409, `This run changed ${workflows.length === 1 ? "a GitHub workflow" : "GitHub workflows"} (${workflows.slice(0, 3).join(", ")}). A workflow runs on your GitHub account as soon as it is pushed, so the app does not push one. The run's page saves its work as a patch, to put there yourself.`);
     }
     if (own.some((commit) => !isInert(commit.message))) {
       throw new RunError(409, "This run's commits were recorded before the app wrote their messages so that GitHub reads no mention and no issue link in them. Start the run again to have a branch that can be pushed.");
@@ -383,7 +419,7 @@ export class Offering {
       throw new RunError(502, `Nothing was pushed to ${offer.repo}. ${this.refusedPush(error instanceof Error ? error.message : String(error), token)}`);
     }
 
-    const onFork = `The branch ${offer.branch} is on ${offer.repo}`;
+    const arrived = `The branch ${offer.branch} is on ${offer.repo}`;
     const body = `${inert(offer.body).slice(0, 60_000)}\n\n${FOOTER}`.trim();
     let response: Response;
     try {
@@ -394,7 +430,7 @@ export class Offering {
         signal: AbortSignal.timeout(30_000),
       });
     } catch {
-      throw new RunError(502, `${onFork}, and GitHub could not be reached to open the pull request. Press again to try once more.`);
+      throw new RunError(502, `${arrived}, and GitHub could not be reached to open the pull request. Press again to try once more.`);
     }
     const answer = (await response.json().catch(() => ({}))) as { number?: unknown; html_url?: unknown; draft?: unknown; message?: unknown; errors?: { message?: unknown }[] };
     if (response.status === 201 && typeof answer.number === "number" && typeof answer.html_url === "string") {
@@ -407,9 +443,9 @@ export class Offering {
       if (there !== undefined) return there;
     }
     if (response.status === 403 || response.status === 404) {
-      throw new RunError(502, `${onFork}, and GitHub does not let this token open a pull request there. The token needs Pull requests set to Read and write. Press again once it has.`);
+      throw new RunError(502, `${arrived}, and GitHub does not let this token open a pull request there. The token needs Pull requests set to Read and write. Press again once it has.`);
     }
-    throw new RunError(502, `${onFork}, and GitHub would not open the pull request${said === "" ? ` (${response.status})` : `: ${this.clean(said, token)}`}.`);
+    throw new RunError(502, `${arrived}, and GitHub would not open the pull request${said === "" ? ` (${response.status})` : `: ${this.clean(said, token)}`}.`);
   }
 
   /**

@@ -107,7 +107,7 @@ export interface FollowUp {
   of: string;
   number: number;
   url: string;
-  /** The draft's branch on the fork. */
+  /** The draft's branch on GitHub. */
   branch: string;
   /** The commit the branch stood at when what came back was read. The run starts from it. */
   head: string;
@@ -128,8 +128,8 @@ export interface DraftView {
   /** The runs that took up what was said, by the id a reading gives each thing. */
   answered: Record<string, string>;
   /**
-   * What is picked to begin with: the checks that failed, and what was said by those who can write to the fork,
-   * apart from approvals, bots, and whatever a run took up already. The owner changes it as they like.
+   * What is picked to begin with: the checks that failed, and what was said by those who can write to the
+   * repository, apart from approvals, bots, and whatever a run took up already. The owner changes it as they like.
    */
   picks: { said: string[]; failing: string[] };
 }
