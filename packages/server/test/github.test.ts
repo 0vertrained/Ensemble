@@ -572,6 +572,11 @@ describe.skipIf(!hasGitHost)("a pull request from a finished run", () => {
         status: 409,
         message: "This run changed a GitHub workflow (.github/workflows/ci.yml). A workflow runs on your GitHub account as soon as it is pushed, so the app does not push one. The run's page saves its work as a patch, to put there yourself.",
       });
+      // A quote in its name is enough for git to list it in quotes, and it is a workflow all the same.
+      const other = await byHand(app, "run-quoted");
+      await other.write('.github/workflows/a"b.yml', "on: push\njobs: {}\n");
+      await other.ledger.commit("T-1: Add a check", ['.github/workflows/a"b.yml']);
+      await expect(app.github.open(other.offer)).rejects.toMatchObject({ status: 409, message: expect.stringContaining('This run changed a GitHub workflow (.github/workflows/a"b.yml).') as string });
       expect(hostBranches(app.host, "rami/app")).toEqual(["main"]);
       expect(app.asked()).toEqual([]);
     });

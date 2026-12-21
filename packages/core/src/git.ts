@@ -1,7 +1,8 @@
 /**
  * How the harness calls git, every time: with a fixed set of arguments and an environment of its own. The
  * machine's and the person's git settings are left out of it, no hook runs, and nothing is ever asked for at a
- * prompt. Nothing a model wrote is ever a command here.
+ * prompt. Nothing a model wrote is ever a command here, and a file's name is only ever a name: git would read
+ * one such as "[id].js" or ":(top)x" as a pattern or an instruction.
  */
 import { execFile } from "node:child_process";
 
@@ -42,7 +43,7 @@ export function gitBytes(args: readonly string[], call: GitCall): Promise<Buffer
         encoding: "buffer",
         timeout: call.timeoutMs ?? 60_000,
         maxBuffer: call.most ?? 16_000_000,
-        env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: call.home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", ...call.env },
+        env: { PATH: process.env["PATH"] ?? "/usr/bin:/bin", HOME: call.home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_LITERAL_PATHSPECS: "1", ...call.env },
       },
       (error, stdout, stderr) => (error ? reject(new Error(String(stderr.length > 0 ? stderr : error.message).trim())) : resolve(stdout)),
     );

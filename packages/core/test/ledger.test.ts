@@ -114,6 +114,26 @@ describe.skipIf(!hasGit)("the ledger of a run", () => {
     expect((await ledger.git(["show", "--name-status", "--format=", "HEAD"])).trim()).toBe("A\tsrc/discount.js");
   });
 
+  it("takes the name of a file for a name, and never for a pattern or an instruction", async () => {
+    const workspace = await shop();
+    const ledger = await open(workspace, await beside());
+    // Changed by a command the run started, and landed by nobody: no commit may take these in.
+    await workspace.write([{ path: "src/cart.js", content: "changed by nobody\n" }, { path: "stray.txt", content: "left behind\n" }]);
+    const changed = async (): Promise<string[]> => (await ledger.git(["show", "--format=", "--name-only", "-z", "HEAD"])).split("\0").filter((name) => name !== "");
+    const names = [":(top)odd.txt", ":!src", "src/*.js", "src/[id].js", "src/[c]art.js"];
+    for (const name of names) {
+      await workspace.write([{ path: name, content: `${name}\n` }]);
+      expect(await ledger.commit("T-1: One odd name", [name]), name).toMatch(/^[0-9a-f]{40}$/);
+      expect(await changed()).toEqual([name]);
+    }
+    for (const name of names) {
+      await workspace.remove([name]);
+      expect(await ledger.commit("T-2: It goes again", [], [name]), name).toMatch(/^[0-9a-f]{40}$/);
+      expect(await changed()).toEqual([name]);
+    }
+    expect((await ledger.git(["ls-tree", "-r", "--name-only", "HEAD"])).split("\n")).toContain("src/cart.js");
+  });
+
   it("takes up a repository that is there already, and branches from where it stands", async () => {
     const workspace = await shop();
     // A project with a history of its own, as a clone has. Its repository is moved out to become the ledger.
@@ -166,6 +186,18 @@ describe.skipIf(!hasGit)("the ledger of a run", () => {
       { sha: first, message: "T-1: Discount module\n\nAdds the module.\nNothing uses it yet.", paths: ["src/discount.js"] },
       { sha: second, message: "T-2: Use it", paths: ["src/cart.js", "src/discount.js"] },
     ]);
+  });
+
+  it("gives the name of each file as it is, whatever is in it", async () => {
+    const workspace = await shop();
+    const ledger = await open(workspace, await beside());
+    const names = ['.github/workflows/a"b.yml', "back\\slash \\101.txt", "bell\x07 and unit\x1f.txt", "café \"quoted\".txt", "tab\tand\nline.txt"];
+    for (const name of names) {
+      await mkdir(path.dirname(path.join(workspace.root, name)), { recursive: true });
+      await writeFile(path.join(workspace.root, name), "x\n");
+    }
+    await ledger.commit("T-1: Odd names", names);
+    expect((await ledger.ahead()).map((commit) => [...commit.paths].sort())).toEqual([[...names].sort()]);
   });
 
   it("opens a repository that is there without changing it, and none where there is none or the branch is not", async () => {

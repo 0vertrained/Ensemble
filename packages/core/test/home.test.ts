@@ -262,7 +262,7 @@ describe("a run's work put on a branch in the folder it came from", () => {
 
   it("carries files of every kind as they are: their bytes, whether they run, and names of any sort", async () => {
     const pixels = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 0xff, 0xfe, 0, 0]);
-    const start: Files = { "logo.png": pixels, "dos.txt": "a\r\nb\r\nc\r\n", "latin.txt": Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]), "run.sh": "echo hi\n", ".gitattributes": "*.sh text eol=lf\n" };
+    const start: Files = { "logo.png": pixels, "dos.txt": "a\r\nb\r\nc\r\n", "latin.txt": Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]), "run.sh": "echo hi\n", ".gitattributes": "*.sh text eol=lf\n", "pages/[id].js": "one\n", "pages/i.js": "not touched\n" };
     const { top, folder } = await project(start);
     const files: Files = {
       "logo.png": Buffer.concat([pixels, Buffer.from([0, 9, 9])]),
@@ -271,6 +271,11 @@ describe("a run's work put on a branch in the folder it came from", () => {
       "a name with spaces.txt": "x\n",
       "café/naïve \"quoted\".txt": "y\n",
       "no-newline.txt": "the end",
+      // Names that git would read as a pattern, or as an instruction, if it were let.
+      "pages/[id].js": "two\n",
+      "pages/[...all].js": "new\n",
+      ":(top)odd.txt": "z\n",
+      "*.md": "star\n",
     };
     const { ledger, from, copy } = await runOn(folder, [{ message: "T-1: All kinds", files, runs: [] }, { message: "T-2: It runs", files: { "run.sh": "echo hello\n" }, runs: ["run.sh"] }]);
     expect(await bringHome(ledger, folder, from)).toMatchObject({ can: true, commits: 2, uncommitted: [] });

@@ -55,6 +55,14 @@ export interface PushOptions {
   timeoutMs?: number;
 }
 
+const LETTERS: Record<string, string> = { a: "\x07", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+/**
+ * A file's name as it is. git lists one that holds a quote, a backslash or a control character between quotes,
+ * with a backslash before each: taken as listed it would be another name, that no rule about names knows.
+ */
+const asNamed = (listed: string): string =>
+  listed.startsWith('"') ? listed.slice(1, -1).replace(/\\(?:([0-7]{3})|(.))/g, (_, code: string | undefined, letter: string) => (code === undefined ? (LETTERS[letter] ?? letter) : String.fromCharCode(parseInt(code, 8)))) : listed;
+
 /** The name on a run's commits when the owner has set none. The address is one no mail can reach. */
 export const TEAM_AUTHOR = { name: "Ensemble team", email: "team@ensemble.invalid" } as const;
 
@@ -173,7 +181,7 @@ export class GitLedger implements Ledger {
       .filter((part) => part.includes("\x1f"))
       .map((part) => {
         const [sha = "", message = "", names = ""] = part.split("\x1f");
-        return { sha: sha.trim(), message: message.trim(), paths: names.split("\n").filter((name) => name !== "") };
+        return { sha: sha.trim(), message: message.trim(), paths: names.split("\n").filter((name) => name !== "").map(asNamed) };
       });
   }
 
