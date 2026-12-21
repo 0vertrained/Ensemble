@@ -11,8 +11,8 @@
   inset: 0;
   z-index: 10;
   overflow: hidden;
-  /* Read by the script that fits the canvas, so it knows what the notch and the home bar take. */
-  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  /* Read by the script that fits the canvas, so it knows what the notch, the home bar and a side status bar take. */
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   background: var(--bg);
   -webkit-user-select: none;
   user-select: none;

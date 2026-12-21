@@ -24,18 +24,23 @@ const SHIFT_MS = 4 * 60_000;
 const SHIFTS: readonly [number, number][] = [[0, 0], [2, 1], [1, 3], [-1, 2], [-2, 0], [-1, -2], [1, -1]];
 
 /** The canvas fitted to the screen: whole on a phone, and as large as fits anywhere bigger. */
-function useFit(page: { current: HTMLDivElement | null }): { scale: number; top: number } {
-  const [fit, setFit] = useState({ scale: 1, top: 0 });
+function useFit(page: { current: HTMLDivElement | null }): { scale: number; top: number; left?: number } {
+  const [fit, setFit] = useState<{ scale: number; top: number; left?: number }>({ scale: 1, top: 0 });
   useEffect(() => {
     const measure = (): void => {
       const style = page.current === null ? undefined : window.getComputedStyle(page.current);
       const top = style === undefined ? 0 : Number.parseFloat(style.paddingTop) || 0;
       const bottom = style === undefined ? 0 : Number.parseFloat(style.paddingBottom) || 0;
+      // Either side can hold a status bar or a sensor housing on its own, so each side's inset is read.
+      const left = style === undefined ? 0 : Number.parseFloat(style.paddingLeft) || 0;
+      const right = style === undefined ? 0 : Number.parseFloat(style.paddingRight) || 0;
+      const across = window.innerWidth - left - right;
       // The design keeps 22 px clear under its keys, which may sit behind the home bar.
       const room = window.innerHeight - top - Math.max(0, bottom - 22);
-      const s = Math.min(window.innerWidth / W, room / H);
+      const s = Math.min(across / W, room / H);
       // A phone a little larger than the design shows it at its own size, so every art pixel stays square.
-      setFit({ scale: s >= 1 && s < 1.25 ? 1 : s, top });
+      // The canvas is centred in the space between the insets, not on the whole screen.
+      setFit({ scale: s >= 1 && s < 1.25 ? 1 : s, top, left: left + across / 2 });
     };
     measure();
     window.addEventListener("resize", measure);
@@ -66,7 +71,7 @@ export function Monitor(): ReactNode {
 
   return (
     <div ref={page} className={`mon-page lcd ${theme}`}>
-      <div className="mon-fit" style={{ top: fit.top, transform: `translateX(-50%) scale(${fit.scale})` }}>
+      <div className="mon-fit" style={{ top: fit.top, left: fit.left, transform: `translateX(-50%) scale(${fit.scale})` }}>
         <main className="mon" aria-label="Team monitor" style={{ transform: `translate(${dx}px, ${dy}px)` }}>
           <div style={box(16, 14)}>
             <ClockFace c={c} />
