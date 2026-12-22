@@ -75,7 +75,7 @@ export function shopScript(): Record<string, ScriptedReply[]> {
       },
     ],
     architecture: [
-      { use_tools: [{ tool: "read_file", path: "src/cart.js" }, { tool: "search", query: "total(" }] },
+      { use_tools: [{ tool: "read_file", path: "src/cart.js" }, { tool: "read_file", path: "test/cart.test.js" }, { tool: "search", query: "total(" }] },
       {
         approach: "A discount module that the existing total function calls.",
         components: [

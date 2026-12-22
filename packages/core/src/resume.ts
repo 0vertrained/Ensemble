@@ -197,8 +197,8 @@ export interface RecordedDecision {
   via?: string;
 }
 
-/** A trial of a change as the log recorded it. */
-export type RecordedTrial = CommandResult & Pick<Extract<EventBody, { type: "trial.ran" }>, "before" | "asBefore" | "leftOut" | "unfinished">;
+/** A trial of a change as the log recorded it, and whether the change went back to its developer for it. */
+export type RecordedTrial = CommandResult & Pick<Extract<EventBody, { type: "trial.ran" }>, "before" | "asBefore" | "leftOut" | "unfinished"> & { sentBack?: true };
 
 /** A try of a changed test file on the project as it was, as the log recorded it. */
 export type RecordedUpdateTrial = CommandResult & Pick<Extract<EventBody, { type: "update.tried" }>, "along">;
@@ -334,6 +334,11 @@ export class Replay {
             },
           ]);
           break;
+        case "rework.requested": {
+          const trial = event.source === "trial" ? this.trials.get(event.taskId)?.at(-1) : undefined;
+          if (trial !== undefined) trial.sentBack = true;
+          break;
+        }
         case "update.tried":
           // A changed test is tried only where the project's tests passed to begin with.
           this.stood ??= true;

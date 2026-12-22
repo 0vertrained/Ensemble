@@ -148,7 +148,7 @@ export function testsIn(content: string): TestAt[] {
 }
 
 /** A test and the lines it takes up: `from` is the first of them, with what is right above its name and belongs to it, and `to` is the one after the last. */
-interface Region {
+export interface Region {
   name: string;
   line: number;
   from: number;
@@ -157,7 +157,8 @@ interface Region {
 
 /** The most lines a test is taken to have. */
 const REGION_LINES = 2_000;
-const IMPORTS =
+/** A line that imports something, or begins to. */
+export const IMPORTS =
   /^\s*(?:import\b|from\s+\S+\s+import\b|(?:const|let|var)\b.*=\s*(?:await\s+)?(?:require|import)\s*\(|use\s|using\s|#\s*include\b|require(?:_relative|_once)?\b|include\b|package\b|alias\b|extern\b|mod\s|"use strict")/;
 /** Closes what a test opened, unless it opens something again, as the end of a long signature does. */
 const CLOSES = /^\s*(?:[})\]]|end\b)/;
@@ -172,7 +173,7 @@ const indentOf = (line: string): number => line.length - line.trimStart().length
  * table of its cases. That holds in a file anyone has formatted. In one nobody has, a test may come out
  * shorter than it is.
  */
-function regionsOf(content: string, lines: readonly string[] = content.split("\n")): Region[] {
+export function regionsOf(content: string, lines: readonly string[] = content.split("\n")): Region[] {
   const tests = testsIn(content);
   if (tests.length === 0) return [];
   // How far in each line is. An empty line, and a bracket that opens what the line above began, end nothing.

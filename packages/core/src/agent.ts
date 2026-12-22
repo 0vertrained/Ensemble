@@ -50,18 +50,37 @@ export interface AgentCall<K extends ArtifactKind> {
   /** Lets the agent look at the repository before it answers. Needs the repo.read capability. */
   tools?: ToolBox;
   /**
-   * The files a reply makes claims about, given the reply and the files the
-   * agent has read so far. Any it has not read are read for it, and the reply
-   * goes back once to be checked against them. An agent may be asked to look
+   * What a reply makes claims about, given the reply and the files the agent
+   * has read so far. Any file it has not read is read for it, and the reply
+   * goes back to be checked against them. An agent may be asked to look
    * first, but this is what makes sure it has.
    */
-  ground?: (artifact: ArtifactOf<K>, read: ReadonlySet<string>) => string[];
+  ground?: (artifact: ArtifactOf<K>, read: ReadonlySet<string>) => Grounds | Promise<Grounds>;
   /**
    * What a reply is sent back for once, and no more. Unlike `validate`, a reply that still has the same fault
    * the second time is taken as it is. It is for a check that reads text and can be wrong: such a check gets
    * its say, the agent gets to answer it, and it never ends a run.
    */
   insist?: (artifact: ArtifactOf<K>) => string[];
+}
+
+/** Something the harness looked up for an agent that did not ask. */
+export interface Found {
+  /** What it is, in a few words, which the log keeps with the name of the tool and the files it is from. */
+  what: string;
+  tool: string;
+  from: readonly string[];
+  output: string;
+  /** What the agent is to do with it. */
+  ask: string;
+}
+
+/** What a reply rests on. */
+export interface Grounds {
+  /** Files of the repository. Those its author has not read are read for it. */
+  files: readonly string[];
+  /** The reply goes back with this, whether or not it left a file unread. */
+  found?: Found;
 }
 
 export interface AgentRunnerDeps {
@@ -531,36 +550,35 @@ export class AgentRunner {
           const parsed = parseArtifact(call.kind, response.text);
           const found = parsed.ok ? (call.validate?.(parsed.value) ?? []) : parsed.errors;
           errors = Array.isArray(found) ? found : await found;
-          if (parsed.ok && errors.length === 0) {
-            const tools = call.tools;
-            const unread =
-              tools === undefined || call.ground === undefined || groundings >= GROUNDING_ROUNDS
-                ? []
-                : [...new Set(call.ground(parsed.value, read))].filter((p) => !read.has(p)).slice(0, GROUNDING_FILES);
-            if (tools === undefined || unread.length === 0) {
-              const asked = insisted || call.insist === undefined ? [] : call.insist(parsed.value);
-              if (asked.length === 0) {
-                recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: parsed.value });
-                return parsed.value;
-              }
-              // Sent back once for what a reading of its text found. Whatever comes back is taken: this is not a
-              // failed attempt, and the check behind it does not get to end the run.
-              insisted = true;
-              recorder.emit({ type: "artifact.rejected", ...who, kind: call.kind, ...subject, errors: asked, reply: response.text.slice(0, REPLY_EXCERPT_CHARS) });
-              rejection = { errors: asked, reply: response.text, once: true };
-              continue;
-            }
-            // The reply is well formed but describes code its author never saw. Show the code and ask again.
-            // This is not a failed attempt: the agent could not have got it right without the files.
+          const tools = call.tools;
+          const grounds = !parsed.ok || tools === undefined || call.ground === undefined || groundings >= GROUNDING_ROUNDS ? undefined : await call.ground(parsed.value, read);
+          const unread = [...new Set(grounds?.files)].filter((p) => !read.has(p)).slice(0, GROUNDING_FILES);
+          if (tools !== undefined && (unread.length > 0 || grounds?.found !== undefined)) {
+            // The reply is well formed but speaks of what its author never saw. Show it and ask again. This is
+            // not a failed attempt: the agent could not have got it right without it. What else is wrong with
+            // the reply is said along with it, or a guess about a file would be corrected with another guess.
             groundings += 1;
-            const requests = unread.map((path): ToolRequest => ({ tool: "read_file", path }));
-            charsLeft = await this.lookUp(tools, who, { use_tools: requests }, observations, charsLeft, read);
+            // One lookup carries only so many requests, and here every file has to be opened.
+            for (let at = 0; at < unread.length; at += MAX_REQUESTS_PER_LOOKUP) {
+              const requests = unread.slice(at, at + MAX_REQUESTS_PER_LOOKUP).map((path): ToolRequest => ({ tool: "read_file", path }));
+              charsLeft = await this.lookUp(tools, who, { use_tools: requests }, observations, charsLeft, read);
+            }
             for (const path of unread) read.add(path);
-            const sentBack = [
-              `Your reply relies on ${unread.join(", ")}, which you had not read. Their contents are now under ` +
-                `"What you have looked at so far". Check everything you wrote against that code, correct whatever ` +
-                `does not match it, and send the complete artifact again.`,
-            ];
+            const sentBack = [...errors];
+            if (unread.length > 0) {
+              sentBack.push(
+                `Your reply relies on ${unread.join(", ")}, which you had not read. Their contents are now under ` +
+                  `"What you have looked at so far". Check everything you wrote against that code, correct whatever ` +
+                  `does not match it, and send the complete artifact again.`,
+              );
+            }
+            if (grounds?.found !== undefined) {
+              const { what, tool, from, output, ask } = grounds.found;
+              observations.push({ request: what, output });
+              charsLeft -= output.length;
+              recorder.emit({ type: "tool.used", ...who, tool, target: what, ok: true, chars: output.length, found: from.slice(0, FOUND_KEPT) });
+              sentBack.push(ask);
+            }
             recorder.emit({
               type: "artifact.rejected",
               ...who,
@@ -569,7 +587,21 @@ export class AgentRunner {
               errors: sentBack,
               reply: response.text.slice(0, REPLY_EXCERPT_CHARS),
             });
-            rejection = { errors: sentBack, reply: response.text };
+            // Where nothing was wrong with it, it may well come back the same, and is then taken.
+            rejection = { errors: sentBack, reply: response.text, once: errors.length === 0 };
+            continue;
+          }
+          if (parsed.ok && errors.length === 0) {
+            const asked = insisted || call.insist === undefined ? [] : call.insist(parsed.value);
+            if (asked.length === 0) {
+              recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: parsed.value });
+              return parsed.value;
+            }
+            // Sent back once for what a reading of its text found. Whatever comes back is taken: this is not a
+            // failed attempt, and the check behind it does not get to end the run.
+            insisted = true;
+            recorder.emit({ type: "artifact.rejected", ...who, kind: call.kind, ...subject, errors: asked, reply: response.text.slice(0, REPLY_EXCERPT_CHARS) });
+            rejection = { errors: asked, reply: response.text, once: true };
             continue;
           }
         }

@@ -21,6 +21,8 @@ const LIST_LIMIT = 300;
 const READ_LINE_LIMIT = 400;
 const READ_CHAR_LIMIT = 24_000;
 const LINE_CHAR_LIMIT = 1_000;
+/** Whether read_file shows a file of this text all at once. */
+export const readAtOnce = (content: string): boolean => content.length <= READ_CHAR_LIMIT && content.split("\n").length <= READ_LINE_LIMIT;
 const SEARCH_MATCH_LIMIT = 60;
 const SEARCH_PER_FILE_LIMIT = 10;
 const SEARCH_LINE_CHARS = 200;

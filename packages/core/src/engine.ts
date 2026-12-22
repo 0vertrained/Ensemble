@@ -11,7 +11,7 @@
  * instead of spinning.
  */
 import { randomUUID } from "node:crypto";
-import { AgentRunner, cleanNote, type ContextSection, type PermitHandler } from "./agent.js";
+import { AgentRunner, cleanNote, type ContextSection, type Found, type PermitHandler } from "./agent.js";
 import type {
   Architecture,
   ArtifactKind,
@@ -58,6 +58,7 @@ import { RunStopped } from "./errors.js";
 import { MemoryEventStore, Recorder, type EndCause, type EventBody, type EventStore, type RunEvent, type RunStatus, type StageName } from "./events.js";
 import { CodeMap } from "./codemap.js";
 import { filesNamedIn, isCode, missingTests, nameInFile, onlyTakesAway, renderTestFile, switchedOff, testsIn, testsTouched } from "./outdated.js";
+import { calledAfter, nearestTests, sentencesOf, showNearest, testsMeant, type ShownTests } from "./nearest.js";
 import { computeWaves, planProblems } from "./plan.js";
 import type { Embedder } from "./retrieval.js";
 import { isTestPath, whereTestsGo, type Origin, type PassedOver } from "./project.js";
@@ -65,9 +66,9 @@ import { projectEvent } from "./reading.js";
 import { inert } from "./inert.js";
 import type { Ledger } from "./ledger.js";
 import type { ModelProvider } from "./provider.js";
-import { Replay, resumeTerms, type RecordedUpdateTrial, type ResumeOptions, type ResumeTerms } from "./resume.js";
+import { Replay, resumeTerms, type RecordedTrial, type RecordedUpdateTrial, type ResumeOptions, type ResumeTerms } from "./resume.js";
 import { can, cleanInstructions, ROLES, teamOf, type Capability, type ModelTier, type RoleId, type RoleInstructions, type TeamMember } from "./roles.js";
-import { CommandTools, RepoTools, Toolkit, WikiLookup, type ToolBox } from "./tools.js";
+import { CommandTools, readAtOnce, RepoTools, Toolkit, WikiLookup, type ToolBox } from "./tools.js";
 import type { Wiki } from "./wiki.js";
 import { TEXT_BYTES, isSensitivePath, type CommandResult, type Workspace } from "./workspace.js";
 
@@ -286,6 +287,8 @@ export interface Trial {
     /** The other tasks that had not landed yet. */
     open: readonly string[];
   };
+  /** Set on a trial from the log of a run that is being continued, where the change went back to its developer for it. */
+  sentBack?: true;
 }
 
 /** How much of a trial's output is put in front of a developer or a reviewer. The end is kept: a failure says why there. */
@@ -495,10 +498,20 @@ const WIKI_LOOK =
 
 /** Most paths shown in the repository listing every role receives. Larger repositories are explored with tools. */
 const REPO_LISTING_LIMIT = 300;
+/** How much of a project's tests is read to find the ones nearest to a change, or the one somebody means. */
+const TESTS_BYTES = 12_000_000;
 /** Every seat a run can have, in the order the work passes through them. */
 const SEATS: readonly RoleId[] = ["product_owner", "architect", "designer", "tech_lead", "developer", "reviewer", "qa", "security", "release"];
 /** Most web searches, and most pages read, that are listed for the release note. A run that looked up more has the first of them listed. */
 const OUTSIDE_SHOWN = 12;
+
+/** Whether two versions of a change leave the task's files the same, whatever each says of itself. */
+function sameWork(one: Change, other: Change): boolean {
+  const written = new Map(one.files.map((file) => [file.path, file.content]));
+  const gone = new Set(one.deletes);
+  const deletes = other.deletes ?? [];
+  return other.files.length === written.size && other.files.every((file) => written.get(file.path) === file.content) && deletes.length === gone.size && deletes.every((path) => gone.has(path));
+}
 
 /** Whether a test command came to its end and found nothing wrong. */
 const passes = (result: CommandResult): boolean => result.exitCode === 0 && !result.timedOut;
@@ -1393,7 +1406,7 @@ class TeamRun {
     const mine = (paths: readonly string[]): string[] => paths.filter((path) => this.serves(task, path));
     let stand = this.updatesStand(task);
     // A trial the log already holds is not made again: what it found is what the run went on from.
-    let found = this.replay?.trial(task.id);
+    let found: RecordedTrial | undefined = this.replay?.trial(task.id);
     if (found === undefined) {
       try {
         // The last one goes first. Two copies of a project at a time are enough.
@@ -1415,9 +1428,11 @@ class TeamRun {
         return undefined;
       }
     }
-    this.emit({ type: "trial.ran", taskId: task.id, agent, round, command: this.config.testCommand, ...found });
+    const { sentBack, ...ran } = found;
+    this.emit({ type: "trial.ran", taskId: task.id, agent, round, command: this.config.testCommand, ...ran });
     const { asBefore = [], leftOut = [], unfinished = [] } = found;
     return {
+      ...(sentBack === undefined ? {} : { sentBack }),
       passed: passes(found),
       before: found.before,
       outputTail: found.outputTail,
@@ -1485,6 +1500,8 @@ class TeamRun {
   private async architect(): Promise<void> {
     // Asked only where somebody can bring a test up to date: QA, or the developer of a small job.
     const asksForOutdated = this.projectTests().length > 0 && (!this.lacks("qa") || this.config.team !== "whole");
+    let shown: ShownTests | undefined;
+    let looked = !asksForOutdated;
     this.architecture = await this.agents.produce({
       role: "architect",
       agent: "architect",
@@ -1527,9 +1544,18 @@ class TeamRun {
       ...this.kit("architect", this.tools),
       // A contract for a file the architect never opened is a guess, and QA writes its tests from contracts.
       // And a test nobody opened cannot be said to expect the wrong thing.
-      ground: (a) => {
-        const named = new Set([...sourceFilesOf(a), ...outdatedFilesOf(a)]);
-        return this.startFiles.filter((p) => named.has(p));
+      ground: async (a, read) => {
+        const named = new Set(sourceFilesOf(a));
+        for (const { file, tests } of a.outdated) if (!tests.every((test) => shown?.whole.some((one) => one.path === file && one.name === test) === true)) named.add(file);
+        const files = this.startFiles.filter((p) => named.has(p) && !read.has(p));
+        // The design says where the change is made, so now the tests nearest to it can be told. It is not sent back
+        // for them alone where its architect has opened tests by itself, or where none of them uses what it changes.
+        if (looked || (files.length === 0 && [...read].some((p) => isTestPath(this.tests, p)))) return { files };
+        looked = true;
+        const near = await this.testsNear(a, new Set([...read, ...files]));
+        if (near === undefined || (files.length === 0 && !near.ofChange)) return { files };
+        shown = near;
+        return { files, found: this.toHold(near) };
       },
       validate: async (a) => [
         ...(await this.outdatedProblems(a.outdated, "or leave it out")),
@@ -1687,9 +1713,10 @@ class TeamRun {
    *
    * The trial comes first because it costs no reviewer: the change is put on a desk, a copy of the project, and
    * the project's tests are run there. A change that breaks tests that passed before it goes back to its
-   * developer with what the tests printed, a bounded number of times. After that it goes to the reviewer
-   * whatever the trial found, with the finding in front of them: a trial reads an exit code, and an exit code
-   * cannot tell a defect from a test another task was always going to change.
+   * developer with what the tests printed, a bounded number of times, and not again once its developer has sent
+   * it back as it was. After that it goes to the reviewer whatever the trial found, with the finding in front of
+   * them: a trial reads an exit code, and an exit code cannot tell a defect from a test another task was always
+   * going to change.
    */
   private async implementTask(task: Task, feedback: readonly string[]): Promise<void> {
     const agent = this.must(this.developerOf.get(task.id));
@@ -1721,6 +1748,8 @@ class TeamRun {
     let fromReview: string[] = [];
     const earlierFindings: string[][] = [];
     let fromTrial: Trial | undefined;
+    // The change that trial was of.
+    let tried: Change | undefined;
     let reviewRound = 0;
     let trialRound = 0;
     const soFar = (): DeskChange => ({ files: [...pending].map(([path, content]) => ({ path, content })), deletes: [...removed] });
@@ -1863,9 +1892,14 @@ class TeamRun {
         // failure. For any other, only tests the change itself broke are, and not what waits for another task.
         const trial = await this.tryChange(task, agent, change);
         const failedIt = trial !== undefined && !trial.passed && (trial.updated?.unfinished ?? []).length === 0 && (trial.before === "passed" || reopenedFor.length > 0);
-        if (trial !== undefined && failedIt && trialRound < this.config.limits.trialRounds) {
+        // A developer who has seen what the tests said and sends the same change again stands by it, as it is told
+        // to where a failure is not its doing. Asked once more it would only say so again, so now its reviewer
+        // judges. A run that is continued goes as its log says it went.
+        const standsBy = fromTrial !== undefined && tried !== undefined && sameWork(tried, change);
+        if (trial !== undefined && failedIt && trialRound < this.config.limits.trialRounds && (!standsBy || trial.sentBack === true)) {
           trialRound += 1;
           fromTrial = trial;
+          tried = change;
           reworking = true;
           this.emit({
             type: "rework.requested",
@@ -1895,7 +1929,14 @@ class TeamRun {
             reopenedFor,
             earlierFindings,
             ...(this.small ? { ownTests } : {}),
-            ...(trial === undefined ? {} : { trial: { said: trialSaid(trial, this.config.testCommand), ...(trial.passed ? {} : { output: trial.outputTail.trimEnd().slice(-TRIAL_OUTPUT_CHARS) }) } }),
+            ...(trial === undefined
+              ? {}
+              : {
+                  trial: {
+                    said: `${trialSaid(trial, this.config.testCommand)}${failedIt && standsBy ? " Its developer was shown this and sent the same change again, which says that what fails is not this task's doing. Judge whether that is so." : ""}`,
+                    ...(trial.passed ? {} : { output: trial.outputTail.trimEnd().slice(-TRIAL_OUTPUT_CHARS) }),
+                  },
+                }),
             ...(this.projectRules[0] === undefined ? {} : { rules: this.projectRules[0] }),
           }),
           ...this.withTools(),
@@ -1964,6 +2005,60 @@ class TeamRun {
   }
 
   /**
+   * The project's tests as they are now, as far as TESTS_BYTES goes: first those called after a file of `near`.
+   */
+  private async testTexts(near: readonly string[] = []): Promise<FileWrite[]> {
+    const paths = this.projectTests().filter(isCode);
+    const first = new Set(paths.filter((path) => near.some((one) => calledAfter(path, one))));
+    const files: FileWrite[] = [];
+    let left = TESTS_BYTES;
+    for (const path of [...first, ...paths.filter((one) => !first.has(one))]) {
+      const read = await this.workspace.readText(path);
+      if ("skipped" in read) continue;
+      left -= read.text.length;
+      if (left < 0) break;
+      files.push({ path, content: read.text });
+    }
+    return files;
+  }
+
+  /** The project's tests nearest to a design, without those in a file its architect has read from end to end. */
+  private async testsNear(design: Architecture, read: ReadonlySet<string>): Promise<ShownTests | undefined> {
+    const { title, body } = this.options.request;
+    // A test that is there now can use nothing that is not.
+    const changing = [...sourceFilesOf(design), ...testFilesOf(design)].filter((path) => this.startFiles.includes(path));
+    const files = await this.testTexts(changing);
+    // What it already says of a test is the best there is to go by, though it may have the wrong file for it.
+    const said = design.outdated.flatMap(({ tests, why }) => [why, ...tests]);
+    const asked = [...said, title, ...this.must(this.prd).acceptanceCriteria.map((c) => c.statement), ...sentencesOf(body)];
+    return showNearest(nearestTests(files, asked, changing), new Set(files.filter(({ path, content }) => read.has(path) && readAtOnce(content)).map(({ path }) => path)));
+  }
+
+  /** The same, for the architect to hold against the criteria. */
+  private toHold({ output, tests, files }: ShownTests): Found {
+    return {
+      what: `${tests === 1 ? "the test" : `the ${tests} tests`} nearest to the design`,
+      tool: "find_tests",
+      from: files,
+      output,
+      ask:
+        `The project's tests nearest to this design are now under "What you have looked at so far". They were found by ` +
+        `their words and by the files they use, so most of them will go on passing. Hold each against the acceptance ` +
+        `criteria. Where a criterion makes what a test expects untrue, name the test in outdated, with its file as it ` +
+        `is written there. Then send the complete artifact again.`,
+    };
+  }
+
+  /** Where the tests may be that somebody named in a file the project does not have. */
+  private async whereMeant({ tests, why }: OutdatedTests): Promise<string> {
+    const files = await this.testTexts();
+    const meant = testsMeant(files, tests, why).slice(0, 5);
+    if (meant.length > 0) return `What is said of it fits ${meant.map(({ path, name }) => `${named([name])} in ${path}`).join(", ")}.`;
+    const holding = files.filter(({ content }) => testsIn(content).length > 0).map(({ path }) => path);
+    return holding.length === 0 ? "" : `The project's tests are in ${holding.slice(0, 30).join(", ")}${holding.length > 30 ? ` and ${holding.length - 30} more files` : ""}.`;
+  }
+
+  /**
    * What is wrong with calling these tests out of date, as far as it can be looked up: the file is one of the
    * tests the project had, it has tests of those names, and there is such a criterion. Whether the criterion
    * contradicts them is for the roles to judge.
@@ -1971,9 +2066,10 @@ class TeamRun {
   private async outdatedProblems(outdated: readonly OutdatedTests[], otherwise: string): Promise<string[]> {
     const problems: string[] = [];
     const criteria = this.must(this.prd).acceptanceCriteria.map((c) => c.id);
-    for (const { file, tests, criterion } of outdated) {
+    for (const one of outdated) {
+      const { file, tests, criterion } = one;
       if (!this.projectTests().includes(file)) {
-        problems.push(`outdated names ${file}, which is not a test file the project had before this work. Name one that is, ${otherwise}.`);
+        problems.push([`outdated names ${file}, which is not a test file the project had before this work.`, await this.whereMeant(one), `Name the file the test is in, ${otherwise}.`].filter((part) => part !== "").join(" "));
         continue;
       }
       problems.push(...this.pathProblems([file], "both"));
@@ -2434,7 +2530,7 @@ class TeamRun {
         { title: "Test output", body: report.outputTail, untrusted: true },
       ],
       ...(opens ? this.withTools() : {}),
-      ground: (d) => d.outdated.map((one) => one.file).filter((path) => !shown.some(({ file }) => file.path === path)),
+      ground: (d) => ({ files: d.outdated.map((one) => one.file).filter((path) => this.projectTests().includes(path) && !shown.some(({ file }) => file.path === path)) }),
       validate: async (d) => [
         ...d.defects.flatMap((x) => {
           if (x.owner === "qa") {
@@ -2544,7 +2640,7 @@ class TeamRun {
       context,
       ...this.kit("qa", this.qaTools),
       // QA never sees the implementation, so an existing test is its only example of how the code is called.
-      ground: (_, read) => ([...read].some((p) => isTestPath(this.tests, p)) ? [] : examples),
+      ground: (_, read) => ({ files: [...read].some((p) => isTestPath(this.tests, p)) ? [] : examples }),
       // A value a criterion states has to be written out in the tests. Put to QA once: the check reads text.
       insist: (s) => unprovenValues(prd.acceptanceCriteria, s.files),
       validate: (s) => {

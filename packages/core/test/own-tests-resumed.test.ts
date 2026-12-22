@@ -34,7 +34,7 @@ const foreseen: Scenario = {
   },
 };
 
-/** Named by the tech lead once the tests had failed, with a defect in the code beside it. */
+/** Named by the tech lead once the tests had failed, with a defect in the code beside it. The architect was shown the test, and did not see it. */
 const found: Scenario = {
   ...shop,
   config,
@@ -43,6 +43,7 @@ const found: Scenario = {
     return {
       ...script,
       ...STEADFAST,
+      architecture: [{ use_tools: [{ tool: "read_file", path: "src/cart.js" }] }, script["architecture"]?.[1] as ScriptedReply],
       "change_set:T-1": [{ taskId: "T-1", summary: "Add euros", files: [{ path: "src/money.js", content: WRONG_MONEY }] }, script["change_set:T-1"]?.[0] as ScriptedReply],
       defect_report: [{ outdated: [OUTDATED], defects: [{ owner: "T-1", description: "euros writes one decimal, and the criterion says two." }] }],
     };
@@ -75,6 +76,8 @@ describe("a run that brings the project's own tests up to date, cut off at any p
 
   it("ends as it would have: the tech lead named it once the tests had failed", async () => {
     const log = await endsAsItWouldHave(found);
+    expect(ofType(log, "tool.used").filter((e) => e.agent === "architect").map((e) => e.tool)).toEqual(["read_file", "find_tests"]);
+    expect(sentBack(log, "T-2").filter((why) => why.startsWith("trial"))).toHaveLength(1);
     expect(ofType(log, "command.ran").map((e) => e.exitCode)).toEqual([1, 0]);
     expect(ofType(log, "artifact.accepted").filter((e) => e.kind === "test_update")).toHaveLength(1);
   }, 120_000);

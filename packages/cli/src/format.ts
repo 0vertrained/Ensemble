@@ -7,7 +7,7 @@ const subject = (s: string | undefined): string => (s === undefined ? "" : ` ${s
 
 const TOOL_VERBS: Record<string, string> = {
   list_files: "listed", read_file: "read", search: "searched for", wiki_search: "searched the wiki for", wiki_read: "read the wiki page",
-  outline: "read the outline of", find_symbol: "looked up", find_code: "searched the code for",
+  outline: "read the outline of", find_symbol: "looked up", find_code: "searched the code for", find_tests: "was shown",
   web_search: "searched the web for", web_read: "read the web page", mcp: "used the tool",
 };
 

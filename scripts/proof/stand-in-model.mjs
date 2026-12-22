@@ -187,8 +187,11 @@ const EMPTY_LIST_TEST = [
  * and two of the sample's tests expect 'No tasks.'. With `sees`, the design names both. Without, it misses the
  * second, as a reading of a file can: the work then fails on it, and the tech lead finds that the test is what
  * is out of date and not the code. The change is sent as a whole file, so that it can be sent again as it is.
+ *
+ * With `guesses`, the architect reads nothing and names a test file that would go by its name, and is not there.
+ * That is what the first real model did that was given a request like this one.
  */
-export const rewords = ({ sees = true, small = false } = {}) => ({
+export const rewords = ({ sees = true, small = false, guesses = false } = {}) => ({
   prd: () =>
     json({
       title: "Say 'Nothing to do.' when the list is empty",
@@ -203,19 +206,21 @@ export const rewords = ({ sees = true, small = false } = {}) => ({
       cannotDo: [],
       hasUserInterface: false,
     }),
-  architecture: (prompt) =>
+  architecture: (prompt) => {
+    const design = (outdated) =>
+      json({
+        approach: "Change the message in `formatList`, which is the one place that writes it.",
+        components: [{ name: "Printing", responsibility: "Turn tasks into the text to print.", files: ["src/format.js"] }],
+        interfaces: [{ file: "src/format.js", contract: "formatList(tasks): 'Nothing to do.' for no tasks, and one line for each task as before." }],
+        decisions: [],
+        risks: [],
+        ...(small ? { tests: ["test/empty-list.test.js"] } : {}),
+        outdated: [outdated],
+      });
+    if (prompt.includes(EMPTY.line)) return design(outOfDate(sees ? [EMPTY, REMOVED] : [EMPTY]));
     // A test is read before it is called out of date.
-    !prompt.includes(EMPTY.line)
-      ? json({ use_tools: [{ tool: "read_file", path: "src/format.js" }, { tool: "read_file", path: "test/cli.test.js" }] })
-      : json({
-          approach: "Change the message in `formatList`, which is the one place that writes it.",
-          components: [{ name: "Printing", responsibility: "Turn tasks into the text to print.", files: ["src/format.js"] }],
-          interfaces: [{ file: "src/format.js", contract: "formatList(tasks): 'Nothing to do.' for no tasks, and one line for each task as before." }],
-          decisions: [],
-          risks: [],
-          ...(small ? { tests: ["test/empty-list.test.js"] } : {}),
-          outdated: [outOfDate(sees ? [EMPTY, REMOVED] : [EMPTY])],
-        }),
+    return guesses ? design({ ...outOfDate([{ name: "formatList shows a message when empty" }]), file: "test/format.test.js" }) : json({ use_tools: [{ tool: "read_file", path: "src/format.js" }, { tool: "read_file", path: "test/cli.test.js" }] });
+  },
   task_plan: () =>
     json({ tasks: [{ id: "T-1", title: "Reword the empty list", description: "formatList returns 'Nothing to do.' when there are no tasks.", files: ["src/format.js"], dependsOn: [], criteria: ["AC-1", "AC-2"] }] }),
   test_update: (prompt) => {

@@ -450,6 +450,7 @@ const VERBS: Record<string, string> = {
   outline: "read the outline of",
   find_symbol: "looked up",
   find_code: "searched the code for",
+  find_tests: "was shown",
   wiki_search: "searched the wiki for",
   wiki_read: "read the wiki page",
   web_search: "searched the web for",

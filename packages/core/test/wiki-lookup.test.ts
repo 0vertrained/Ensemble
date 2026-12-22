@@ -96,7 +96,7 @@ describe("a role looking in the wiki for itself", () => {
       release: [""],
     });
     // The repository tools still work as before when they share a prompt with the wiki's.
-    expect(used(result.events)).toEqual(["architect read_file src/cart.js ok", "architect search total( ok", "qa read_file test/cart.test.js ok", "qa read_file src/cart.js refused"]);
+    expect(used(result.events)).toEqual(["architect read_file src/cart.js ok", "architect read_file test/cart.test.js ok", "architect search total( ok", "qa read_file test/cart.test.js ok", "qa read_file src/cart.js refused"]);
   });
 
   it("sends each request to the tools it is for", async () => {

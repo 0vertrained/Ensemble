@@ -25,6 +25,14 @@ describe("tests the project had, on the command line", () => {
   });
 });
 
+describe("what an agent looked at, on the command line", () => {
+  it("says what it asked for, and what the harness showed it by itself", () => {
+    const used = (tool: string, target: string, ok = true) => line(event({ type: "tool.used", role: "architect", agent: "architect", tool, target, ok, chars: 10 }));
+    expect(used("find_code", "where a price is rounded", false)).toBe("  architect searched the code for where a price is rounded (nothing shown)");
+    expect(used("find_tests", "the 2 tests nearest to the design")).toBe("  architect was shown the 2 tests nearest to the design");
+  });
+});
+
 const started = (more: object = {}): RunEvent =>
   ({ type: "run.started", request: { title: "Add codes", body: "" }, developers: 2, seq: 1, runId: "r", at: "2026-11-21T00:00:00.000Z", ...more }) as RunEvent;
 

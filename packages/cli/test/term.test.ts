@@ -204,6 +204,8 @@ describe("what the terminal prints", () => {
     expect(looked("outline", "src/cart.js")).toBe("  developer-1 read the outline of src/cart.js");
     expect(looked("find_symbol", "applyDiscount")).toBe("  developer-1 looked up applyDiscount");
     expect(looked("find_code", "where a price is rounded", false)).toBe("  developer-1 searched the code for where a price is rounded (nothing shown)");
+    // The harness looked this up by itself.
+    expect(looked("find_tests", "the 2 tests nearest to the design")).toBe("  developer-1 was shown the 2 tests nearest to the design");
     expect(eventLine(event({ type: "command.ran", command: "node --test", exitCode: 1, timedOut: false, durationMs: 1234, outputTail: "" }))?.text).toBe("  ran node --test: failed (exit 1), 1.2 s");
     // What the map of the code holds, and that it is part of the project when it is.
     expect(eventLine(event({ type: "code.mapped", files: 447, symbols: 1970, partial: false }))?.text).toBe("  the team has a map of the code: 447 files, 1,970 definitions");

@@ -298,16 +298,47 @@ describe("a change tried at a desk before review", () => {
 
   it("sends a change back a bounded number of times, and then shows the reviewer what it found", async () => {
     const { events, provider } = await runShop(
-      { "change_set:T-2": [whole(BROKEN, "total takes a code")], review: [{ verdict: "approve", findings: [] }] },
-      { limits: { trialRounds: 1, testRounds: 0 } },
+      { "change_set:T-2": [whole(BROKEN, "total takes a code"), { taskId: "T-2", summary: "total is elsewhere now", deletes: ["src/cart.js"] }, whole(`${BROKEN}// Once more.\n`, "total takes a code")] },
+      { limits: { testRounds: 0 } },
     );
-    // Tried twice: sent back once, and the second time the change went on to its review with the trial beside it.
-    expect(of(events, "trial.ran").filter((event) => event.taskId === "T-2").map((event) => event.round)).toEqual([1, 2]);
-    expect(of(events, "rework.requested").filter((event) => event.source === "trial")).toHaveLength(1);
+    // Three versions, each another: sent back twice, and the third time the change went on to its review with the trial beside it.
+    expect(of(events, "trial.ran").filter((event) => event.taskId === "T-2").map((event) => event.round)).toEqual([1, 2, 3]);
+    expect(of(events, "rework.requested").filter((event) => event.source === "trial").map((event) => event.round)).toEqual([1, 2]);
     const review = prompts(provider, "review", "T-2")[0] ?? "";
     expect(review).toContain("The tests passed before the change, and fail with it.");
+    expect(review).not.toContain("sent the same change again");
     expect(review).toContain("What the tests printed, from the end:");
     expect(review).toContain("Tests the change turned from passing to failing are a defect of the change, unless they test what this task is meant to change or something another task owns.");
+  });
+
+  it("goes on to its reviewer when its developer sends it again as it was, whatever rounds are left", async () => {
+    const { events, provider } = await runShop(
+      { "change_set:T-2": [whole(BROKEN, "total takes a code"), whole(BROKEN, "The test expects what this task changes")] },
+      { limits: { trialRounds: 5, testRounds: 0 } },
+    );
+    expect(of(events, "trial.ran").filter((event) => event.taskId === "T-2").map((event) => event.round)).toEqual([1, 2]);
+    expect(of(events, "rework.requested").filter((event) => event.source === "trial").map((event) => event.round)).toEqual([1]);
+    expect(prompts(provider, "change_set", "T-2")).toHaveLength(2);
+    // Whether the failure is this task's doing is now for the reviewer to say, who is told that this is the question.
+    const review = prompts(provider, "review", "T-2")[0] ?? "";
+    expect(review).toContain(
+      "The tests passed before the change, and fail with it. Its developer was shown this and sent the same change again, which says that what fails is not this task's doing. Judge whether that is so.",
+    );
+    expect(review).toContain("What the tests printed, from the end:");
+    // What its developer says of itself is not put in front of the reviewer.
+    expect(review).not.toContain("The test expects what this task changes");
+  });
+
+  it("is another change where it only takes one more file away, and is sent back for that too", async () => {
+    const workspace = await shop();
+    await workspace.write([{ path: "src/codes.js", content: "export const CODES = {};\n" }]);
+    const plan = structuredClone((shopScript()["task_plan"] ?? [])[0]) as { tasks: { id: string; files: string[] }[] };
+    plan.tasks.find(({ id }) => id === "T-2")?.files.push("src/codes.js");
+    const without = { taskId: "T-2", summary: "total takes a code, and the old codes are gone", files: [{ path: "src/cart.js", content: BROKEN }], deletes: ["src/codes.js"] };
+    const { events, provider } = await runShop({ task_plan: [plan], "change_set:T-2": [whole(BROKEN, "total takes a code"), without, whole(BROKEN, "It stands")] }, { limits: { trialRounds: 5, testRounds: 0 } }, { workspace });
+    expect(of(events, "rework.requested").filter((event) => event.source === "trial").map((event) => event.round)).toEqual([1, 2]);
+    // What an earlier version took away stays away, so the third is the second over again.
+    expect(prompts(provider, "review", "T-2")[0]).toContain("sent the same change again");
   });
 
   it("does not hold a change responsible for tests that were failing already", async () => {
@@ -378,6 +409,49 @@ describe("a change tried at a desk before review", () => {
     expect(new Set(rounds).size).toBe(rounds.length);
     expect(rounds).toEqual(expect.arrayContaining(["T-1#1", "T-2#1", "T-2#2"]));
     expect(await workspace.read("src/cart.js")).toBe(CART_WITH_DISCOUNT);
+  });
+});
+
+describe("a run that is continued after a change was sent again as it was", () => {
+  const request = { title: "Add discount codes", body: "total should accept a discount code. SAVE10 takes 10% off." };
+  const again = `${BROKEN}// Once more.\n`;
+  const versions = [whole(BROKEN, "total takes a code"), whole(again, "total takes a code still"), whole(CART_WITH_DISCOUNT, "total applies a code")];
+
+  /** Run the shop until its calls are used up, let `edit` make the log what another version would have left, and continue it. */
+  async function cutAndContinued(changes: ScriptedReply[], maxModelCalls: number, edit: (event: RunEvent) => RunEvent = (event) => event) {
+    const workspace = await shop();
+    const before = new Map<string, string>();
+    for (const file of await workspace.list()) before.set(file, (await workspace.read(file)) ?? "");
+    const first = await runShop({ "change_set:T-2": changes }, { budget: { maxModelCalls } }, { workspace });
+    const store = new MemoryEventStore();
+    for (const event of first.events) store.append(edit(event));
+    const provider = new ScriptedProvider({ ...shopScript(), "change_set:T-2": changes }).resumeAfter(store.read());
+    const config = { developers: 2, testCommand: "node --test", models: { fast: "f", strong: "s" }, trial: true, commands: false };
+    const second = await runTeam({ request, workspace, provider, config, approve: approveAll, store, resume: { events: store.read(), before, by: "you" } });
+    return { cut: first.events, second, provider, workspace };
+  }
+  const back = (events: readonly RunEvent[]): number[] => of(events, "rework.requested").filter((event) => event.source === "trial").map((event) => event.round);
+
+  it("goes as its log says where an earlier version sent it back a second time", async () => {
+    // That version's log, made from one in which the second change was another: the same change twice, and sent back twice.
+    const { cut, second, provider, workspace } = await cutAndContinued(versions, 8, (event) => (JSON.parse(JSON.stringify(event).replace(JSON.stringify(again).slice(1, -1), JSON.stringify(BROKEN).slice(1, -1))) as RunEvent));
+    expect(back(cut)).toEqual([1, 2]);
+    expect(second.status).toBe("succeeded");
+    expect(back(second.events)).toEqual([1, 2]);
+    // So its developer is asked for the third version, and only that one is reviewed.
+    expect(prompts(provider, "change_set", "T-2")).toHaveLength(1);
+    expect(prompts(provider, "review", "T-2")).toHaveLength(1);
+    expect(await workspace.read("src/cart.js")).toBe(CART_WITH_DISCOUNT);
+  });
+
+  it("asks the reviewer where this version was about to", async () => {
+    const { cut, second, provider } = await cutAndContinued([whole(CART_WITH_DISCOUNT.replace("applyDiscount(sum, code)", "0"), "total takes a code"), whole(CART_WITH_DISCOUNT.replace("applyDiscount(sum, code)", "0"), "It stands")], 8);
+    expect(back(cut)).toEqual([1]);
+    expect(prompts(provider, "review", "T-2")[0]).toContain("sent the same change again");
+    expect(prompts(provider, "review", "T-2")).not.toHaveLength(0);
+    // Nobody asked for the change a third time before a reviewer had read it.
+    const next = second.events.slice(cut.length).flatMap((event) => (event.type === "agent.called" ? [`${event.kind}:${event.subject ?? ""}`] : []));
+    expect(next[0]).toBe("review:T-2");
   });
 });
 

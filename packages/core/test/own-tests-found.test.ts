@@ -132,7 +132,7 @@ describe("a test nobody saw was out of date until it failed", () => {
 
 describe("the tech lead's word on what failed", () => {
   it.each([
-    ["a test that QA wrote in this run", { ...OUTDATED, file: "test/euros.test.js", tests: ["an empty cart is 0.00"] }, "outdated names test/euros.test.js, which is not a test file the project had before this work. Name one that is, or put what is wrong in defects, with its owner."],
+    ["a test that QA wrote in this run", { ...OUTDATED, file: "test/euros.test.js", tests: ["an empty cart is 0.00"] }, "outdated names test/euros.test.js, which is not a test file the project had before this work. The project's tests are in test/cart.test.js. Name the file the test is in, or put what is wrong in defects, with its owner."],
     ["a test the file does not have", { ...OUTDATED, tests: ["total is right"] }, 'test/cart.test.js has no test called "total is right".'],
     ["a criterion there is not", { ...OUTDATED, criterion: "AC-7" }, "outdated says AC-7 makes tests in test/cart.test.js untrue, and there is no such criterion."],
   ])("is refused when it calls out of date %s", async (_, wrong, says) => {
@@ -140,6 +140,8 @@ describe("the tech lead's word on what failed", () => {
     expect(result.status).toBe("succeeded");
     // The file that was not shown is put in front of it first; what is refused is what it says after that.
     expect(refused(events, "defect_report").at(-1)).toContain(says);
+    // Nothing is opened for it but tests the project had.
+    expect(ofType(events, "tool.used").filter((e) => e.agent === "tech-lead").map((e) => e.target).filter((path) => path !== "test/cart.test.js")).toEqual([]);
   });
 
   it("is refused when it says nothing at all", async () => {
@@ -283,7 +285,7 @@ describe("a small job whose change makes a test out of date", () => {
     const right = alone()["change_set:T-1"]?.[0] as { files: FileWrite[] };
     const wrong = { ...right, files: right.files.map((f) => (f.path === "src/cart.js" ? { ...f, content: broken } : f)) };
     const { result, provider, events } = await runEuros(
-      alone({ "change_set:T-1": [wrong, wrong, wrong, right], defect_report: [{ defects: [{ owner: "T-1", description: "count adds one for each line of the cart, and has to add the quantities." }], outdated: [OUTDATED] }] }),
+      alone({ "change_set:T-1": [wrong, wrong, right], defect_report: [{ defects: [{ owner: "T-1", description: "count adds one for each line of the cart, and has to add the quantities." }], outdated: [OUTDATED] }] }),
       { config: { ...sized, limits: { testRounds: 1 } } },
     );
     expect(result.status).toBe("succeeded");

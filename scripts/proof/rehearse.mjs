@@ -193,9 +193,18 @@ async function reword(team, how) {
 }
 const before = await readFile(path.join(root, "examples", "tasklist", "test", "cli.test.js"), "utf8");
 const updated = before.replaceAll('"No tasks."', '"Nothing to do."');
-const [seen, missed, alone] = await Promise.all([reword("whole", { sees: true }), reword("whole", { sees: false }), reword("short", { small: true })]);
+const [seen, missed, alone] = await Promise.all([reword("whole", { guesses: true }), reword("whole", { sees: false }), reword("short", { small: true })]);
 
 check("tests the request makes untrue are brought up to date, and nothing else in their file is touched", seen.code === 0 && updated !== before && seen.file === updated, seen.said.slice(-1500));
+check(
+  "an architect that guessed at the file of a test was told where it is, and shown the tests nearest to its design, once",
+  seen.asked.filter((kind) => kind === "architecture").length === 2 &&
+    seen.of("artifact.rejected").filter((event) => event.kind === "architecture").map((event) => event.errors[0]).join() ===
+      'outdated names test/format.test.js, which is not a test file the project had before this work. What is said of it fits "list says so when there is nothing to show" in test/cli.test.js, "remove deletes a task" in test/cli.test.js. Name the file the test is in, or leave it out.' &&
+    seen.of("tool.used").filter((event) => event.tool === "find_tests").length === 1 &&
+    /architect was shown the \d+ tests nearest to the design/.test(seen.said),
+  `${seen.asked.join(" ")}\n${seen.said.slice(0, 2500)}`,
+);
 check(
   "the plan said which before anybody approved it",
   seen.said.includes("Tests the project has that this changes\n  AC-1  \"list says so when there is nothing to show\", \"remove deletes a task\" in test/cli.test.js") &&
@@ -213,6 +222,11 @@ check(
   "a test the design missed is found once the work fails on it: the tech lead names it, QA changes it, and the code stays as it was",
   missed.code === 0 && missed.file === updated && missed.asked.includes("defect_report") && missed.asked.filter((kind) => kind === "test_update").length === 2 && missed.of("command.ran").map((ran) => ran.exitCode === 0).join() === "false,true",
   `${missed.asked.join(" ")}\n${missed.said.slice(-1800)}`,
+);
+check(
+  "a developer who sends the same change again after its trial is not asked a third time: the reviewer says whose doing the failure is",
+  missed.asked.filter((kind) => kind === "change_set").length === 2 && missed.of("rework.requested").filter((event) => event.source === "trial").length === 1,
+  missed.asked.join(" "),
 );
 check(
   "and the pull request lists both, each with its criterion, and who changed them",

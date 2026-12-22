@@ -305,7 +305,7 @@ describe("QA, given a test that is said to be out of date", () => {
 
 describe("the design's word that a test is out of date", () => {
   it.each([
-    ["a file the project does not have", { ...OUTDATED, file: "test/nowhere.test.js" }, "outdated names test/nowhere.test.js, which is not a test file the project had before this work. Name one that is, or leave it out."],
+    ["a file the project does not have", { ...OUTDATED, file: "test/nowhere.test.js" }, `outdated names test/nowhere.test.js, which is not a test file the project had before this work. What is said of it fits "${TOTAL}" in test/cart.test.js. Name the file the test is in, or leave it out.`],
     ["a file that is no test", { ...OUTDATED, file: "src/cart.js" }, "outdated names src/cart.js, which is not a test file the project had before this work."],
     ["a test the file does not have", { ...OUTDATED, tests: ["total is right"] }, `test/cart.test.js has no test called "total is right". Give each name as it is written in the file. It has "${TOTAL}", "${COUNT}".`],
     ["a criterion there is not", { ...OUTDATED, criterion: "AC-7" }, "outdated says AC-7 makes tests in test/cart.test.js untrue, and there is no such criterion. The criteria are AC-1, AC-2."],
@@ -380,8 +380,8 @@ describe("what the harness can say about an updated test", () => {
       defect_report: [{ defects: [{ owner: "T-1", description: "euros writes one decimal, and the criterion says two." }] }],
     });
     expect(result.status).toBe("succeeded");
-    // The last task cannot make it pass, is asked twice, and the run goes on to where somebody can judge.
-    expect(sentBack(events, "T-2")).toHaveLength(2);
+    // The last task cannot make it pass and says so by sending its change again, and the run goes on to where somebody can judge.
+    expect(sentBack(events, "T-2")).toHaveLength(1);
     const triage = asked(provider, "defect_report").prompt;
     expect(triage).toContain("Tests of the project's own that QA has brought up to date in this run");
     expect(triage).toContain("If one of them still expects something the requirements do not say, name it in outdated again.");
