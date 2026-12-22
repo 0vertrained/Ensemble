@@ -6,13 +6,14 @@
 // real run on it. It passes when the proof passes for a team that does the job, and does not pass for a team
 // that breaks a house rule: a proof that cannot fail proves nothing. The other proof is rehearsed the same way,
 // with a team that says what it cannot do and leaves it out, with one that says it and does it anyway from
-// memory, and with one that says nothing.
+// memory, and with one that says nothing. After the proofs comes a request that two of the sample project's own
+// tests contradict, to see them brought up to date from the command to the finished files, and then the benchmark.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { answersAtOnce, guesses, putRight, saysNothing, startStandIn } from "./stand-in-model.mjs";
+import { answersAtOnce, guesses, putRight, rewords, saysNothing, startStandIn } from "./stand-in-model.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let failed = false;
@@ -167,11 +168,68 @@ check(
   late.said.slice(-900),
 );
 
+// A request that tests of the project contradict: the real command, on a copy of the sample project. An empty list
+// is to say something else than two of the sample's tests expect. The work is right only once those two are brought
+// up to date, by somebody other than the developer who would like them gone, and with the owner told.
+const root = path.join(here, "..", "..");
+async function reword(team, how) {
+  const model = await startStandIn({ seats: rewords(how) });
+  const dir = await mkdtemp(path.join(tmpdir(), "ensemble-reword-rehearsal-"));
+  await cp(path.join(root, "examples", "tasklist"), dir, { recursive: true });
+  const env = { ...process.env, OLLAMA_HOST: model.host, ENSEMBLE_MODEL: "stand-in" };
+  delete env.OLLAMA_API_KEY;
+  const args = ["run", "--dir", dir, "--data", path.join(dir, ".data"), "--title", "Say 'Nothing to do.' when the list is empty", "--body", "An empty list should say 'Nothing to do.'.", "--team", team, "--yes"];
+  const run = spawn(process.execPath, [path.join(root, "packages", "cli", "dist", "main.js"), ...args], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  run.stdout.on("data", (chunk) => (said += chunk));
+  run.stderr.on("data", (chunk) => (said += chunk));
+  const code = await new Promise((resolve) => run.on("exit", resolve));
+  await model.stop();
+  const log = await readFile(path.join(dir, ".ensemble", "events.jsonl"), "utf8").catch(() => "");
+  const events = log.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line));
+  const file = await readFile(path.join(dir, "test", "cli.test.js"), "utf8");
+  await rm(dir, { recursive: true, force: true });
+  return { code, said, events, file, asked: model.asked, of: (type) => events.filter((event) => event.type === type) };
+}
+const before = await readFile(path.join(root, "examples", "tasklist", "test", "cli.test.js"), "utf8");
+const updated = before.replaceAll('"No tasks."', '"Nothing to do."');
+const [seen, missed, alone] = await Promise.all([reword("whole", { sees: true }), reword("whole", { sees: false }), reword("short", { small: true })]);
+
+check("tests the request makes untrue are brought up to date, and nothing else in their file is touched", seen.code === 0 && updated !== before && seen.file === updated, seen.said.slice(-1500));
+check(
+  "the plan said which before anybody approved it",
+  seen.said.includes("Tests the project has that this changes\n  AC-1  \"list says so when there is nothing to show\", \"remove deletes a task\" in test/cli.test.js") &&
+    seen.said.indexOf("Tests the project has that this changes") < seen.said.indexOf("APPROVED") &&
+    seen.said.includes("WAITING for your approval of the plan. It changes tests the project has, in one file"),
+  seen.said.slice(0, 2500),
+);
+check(
+  "QA did it before the code was written, and the harness saw the new tests fail where nothing had changed",
+  seen.asked.indexOf("test_update") > 0 && seen.asked.indexOf("test_update") < seen.asked.indexOf("change_set") && seen.of("update.tried").length === 1 && seen.of("update.tried")[0].exitCode !== 0 && seen.of("rework.requested").length === 0 && !seen.asked.includes("defect_report"),
+  seen.asked.join(" "),
+);
+check("the developer's change was tried with the new tests, and the end says a test file was changed", seen.of("trial.ran").length === 1 && seen.of("trial.ran")[0].exitCode === 0 && seen.of("trial.ran")[0].asBefore === undefined && seen.of("run.finished")[0]?.testsChanged === 1, seen.said.slice(-1500));
+check(
+  "a test the design missed is found once the work fails on it: the tech lead names it, QA changes it, and the code stays as it was",
+  missed.code === 0 && missed.file === updated && missed.asked.includes("defect_report") && missed.asked.filter((kind) => kind === "test_update").length === 2 && missed.of("command.ran").map((ran) => ran.exitCode === 0).join() === "false,true",
+  `${missed.asked.join(" ")}\n${missed.said.slice(-1800)}`,
+);
+check(
+  "and the pull request lists both, each with its criterion, and who changed them",
+  missed.said.includes("## Existing tests that were changed\nThese were in the project before this work. QA brought them up to date without seeing the code, and a reviewer held each change to its criterion.") &&
+    ["list says so when there is nothing to show", "remove deletes a task"].every((name) => missed.said.includes(`- test/cli.test.js: "${name}" (AC-1). It expected 'No tasks.'. It expects 'Nothing to do.'.`)),
+  missed.said.slice(-1800),
+);
+check(
+  "on a small job its developer changes them with the code, and nobody else is called in",
+  alone.code === 0 && alone.file === updated && !alone.asked.includes("test_update") && !alone.asked.includes("defect_report") && alone.of("run.finished")[0]?.testsChanged === 1,
+  `${alone.asked.join(" ")}\n${alone.said.slice(-1800)}`,
+);
+
 // The benchmark as it is started to set the team against one agent alone: the real command and the real scoring,
 // with the stand-in for the model. The stand-in's seats add the `about` command whatever they are asked, so on the
 // rename task each crew calls its run a success and fails the hidden checks. What is rehearsed is that the
 // comparison is made, kept and said, and that what the workflow publishes says it: not who wins.
-const root = path.join(here, "..", "..");
 const model = await startStandIn({ seats: { prd: answersAtOnce } });
 const out = await mkdtemp(path.join(tmpdir(), "ensemble-bench-rehearsal-"));
 const benchEnv = { ...process.env, OLLAMA_HOST: model.host, ENSEMBLE_MODEL: "stand-in" };

@@ -51,6 +51,19 @@ export const Prd = z.object({
 });
 export type Prd = z.infer<typeof Prd>;
 
+/**
+ * Tests that were in the project before the run and expect something an acceptance criterion now changes.
+ * Naming them here is the only way such a test is opened for change. The architect does it in the design, where
+ * the owner reads it before approving the plan, and the tech lead does it after a test run has failed.
+ */
+export const OutdatedTests = z.object({
+  file: RepoPath.describe("A test file that was in the repository before this work"),
+  tests: z.array(Text).min(1).max(40).describe("The names of the tests in it that are out of date, each exactly as it is written in the file"),
+  criterion: CriterionId.describe("The acceptance criterion that makes them untrue"),
+  why: Text.describe("What they expect now, and what the criterion says instead"),
+});
+export type OutdatedTests = z.infer<typeof OutdatedTests>;
+
 export const Architecture = z.object({
   approach: Text,
   components: z
@@ -66,6 +79,8 @@ export const Architecture = z.object({
    * them with the change. On any other, QA decides its own files and these are not used.
    */
   tests: z.array(RepoPath).max(8).default([]).describe("Test files that would prove this change. Leave it empty unless you are asked for them"),
+  /** Tests this change makes out of date, foreseen before a line of code is written. */
+  outdated: z.array(OutdatedTests).max(12).default([]).describe("Tests that are there now and that an acceptance criterion makes untrue. Empty when there are none"),
 });
 export type Architecture = z.infer<typeof Architecture>;
 
@@ -143,17 +158,55 @@ export const TestSuite = z.object({
 });
 export type TestSuite = z.infer<typeof TestSuite>;
 
-export const DefectReport = z.object({
-  defects: z
-    .array(
-      z.object({
-        /** The task whose code is wrong, or "qa" when the test itself is wrong. */
-        owner: z.union([TaskId, z.literal("qa")]),
-        description: Text,
-      }),
-    )
-    .min(1),
-});
+/** More than can be named as out of date at once, or there would be tests that nobody could answer for. */
+const TESTS_ANSWERED = 500;
+
+/**
+ * What QA did about tests that were said to be out of date. Edits only: a test file the project already had is
+ * never written over. Every test QA was given is answered for, either changed, with what it expected and what
+ * it expects now, or left as it is with the reason, so that a test nothing contradicts can be defended.
+ */
+export const TestUpdate = z
+  .object({
+    edits: z.array(Edit).default([]).describe("Find-and-replace changes to the test files you were given"),
+    deletes: z.array(RepoPath).default([]).describe("Test files to remove, only where a criterion takes away everything the file tests"),
+    changed: z
+      .array(
+        z.object({
+          file: RepoPath,
+          test: Text.describe("The test's name, exactly as it is written in the file before your change"),
+          criterion: CriterionId.describe("The acceptance criterion that made it untrue"),
+          change: Text.describe("What the test expected before, and what it expects now. For a test you remove, what the criterion takes away"),
+        }),
+      )
+      .max(TESTS_ANSWERED)
+      .default([])
+      .describe("Every test your edits change or remove"),
+    stands: z
+      .array(z.object({ file: RepoPath, test: Text, why: Text.describe("Why nothing in the requirements contradicts what it expects") }))
+      .max(TESTS_ANSWERED)
+      .default([])
+      .describe("Tests you were given that need no change"),
+  })
+  .refine((u) => u.changed.length + u.stands.length > 0, { message: "say what became of each test you were given: in changed, or in stands" });
+export type TestUpdate = z.infer<typeof TestUpdate>;
+
+export const DefectReport = z
+  .object({
+    defects: z
+      .array(
+        z.object({
+          /** The task whose code is wrong, or "qa" when a test QA wrote in this run is wrong. */
+          owner: z.union([TaskId, z.literal("qa")]),
+          description: Text,
+        }),
+      )
+      .default([])
+      .describe("One entry for each thing that has to be fixed. Empty only when outdated accounts for every failure"),
+    /** Tests of the project's own that failed because the requirements changed what they expect. */
+    outdated: z.array(OutdatedTests).max(12).default([]).describe("Tests that were there before this work and that an acceptance criterion makes untrue. Empty when there are none"),
+  })
+  .refine((r) => r.defects.length + r.outdated.length > 0, { message: "say what is wrong: at least one entry in defects, or in outdated" });
 export type DefectReport = z.infer<typeof DefectReport>;
 
 export const SecurityReview = z
@@ -179,6 +232,7 @@ export const ArtifactSchemas = {
   change_set: ChangeSet,
   review: Review,
   test_suite: TestSuite,
+  test_update: TestUpdate,
   defect_report: DefectReport,
   security_review: SecurityReview,
   release_note: ReleaseNote,

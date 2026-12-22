@@ -429,12 +429,19 @@ const KINDS: Record<string, string> = {
   change_set: "a change",
   review: "a review",
   test_suite: "the tests",
+  test_update: "the change to the project's own tests",
   defect_report: "a report on the failing tests",
   security_review: "the security review",
   release_note: "the release note",
 };
 const kindOf = (kind: unknown): string => KINDS[String(kind)] ?? oneLine(kind).replaceAll("_", " ");
-const of = (subject: unknown): string => (typeof subject === "string" && subject !== "" ? ` for ${oneLine(subject)}` : "");
+/** What the log calls QA's change to tests the project had, where a task has its id. */
+const PROJECT_TESTS = "tests";
+/** A piece of work by the name the log has for it: a task keeps its id, and that change is said in words. */
+const workOf = (id: string): string => (id === PROJECT_TESTS ? "the change to the project's own tests" : oneLine(id));
+const of = (subject: unknown): string => (typeof subject !== "string" || subject === "" ? "" : `${subject === PROJECT_TESTS ? " of" : " for"} ${workOf(subject)}`);
+/** What a plan or a finished run did to tests the project had, for the line that says so. */
+const testFiles = (n: number): string => plural(n, "test file");
 
 const VERBS: Record<string, string> = {
   list_files: "listed",
@@ -512,7 +519,7 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     case "gate.evaluated":
       return { text: `  ${event.gate.replaceAll("_", " ")}${of(event.subject)}: ${event.passed ? "passed" : "did not pass"}${event.passed ? "" : `. ${clip(oneLine(event.detail), 200)}`}` };
     case "rework.requested":
-      return { text: `  ${event.taskId} goes back after ${event.source === "tests" ? "the tests" : event.source === "trial" ? "the harness tried it" : "review"}, round ${event.round}: ${clip(oneLine(event.reasons[0] ?? ""), 160)}` };
+      return { text: `  ${workOf(event.taskId)} goes back after ${event.source === "tests" ? "the tests" : event.source === "trial" ? "the harness tried it" : "review"}, round ${event.round}: ${clip(oneLine(event.reasons[0] ?? ""), 160)}` };
     case "files.written": {
       const removed = event.removed ?? [];
       const wrote = event.paths.length > 0 ? `wrote ${clip(event.paths.map(oneLine).join(", "), 140)}` : "";
@@ -521,7 +528,12 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     }
     case "trial.ran":
       return {
-        text: `  the harness tried ${event.taskId} at a desk: ${clip(oneLine(event.command), 60)} ${event.exitCode === 0 && !event.timedOut ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}${event.before === "failed" ? ", and was failing before it" : ""}, ${(event.durationMs / 1000).toFixed(1)} s`,
+        text: `  the harness tried ${event.taskId} at a desk: ${clip(oneLine(event.command), 60)} ${event.exitCode === 0 && !event.timedOut ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}${event.before === "failed" ? ", and was failing before it" : ""}, ${(event.durationMs / 1000).toFixed(1)} s${(event.asBefore ?? []).length > 0 ? `, with ${clip((event.asBefore ?? []).map(oneLine).join(", "), 100)} as before the run` : ""}${(event.leftOut ?? []).length > 0 ? `, without ${clip((event.leftOut ?? []).map(oneLine).join(", "), 100)}, which waits for another task` : ""}${(event.unfinished ?? []).length > 0 ? `, and ${clip((event.unfinished ?? []).map(oneLine).join(", "), 100)} waits for another task` : ""}`,
+      };
+    case "update.tried":
+      // Nothing else has been changed there, so a test that holds the change fails. That is what is hoped for.
+      return {
+        text: `  the harness ran ${clip(oneLine(event.file), 100)}, as QA changed it, on the project as it was: ${event.timedOut || event.exitCode === null ? "it came to no answer" : event.exitCode === 0 ? "it passes there, so it shows nothing new" : "it fails there, as it should"}, ${(event.durationMs / 1000).toFixed(1)} s`,
       };
     case "commit.made":
       return { text: `  recorded as ${event.sha.slice(0, 7)} on ${oneLine(event.branch)}: ${clip(oneLine(event.message), 120)}` };
@@ -570,7 +582,7 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     case "wiki.consulted":
       return { text: `  the team was handed ${plural(event.pages.length, "page")} of the wiki` };
     case "approval.requested":
-      return { text: `The plan is ready, and waits for you.${(event.cannotDo ?? 0) > 0 ? " The team says it cannot do part of what was asked." : ""} /plan reads it.`, loud: true };
+      return { text: `The plan is ready, and waits for you.${(event.cannotDo ?? 0) > 0 ? " The team says it cannot do part of what was asked." : ""}${(event.outdated ?? 0) > 0 ? ` It changes tests you have, in ${testFiles(event.outdated ?? 0)}.` : ""} /plan reads it.`, loud: true };
     case "approval.resolved":
       return { text: `  The plan was ${event.approved ? "approved" : "sent back"} by ${oneLine(event.by)}${fromWhere(event.via)}.` };
     case "operator.paused":
@@ -584,7 +596,7 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
       return {
         text:
           event.status === "succeeded"
-            ? `Finished. Every check passed.${(event.cannotDo ?? 0) > 0 ? " Part of what was asked was not done: /plan says which." : ""}`
+            ? `Finished. Every check passed.${(event.cannotDo ?? 0) > 0 ? " Part of what was asked was not done: /plan says which." : ""}${(event.testsChanged ?? 0) > 0 ? ` ${testFiles(event.testsChanged ?? 0)} you already had ${event.testsChanged === 1 ? "was" : "were"} changed for it.` : ""}`
             : `Stopped: ${clip(oneLine(event.reason ?? "it could not go on"), 300)}`,
         loud: true,
       };
@@ -612,6 +624,10 @@ export function readRun(events: readonly RunEvent[]): {
   asks: { id: string; agent: string; server: string; tool: string; arguments: string }[];
   /** What the request asks for that the team said it has no way to do, each with the reason. */
   cannotDo: { asked: string; why: string }[];
+  /** Tests the project has that the plan changes, each with the criterion that contradicts it and why. */
+  outdated: { file: string; tests: string[]; criterion: string; why: string }[];
+  /** Roles left off the team, which only a benchmark does. */
+  without: readonly string[];
   last?: RunEvent;
 } {
   let title = "";
@@ -620,15 +636,26 @@ export function readRun(events: readonly RunEvent[]): {
   let team: { size: "small" | "whole"; by: "harness" | "you"; why: string } | undefined;
   let planWaits = false;
   let cannotDo: { asked: string; why: string }[] = [];
+  let outdated: { file: string; tests: string[]; criterion: string; why: string }[] = [];
+  let without: readonly string[] = [];
   const asks = new Map<string, { id: string; agent: string; server: string; tool: string; arguments: string }>();
   for (const event of events) {
     if (event.type === "run.started") {
       title = event.request.title;
       body = event.request.body;
+      without = event.without ?? [];
     } else if (event.type === "artifact.accepted" && event.kind === "prd") {
       // A model wrote these, and a log can hold anything: only what has the shape is kept.
       const said = (event.artifact as { cannotDo?: unknown } | null)?.cannotDo;
       cannotDo = Array.isArray(said) ? said.flatMap((one: unknown) => (typeof one === "object" && one !== null && typeof (one as { asked?: unknown }).asked === "string" ? [{ asked: (one as { asked: string }).asked, why: String((one as { why?: unknown }).why ?? "") }] : [])) : [];
+    } else if (event.type === "artifact.accepted" && event.kind === "architecture") {
+      const said = (event.artifact as { outdated?: unknown } | null)?.outdated;
+      outdated = Array.isArray(said)
+        ? said.flatMap((one: unknown) => {
+            const { file, tests, criterion, why } = (one ?? {}) as Record<string, unknown>;
+            return typeof file === "string" && Array.isArray(tests) ? [{ file, tests: tests.map(String), criterion: String(criterion ?? ""), why: String(why ?? "") }] : [];
+          })
+        : [];
     } else if (event.type === "artifact.accepted" && event.kind === "task_plan") {
       const tasks = (event.artifact as { tasks?: unknown }).tasks;
       if (Array.isArray(tasks)) plan = tasks as PlanTask[];
@@ -641,7 +668,9 @@ export function readRun(events: readonly RunEvent[]): {
     if (event.type === "run.finished" || event.type === "run.resumed") asks.clear();
   }
   const last = events.at(-1);
-  return { title, body, ...(plan === undefined ? {} : { plan }), ...(team === undefined ? {} : { team }), planWaits, asks: [...asks.values()], cannotDo, ...(last === undefined ? {} : { last }) };
+  // On a team without QA nobody changes them, unless the job is small and its developer does.
+  if (without.includes("qa") && team?.size !== "small") outdated = [];
+  return { title, body, ...(plan === undefined ? {} : { plan }), ...(team === undefined ? {} : { team }), planWaits, asks: [...asks.values()], cannotDo, outdated, without, ...(last === undefined ? {} : { last }) };
 }
 
 /** Where a person gave an answer, when that was not the app itself. */
@@ -1022,7 +1051,10 @@ export class Terminal {
     const run = await this.pick(given);
     const read = readRun(await this.eventsOf(run.id));
     if (read.plan === undefined) return this.note(`"${clip(oneLine(run.title), 60)}" has no plan yet.`);
-    if (this.options.json === true) return this.say(JSON.stringify(read.cannotDo.length > 0 ? { cannotDo: read.cannotDo, tasks: read.plan } : read.plan, null, 2));
+    if (this.options.json === true) {
+      const beside = { ...(read.cannotDo.length > 0 ? { cannotDo: read.cannotDo } : {}), ...(read.outdated.length > 0 ? { outdated: read.outdated } : {}) };
+      return this.say(JSON.stringify(Object.keys(beside).length > 0 ? { ...beside, tasks: read.plan } : read.plan, null, 2));
+    }
     this.say(this.paint.bold(wrap(oneLine(read.title), this.width)));
     if (read.body.trim() !== "") this.note(clip(oneLine(read.body), 400));
     this.say();
@@ -1039,6 +1071,21 @@ export class Terminal {
       // Said before the tasks: it is what a yes to this plan agrees to.
       this.say(wrap("A small job: one developer writes the change and its tests, and a reviewer reads both. The tech lead, the designer and QA sit this one out.", this.width));
       this.say(this.paint.dim(wrap(read.team.by === "you" ? "The short path was asked for when the run was started." : `The harness counted the design to decide: ${clip(oneLine(read.team.why), 200)}.`, this.width)));
+      this.say();
+    }
+    if (read.outdated.length > 0) {
+      // A test that is changed holds the work to something else than it did, so which ones is said before an answer is given.
+      const count = read.outdated.reduce((sum, one) => sum + one.tests.length, 0);
+      const it = count === 1 ? "it" : "them";
+      this.say(
+        this.paint.bold(
+          wrap(`What you asked for contradicts ${plural(count, "test")} the project has. ${read.team?.size === "small" ? `The developer changes ${it} with the code` : `QA brings ${it} up to date before the code is written`}${read.without.includes("reviewer") ? "" : ", and the reviewer reads the change"}.`, this.width),
+        ),
+      );
+      for (const one of read.outdated) {
+        this.say(wrap(`- ${clip(one.tests.map((test) => `"${oneLine(test)}"`).join(", "), 300)} in ${oneLine(one.file)}, by ${oneLine(one.criterion)}`, this.width, "  ").trimStart());
+        if (one.why.trim() !== "") this.say(this.paint.dim(wrap(clip(oneLine(one.why), 300), this.width, "  ")));
+      }
       this.say();
     }
     for (const task of read.plan) {
@@ -1058,7 +1105,9 @@ export class Terminal {
     const short = read.cannotDo.length === 0 ? "" : ` It says it cannot do ${read.cannotDo.length === 1 ? "one thing" : `${read.cannotDo.length} things`} you asked for: /plan says which.`;
     // On a small job a yes gives the work to one developer, tests and all, and that is said where the yes is asked for.
     const who = read.team?.size === "small" ? " It is a small job: one developer writes the change and its tests, and a reviewer reads both." : " The team starts writing code.";
-    if (!(await this.confirm(`Approve the plan of "${clip(oneLine(run.title), 60)}", ${plural(read.plan?.length ?? 0, "task")}?${short}${who}`))) return this.note("Left as it is.");
+    const tests = read.outdated.reduce((sum, one) => sum + one.tests.length, 0);
+    const opens = tests === 0 ? "" : ` It changes ${plural(tests, "test")} you have: /plan says which.`;
+    if (!(await this.confirm(`Approve the plan of "${clip(oneLine(run.title), 60)}", ${plural(read.plan?.length ?? 0, "task")}?${short}${opens}${who}`))) return this.note("Left as it is.");
     await this.post(`/api/runs/${run.id}/approval`, { approved: true });
     this.say("Approved. /watch follows the team.");
   }

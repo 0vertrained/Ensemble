@@ -63,6 +63,7 @@ function makeCase(input: CaseInput): ReviewerCase {
         decisions: [],
         risks: [],
         tests: [],
+      outdated: [],
       },
     },
     task,

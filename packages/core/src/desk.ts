@@ -21,6 +21,36 @@ export interface DeskChange {
   deletes?: readonly string[] | undefined;
 }
 
+const nothing = (): void => undefined;
+
+/**
+ * Keeps each copy of a project whole. Several may be made at once, and while one is, nothing is written to the
+ * project: a desk with half of what has just landed on it would say something about work nobody did.
+ */
+export class Still {
+  private readonly copying = new Set<Promise<void>>();
+  private writing: Promise<void> | undefined;
+
+  /** Copy it, once what is being written has been. Whatever `work` finds of the project stays so until it is done. */
+  async copy<T>(work: () => Promise<T>): Promise<T> {
+    while (this.writing !== undefined) await this.writing;
+    const turn = work();
+    const over = turn.then(nothing, nothing).then(() => void this.copying.delete(over));
+    this.copying.add(over);
+    return turn;
+  }
+
+  /** Write to it, once every copy that was begun is made. One that is asked for meanwhile waits. */
+  async write<T>(work: () => Promise<T>): Promise<T> {
+    while (this.writing !== undefined) await this.writing;
+    const turn = Promise.all(this.copying).then(work);
+    this.writing = turn.then(nothing, nothing).then(() => {
+      this.writing = undefined;
+    });
+    return turn;
+  }
+}
+
 export class Desk {
   private gone = false;
 

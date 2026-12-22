@@ -19,6 +19,7 @@ import { randomBytes } from "node:crypto";
 import { appendFile, mkdir, readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import {
+  PROJECT_TESTS,
   RepoTools,
   SKILL_AFTER_USES,
   Workspace,
@@ -228,6 +229,15 @@ function readLog(text: string): ChatEvent[] {
   return events;
 }
 
+interface ChangedTest {
+  file: string;
+  test: string;
+  change: string;
+}
+
+/** The tests of the project a design or a tech lead's verdict calls out of date. A log from before there was a place for them has none. */
+const outdatedIn = (said: unknown): { file: string; tests: string[]; criterion: string; why: string }[] => (said as { outdated?: { file: string; tests: string[]; criterion: string; why: string }[] } | undefined)?.outdated ?? [];
+
 /** A run as the aide is shown it: what was asked, how it ended, and what the team decided and wrote. */
 export function runDigest(events: readonly RunEvent[]): string {
   const view = projectRun(events);
@@ -244,6 +254,12 @@ export function runDigest(events: readonly RunEvent[]): string {
   if (architecture !== undefined) {
     lines.push(`\n## Architecture\n${architecture.approach ?? ""}\n${(architecture.decisions ?? []).map((d) => `- ${d.title}: ${d.decision} (${d.rationale})`).join("\n")}`);
   }
+  // Every check of a finished run passed, and some of the checks may have been changed for it. The aide has both to tell.
+  const update = latest.get("test_update") as { changed?: ChangedTest[]; stands?: { file: string; test: string; why: string }[] } | undefined;
+  const contradicted = [...outdatedIn(latest.get("architecture")), ...outdatedIn(latest.get("defect_report"))];
+  if (contradicted.length > 0) lines.push(`\n## Tests the project had that the request makes untrue\n${contradicted.map((one) => `- ${one.tests.map((test) => `"${test}"`).join(", ")} in ${one.file}, by ${one.criterion} (${one.why})`).join("\n")}`);
+  if ((update?.changed ?? []).length > 0) lines.push(`\n## What QA changed in them\n${(update?.changed ?? []).map((one) => `- "${one.test}" in ${one.file}: ${one.change}`).join("\n")}`);
+  if ((update?.stands ?? []).length > 0) lines.push(`\n## What QA left as it is\n${(update?.stands ?? []).map((one) => `- "${one.test}" in ${one.file}: ${one.why}`).join("\n")}`);
   const instructed = events.find((event) => event.type === "roles.instructed");
   if (instructed?.type === "roles.instructed") {
     // Which roles, not what they were told: that is the owner's to read on the run's page.
@@ -251,14 +267,17 @@ export function runDigest(events: readonly RunEvent[]): string {
   }
   const sized = events.findLast((event) => event.type === "team.sized");
   if (sized?.type === "team.sized") {
-    lines.push(`\n## Team\n${sized.size === "small" ? "A small job: one developer wrote the change and its tests, and a reviewer read both. No tech lead, designer or QA was asked." : "The whole team."} ${sized.by === "you" ? "The short path was asked for." : `The harness counted the design: ${sized.why}.`}`);
+    // The tech lead and QA are called in after all where a test the project had fails and is not the developer's to change.
+    const calledIn = events.some((event) => event.type === "agent.called" && (event.role === "tech_lead" || event.role === "qa"));
+    const small = `A small job: one developer wrote the change and its tests, and a reviewer read both. ${calledIn ? "The tech lead, and QA if it was needed, were called in once tests the project already had failed." : "No tech lead, designer or QA was asked."}`;
+    lines.push(`\n## Team\n${sized.size === "small" ? small : "The whole team."} ${sized.by === "you" ? "The short path was asked for." : `The harness counted the design: ${sized.why}.`}`);
   }
   // The plan a tech lead wrote, or on a small job the one the harness made from the design.
   const made = events.findLast((event) => event.type === "plan.made");
   const plan = (made?.type === "plan.made" ? made.plan : latest.get("task_plan")) as { tasks?: { id: string; title: string; files: string[] }[] } | undefined;
   if (plan !== undefined) lines.push(`\n## Plan\n${(plan.tasks ?? []).map((t) => `- ${t.id} ${t.title} (${t.files.join(", ")})`).join("\n")}`);
   const rework = events.filter((e) => e.type === "rework.requested");
-  if (rework.length > 0) lines.push(`\n## What was sent back\n${rework.map((e) => (e.type === "rework.requested" ? `- ${e.taskId}, by the ${e.source === "tests" ? "tests" : "reviewer"}: ${e.reasons.join(" ")}` : "")).join("\n")}`);
+  if (rework.length > 0) lines.push(`\n## What was sent back\n${rework.map((e) => (e.type === "rework.requested" ? `- ${e.taskId === PROJECT_TESTS ? "The change to the project's own tests" : e.taskId}, by the ${e.source === "tests" ? "tests" : e.source === "trial" ? "harness, which tried it" : "reviewer"}: ${e.reasons.join(" ")}` : "")).join("\n")}`);
   if (view.testRuns.length > 0) lines.push(`\n## Test runs\n${view.testRuns.map((t, i) => `- run ${i + 1}: ${t.passed ? "passed" : "failed"}`).join("\n")}`);
   if (view.filesWritten.length > 0) lines.push(`\n## Files written\n${view.filesWritten.map((f) => `- ${f}`).join("\n")}`);
   const release = latest.get("release_note") as { summary?: string; risks?: string[] } | undefined;

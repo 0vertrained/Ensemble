@@ -251,6 +251,7 @@ describe("a message when something needs the owner", () => {
     expect(ended({ kind: "budget", limit: "calls" })).toContain("its limit on model calls");
     expect(ended({ kind: "attempts", agent: "developer-1" })).toContain("an agent ran out of attempts");
     expect(ended({ kind: "review", taskId: "T-1" })).toContain("a task was still not approved when its rounds ran out");
+    expect(ended({ kind: "review", taskId: "tests" })).toContain("the change to tests you already had was still not approved when its rounds ran out");
     expect(ended({ kind: "tests" })).toContain("the tests still failed");
     expect(ended({ kind: "security" })).toContain("the security review blocked the change");
     expect(ended({ kind: "provider", agent: "qa" })).toContain("the model service did not answer");
@@ -273,6 +274,13 @@ describe("a message when something needs the owner", () => {
     expect(messageFor(heard({ type: "run.finished", status: "succeeded", cannotDo: 1 }), true)?.text).toBe(
       '"Add discount codes": the work is done and ready for you to read. Part of what was asked was not done, as the team said before you approved the plan.',
     );
+    // Tests of theirs that the plan changes, and that the finished work did change. How many, and not which.
+    expect(messageFor(heard({ type: "approval.requested", gate: "plan", outdated: 1 }), true)?.text).toBe('"Add discount codes": the team has a plan that changes tests you already have. No code is written until you approve it.');
+    expect(messageFor(heard({ type: "approval.requested", gate: "plan", outdated: 1, cannotDo: 1 }), true)?.text).toBe(
+      '"Add discount codes": the team has a plan that changes tests you already have, and says it cannot do part of what was asked. No code is written until you approve it.',
+    );
+    expect(messageFor(heard({ type: "run.finished", status: "succeeded", testsChanged: 1 }), true)?.text).toBe('"Add discount codes": the work is done and ready for you to read. It changed one test file you already had.');
+    expect(messageFor(heard({ type: "run.finished", status: "succeeded", testsChanged: 2 }), true)?.text).toContain("It changed 2 test files you already had.");
     // A long title is cut, and everything else that happens in a run is let go.
     expect(messageFor(heard({ type: "approval.requested", gate: "plan" }, "x".repeat(200)), true)?.text).toContain(`"${"x".repeat(79)}…"`);
     expect(messageFor(heard({ type: "stage.started", stage: "planning" }), true)).toBeUndefined();

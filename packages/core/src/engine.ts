@@ -2,7 +2,7 @@
  * The orchestrator. The process is a fixed pipeline written in code:
  *
  *   requirements -> architecture -> design? -> planning -> [you approve]
- *     -> implementation (parallel, each change reviewed)
+ *     -> implementation (tests the design makes untrue first, then the code, in parallel, each change reviewed)
  *     -> verification (real tests, defects routed back to their owners)
  *     -> security -> release
  *
@@ -17,24 +17,47 @@ import type {
   ArtifactKind,
   Change,
   ChangeSet,
+  DefectReport,
   DesignSpec,
   FileWrite,
+  OutdatedTests,
   Prd,
   ReleaseNote,
+  Review,
   Task,
   TaskPlan,
   TestReport,
   TestSuite,
+  TestUpdate,
 } from "./artifacts.js";
 import { BudgetTracker, type BudgetLimits, type ModelPrice } from "./budget.js";
-import { json, LEFT_OUT, renderFiles, requirementSections, reviewCall, specSections, type Spec } from "./calls.js";
+import {
+  changedLines,
+  json,
+  LEFT_OUT,
+  lined,
+  listed,
+  named,
+  PROJECT_TESTS,
+  renderFiles,
+  requirementSections,
+  reviewCall,
+  specSections,
+  standsLines,
+  testUpdateCall,
+  testUpdateReviewCall,
+  type Opened,
+  type Spec,
+  type UpdateTrial,
+} from "./calls.js";
 import { quoted, unheldValues, unprovenValues } from "./coverage.js";
-import { Desk, type DeskChange } from "./desk.js";
+import { Desk, Still, type DeskChange } from "./desk.js";
 import { renderChange } from "./diff.js";
 import { resolveChange } from "./edits.js";
 import { RunStopped } from "./errors.js";
 import { MemoryEventStore, Recorder, type EndCause, type EventBody, type EventStore, type RunEvent, type RunStatus, type StageName } from "./events.js";
 import { CodeMap } from "./codemap.js";
+import { filesNamedIn, isCode, missingTests, nameInFile, onlyTakesAway, renderTestFile, switchedOff, testsIn, testsTouched } from "./outdated.js";
 import { computeWaves, planProblems } from "./plan.js";
 import type { Embedder } from "./retrieval.js";
 import { isTestPath, whereTestsGo, type Origin, type PassedOver } from "./project.js";
@@ -42,11 +65,11 @@ import { projectEvent } from "./reading.js";
 import { inert } from "./inert.js";
 import type { Ledger } from "./ledger.js";
 import type { ModelProvider } from "./provider.js";
-import { Replay, resumeTerms, type ResumeOptions, type ResumeTerms } from "./resume.js";
+import { Replay, resumeTerms, type RecordedUpdateTrial, type ResumeOptions, type ResumeTerms } from "./resume.js";
 import { can, cleanInstructions, ROLES, teamOf, type Capability, type ModelTier, type RoleId, type RoleInstructions, type TeamMember } from "./roles.js";
 import { CommandTools, RepoTools, Toolkit, WikiLookup, type ToolBox } from "./tools.js";
 import type { Wiki } from "./wiki.js";
-import { isSensitivePath, type CommandResult, type Workspace } from "./workspace.js";
+import { TEXT_BYTES, isSensitivePath, type CommandResult, type Workspace } from "./workspace.js";
 
 export interface TeamConfig {
   /** How many developer agents work in parallel. */
@@ -177,6 +200,12 @@ const teamByDefault = (): TeamConfig["team"] => {
 /** The files a design changes, each once: what its components hold and what its contracts are for. Its tests are apart. */
 const sourceFilesOf = (design: Architecture): string[] => [...new Set([...design.components.flatMap((c) => c.files), ...design.interfaces.map((i) => i.file)])];
 
+/** The project's own test files a design says it makes untrue, each once. */
+const outdatedFilesOf = (design: Architecture): string[] => [...new Set((design.outdated ?? []).map((one) => one.file))];
+
+/** The test files a small job's developer writes: the ones that would prove the change, and the ones it makes untrue. */
+const testFilesOf = (design: Architecture): string[] => [...new Set([...(design.tests ?? []), ...outdatedFilesOf(design)])];
+
 export function resolveConfig(input: TeamConfigInput = {}): TeamConfig {
   const config: TeamConfig = {
     ...DEFAULT_CONFIG,
@@ -244,6 +273,19 @@ export interface Trial {
   passed: boolean;
   before: "passed" | "failed";
   outputTail: string;
+  /** Set when this run has brought some of the project's own tests up to date: how the change stands to them. */
+  updated?: {
+    /** Files this change has to make pass, by the plan: no other task that serves what changed in them is left to do. */
+    owed: readonly string[];
+    /** Files put back as they were before the run, because what they expect now is not all done yet. */
+    asBefore: readonly string[];
+    /** Files left out, because they cannot pass in either version before another task has done its part. */
+    leftOut: readonly string[];
+    /** The same, where no other test was there to run without them. What failed is then held against nobody. */
+    unfinished: readonly string[];
+    /** The other tasks that had not landed yet. */
+    open: readonly string[];
+  };
 }
 
 /** How much of a trial's output is put in front of a developer or a reviewer. The end is kept: a failure says why there. */
@@ -252,8 +294,26 @@ const TRIAL_OUTPUT_CHARS = 4_000;
 /** A trial, in a sentence, for whoever is shown it. */
 export function trialSaid(trial: Trial, command: string): string {
   const ran = `The harness put this change on a copy of the project and ran \`${command}\` there.`;
-  if (trial.passed) return `${ran} ${trial.before === "passed" ? "The tests pass with it, as they did before it." : "The tests were failing before the change, and pass with it."}`;
-  return `${ran} ${trial.before === "passed" ? "The tests passed before the change, and fail with it." : "The tests were failing before the change, and still fail with it."}`;
+  const { owed = [], asBefore = [], leftOut = [], unfinished = [], open = [] } = trial.updated ?? {};
+  const were = (files: readonly string[]): string => `${files.join(", ")} ${files.length === 1 ? "was" : "were"} brought up to date for this work`;
+  const them = (files: readonly string[]): string => (files.length === 1 ? "it" : "them");
+  const more = [
+    ...(owed.length === 0
+      ? []
+      : trial.passed
+        ? [`${were(owed)}, and ${owed.length === 1 ? "passes" : "pass"} with this change.`]
+        : [
+            `${were(owed)}, and by the plan this change is what has to make ${them(owed)} pass.`,
+            // Which task serves a criterion is the plan's word, and a plan can leave a task out.
+            ...(open.length === 0 ? [] : [`Where that takes work of ${open.join(", ")}, which ${open.length === 1 ? "has" : "have"} not landed yet, the failure is not this change's.`]),
+          ]),
+    ...(unfinished.length > 0 ? [`${were(unfinished)}, and part of what changed in ${them(unfinished)} is for another task to do, which may be why.`] : []),
+    ...(leftOut.length > 0 ? [`${leftOut.join(", ")} ${leftOut.length === 1 ? "was" : "were"} left out of this run, because ${leftOut.length === 1 ? "it" : "they"} cannot pass before another task has done its part.`] : []),
+    // Said whatever the trial found, or a reader would take the tests to be the ones that are in the project now.
+    ...(asBefore.length > 0 ? [`${were(asBefore)}, and for this ${asBefore.length === 1 ? "it was" : "they were"} put back as before, because what ${asBefore.length === 1 ? "it expects" : "they expect"} now is not all done yet.`] : []),
+  ].map((one) => ` ${one}`);
+  if (trial.passed) return `${ran} ${trial.before === "passed" ? "The tests pass with it, as they did before it." : "The tests were failing before the change, and pass with it."}${more.join("")}`;
+  return `${ran} ${trial.before === "passed" ? "The tests passed before the change, and fail with it." : "The tests were failing before the change, and still fail with it."}${more.join("")}`;
 }
 
 export interface RunOptions {
@@ -358,6 +418,54 @@ export interface RunResult {
   events: RunEvent[];
 }
 
+/** The heading over tests the project had and this work changed, wherever a person or a role reads of them. */
+const TESTS_CHANGED = "Existing tests that were changed";
+/** Most changed test files run on the project as it was, and most of the project's failing test files shown to the tech lead. */
+const UPDATES_TRIED = 6;
+const FAILING_SHOWN = 4;
+
+/** One of the project's own test files that this work changed, and what in it is not as it was. */
+interface ChangedTests {
+  file: string;
+  /** What it held before the run. */
+  was: string;
+  removed: boolean;
+  tests: string[];
+  /** Whether lines its tests share are among what changed. */
+  shared: boolean;
+  /** Lines that came in and keep a test from being run. */
+  off: string[];
+}
+
+/** How far the work is that the test files a run brought up to date were changed for. */
+interface Stand {
+  /** Files that nothing has been done about yet. */
+  waiting: string[];
+  /** Files that some task has done its part for, and some has not. */
+  begun: string[];
+  /** Files that have to pass. */
+  due: string[];
+  /** The tasks that have not landed. */
+  open: string[];
+}
+
+/** What the project's tests did at a desk, and which of the files brought up to date were not run as they are now. */
+interface AtDesk {
+  result: CommandResult;
+  /** Run as they were before the run. */
+  asBefore: string[];
+  /** Not run. */
+  leftOut: string[];
+  /** Run, and failing in either version, with nothing else to run without them. */
+  unfinished: string[];
+}
+
+/** The project's tests, run on a copy of their own: work may land again once it is `copied`. */
+interface Standing {
+  copied: Promise<unknown>;
+  passed: Promise<boolean>;
+}
+
 /** How long a project's first build may take. It is the one that starts from nothing. */
 const FIRST_BUILD_MS = 900_000;
 
@@ -391,6 +499,19 @@ const REPO_LISTING_LIMIT = 300;
 const SEATS: readonly RoleId[] = ["product_owner", "architect", "designer", "tech_lead", "developer", "reviewer", "qa", "security", "release"];
 /** Most web searches, and most pages read, that are listed for the release note. A run that looked up more has the first of them listed. */
 const OUTSIDE_SHOWN = 12;
+
+/** Whether a test command came to its end and found nothing wrong. */
+const passes = (result: CommandResult): boolean => result.exitCode === 0 && !result.timedOut;
+
+/** QA's change to the project's tests in the shape a developer's has, so that it is applied by the same rules. */
+const asChange = (update: TestUpdate): ChangeSet => ({ taskId: PROJECT_TESTS, summary: "Tests brought up to date", files: [], edits: update.edits, deletes: update.deletes });
+
+/** The tests a list names in each file, by the names they have there. */
+function namesOf(list: readonly { file: string; test: string }[], base: ReadonlyMap<string, string>): Map<string, Set<string>> {
+  const names = new Map<string, Set<string>>();
+  for (const { file, test } of list) names.set(file, (names.get(file) ?? new Set()).add(nameInFile(base.get(file) ?? "", test) ?? test));
+  return names;
+}
 
 export function runTeam(options: RunOptions): Promise<RunResult> {
   return new TeamRun(options).execute();
@@ -471,14 +592,28 @@ class TeamRun {
   private readonly trialsOf = new Map<string, number>();
   /** How many times work has landed. What the project's tests do with nothing new applied is asked once for each. */
   private landings = 0;
-  private standing: { landings: number; passed: Promise<boolean> } | undefined;
+  private stands: (Standing & { landings: number }) | undefined;
+  /** Work lands in the project, and copies of it are made, each without the other in between. */
+  private readonly still = new Still();
   /** Every file the run has written or removed, for the commit that catches up what an interruption left out. */
   private readonly landed = { written: new Set<string>(), removed: new Set<string>() };
   private readonly developerOf = new Map<string, string>();
   /** What each task's files held when the task first started, for showing its change as a diff. */
   private readonly beforeTask = new Map<string, Map<string, string>>();
-  /** What each file held before the run touched it; null for a file the run created. */
+  /** What each file of a task held before the run touched it; null for a file the run created. */
   private readonly beforeRun = new Map<string, string | null>();
+  /** Test files the project had that this run has brought up to date, each with what it held before the run. */
+  private readonly updated = new Map<string, string>();
+  /** Every change made to a test the project had, as QA said it, and whether its file fails on the project as it was. */
+  private testChanges: (TestUpdate["changed"][number] & { found?: UpdateTrial["found"] })[] = [];
+  /** Tests that were said to be out of date and that QA left as they are, with its reasons. */
+  private testsLeft: TestUpdate["stands"] = [];
+  /** How many versions of each of the project's test files have been tried on the project as it was. */
+  private readonly updatesTried = new Map<string, number>();
+  /** Whether the project's tests passed before the run had changed anything. */
+  private atStart: Standing | undefined;
+  /** The test files the project had before the run, once they have been asked for. */
+  private testsThere: readonly string[] | undefined;
   /** The project's own instructions for agents, as a section handed to the roles that plan, build and review. */
   private projectRules: ContextSection[] = [];
   /** The wiki pages this run is about, as every role that plans or builds is shown them. */
@@ -622,7 +757,16 @@ class TeamRun {
     if (this.landed.written.size + this.landed.removed.size > 0) await this.record("Work the record had missed", [...this.landed.written], [...this.landed.removed]);
     // Work that got through every check is still not all that was asked when the team said it could not do part of it.
     const cannotDo = status === "succeeded" ? (this.prd?.cannotDo.length ?? 0) : 0;
-    this.recorder.emit({ type: "run.finished", status, ...(reason === undefined ? {} : { reason }), ...(cause === undefined ? {} : { cause }), ...(cannotDo > 0 ? { cannotDo } : {}) });
+    // And "every check passed" is not the whole of it when some of the checks were changed for the work.
+    const testsChanged = status === "succeeded" ? (await this.changedTests()).length : 0;
+    this.recorder.emit({
+      type: "run.finished",
+      status,
+      ...(reason === undefined ? {} : { reason }),
+      ...(cause === undefined ? {} : { cause }),
+      ...(cannotDo > 0 ? { cannotDo } : {}),
+      ...(testsChanged > 0 ? { testsChanged } : {}),
+    });
 
     const result: RunResult = {
       runId: this.recorder.runId,
@@ -640,7 +784,7 @@ class TeamRun {
     if (this.testReport) result.testReport = this.testReport;
     if (this.releaseNote) {
       result.releaseNote = this.releaseNote;
-      if (status === "succeeded") result.pullRequest = this.pullRequest(this.releaseNote);
+      if (status === "succeeded") result.pullRequest = this.pullRequest(this.releaseNote, await this.changedTests());
     }
     return result;
   }
@@ -927,7 +1071,7 @@ class TeamRun {
     const prd = this.must(this.prd);
     const design = this.must(this.architecture);
     const files = sourceFilesOf(design).length;
-    const tests = (design.tests ?? []).length;
+    const tests = testFilesOf(design).length;
     const against: string[] = [];
     if (prd.hasUserInterface) against.push("it has a screen, which the designer specifies");
     if (files > SMALL_FILES) against.push(`its design changes ${files} files`);
@@ -1044,24 +1188,27 @@ class TeamRun {
     return problems;
   }
 
-  /** The single place files reach the workspace. Capability is checked here, in code. */
   /**
-   * Put work that passed its gate into the workspace, and record it. `removed` are files the work takes away.
-   * `commit` says what the commit is called and which task it is for; `gone` are files the caller has already
-   * removed that belong in the same commit.
+   * Put work that passed its gate into the workspace, and record it. This is the single place files reach it,
+   * and capability is checked here, in code. `removed` are files the work takes away. `commit` says what the
+   * commit is called and which task it is for; `gone` are files the caller has already removed that belong in
+   * the same commit. `landed` is called with the files in place and before anyone can copy them.
    */
   private async land(
     role: RoleId,
     agent: string,
     capability: Capability,
     files: readonly FileWrite[],
-    more: { removed?: readonly string[]; gone?: readonly string[]; commit?: { message: string; taskId?: string } } = {},
+    more: { removed?: readonly string[]; gone?: readonly string[]; commit?: { message: string; taskId?: string }; landed?: () => void } = {},
   ): Promise<void> {
     if (!can(role, capability)) throw new Error(`${role} lacks the ${capability} capability`);
     const removed = more.removed ?? [];
-    if (removed.length > 0) await this.workspace.remove(removed);
-    await this.workspace.write(files);
-    this.landings += 1;
+    await this.still.write(async () => {
+      if (removed.length > 0) await this.workspace.remove(removed);
+      await this.workspace.write(files);
+      this.landings += 1;
+      more.landed?.();
+    });
     const paths = files.map((f) => f.path);
     for (const path of paths) {
       this.landed.written.add(path);
@@ -1088,23 +1235,147 @@ class TeamRun {
 
   // ---- desks ---------------------------------------------------------------------------
 
-  /** Whether the project's own tests pass at a desk with nothing new on it, for the work landed so far. Asked once for each landing. */
-  private testsStandBefore(): Promise<boolean> {
-    if (this.standing?.landings !== this.landings) {
-      this.standing = {
-        landings: this.landings,
-        passed: (async () => {
-          const desk = await Desk.open(this.workspace);
-          try {
-            const result = await desk.run(this.config.testCommand, this.config.testTimeoutMs);
-            return result.exitCode === 0 && !result.timedOut;
-          } finally {
-            await desk.dispose();
-          }
-        })(),
-      };
+  /** Work with a desk of its own, which is thrown away when the work is done. */
+  private async atDesk<T>(change: DeskChange, work: (desk: Desk) => Promise<T>): Promise<T> {
+    const desk = await this.still.copy(() => Desk.open(this.workspace, change));
+    try {
+      return await work(desk);
+    } finally {
+      await desk.dispose();
     }
-    return this.standing.passed;
+  }
+
+  /** What puts the project back as it was before the run: what the run changed or took away, and not what it added. */
+  private asItWas(): DeskChange {
+    const files: FileWrite[] = [];
+    const deletes = (this.suite?.files ?? []).map((file) => file.path);
+    for (const [path, content] of [...this.beforeRun, ...this.updated]) {
+      if (content === null) deletes.push(path);
+      else files.push({ path, content });
+    }
+    return { files, deletes };
+  }
+
+  /** Run the project's tests on a copy made now. Only to be asked where nothing lands until it is copied. */
+  private testsOn(change: DeskChange, stand: Stand): Standing {
+    const copied = Desk.open(this.workspace, change);
+    const passed = copied.then(async (desk) => {
+      try {
+        return passes((await this.testAt(desk, stand)).result);
+      } finally {
+        await desk.dispose();
+      }
+    });
+    // A copy that could not be made says nothing about the project, so whoever asks next has another one made.
+    passed.catch(() => {
+      if (this.atStart?.passed === passed) this.atStart = undefined;
+      if (this.stands?.passed === passed) this.stands = undefined;
+    });
+    return { copied, passed };
+  }
+
+  /** The project's tests as they stood before this run had changed anything. Run once. */
+  private stoodAtStart(): Standing {
+    const stood = this.replay?.stood;
+    return (this.atStart ??=
+      stood === undefined ? this.testsOn(this.asItWas(), { waiting: [], begun: [], due: [], open: [] }) : { copied: Promise.resolve(), passed: Promise.resolve(stood) });
+  }
+
+  /** The project's own tests with nothing new applied, for the work landed so far. Run once for each landing. */
+  private testsStandBefore(): Standing {
+    // Until a task has landed, the work landed is at most tests, and those wait for the code.
+    if (this.approved.size === 0) return this.stoodAtStart();
+    if (this.stands?.landings !== this.landings) this.stands = { landings: this.landings, ...this.testsOn({ files: [] }, this.updatesStand()) };
+    return this.stands;
+  }
+
+  /**
+   * How far the work is that each test file this run has brought up to date was changed for, counting the task
+   * being tried as done. Nothing has been done yet about the ones that wait. Of the ones begun, some task that
+   * serves what changed in them has landed and some has not. The rest have to pass.
+   */
+  private updatesStand(trying?: Task): Stand {
+    const { tasks } = this.must(this.plan);
+    const isDone = (task: Task): boolean => task.id === trying?.id || this.approved.has(task.id);
+    const stand: Stand = { waiting: [], begun: [], due: [], open: tasks.filter((task) => !isDone(task)).map((task) => task.id) };
+    for (const path of this.updated.keys()) {
+      const serving = tasks.filter((task) => this.serves(task, path));
+      const done = serving.filter(isDone).length;
+      (done === serving.length ? stand.due : done === 0 ? stand.waiting : stand.begun).push(path);
+    }
+    return stand;
+  }
+
+  /** The tests brought up to date for this work, for a developer: what they expect now, and which of them its change has to make pass. */
+  private updatesSection(task: Task): ContextSection {
+    const { waiting, begun, due, open } = this.updatesStand(task);
+    const mine = due.filter((path) => this.serves(task, path));
+    const others = [...waiting, ...begun];
+    return {
+      title: "Tests of the project's own that were brought up to date for this work",
+      body: [
+        "QA changed them to expect what the requirements say. They are in the project now, where you can read them.",
+        changedLines(this.testChanges),
+        ...(mine.length > 0 ? [`By the plan, your change is what has to make ${mine.join(", ")} pass.${open.length > 0 ? " Where that takes work that is not your task's, say so in your summary." : ""}`] : []),
+        ...(others.length > 0 ? [`${others.join(", ")} may go on failing after your change: the rest of what ${others.length === 1 ? "it expects" : "they expect"} is for another task to do.`] : []),
+      ].join("\n"),
+    };
+  }
+
+  /** Whether a task serves a criterion that a test file was brought up to date with. */
+  private serves(task: Task, path: string): boolean {
+    return this.testChanges.some((one) => one.file === path && task.criteria.includes(one.criterion));
+  }
+
+  /**
+   * Run the project's tests at a desk, holding the work to each test this run has brought up to date only as far
+   * as it can be. One that waits is put back as it was before the run, so that whatever fails is something the
+   * work broke. One that is begun may hold in either version, so both are tried. Where neither does, the rest are
+   * run without it, or whatever else the work broke would be put down to it. `stand` is how far the work was when
+   * the desk was copied. The desk is left with the tests as the project has them now.
+   */
+  private async testAt(desk: Desk, { waiting, begun }: Stand): Promise<AtDesk> {
+    const run = (): Promise<CommandResult> => desk.run(this.config.testCommand, this.config.testTimeoutMs);
+    const putBack = (paths: readonly string[]): Promise<void> => desk.put({ files: paths.map((path) => ({ path, content: this.updated.get(path) ?? "" })) });
+    if (waiting.length > 0) await putBack(waiting);
+    let found: AtDesk = { result: await run(), asBefore: waiting, leftOut: [], unfinished: [] };
+    let moved = [...waiting, ...begun];
+    if (begun.length > 0 && !passes(found.result)) {
+      await putBack(begun);
+      const again = await run();
+      const without = passes(again) ? [] : await this.restingOn(begun);
+      if (passes(again)) found = { ...found, result: again, asBefore: moved };
+      else if (without.length === 0) found = { ...found, unfinished: begun };
+      else {
+        await desk.put({ files: [], deletes: without });
+        found = { result: await run(), asBefore: waiting.filter((path) => !without.includes(path)), leftOut: without, unfinished: [] };
+        moved = [...new Set([...moved, ...without])];
+      }
+    }
+    if (moved.length > 0) {
+      const files = await this.existingFiles(moved);
+      await desk.put({ files, deletes: moved.filter((path) => !files.some((file) => file.path === path)) });
+    }
+    return found;
+  }
+
+  /**
+   * The test files to leave out while these are not done with: those of these that hold tests, and for any other,
+   * such as the text a result is compared with, the tests that go by it. Those give its name, or its name without
+   * the ending, as a helper is imported and as a snapshot is called after its test. None where that would leave no
+   * test to run, and none where no test can be told to go by one of them.
+   */
+  private async restingOn(paths: readonly string[]): Promise<string[]> {
+    const tests = (await this.existingFiles([...new Set([...this.projectTests(), ...paths])].filter(isCode))).filter((file) => testsIn(file.content).length > 0);
+    const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
+    const goBy = paths.map((path) => {
+      if (tests.some((test) => test.path === path)) return [path];
+      const stem = nameOf(path).replace(/\.[^.]+$/, "");
+      const named = tests.filter((test) => test.content.includes(nameOf(path)));
+      return (named.length > 0 || stem.length <= 3 ? named : tests.filter((test) => nameOf(test.path) === stem || test.content.includes(stem))).map((test) => test.path);
+    });
+    const rest = [...new Set(goBy.flat())];
+    return rest.length < tests.length && goBy.every((some) => some.length > 0) ? rest : [];
   }
 
   /**
@@ -1119,25 +1390,39 @@ class TeamRun {
     if (!this.config.trial) return undefined;
     const round = (this.trialsOf.get(task.id) ?? 0) + 1;
     this.trialsOf.set(task.id, round);
-    let result: CommandResult;
-    let before: "passed" | "failed";
+    const mine = (paths: readonly string[]): string[] => paths.filter((path) => this.serves(task, path));
+    let stand = this.updatesStand(task);
     // A trial the log already holds is not made again: what it found is what the run went on from.
-    const recorded = this.replay?.trial(task.id);
-    if (recorded !== undefined) {
-      ({ before, ...result } = recorded);
-    } else {
+    let found = this.replay?.trial(task.id);
+    if (found === undefined) {
       try {
-        before = (await this.testsStandBefore()) ? "passed" : "failed";
-        const desk = await Desk.open(this.workspace, { files: change.files, deletes: change.deletes });
-        await this.desks.get(task.id)?.dispose();
-        this.desks.set(task.id, desk);
-        result = await desk.run(this.config.testCommand, this.config.testTimeoutMs);
+        // The last one goes first. Two copies of a project at a time are enough.
+        await this.clearDesk(task.id);
+        // What the change is tried with, and what its trial is compared with, are the project at one moment.
+        const opened = await this.still.copy(async () => {
+          const at = this.updatesStand(task);
+          const { copied, passed } = this.testsStandBefore();
+          const [desk] = await Promise.allSettled([Desk.open(this.workspace, { files: change.files, deletes: change.deletes }), copied]);
+          if (desk.status === "rejected") throw desk.reason;
+          return { desk: desk.value, stand: at, passed };
+        });
+        this.desks.set(task.id, opened.desk);
+        stand = opened.stand;
+        const before = (await opened.passed) ? "passed" : "failed";
+        const { result, asBefore, leftOut, unfinished } = await this.testAt(opened.desk, stand);
+        found = { ...result, before, ...(asBefore.length > 0 ? { asBefore } : {}), ...(leftOut.length > 0 ? { leftOut } : {}), ...(unfinished.length > 0 ? { unfinished } : {}) };
       } catch {
         return undefined;
       }
     }
-    this.emit({ type: "trial.ran", taskId: task.id, agent, round, command: this.config.testCommand, ...result, before });
-    return { passed: result.exitCode === 0 && !result.timedOut, before, outputTail: result.outputTail };
+    this.emit({ type: "trial.ran", taskId: task.id, agent, round, command: this.config.testCommand, ...found });
+    const { asBefore = [], leftOut = [], unfinished = [] } = found;
+    return {
+      passed: passes(found),
+      before: found.before,
+      outputTail: found.outputTail,
+      ...(this.updated.size > 0 ? { updated: { owed: mine(stand.due), asBefore, leftOut, unfinished, open: stand.open } } : {}),
+    };
   }
 
   /** The desk a task's developer runs its commands at: the one its change was last tried at, or a new one holding what it has written so far. */
@@ -1148,7 +1433,7 @@ class TeamRun {
       desk: async () => {
         let desk = this.desks.get(task.id);
         if (desk === undefined) {
-          desk = await Desk.open(this.workspace, soFar());
+          desk = await this.still.copy(() => Desk.open(this.workspace, soFar()));
           this.desks.set(task.id, desk);
         }
         return desk.workspace;
@@ -1198,6 +1483,8 @@ class TeamRun {
   }
 
   private async architect(): Promise<void> {
+    // Asked only where somebody can bring a test up to date: QA, or the developer of a small job.
+    const asksForOutdated = this.projectTests().length > 0 && (!this.lacks("qa") || this.config.team !== "whole");
     this.architecture = await this.agents.produce({
       role: "architect",
       agent: "architect",
@@ -1210,6 +1497,14 @@ class TeamRun {
             `In tests, name the test files that would prove this change: the ones that are there and need ` +
             `changing, or new ones where this project's tests live. A job that turns out small goes to one ` +
             `developer, who writes those tests with the change. `) +
+        (!asksForOutdated
+          ? ""
+          : `The project has tests already, and they say what has to keep working. In outdated, name the ones an ` +
+            `acceptance criterion makes untrue: the file, the names of the tests, the criterion, and what they ` +
+            `expect that will no longer hold. No other test that is there now is opened for change before the ` +
+            `code is written, and the owner reads your list first. Search the tests for what this change alters, ` +
+            `and read what you find. A test that would go on passing is not outdated, and neither is one that ` +
+            `would fail only because something was broken. Leave outdated empty when no criterion contradicts a test. `) +
         `A value the ` +
         `requirements give in quotes is exact. Design the change so that the result has that value where the ` +
         `criterion says so, and do not take the value from somewhere it could come out different, such as the ` +
@@ -1231,11 +1526,13 @@ class TeamRun {
       ],
       ...this.kit("architect", this.tools),
       // A contract for a file the architect never opened is a guess, and QA writes its tests from contracts.
+      // And a test nobody opened cannot be said to expect the wrong thing.
       ground: (a) => {
-        const named = new Set(sourceFilesOf(a));
+        const named = new Set([...sourceFilesOf(a), ...outdatedFilesOf(a)]);
         return this.startFiles.filter((p) => named.has(p));
       },
-      validate: (a) => [
+      validate: async (a) => [
+        ...(await this.outdatedProblems(a.outdated, "or leave it out")),
         ...this.pathProblems(sourceFilesOf(a), "source"),
         // The tests it names are tests by where this project keeps them, and none is a file no agent may write.
         ...(this.config.team === "whole"
@@ -1264,7 +1561,7 @@ class TeamRun {
       // A job this small is not split, so there is nothing for a tech lead to decide: the design is the one task.
       // A team without a tech lead has nobody to split it either. Its tests are only the task's own on a small job.
       const design = this.must(this.architecture);
-      const files = [...new Set([...sourceFilesOf(design), ...(this.small ? (design.tests ?? []) : [])])];
+      const files = [...new Set([...sourceFilesOf(design), ...(this.small ? testFilesOf(design) : [])])];
       this.plan = {
         tasks: [{ id: "T-1", title: prd.title, description: design.approach, files, dependsOn: [], criteria: prd.acceptanceCriteria.map((c) => c.id) }],
       };
@@ -1279,6 +1576,11 @@ class TeamRun {
         `Split the work into tasks numbered T-1, T-2, and so on. ${this.config.developers} developers work in ` +
         `parallel, so keep tasks independent where the design allows it. Do not create tasks for writing tests ` +
         `and do not list any ${this.config.testFiles.length === 0 ? `file under ${this.config.testDir}` : `test file (tests live ${whereTestsGo(this.tests)})`}: QA writes every test after implementation. ` +
+        (this.foreseen().length > 0
+          ? `The tests the design lists in outdated are QA's as well: it brings them up to date before any task starts. ` +
+            `Give the criterion such a test is listed with to every task whose work the test needs to pass, because the ` +
+            `harness holds the last of those tasks to it. `
+          : "") +
         `A task's files are every file it creates, changes, removes or renames: a file to be removed is listed ` +
         `under the name it has now, and one to be renamed under both names.` +
         this.wikiNote(),
@@ -1296,7 +1598,8 @@ class TeamRun {
   /** Put the plan to whoever approves it, and go on only with their yes. */
   private async askForPlan(prd: Prd): Promise<void> {
     if (!this.config.requirePlanApproval) return;
-    this.emit({ type: "approval.requested", gate: "plan", ...(prd.cannotDo.length > 0 ? { cannotDo: prd.cannotDo.length } : {}) });
+    const outdated = this.foreseen().length > 0 || this.small ? outdatedFilesOf(this.must(this.architecture)).length : 0;
+    this.emit({ type: "approval.requested", gate: "plan", ...(prd.cannotDo.length > 0 ? { cannotDo: prd.cannotDo.length } : {}), ...(outdated > 0 ? { outdated } : {}) });
     // A person may take as long as they like, and the run may be stopped while it waits. Stopping is not an
     // answer: the plan stays unanswered, so a run that is continued asks for it again.
     const decision =
@@ -1332,6 +1635,9 @@ class TeamRun {
   }
 
   private async implementation(): Promise<void> {
+    // Tests the design makes untrue come first, so that the code is written to them and tried against them.
+    const foreseen = this.foreseen();
+    if (foreseen.length > 0) await this.updateTests(foreseen, "architect");
     const waves = this.must(computeWaves(this.must(this.plan)) ?? undefined);
     // In a run that is being continued, a task that had gone to a developer goes back to the same one.
     const seat = (task: Task): number | undefined => {
@@ -1421,6 +1727,9 @@ class TeamRun {
     const commands = this.commandsFor(task, soFar);
     // On a small job the task's files hold its tests as well, and its developer writes them.
     const ownTests = this.small ? task.files.filter((file) => isTestPath(this.tests, file)) : [];
+    const wasThere = before;
+    // Tests that were there before the run and that its developer has been asked about once.
+    const asked = new Set<string>();
 
     try {
       for (;;) {
@@ -1433,6 +1742,7 @@ class TeamRun {
           ),
         );
         if (upstream.length > 0) context.push({ title: "Code your task depends on", body: renderFiles(upstream) });
+        if (this.testChanges.length > 0) context.push(this.updatesSection(task));
         if (base.size > 0) {
           context.push({
             title: reworking ? "Your previous version" : "Current contents of your files",
@@ -1500,7 +1810,9 @@ class TeamRun {
                   `would: a test that computes its expectation as the code computes its answer passes whatever the ` +
                   `code does.` +
                   (ownTests.some((file) => base.has(file))
-                    ? ` Write them the way the tests already there are written, and keep the ones that still hold.`
+                    ? ` Write them the way the tests already there are written, and keep the ones that still hold: they ` +
+                      `say what has to keep working.` +
+                      ((this.must(this.architecture).outdated ?? []).length > 0 ? ` The ones the design lists in outdated expect what a criterion changes. Make each expect what the criterion says.` : "")
                     : this.config.testStyle === ""
                       ? ""
                       : ` Write them the way this project's tests are run: ${this.config.testStyle}.`)
@@ -1524,7 +1836,10 @@ class TeamRun {
                   const now = new Map(base);
                   for (const file of resolved.change.files) now.set(file.path, file.content);
                   for (const path of resolved.change.deletes ?? []) now.delete(path);
-                  return unprovenValues(this.must(this.prd).acceptanceCriteria, ownTests.flatMap((path) => (now.has(path) ? [{ content: now.get(path) as string }] : [])));
+                  return [
+                    ...unprovenValues(this.must(this.prd).acceptanceCriteria, ownTests.flatMap((path) => (now.has(path) ? [{ content: now.get(path) as string }] : []))),
+                    ...this.testsAltered(ownTests, wasThere, now, asked),
+                  ];
                 },
               }),
           ...this.kit("developer", this.tools, commands),
@@ -1545,9 +1860,9 @@ class TeamRun {
         if (removed.size > 0) change.deletes = [...removed];
 
         // A reopened task is there to make failing tests pass, so for it a trial that still fails is its own
-        // failure. For any other, only tests the change itself broke are.
+        // failure. For any other, only tests the change itself broke are, and not what waits for another task.
         const trial = await this.tryChange(task, agent, change);
-        const failedIt = trial !== undefined && !trial.passed && (trial.before === "passed" || reopenedFor.length > 0);
+        const failedIt = trial !== undefined && !trial.passed && (trial.updated?.unfinished ?? []).length === 0 && (trial.before === "passed" || reopenedFor.length > 0);
         if (trial !== undefined && failedIt && trialRound < this.config.limits.trialRounds) {
           trialRound += 1;
           fromTrial = trial;
@@ -1567,8 +1882,8 @@ class TeamRun {
           await this.land("developer", agent, "workspace.write", change.files, {
             removed: change.deletes ?? [],
             commit: { message: `${task.id}: ${task.title}\n\n${change.summary}`, taskId: task.id },
+            landed: () => void this.approved.set(task.id, change),
           });
-          this.approved.set(task.id, change);
         };
         // A team without a reviewer lands a change once its trial is over: nobody reads it first.
         if (this.lacks("reviewer")) return await landIt();
@@ -1585,24 +1900,8 @@ class TeamRun {
           }),
           ...this.withTools(),
         });
-        // Only a defect stops a change. A reviewer that asks for changes but lists nothing above minor has
-        // stated a preference, and a preference does not send work back.
-        const blocking = review.findings.filter((f) => f.severity !== "minor");
-        const passed = review.verdict === "approve" || blocking.length === 0;
-        this.emit({
-          type: "gate.evaluated",
-          gate: "review",
-          subject: task.id,
-          passed,
-          detail:
-            review.verdict === "approve"
-              ? "approved"
-              : passed
-                ? `approved: ${review.findings.length} minor finding(s) noted, none blocking`
-                : `${blocking.length} finding(s)`,
-        });
-
-        if (passed) return await landIt();
+        const blocking = this.heed(review, task.id);
+        if (blocking.length === 0) return await landIt();
         if (reviewRound >= this.config.limits.reviewRounds) {
           throw new RunStopped(
             "escalated",
@@ -1611,7 +1910,7 @@ class TeamRun {
           );
         }
         reviewRound += 1;
-        fromReview = blocking.map((f) => `[${f.severity}]${f.file ? ` ${f.file}:` : ""} ${f.comment}`);
+        fromReview = blocking;
         earlierFindings.push(fromReview);
         reworking = true;
         this.emit({
@@ -1626,6 +1925,361 @@ class TeamRun {
       // Landed or not, the task's turn is over, and its desk goes with it.
       await this.clearDesk(task.id);
     }
+  }
+
+  /** Put a review's verdict in the log, and give back the findings that send the work back. There are none when it passes. */
+  private heed(review: Review, subject: string): string[] {
+    // Only a defect stops a change. A reviewer that asks for changes but lists nothing above minor has
+    // stated a preference, and a preference does not send work back.
+    const blocking = review.findings.filter((f) => f.severity !== "minor");
+    const passed = review.verdict === "approve" || blocking.length === 0;
+    this.emit({
+      type: "gate.evaluated",
+      gate: "review",
+      subject,
+      passed,
+      detail:
+        review.verdict === "approve"
+          ? "approved"
+          : passed
+            ? `approved: ${review.findings.length} minor finding(s) noted, none blocking`
+            : `${blocking.length} finding(s)`,
+    });
+    return passed ? [] : blocking.map((f) => `[${f.severity}]${f.file ? ` ${f.file}:` : ""} ${f.comment}`);
+  }
+
+  // ---- the project's own tests ---------------------------------------------------------
+
+  /** The test files the project had before the run. */
+  private projectTests(): readonly string[] {
+    return (this.testsThere ??= this.startFiles.filter((path) => isTestPath(this.tests, path)));
+  }
+
+  /**
+   * The tests the design says are out of date, where QA is to bring them up to date before the code is written.
+   * On a small job that is its developer's to do, with the change.
+   */
+  private foreseen(): readonly OutdatedTests[] {
+    return this.small || this.lacks("qa") ? [] : (this.must(this.architecture).outdated ?? []);
+  }
+
+  /**
+   * What is wrong with calling these tests out of date, as far as it can be looked up: the file is one of the
+   * tests the project had, it has tests of those names, and there is such a criterion. Whether the criterion
+   * contradicts them is for the roles to judge.
+   */
+  private async outdatedProblems(outdated: readonly OutdatedTests[], otherwise: string): Promise<string[]> {
+    const problems: string[] = [];
+    const criteria = this.must(this.prd).acceptanceCriteria.map((c) => c.id);
+    for (const { file, tests, criterion } of outdated) {
+      if (!this.projectTests().includes(file)) {
+        problems.push(`outdated names ${file}, which is not a test file the project had before this work. Name one that is, ${otherwise}.`);
+        continue;
+      }
+      problems.push(...this.pathProblems([file], "both"));
+      if (!criteria.includes(criterion)) problems.push(`outdated says ${criterion} makes tests in ${file} untrue, and there is no such criterion. The criteria are ${criteria.join(", ")}.`);
+      const content = await this.workspace.read(file);
+      if (content === null) {
+        problems.push(`outdated names ${file}, which is no longer there. Take it out.`);
+        continue;
+      }
+      // A run that is continued starts from what the project held, and nothing this long is kept of it.
+      if (Buffer.byteLength(content) > TEXT_BYTES) {
+        problems.push(`outdated names ${file}, which is too long a file to be changed here: it has more than ${TEXT_BYTES.toLocaleString("en-US")} bytes. Take it out.`);
+        continue;
+      }
+      const unknown = tests.filter((test) => nameInFile(content, test) === undefined);
+      if (unknown.length === 0) continue;
+      problems.push(`${file} has no test called ${named(unknown)}. Give each name as it is written in the file. It has ${listed(testsIn(content).map(({ name }) => name), 30)}.`);
+    }
+    return problems;
+  }
+
+  /**
+   * QA brings tests the project already had up to date: those the architect or the tech lead said a criterion
+   * makes untrue, and no others. What they hold is what the project relies on, so the change passes three
+   * things before it lands. The harness checks that every test that goes or changes is answered for. It runs
+   * each changed file on the project as it was before the run, where a test that holds the change fails. And
+   * the reviewer holds each changed test to the criterion named for it.
+   *
+   * Whoever named a test may be mistaken, and QA may leave it as it is and say why. Nothing lands then.
+   */
+  private async updateTests(outdated: readonly OutdatedTests[], by: Opened["by"]): Promise<void> {
+    const files = await this.existingFiles([...new Set(outdated.map((one) => one.file))]);
+    const base = new Map(files.map((file) => [file.path, file.content]));
+    const opened: Opened[] = outdated.map((one) => ({ ...one, tests: [...new Set(one.tests.map((test) => nameInFile(base.get(one.file) ?? "", test) ?? test))], by }));
+    let previous: TestUpdate | undefined;
+    let idle: string[] = [];
+    let toldIdle = false;
+    let fromReview: string[] = [];
+    const earlierFindings: string[][] = [];
+    for (;;) {
+      const call = testUpdateCall(this.spec(), opened, files, {
+        also: [...this.projectRules, ...this.wikiPages],
+        tried: this.config.trial,
+        ...(previous === undefined ? {} : { previous }),
+        idle,
+        fromReview,
+      });
+      const update = await this.agents.produce({
+        ...call,
+        instructions: `${call.instructions}${this.wikiNote()}`,
+        ...this.kit("qa", this.qaTools),
+        validate: (u) => this.updateProblems(u, opened, base),
+        insist: (u) => this.updateDoubts(u, base),
+      });
+      previous = update;
+      const resolved = resolveChange(asChange(update), base);
+      if (!resolved.ok) throw new Error(`a change to the project's tests passed validation but could not be applied: ${resolved.problems.join("; ")}`);
+      const change = { files: resolved.change.files, deletes: resolved.change.deletes ?? [] };
+      const landIt = async (trials: readonly UpdateTrial[]): Promise<void> => {
+        this.testsLeft.push(...update.stands);
+        if (change.files.length + change.deletes.length === 0) return;
+        for (const path of [...change.files.map((file) => file.path), ...change.deletes]) if (!this.updated.has(path)) this.updated.set(path, base.get(path) ?? "");
+        // A test changed twice is said once, as it was changed last.
+        this.testChanges = [
+          ...this.testChanges.filter((one) => !update.changed.some((now) => now.file === one.file && now.test === one.test)),
+          ...update.changed.map((one) => {
+            const found = trials.find((trial) => trial.file === one.file)?.found;
+            return found === undefined ? one : { ...one, found };
+          }),
+        ];
+        const criteria = [...new Set(update.changed.map((one) => one.criterion))].join(", ");
+        await this.land("qa", "qa", "tests.write", change.files, {
+          removed: change.deletes,
+          commit: { message: `Bring existing tests up to date with ${criteria}\n\n${changedLines(update.changed)}` },
+        });
+      };
+      if (change.files.length + change.deletes.length === 0) return await landIt([]);
+
+      const trials = await this.tryUpdate(change.files, base);
+      idle = trials.filter((trial) => trial.found === "passes").map((trial) => trial.file);
+      if (idle.length > 0 && !toldIdle) {
+        toldIdle = true;
+        this.emit({ type: "rework.requested", taskId: PROJECT_TESTS, source: "trial", round: 1, reasons: idle.map((file) => `${file} passes on the project as it was before this work, so it does not hold the change`) });
+        continue;
+      }
+      if (this.lacks("reviewer")) return await landIt(trials);
+
+      const review = await this.agents.produce({
+        ...testUpdateReviewCall(this.spec(), opened, update, { ...change, before: base }, {
+          codeLanded: this.approved.size > 0,
+          inRepository: this.tools !== undefined,
+          trials,
+          earlierFindings,
+          ...(this.projectRules[0] === undefined ? {} : { rules: this.projectRules[0] }),
+        }),
+        ...this.withTools(),
+      });
+      const blocking = this.heed(review, PROJECT_TESTS);
+      if (blocking.length === 0) return await landIt(trials);
+      if (earlierFindings.length >= this.config.limits.reviewRounds) {
+        throw new RunStopped("escalated", `the change to the project's own tests was still not approved after ${this.config.limits.reviewRounds} rework round(s)`, { kind: "review", taskId: PROJECT_TESTS });
+      }
+      fromReview = blocking;
+      earlierFindings.push(blocking);
+      this.emit({ type: "rework.requested", taskId: PROJECT_TESTS, source: "review", round: earlierFindings.length, reasons: blocking });
+    }
+  }
+
+  /** What is wrong with QA's change to the project's own tests, as far as it can be told without judging what they mean. */
+  private updateProblems(update: TestUpdate, opened: readonly Opened[], base: ReadonlyMap<string, string>): string[] {
+    const touched = new Set([...update.edits.map((edit) => edit.path), ...update.deletes]);
+    const strangers = [...new Set([...touched, ...[...update.changed, ...update.stands].map((one) => one.file)])].filter((path) => !base.has(path));
+    if (strangers.length > 0) return [`${strangers.join(", ")} ${strangers.length === 1 ? "was" : "were"} not given to you. Change only ${[...base.keys()].join(", ")}.`];
+    const resolved = resolveChange(asChange(update), base);
+    if (!resolved.ok) return resolved.problems;
+
+    const problems: string[] = [];
+    const criteria = this.must(this.prd).acceptanceCriteria.map((c) => c.id);
+    const nameOf = (file: string, test: string): string | undefined => nameInFile(base.get(file) ?? "", test);
+    const said = namesOf(update.changed, base);
+    const left = namesOf(update.stands, base);
+    for (const { file, test, criterion } of update.changed) {
+      if (nameOf(file, test) === undefined) problems.push(`changed names "${test}", and ${file} has no such test. Give the name it has in the file as it is now, before your change.`);
+      if (!criteria.includes(criterion)) problems.push(`changed gives ${criterion} as the reason for "${test}", and there is no such criterion. The criteria are ${criteria.join(", ")}.`);
+      if (!touched.has(file)) problems.push(`changed says "${test}" in ${file} is changed, and no edit touches that file. Send the edit, or put the test in stands with the reason it needs none.`);
+    }
+    for (const { file, tests } of opened) {
+      const open = tests.filter((test) => said.get(file)?.has(test) !== true && left.get(file)?.has(test) !== true);
+      if (open.length > 0) problems.push(`you were given ${named(open)} in ${file}, and ${open.length === 1 ? "it is" : "they are"} in neither changed nor stands. Say what became of ${open.length === 1 ? "it" : "each"}.`);
+    }
+    for (const path of touched) {
+      if (said.get(path) === undefined) problems.push(`you ${update.deletes.includes(path) ? "remove" : "change"} ${path}, and changed names no test in it. Name each test you change or remove, with the criterion that makes it untrue.`);
+    }
+    // A file that goes as a whole is answered for as one: the reviewer is shown all it held.
+    for (const { path, content } of resolved.change.files) {
+      const gone = missingTests(base.get(path) ?? "", content).filter((name) => said.get(path)?.has(name) !== true);
+      if (gone.length > 0) {
+        problems.push(
+          `${path} no longer has ${listed(gone)} after your edits, and changed does not say so. Put ${gone.length === 1 ? "it" : "them"} back as ${gone.length === 1 ? "it was" : "they were"}, or name ${gone.length === 1 ? "it" : "each"} in changed with the criterion that takes it away or gives it another name.`,
+        );
+      }
+    }
+    return problems;
+  }
+
+  /** What reads wrong in QA's change to the project's own tests. It is put to QA once and no more, because reading text can be mistaken. */
+  private updateDoubts(update: TestUpdate, base: ReadonlyMap<string, string>): string[] {
+    const resolved = resolveChange(asChange(update), base);
+    if (!resolved.ok) return [];
+    const said = namesOf(update.changed, base);
+    const unnamed = (path: string, tests: readonly string[]): string[] => tests.filter((name) => said.get(path)?.has(name) !== true);
+    return [
+      ...(resolved.change.deletes ?? []).flatMap((path) => {
+        const others = unnamed(path, [...new Set(testsIn(base.get(path) ?? "").map(({ name }) => name))]);
+        return others.length === 0
+          ? []
+          : [`you remove ${path}, and ${listed(others, 20)} with it, which changed does not name. Keep the file and take out of it only what a criterion takes away, or name each of them in changed with the criterion that does.`];
+      }),
+      ...resolved.change.files.flatMap(({ path, content }) => {
+        const was = base.get(path) ?? "";
+        // A file that is no code is what a test compares with, and was named for that.
+        if (!isCode(path)) return [];
+        const off = switchedOff(was, content);
+        const { tests, shared } = testsTouched(was, content);
+        const unsaid = unnamed(path, tests);
+        return [
+          ...(off.length === 0 ? [] : [`${path} now has ${lined(off)}, which keeps a test from being run. A test that is not run holds nothing. Make it expect what the criterion says, or take it out where a criterion takes away what it tests.`]),
+          ...(unsaid.length === 0 ? [] : [`your edits change ${listed(unsaid, 20)} in ${path}, and changed does not name ${unsaid.length === 1 ? "it" : "them"}. Leave ${unsaid.length === 1 ? "it as it was" : "them as they were"}, or say in changed what each expects now and which criterion changes that.`]),
+          ...(shared.length === 0 ? [] : [`your edits change what the tests in ${path} share: ${lined(shared)}. Every test there rests on that, the ones no criterion contradicts as well. Leave it as it was, or see that each of them still holds the project to what it did.`]),
+        ];
+      }),
+    ];
+  }
+
+  /**
+   * What a small job's developer does to the tests that were there before the run, in the files that are its own,
+   * and that nobody has said are out of date: those it alters or takes away, those it keeps from being run, and
+   * what they share. Each is put to the developer once: it may have had to change, and the reviewer is shown it.
+   */
+  private testsAltered(paths: readonly string[], before: ReadonlyMap<string, string>, now: ReadonlyMap<string, string>, asked: Set<string>): string[] {
+    return paths.flatMap((path) => {
+      const was = before.get(path);
+      if (was === undefined) return [];
+      const is = now.get(path);
+      const code = isCode(path);
+      const foreseen = (this.must(this.architecture).outdated ?? []).filter((one) => one.file === path).flatMap((one) => one.tests.map((test) => nameInFile(was, test)));
+      const once = (found: readonly string[]): string[] => found.filter((one) => !asked.has(`${path}\n${one}`) && asked.add(`${path}\n${one}`) !== undefined);
+      const touched = testsTouched(was, is ?? "", code);
+      const altered = once(touched.tests.filter((name) => !foreseen.includes(name)));
+      const off = code && is !== undefined ? once(switchedOff(was, is)) : [];
+      // A file that goes is said by its tests. One that holds what a test compares with was named for that test.
+      const shared = (code ? is !== undefined : foreseen.length === 0) ? once(touched.shared) : [];
+      return [
+        ...(altered.length === 0
+          ? []
+          : [
+              `your change alters or removes ${listed(altered, 20)} in ${path}. ${altered.length === 1 ? "It was" : "They were"} there before this work, and ${altered.length === 1 ? "says" : "say"} what has to keep working. ` +
+                `Put back as ${altered.length === 1 ? "it was" : "they were"} whatever no acceptance criterion contradicts. Where one does, keep your change, make the test expect what the criterion says, and name the test and the criterion in your summary.`,
+            ]),
+        ...(off.length === 0 ? [] : [`${path} now has ${lined(off)}, which keeps tests from being run. They were there before this work, and say what has to keep working, which they do only when they are run. Take it out again.`]),
+        ...(shared.length === 0
+          ? []
+          : [
+              `your change alters ${code ? `what the tests in ${path} share` : `what ${path} holds, which the project's tests go by`}: ${lined(shared)}. What was there before this work says what has to keep working, as much as the tests do. ` +
+                `Put back whatever no acceptance criterion contradicts. Where one does, keep your change, and name what you changed and the criterion in your summary.`,
+            ]),
+      ];
+    });
+  }
+
+  /**
+   * Run each changed test file, by itself, on the project as it was before this run. Nothing the requirements
+   * change has been changed there, so a test that holds the change fails. A changed file without a test in it,
+   * such as a helper, goes with each of them, since they may need it. Where there is no test file to run, such a
+   * file is run by itself: it may be what a test compares with.
+   *
+   * Says nothing about a file where that would show nothing: the project's tests did not pass to begin with, the
+   * change only takes tests away, or an earlier change to the same file fails there already.
+   */
+  private async tryUpdate(files: readonly FileWrite[], base: ReadonlyMap<string, string>): Promise<UpdateTrial[]> {
+    if (!this.config.trial) return [];
+    const holdsTests = ({ path, content }: FileWrite): boolean => isCode(path) && testsIn(`${this.updated.get(path) ?? base.get(path) ?? ""}\n${content}`).length > 0;
+    const isNew = (file: FileWrite): boolean => !this.updated.has(file.path);
+    const without = files.filter((file) => !holdsTests(file));
+    const tests = files.filter((file) => holdsTests(file) && isNew(file) && !onlyTakesAway(base.get(file.path) ?? "", file.content));
+    const telling = (tests.length > 0 ? tests : without.filter(isNew)).slice(0, UPDATES_TRIED);
+    // What an earlier update left of such files goes with them as well.
+    const earlier = (await this.existingFiles([...this.updated.keys()].filter((path) => !files.some((file) => file.path === path)))).filter((file) => !holdsTests(file));
+    const along = tests.length > 0 ? [...earlier, ...without] : earlier;
+    const results = new Map<string, RecordedUpdateTrial>();
+    for (const { path } of telling) {
+      const recorded = this.replay?.updateTrial(path);
+      if (recorded !== undefined) results.set(path, recorded);
+    }
+    const untried = telling.filter((file) => !results.has(file.path));
+    // Nobody is at work while QA brings tests up to date, so nothing lands while the project is copied for this.
+    if (untried.length > 0 && (await this.stoodAtStart().passed.catch(() => false))) {
+      await pool(untried, this.config.developers, async (file) => {
+        const { files: were, deletes = [] } = this.asItWas();
+        const now = [...along, file];
+        const isNow = (path: string): boolean => now.some((one) => one.path === path);
+        const change = { files: [...were.filter((one) => !isNow(one.path)), ...now], deletes: deletes.filter((path) => !isNow(path)) };
+        const result = await this.atDesk(change, (desk) => desk.run(this.config.testCommand, this.config.testTimeoutMs));
+        results.set(file.path, { ...result, ...(along.length > 0 ? { along: along.map((one) => one.path) } : {}) });
+        // A file that could not be tried is not held against anyone.
+      }).catch(() => undefined);
+    }
+    return telling.flatMap(({ path }): UpdateTrial[] => {
+      const result = results.get(path);
+      if (result === undefined) return [];
+      const round = (this.updatesTried.get(path) ?? 0) + 1;
+      this.updatesTried.set(path, round);
+      this.emit({ type: "update.tried", file: path, round, command: this.config.testCommand, ...result });
+      const unclear = result.timedOut || result.exitCode === null || result.stoppedFor !== undefined;
+      return [{ file: path, along: result.along ?? [], found: unclear ? "unclear" : result.exitCode === 0 ? "passes" : "fails", output: result.outputTail.trimEnd().slice(-TRIAL_OUTPUT_CHARS) }];
+    });
+  }
+
+  /**
+   * The project's own test files that are not as they were before the run, and what in each is not. What was only
+   * added to a small job's test file is a new test, and no change to one. A file QA was given is always one of them.
+   */
+  private async changedTests(): Promise<ChangedTests[]> {
+    const were = new Map<string, string>(this.updated);
+    for (const [path, was] of this.beforeRun) if (was !== null && isTestPath(this.tests, path)) were.set(path, was);
+    const changed: ChangedTests[] = [];
+    for (const [file, was] of were) {
+      const now = await this.workspace.read(file);
+      if (now === was) continue;
+      const code = isCode(file);
+      const { tests, shared } = testsTouched(was, now ?? "", code);
+      const off = code && now !== null ? switchedOff(was, now) : [];
+      if (this.updated.has(file) || now === null || tests.length + shared.length + off.length > 0) changed.push({ file, was, removed: now === null, tests, shared: shared.length > 0, off });
+    }
+    return changed;
+  }
+
+  /**
+   * The tests of the project's own that this work changed, a line for each, for whoever reads about the work. What
+   * QA said of its change comes first. What the harness finds changed besides is said whether anyone named it or not.
+   */
+  private changedTestLines(changed: readonly ChangedTests[]): string[] {
+    const { outdated = [] } = this.must(this.architecture);
+    return changed.flatMap(({ file, was, removed, tests, shared, off }) => {
+      const byQa = this.updated.has(file);
+      const said = this.testChanges.filter((one) => one.file === file);
+      const names = new Set(said.map((one) => nameInFile(was, one.test) ?? one.test));
+      const others = tests.filter((name) => !names.has(name));
+      // The file was tried as one, so what came of it is said once, after the last of the tests it was tried with.
+      const tried = said.findLastIndex((one) => one.found === "fails");
+      const lines = said.map((one, i) => `- ${file}: ${named([one.test])} (${one.criterion}). ${one.change}${i === tried ? " With the file changed so, the project's tests fail on the project as it was before this work, as they should." : ""}`);
+      if (removed) return [...lines, `- ${file} is gone${others.length > 0 ? `, and ${listed(others, 20)} with it` : ""}.`];
+      if (byQa) {
+        if (others.length > 0) lines.push(`- ${file}: ${listed(others, 20)} changed as well, and QA named no criterion for ${others.length === 1 ? "it" : "them"}.`);
+        if (shared && isCode(file)) lines.push(`- ${file}: what its tests share changed as well.`);
+      } else {
+        for (const name of others.slice(0, 20)) {
+          const why = outdated.find((one) => one.file === file && one.tests.some((test) => nameInFile(was, test) === name));
+          lines.push(`- ${file}: ${named([name])}${why === undefined ? "" : ` (${why.criterion}). ${why.why}`}`);
+        }
+        if (others.length > 20) lines.push(`- ${file}: ${others.length - 20} more`);
+        if (shared) lines.push(`- ${file}: ${isCode(file) ? "what its tests share" : "what it holds"}`);
+      }
+      if (off.length > 0) lines.push(`- ${file} now has ${lined(off)}, which keeps tests from being run.`);
+      return lines;
+    });
   }
 
   /**
@@ -1696,39 +2350,9 @@ class TeamRun {
         continue;
       }
 
-      // QA wrote the tests and has never seen the code, so it is not the one to say which of the two is wrong.
-      const code = await this.landedCode();
-      const triage = await this.agents.produce({
-        role: "tech_lead",
-        agent: "tech-lead",
-        kind: "defect_report",
-        instructions: qa
-          ? 'The test run failed. For each failure decide who owns the fix: the task whose code is wrong, or "qa" ' +
-            "when the test is wrong. A test is wrong when it contradicts the requirements, or when it uses the code " +
-            "in a way the contracts do not describe, such as importing a name that was never specified. Describe " +
-            "the expected and the actual behavior. For a wrong test, say exactly what it should do instead, because " +
-            "QA cannot see the code."
-          : "The test run failed. The tests are the project's own, and nobody on this team writes others, so each " +
-            "failure is owned by the task whose code is wrong. Describe the expected and the actual behavior.",
-        context: [
-          ...this.specSections(),
-          { title: "Task plan", body: json(plan) },
-          { title: "The code", body: renderFiles(code), untrusted: true },
-          ...(this.suite === undefined ? [] : [{ title: "The test suite", body: renderFiles(this.suite.files), untrusted: true }]),
-          { title: "Test output", body: report.outputTail, untrusted: true },
-        ],
-        validate: (d) =>
-          d.defects.flatMap((x) =>
-            x.owner === "qa"
-              ? qa
-                ? []
-                : ["there is no QA on this team: name the task whose code is wrong"]
-              : plan.tasks.some((t) => t.id === x.owner)
-                ? []
-                : [`unknown task ${x.owner}`],
-          ),
-      });
-
+      const triage = await this.triage(report);
+      // The project's own tests come first: a task that is reopened is held to them as they are to be.
+      if (triage.outdated.length > 0) await this.updateTests(triage.outdated, "tech_lead");
       const byTask = new Map<string, string[]>();
       const forQa: string[] = [];
       for (const defect of triage.defects) {
@@ -1750,12 +2374,108 @@ class TeamRun {
   }
 
   /**
+   * The tests failed, and the tech lead says what is wrong: it is the one role that sees both the tests and the
+   * code. QA wrote its tests without having seen the code, so it is not the one to say which of the two it is.
+   *
+   * A test the project had before the run is another matter than one QA wrote for it. It says what has to keep
+   * working, so when it fails the code is wrong, unless a criterion contradicts what it expects. Naming it as
+   * out of date is then the only way it is opened, and the tech lead reads it before it does.
+   */
+  private async triage(report: TestReport): Promise<DefectReport> {
+    const plan = this.must(this.plan);
+    const qa = !this.lacks("qa");
+    const opens = qa && this.projectTests().length > 0;
+    const owner = new Map(plan.tasks.flatMap((task) => task.files.map((file) => [file, task.id] as const)));
+    // The failing tests of the project's own, as far as what the tests printed names them.
+    const failing = opens ? filesNamedIn(report.outputTail, this.projectTests().filter((path) => !owner.has(path))).slice(0, FAILING_SHOWN) : [];
+    const shown = (await this.existingFiles(failing.map((one) => one.path))).map((file) => ({ file, lines: failing.find((one) => one.path === file.path)?.lines ?? [] }));
+    const wrote = this.small ? "" : ` Where a test QA wrote in this run is, the owner is "qa".`;
+
+    const found = await this.agents.produce({
+      role: "tech_lead",
+      agent: "tech-lead",
+      kind: "defect_report",
+      instructions: opens
+        ? `The test run failed. For each failure decide what is wrong. Where the code is, put it in defects, with ` +
+          `the task whose code it is as the owner.${wrote} Describe the expected and the actual behavior. ` +
+          (this.small
+            ? `This is a small job: ${plan.tasks[0]?.id} is all of it, and its developer wrote the tests in its own ` +
+              `files as well, so what is wrong with one of those is ${plan.tasks[0]?.id}'s too. `
+            : `A test QA wrote is wrong when it contradicts the requirements, or when it uses the code in a way the ` +
+              `contracts do not describe, such as importing a name that was never specified. Say exactly what it ` +
+              `should do instead, because QA cannot see the code. `) +
+          `A test that was in the project before this work is another matter. It says what has to keep working, so ` +
+          `when it fails, the code that broke it is wrong, unless an acceptance criterion contradicts what the ` +
+          `test expects. Only then is the test out of date, and it goes in outdated and not in defects: the file, ` +
+          `the names of the tests, the criterion, and in why what they expect and what the criterion says ` +
+          `instead. QA then brings them up to date, without seeing the code. Read a test before you name it. A ` +
+          `test that a criterion does not mention is not out of date because the code now does something else.`
+        : qa
+          ? 'The test run failed. For each failure decide who owns the fix: the task whose code is wrong, or "qa" ' +
+            "when the test is wrong. A test is wrong when it contradicts the requirements, or when it uses the code " +
+            "in a way the contracts do not describe, such as importing a name that was never specified. Describe " +
+            "the expected and the actual behavior. For a wrong test, say exactly what it should do instead, because " +
+            "QA cannot see the code."
+          : "The test run failed. The tests are the project's own, and nobody on this team writes others, so each " +
+            "failure is owned by the task whose code is wrong. Describe the expected and the actual behavior.",
+      context: [
+        ...this.specSections(),
+        { title: "Task plan", body: json(plan) },
+        // QA wrote the tests and has never seen the code. The tech lead is shown both.
+        { title: "The code", body: renderFiles(await this.landedCode()), untrusted: true },
+        ...(this.suite === undefined ? [] : [{ title: opens ? "The tests QA wrote in this run" : "The test suite", body: renderFiles(this.suite.files), untrusted: true }]),
+        ...(shown.length === 0
+          ? []
+          : [{ title: "Tests that were in the project before this work and that the output names", body: shown.map(({ file, lines }) => renderTestFile(file, { lines })).join("\n\n"), untrusted: true }]),
+        ...(this.testChanges.length === 0
+          ? []
+          : [{ title: "Tests of the project's own that QA has brought up to date in this run", body: `If one of them still expects something the requirements do not say, name it in outdated again.\n${changedLines(this.testChanges)}` }]),
+        ...(this.testsLeft.length === 0 ? [] : [{ title: "Tests QA was asked to bring up to date and left as they are", body: `These are its reasons. Weigh them before you name the same test again.\n${standsLines(this.testsLeft)}` }]),
+        { title: "Test output", body: report.outputTail, untrusted: true },
+      ],
+      ...(opens ? this.withTools() : {}),
+      ground: (d) => d.outdated.map((one) => one.file).filter((path) => !shown.some(({ file }) => file.path === path)),
+      validate: async (d) => [
+        ...d.defects.flatMap((x) => {
+          if (x.owner === "qa") {
+            if (!qa) return ["there is no QA on this team: name the task whose code is wrong"];
+            return this.small ? [`QA wrote no tests for this job. What is wrong with a test in ${plan.tasks[0]?.id}'s own files is ${plan.tasks[0]?.id}'s to fix, and a test the project had before is named in outdated where a criterion contradicts it.`] : [];
+          }
+          return plan.tasks.some((t) => t.id === x.owner) ? [] : [`unknown task ${x.owner}`];
+        }),
+        ...(opens || d.outdated.length === 0
+          ? []
+          : [`leave outdated empty: ${qa ? "the project had no tests before this work, so each failure is a task's or QA's" : "nobody on this team brings tests up to date, so name the task whose code is wrong"}`]),
+        ...d.outdated.flatMap(({ file }) => (owner.has(file) ? [`${file} is one of ${owner.get(file)}'s own files. Put what is wrong with it in defects, with ${owner.get(file)} as the owner.`] : [])),
+        ...(opens ? await this.outdatedProblems(d.outdated.filter(({ file }) => !owner.has(file)), "or put what is wrong in defects, with its owner") : []),
+      ],
+      // A test the project had, put down as QA's own to fix, would be sent to someone who may not touch it.
+      insist: (d) =>
+        d.defects.flatMap(({ owner: whose, description }) => {
+          if (!opens || whose !== "qa" || (this.suite?.files ?? []).some((file) => description.includes(file.path.slice(file.path.lastIndexOf("/") + 1)))) return [];
+          const theirs = filesNamedIn(description, this.projectTests())[0]?.path;
+          return theirs === undefined
+            ? []
+            : [`${theirs} was in the project before this work, and "qa" owns only the tests QA wrote in this run. Where an acceptance criterion contradicts what a test in it expects, name that test in outdated. Where none does, the owner is the task whose code broke it.`];
+        }),
+    });
+    // A report from a log written before a test could be named as out of date has no such list.
+    return { defects: found.defects, outdated: found.outdated ?? [] };
+  }
+
+  /**
    * A small job's tests came with its change, so there is no suite to write. The project's tests are run on the
    * work as it landed, and a failure goes back to the developer who wrote both the code and the tests: there
    * is nobody to judge between the two.
+   *
+   * A test in a file that is not the developer's own is what the project had before. Its developer may not
+   * change it, and is not the one to say that it is out of date. So then the tech lead is asked, as on any
+   * other job, and QA brings up to date what the tech lead names.
    */
   private async verifySmall(plan: TaskPlan): Promise<void> {
     const task = this.must(plan.tasks[0]);
+    const judged = !this.lacks("qa") && !this.lacks("tech_lead");
+    const others = this.projectTests().filter((path) => !task.files.includes(path));
     for (let round = 0; ; round++) {
       const report = await this.runTests();
       this.emit({ type: "gate.evaluated", gate: "tests", passed: report.passed, detail: report.timedOut ? "timed out" : `exit code ${report.exitCode}` });
@@ -1763,9 +2483,18 @@ class TeamRun {
       if (round >= this.config.limits.testRounds) {
         throw new RunStopped("escalated", `tests were still failing after ${this.config.limits.testRounds} fix round(s)`, { kind: "tests" });
       }
-      const reasons = [
+      let reasons = [
         `\`${this.config.testCommand}\` ${report.timedOut ? "ran out of time" : "failed"} on the work as it landed. The code or its tests are wrong, and both are yours. What the tests printed, from the end:\n${report.outputTail.trimEnd().slice(-TRIAL_OUTPUT_CHARS)}`,
       ];
+      // A log that sent this failure straight back, as every version before this one did, is followed as it
+      // went. The test runs it still holds are of that work, and would say nothing of any other.
+      const wentBack = this.replay?.ahead({ type: "rework.requested", taskId: task.id, source: "tests", round: round + 1, reasons }) === true && !this.replay.answered("defect_report");
+      if (judged && !wentBack && filesNamedIn(report.outputTail, others).length > 0) {
+        const triage = await this.triage(report);
+        if (triage.outdated.length > 0) await this.updateTests(triage.outdated, "tech_lead");
+        reasons = triage.defects.map((defect) => defect.description);
+        if (reasons.length === 0) continue;
+      }
       this.emit({ type: "rework.requested", taskId: task.id, source: "tests", round: round + 1, reasons });
       await this.implementTask(task, reasons);
     }
@@ -1781,7 +2510,7 @@ class TeamRun {
     const stems = [...owned].map((p) => p.slice(p.lastIndexOf("/") + 1).replace(/\.[^.]+$/, ""));
     const existing =
       previous === undefined && this.qaTools !== undefined
-        ? this.startFiles.filter((p) => isTestPath(this.tests, p))
+        ? this.projectTests().filter((p) => !this.landed.removed.has(p))
         : [];
     const related = existing.filter((p) => stems.some((stem) => p.includes(stem)));
     const examples = related.length > 0 ? related.slice(0, 2) : existing.slice(0, 1);
@@ -1855,16 +2584,16 @@ class TeamRun {
     // A test run the log already holds is not run again: what it found is what the run went on from.
     const result: CommandResult = this.replay?.command() ?? (await this.workspace.run(this.config.testCommand, this.config.testTimeoutMs));
     this.emit({ type: "command.ran", command: this.config.testCommand, ...result });
-    this.testReport = { passed: result.exitCode === 0 && !result.timedOut, ...result };
+    this.testReport = { passed: passes(result), ...result };
     return this.testReport;
   }
 
   private async securityReview(): Promise<void> {
     // A small job's tests are part of its change, and so among the code that landed.
-    const files = [...(await this.landedCode()), ...(this.suite?.files ?? [])];
-    const existing = new Map([...this.beforeRun].flatMap(([path, content]) => (content === null ? [] : [[path, content] as const])));
+    const files = [...(await this.landedCode()), ...(await this.existingFiles([...this.updated.keys()])), ...(this.suite?.files ?? [])];
+    const existing = new Map([...this.beforeRun, ...this.updated].flatMap(([path, content]) => (content === null ? [] : [[path, content] as const])));
     // Files the run took away and did not write again. A removal can be the change that matters: a check that is gone.
-    const gone = [...new Set([...this.approved.values()].flatMap((change) => change.deletes ?? []))].filter((path) => !files.some((file) => file.path === path));
+    const gone = [...new Set([...[...this.approved.values()].flatMap((change) => change.deletes ?? []), ...this.updated.keys()])].filter((path) => !files.some((file) => file.path === path));
     const review = await this.agents.produce({
       role: "security",
       agent: "security",
@@ -1893,6 +2622,7 @@ class TeamRun {
 
   private async release(): Promise<void> {
     const changes = [...this.approved.values()].map((c) => ({ taskId: c.taskId, summary: c.summary, files: c.files.map((f) => f.path) }));
+    const changedTests = this.changedTestLines(await this.changedTests());
     this.releaseNote = await this.agents.produce({
       role: "release",
       agent: "release",
@@ -1903,7 +2633,8 @@ class TeamRun {
         "is shown the request for that. Where the work rests on something the team looked up on the web, say " +
         "which page it came from. Take the address from the list of what was looked up, and name no page that " +
         `is neither on that list nor in the request. Where there is a section "${LEFT_OUT}", say in the ` +
-        "summary what was asked for and not done.",
+        "summary what was asked for and not done." +
+        (changedTests.length > 0 ? ` Where there is a section "${TESTS_CHANGED}", say in the summary that tests the project had were changed for this work, and why.` : ""),
       context: [
         this.requestSection(),
         ...requirementSections(this.must(this.prd)),
@@ -1911,6 +2642,7 @@ class TeamRun {
         this.suite === undefined
           ? { title: "Tests", body: this.ownTests.length === 0 ? "No tests were written for this change. The project's own tests pass with it." : `Written with the change, by its developer: ${this.ownTests.map((file) => file.path).join(", ")}` }
           : { title: "Test coverage", body: json(this.suite.covers) },
+        ...(changedTests.length === 0 ? [] : [{ title: TESTS_CHANGED, body: changedTests.join("\n") }]),
         this.outsideSection(),
       ],
     });
@@ -1929,7 +2661,7 @@ class TeamRun {
   }
 
   /** The PR body mixes the release engineer's words with facts the engine observed itself. */
-  private pullRequest(note: ReleaseNote): { title: string; body: string } {
+  private pullRequest(note: ReleaseNote, changedTests: readonly ChangedTests[]): { title: string; body: string } {
     const report = this.must(this.testReport);
     const lines = [
       note.summary,
@@ -1948,6 +2680,21 @@ class TeamRun {
           ]
         : this.suite.covers.map((c) => `- ${c.criterion}: ${c.test}`)),
     ];
+    // Passing tests say less where the tests were changed to pass, so what was changed in them is laid open.
+    if (changedTests.length > 0) {
+      const byQa = changedTests.filter(({ file }) => this.updated.has(file));
+      const byDeveloper = changedTests.filter(({ file }) => !this.updated.has(file));
+      lines.push("", `## ${TESTS_CHANGED}`);
+      if (byQa.length > 0) {
+        lines.push(
+          `These were in the project before this work. QA brought them up to date without seeing the code${this.lacks("reviewer") ? "" : ", and a reviewer held each change to its criterion"}.`,
+          ...this.changedTestLines(byQa),
+        );
+      }
+      if (byDeveloper.length > 0) {
+        lines.push(...(byQa.length > 0 ? [""] : []), "These were in the project before this work, and its developer changed them with the code.", ...this.changedTestLines(byDeveloper));
+      }
+    }
     // What the tests' author was asked for once and left as it was. It is said here because the tests passing
     // says nothing about it: a test without the value passes whether or not the result has it.
     const unheld = unheldValues(this.must(this.prd).acceptanceCriteria, this.suite?.files ?? this.ownTests);

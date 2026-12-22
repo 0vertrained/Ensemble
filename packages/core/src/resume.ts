@@ -197,6 +197,22 @@ export interface RecordedDecision {
   via?: string;
 }
 
+/** A trial of a change as the log recorded it. */
+export type RecordedTrial = CommandResult & Pick<Extract<EventBody, { type: "trial.ran" }>, "before" | "asBefore" | "leftOut" | "unfinished">;
+
+/** A try of a changed test file on the project as it was, as the log recorded it. */
+export type RecordedUpdateTrial = CommandResult & Pick<Extract<EventBody, { type: "update.tried" }>, "along">;
+
+/** How a command ended, as an event that ran one recorded it. */
+const resultOf = (event: Extract<EventBody, { type: "trial.ran" | "update.tried" | "command.ran" }>): CommandResult => ({
+  exitCode: event.exitCode,
+  timedOut: event.timedOut,
+  durationMs: event.durationMs,
+  outputTail: event.outputTail,
+  sandbox: event.sandbox ?? "none",
+  ...(event.stoppedFor === undefined ? {} : { stoppedFor: event.stoppedFor }),
+});
+
 const keyOf = (kind: string, subject: string | undefined): string => `${kind}\u0000${subject ?? ""}`;
 
 /**
@@ -221,6 +237,8 @@ function identity(body: EventBody): string | undefined {
       return `${body.type}|${body.agent}|${body.paths.join("\n")}|${(body.removed ?? []).join("\n")}`;
     case "trial.ran":
       return `${body.type}|${body.taskId}|${body.round}`;
+    case "update.tried":
+      return `${body.type}|${body.file}|${body.round}`;
     case "command.ran":
       return `${body.type}|${body.command}`;
     case "approval.requested":
@@ -272,17 +290,23 @@ export class Replay {
   instructed: Partial<Record<RoleId, string>> = {};
   /** True when the design was finished: a job is sized before that, so one the log does not size went to the whole team. */
   designed = false;
+  /** Whether the project's tests passed before the run had changed anything, where the log tells. */
+  stood: boolean | undefined;
 
   private readonly artifacts = new Map<string, unknown[]>();
   private readonly decisions: RecordedDecision[] = [];
   private readonly commands: CommandResult[] = [];
   /** The trials the log holds for each task, oldest first: how each ended, and how the tests stood before it. */
-  private readonly trials = new Map<string, (CommandResult & { before: "passed" | "failed" })[]>();
+  private readonly trials = new Map<string, RecordedTrial[]>();
+  /** The same for each of the project's own test files that was changed: how it ended on the project as it was. */
+  private readonly updates = new Map<string, RecordedUpdateTrial[]>();
   private readonly unmatched = new Map<string, number>();
 
   constructor(events: readonly RunEvent[]) {
     this.at = standing(events);
     this.lastSeq = events.reduce((last, event) => Math.max(last, event.seq), 0);
+    // A trial says how the tests stood before it. Until something has landed, that is how the project had them.
+    let landed = false;
     for (const event of events) {
       const id = identity(event);
       if (id !== undefined) this.unmatched.set(id, (this.unmatched.get(id) ?? 0) + 1);
@@ -290,25 +314,30 @@ export class Replay {
         case "artifact.accepted": {
           const key = keyOf(event.kind, event.subject);
           this.artifacts.set(key, [...(this.artifacts.get(key) ?? []), event.artifact]);
-          if (event.kind === "change_set" || event.kind === "test_suite") this.touch(event.artifact);
+          if (event.kind === "change_set" || event.kind === "test_suite" || event.kind === "test_update") this.touch(event.artifact);
           break;
         }
         case "files.written":
           for (const path of [...event.paths, ...(event.removed ?? [])]) this.touched.add(path);
+          landed = true;
           break;
         case "trial.ran":
+          if (!landed) this.stood ??= event.before === "passed";
           this.trials.set(event.taskId, [
             ...(this.trials.get(event.taskId) ?? []),
             {
-              exitCode: event.exitCode,
-              timedOut: event.timedOut,
-              durationMs: event.durationMs,
-              outputTail: event.outputTail,
-              sandbox: event.sandbox ?? "none",
-              ...(event.stoppedFor === undefined ? {} : { stoppedFor: event.stoppedFor }),
+              ...resultOf(event),
               before: event.before,
+              ...(event.asBefore === undefined ? {} : { asBefore: event.asBefore }),
+              ...(event.leftOut === undefined ? {} : { leftOut: event.leftOut }),
+              ...(event.unfinished === undefined ? {} : { unfinished: event.unfinished }),
             },
           ]);
+          break;
+        case "update.tried":
+          // A changed test is tried only where the project's tests passed to begin with.
+          this.stood ??= true;
+          this.updates.set(event.file, [...(this.updates.get(event.file) ?? []), { ...resultOf(event), ...(event.along === undefined ? {} : { along: event.along }) }]);
           break;
         case "task.assigned":
           this.assigned.set(event.taskId, event.agent);
@@ -326,14 +355,7 @@ export class Replay {
           this.decisions.push({ approved: event.approved, by: event.by, ...(event.note === undefined ? {} : { note: event.note }), ...(event.via === undefined ? {} : { via: event.via }) });
           break;
         case "command.ran":
-          this.commands.push({
-            exitCode: event.exitCode,
-            timedOut: event.timedOut,
-            durationMs: event.durationMs,
-            outputTail: event.outputTail,
-            sandbox: event.sandbox ?? "none",
-            ...(event.stoppedFor === undefined ? {} : { stoppedFor: event.stoppedFor }),
-          });
+          this.commands.push(resultOf(event));
           break;
         case "operator.paused":
           this.paused.add(event.agent);
@@ -385,6 +407,11 @@ export class Replay {
     return this.artifacts.get(keyOf(kind, subject))?.shift();
   }
 
+  /** Whether the log holds another answer for this kind of work. It is left where it is. */
+  answered(kind: ArtifactKind, subject?: string): boolean {
+    return (this.artifacts.get(keyOf(kind, subject)) ?? []).length > 0;
+  }
+
   /** The next answer the log holds to the plan. */
   decision(): RecordedDecision | undefined {
     return this.decisions.shift();
@@ -396,8 +423,19 @@ export class Replay {
   }
 
   /** The next trial the log holds for a task: a trial that was made is not made again. */
-  trial(taskId: string): (CommandResult & { before: "passed" | "failed" }) | undefined {
+  trial(taskId: string): RecordedTrial | undefined {
     return this.trials.get(taskId)?.shift();
+  }
+
+  /** The next try the log holds of a changed test file on the project as it was. */
+  updateTrial(file: string): RecordedUpdateTrial | undefined {
+    return this.updates.get(file)?.shift();
+  }
+
+  /** Whether the log goes on to hold this event. It is not counted as matched by asking. */
+  ahead(body: EventBody): boolean {
+    const id = identity(body);
+    return id !== undefined && (this.unmatched.get(id) ?? 0) > 0;
   }
 
   /** True when the log already holds this event. It is then counted as matched, and must not be written again. */

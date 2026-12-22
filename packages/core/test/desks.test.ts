@@ -5,6 +5,7 @@ import {
   Desk,
   MemoryEventStore,
   ScriptedProvider,
+  Still,
   projectRun,
   renderChange,
   resolveChange,
@@ -86,6 +87,63 @@ describe("a desk", () => {
     expect(await desk.workspace.read(".ensemble/events.jsonl")).toBeNull();
     expect(await desk.workspace.read("src/cart.js")).toBe(CART);
     await desk.dispose();
+  });
+});
+
+describe("copies of a project, and what is written to it", () => {
+  /** Work that says when it begins and ends, and ends when it is let. */
+  const watched = () => {
+    const log: string[] = [];
+    const work = (name: string, fails = false) => {
+      let end = (): void => undefined;
+      const ended = new Promise<void>((resolve) => (end = resolve));
+      const run = async (): Promise<string> => {
+        log.push(`${name} begins`);
+        await ended;
+        log.push(`${name} ends`);
+        if (fails) throw new Error(`${name} failed`);
+        return name;
+      };
+      return { run, end };
+    };
+    return { log, work };
+  };
+  const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+
+  it("keep out of each other's way: copies are made side by side, and nothing is written while one is", async () => {
+    const still = new Still();
+    const { log, work } = watched();
+    const [a, b, late, writes] = [work("copy a"), work("copy b"), work("late copy"), work("write")];
+    const made = [still.copy(a.run), still.copy(b.run)];
+    const written = still.write(writes.run);
+    made.push(still.copy(late.run));
+    await settled();
+    expect(log).toEqual(["copy a begins", "copy b begins"]);
+    a.end();
+    await settled();
+    expect(log.at(-1)).toBe("copy a ends");
+    b.end();
+    await settled();
+    // What was asked for while it waited comes after it, or a project that is always being copied would never change.
+    expect(log.slice(-2)).toEqual(["copy b ends", "write begins"]);
+    writes.end();
+    late.end();
+    expect(await Promise.all([...made, written])).toEqual(["copy a", "copy b", "late copy", "write"]);
+    expect(log.slice(-3)).toEqual(["write ends", "late copy begins", "late copy ends"]);
+  });
+
+  it("are not held up by one that fails, and one piece of work is written at a time", async () => {
+    const still = new Still();
+    const { log, work } = watched();
+    const [copy, first, second, after] = [work("copy", true), work("first", true), work("second"), work("copy after")];
+    for (const one of [copy, first, second, after]) one.end();
+    const all = await Promise.allSettled([still.copy(copy.run), still.write(first.run), still.write(second.run), still.copy(after.run)]);
+    expect(all.map((one) => one.status)).toEqual(["rejected", "rejected", "fulfilled", "fulfilled"]);
+    expect(log.slice(0, 6)).toEqual(["copy begins", "copy ends", "first begins", "first ends", "second begins", "second ends"]);
+    expect(log).toHaveLength(8);
+    // Nothing is left waiting: the next of each goes at once.
+    expect(await still.write(async () => "written")).toBe("written");
+    expect(await still.copy(async () => "copied")).toBe("copied");
   });
 });
 
@@ -262,6 +320,26 @@ describe("a change tried at a desk before review", () => {
     expect(trials.every((event) => event.before === "failed" && event.exitCode !== 0)).toBe(true);
     expect(of(events, "rework.requested").filter((event) => event.source === "trial")).toEqual([]);
     expect(prompts(provider, "review", "T-1")[0]).toContain("The tests were failing before the change, and still fail with it.");
+  });
+
+  it("holds nothing against a change when a copy could not be made, and has one made again the next time", async () => {
+    const real = await shop();
+    let copies = 0;
+    const workspace = new Proxy(real, {
+      get(target, property) {
+        const value: unknown = Reflect.get(target, property, target);
+        if (typeof value !== "function") return value;
+        const bound = value.bind(target) as (...args: unknown[]) => unknown;
+        return property === "copyTo" ? async (...args: unknown[]) => ((copies += 1) === 1 ? Promise.reject(new Error("no space left on device")) : bound(...args)) : bound;
+      },
+    });
+    const finding = { severity: "major", file: "src/discount.js", comment: "Say what it does." };
+    const { events, provider, status } = await runShop({ "review:T-1": [{ verdict: "request_changes", findings: [finding] }, { verdict: "approve", findings: [] }] }, {}, { workspace });
+    expect(status).toBe("succeeded");
+    // How the tests stood could not be found out for the first version, and was for the second.
+    expect(of(events, "trial.ran").map((event) => [event.taskId, event.round, event.exitCode, event.before])).toEqual([["T-1", 2, 0, "passed"], ["T-2", 1, 0, "passed"]]);
+    expect(prompts(provider, "review", "T-1")[0]).not.toContain("What the harness found when it tried the change");
+    expect(prompts(provider, "review", "T-1")[1]).toContain("What the harness found when it tried the change");
   });
 
   it("makes no trial when trials are off", async () => {

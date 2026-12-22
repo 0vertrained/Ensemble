@@ -170,34 +170,48 @@ export function discordParts(text: string, most = MOST): string[] {
   return out;
 }
 
-/** The plan of a run and what the team said it cannot do, read out of the run's log. */
-function planOf(events: readonly RunEvent[]): { tasks: { id: string; title: string }[]; cannotDo: { asked: string; why: string }[]; small: boolean } {
+/** The plan of a run, what the team said it cannot do, and the tests the project has that it changes, read out of the run's log. */
+function planOf(events: readonly RunEvent[]): { tasks: { id: string; title: string }[]; cannotDo: { asked: string; why: string }[]; outdated: { test: string; file: string; why: string }[]; small: boolean; read: boolean } {
   let tasks: { id: string; title: string }[] = [];
   let cannotDo: { asked: string; why: string }[] = [];
+  let outdated: { test: string; file: string; why: string }[] = [];
   let small = false;
+  /** Roles left off the team, which only a benchmark does. */
+  let without: readonly string[] = [];
   for (const event of events) {
+    if (event.type === "run.started") without = event.without ?? [];
     // A small job's plan is made by the harness, and is in the log as that.
     if (event.type === "plan.made") tasks = event.plan.tasks.map((task) => ({ id: task.id, title: task.title }));
     if (event.type === "team.sized") small = event.size === "small";
     if (event.type !== "artifact.accepted") continue;
-    const made = event.artifact as { tasks?: unknown; cannotDo?: unknown } | null;
+    const made = event.artifact as { tasks?: unknown; cannotDo?: unknown; outdated?: unknown } | null;
     if (event.kind === "task_plan" && Array.isArray(made?.tasks)) {
       tasks = made.tasks.flatMap((task) => (typeof task === "object" && task !== null ? [{ id: String((task as { id?: unknown }).id ?? ""), title: String((task as { title?: unknown }).title ?? "") }] : []));
     }
     if (event.kind === "prd" && Array.isArray(made?.cannotDo)) {
       cannotDo = made.cannotDo.flatMap((one) => (typeof one === "object" && one !== null ? [{ asked: String((one as { asked?: unknown }).asked ?? ""), why: String((one as { why?: unknown }).why ?? "") }] : []));
     }
+    if (event.kind === "architecture") {
+      outdated = !Array.isArray(made?.outdated)
+        ? []
+        : made.outdated.flatMap((one: unknown) => {
+            const { file, tests, why } = (one ?? {}) as Record<string, unknown>;
+            return Array.isArray(tests) ? tests.map((test) => ({ test: String(test), file: String(file ?? ""), why: String(why ?? "") })) : [];
+          });
+    }
   }
-  return { tasks, cannotDo, small };
+  // On a team without QA nobody changes them, unless the job is small and its developer does.
+  return { tasks, cannotDo, outdated: without.includes("qa") && !small ? [] : outdated, small, read: !without.includes("reviewer") };
 }
 
 /**
  * What the owner is told of a plan that waits: its tasks, what the finished work will be checked with when the
- * run is on a project that was read, and what the team said it cannot do. The command is the project's own
- * text or a person's, so it goes in a code span, where Discord reads nothing into it.
+ * run is on a project that was read, which tests the project has it changes, and what the team said it cannot
+ * do. The command is the project's own text or a person's, so it goes in a code span, where Discord reads
+ * nothing into it.
  */
 export function planSays(title: string, events: readonly RunEvent[]): string {
-  const { tasks, cannotDo, small } = planOf(events);
+  const { tasks, cannotDo, outdated, small, read: reviewed } = planOf(events);
   const read = events.find((event) => event.type === "project.read");
   const lines = [
     "**A plan is waiting for you**",
@@ -210,6 +224,13 @@ export function planSays(title: string, events: readonly RunEvent[]): string {
   ];
   if (read?.type === "project.read") {
     lines.push("", `The work will be checked with \`${clip(oneLine(read.test.command), 120).replaceAll("`", "'")}\`, ${discordText(commandFrom(read.test.from, read))}.`);
+  }
+  if (outdated.length > 0) {
+    // A test that is changed holds the work to something else than it did, so which ones is said where the yes is given.
+    const it = outdated.length === 1 ? "it" : "them";
+    lines.push("", `**What you asked for contradicts ${outdated.length === 1 ? "one test" : `${outdated.length} tests`} the project has.** ${small ? `The developer changes ${it} with the code` : `QA brings ${it} up to date before the code is written`}${reviewed ? ", and the reviewer reads the change" : ""}:`);
+    for (const one of outdated.slice(0, 6)) lines.push(`- "${clip(oneLine(discordText(one.test)), 120)}" in \`${clip(oneLine(one.file), 100).replaceAll("`", "'")}\`${one.why.trim() === "" ? "" : ` (${clip(oneLine(discordText(one.why)), 200)})`}`);
+    if (outdated.length > 6) lines.push(`And ${outdated.length - 6} more, in the app.`);
   }
   if (cannotDo.length > 0) {
     lines.push("", `**The team says it cannot do ${cannotDo.length === 1 ? "one thing" : `${cannotDo.length} things`} you asked for.** The plan goes ahead without ${cannotDo.length === 1 ? "it" : "them"}:`);

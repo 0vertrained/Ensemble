@@ -118,7 +118,7 @@ export const ROLES: Record<RoleId, Role> = {
       "You write tests from the acceptance criteria and the architecture's contracts. You are not shown " +
       "the implementation, on purpose: your tests check what was required, not what was built. Call the " +
       "code only in ways the contracts describe.",
-    produces: ["test_suite"],
+    produces: ["test_suite", "test_update"],
     capabilities: ["repo.read", "wiki.read", "outside.use", "tests.write"],
     tier: "strong",
   },

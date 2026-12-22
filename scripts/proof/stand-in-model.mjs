@@ -158,6 +158,115 @@ export const guesses = {
     }),
 };
 
+/** The two tests of the sample project that expect an empty list to say "No tasks.", and the lines that do. */
+const EMPTY = { name: "list says so when there is nothing to show", line: 'assert.equal(run(["list"], createStore()), "No tasks.");' };
+const REMOVED = { name: "remove deletes a task", line: 'assert.equal(run(["list"], store), "No tasks.");' };
+const outOfDate = (tests) => ({ file: "test/cli.test.js", tests: tests.map((one) => one.name), criterion: "AC-1", why: "It expects 'No tasks.' of an empty list, and the criterion says 'Nothing to do.'." });
+/** The project's own tests a prompt lists as out of date. Their names are in the file it is shown as well, so only the list is read. */
+const listed = (prompt) => {
+  const list = /## Tests said to be out of date\n([\s\S]*?)\n\n## /.exec(prompt)?.[1] ?? "";
+  return [EMPTY, REMOVED].filter((one) => list.includes(`"${one.name}"`));
+};
+const EMPTY_LIST_TEST = [
+  'import assert from "node:assert/strict";',
+  'import { test } from "node:test";',
+  'import { formatList } from "../src/format.js";',
+  "",
+  'test("an empty list says there is nothing to do", () => {',
+  '  assert.equal(formatList([]), "Nothing to do.");',
+  "});",
+  "",
+  'test("a list with a task in it is printed as before", () => {',
+  '  assert.equal(formatList([{ id: 1, title: "Buy milk", done: false }]), "[ ] 1 Buy milk");',
+  "});",
+  "",
+].join("\n");
+
+/**
+ * A team asked for something that tests of the project contradict: an empty list is to say 'Nothing to do.',
+ * and two of the sample's tests expect 'No tasks.'. With `sees`, the design names both. Without, it misses the
+ * second, as a reading of a file can: the work then fails on it, and the tech lead finds that the test is what
+ * is out of date and not the code. The change is sent as a whole file, so that it can be sent again as it is.
+ */
+export const rewords = ({ sees = true, small = false } = {}) => ({
+  prd: () =>
+    json({
+      title: "Say 'Nothing to do.' when the list is empty",
+      problem: "An empty list says 'No tasks.', which reads as if something were missing.",
+      goals: ["An empty list says 'Nothing to do.'."],
+      nonGoals: ["Changing how a task is printed."],
+      constraints: ["Plain ES modules."],
+      acceptanceCriteria: [
+        { id: "AC-1", statement: "`list` prints 'Nothing to do.' when there is no task, also after the last one was removed." },
+        { id: "AC-2", statement: "`list` prints tasks as it does today when there are any, such as '[ ] 1 Buy milk'." },
+      ],
+      cannotDo: [],
+      hasUserInterface: false,
+    }),
+  architecture: (prompt) =>
+    // A test is read before it is called out of date.
+    !prompt.includes(EMPTY.line)
+      ? json({ use_tools: [{ tool: "read_file", path: "src/format.js" }, { tool: "read_file", path: "test/cli.test.js" }] })
+      : json({
+          approach: "Change the message in `formatList`, which is the one place that writes it.",
+          components: [{ name: "Printing", responsibility: "Turn tasks into the text to print.", files: ["src/format.js"] }],
+          interfaces: [{ file: "src/format.js", contract: "formatList(tasks): 'Nothing to do.' for no tasks, and one line for each task as before." }],
+          decisions: [],
+          risks: [],
+          ...(small ? { tests: ["test/empty-list.test.js"] } : {}),
+          outdated: [outOfDate(sees ? [EMPTY, REMOVED] : [EMPTY])],
+        }),
+  task_plan: () =>
+    json({ tasks: [{ id: "T-1", title: "Reword the empty list", description: "formatList returns 'Nothing to do.' when there are no tasks.", files: ["src/format.js"], dependsOn: [], criteria: ["AC-1", "AC-2"] }] }),
+  test_update: (prompt) => {
+    const tests = listed(prompt);
+    return json({
+      edits: tests.map((one) => ({ path: "test/cli.test.js", find: one.line, replace: one.line.replace("No tasks.", "Nothing to do.") })),
+      changed: tests.map((one) => ({ file: "test/cli.test.js", test: one.name, criterion: "AC-1", change: "It expected 'No tasks.'. It expects 'Nothing to do.'." })),
+    });
+  },
+  change_set: (prompt) =>
+    !prompt.includes("export function formatList(tasks)")
+      ? json({ use_tools: [{ tool: "read_file", path: "src/format.js" }] })
+      : json({
+          taskId: "T-1",
+          summary: "An empty list says 'Nothing to do.'",
+          files: [
+            {
+              path: "src/format.js",
+              content: [
+                '/** One task as a line of text, for example "[x] 3 Buy milk". */',
+                "export function formatTask(task) {",
+                '  const box = task.done ? "[x]" : "[ ]";',
+                "  return `${box} ${task.id} ${task.title}`;",
+                "}",
+                "",
+                "/** Every task on its own line, or a short message when there are none. */",
+                "export function formatList(tasks) {",
+                '  if (tasks.length === 0) return "Nothing to do.";',
+                '  return tasks.map(formatTask).join("\\n");',
+                "}",
+                "",
+              ].join("\n"),
+            },
+            // A small job's developer writes its tests as well.
+            ...(small ? [{ path: "test/empty-list.test.js", content: EMPTY_LIST_TEST }] : []),
+          ],
+          edits: small ? [EMPTY, REMOVED].map((one) => ({ path: "test/cli.test.js", find: one.line, replace: one.line.replace("No tasks.", "Nothing to do.") })) : [],
+        }),
+  test_suite: () =>
+    json({
+      files: [{ path: "test/empty-list.test.js", content: EMPTY_LIST_TEST }],
+      covers: [
+        { criterion: "AC-1", test: "an empty list says there is nothing to do" },
+        { criterion: "AC-2", test: "a list with a task in it is printed as before" },
+      ],
+    }),
+  defect_report: (prompt) =>
+    !prompt.includes(REMOVED.line) ? json({ use_tools: [{ tool: "read_file", path: "test/cli.test.js" }] }) : json({ defects: [], outdated: [outOfDate([REMOVED])] }),
+  release_note: () => json({ title: "Say 'Nothing to do.' when the list is empty", summary: "An empty list says 'Nothing to do.'.", changes: ["src/format.js: the message for an empty list."], risks: [] }),
+});
+
 /** A product owner that answers at once, without asking a tool server for house rules: for a run that has none, such as a benchmark's. */
 export const answersAtOnce = () => json(requirements());
 

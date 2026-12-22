@@ -31,20 +31,27 @@ import {
 import { stopChoices } from "./model/stopped.js";
 import { AskFirst, Key, Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
 import {
+  PROJECT_TESTS,
   cannotDo,
   kindWords,
   statusLine,
+  testsThePlanChanges,
+  workWords,
   type CommandFrom,
   type Draft,
   type DraftTrial,
   type Finding,
   type Ink,
+  type OutdatedTests,
   type ProjectView,
   type RunDocument,
   type StageState,
   type TaskView,
   type TestRun,
+  type TestUpdate,
   type ToolAsk,
+  type UpdateDraft,
+  type UpdateTrial,
 } from "./model/document.js";
 import { Shell, type DeviceSource } from "./Shell.js";
 import { KeepLanded, TakeHome } from "./TakeHome.js";
@@ -312,7 +319,7 @@ function FileBody({ path, content }: { path: string; content: string }) {
   );
 }
 
-function DraftBody({ draft }: { draft: Draft }) {
+function DraftBody({ draft }: { draft: Pick<Draft, "edits" | "files" | "deletes"> }) {
   return (
     <>
       {draft.edits.map((edit, i) => (
@@ -359,6 +366,10 @@ function Trial({ trial, n }: { trial: DraftTrial; n: number }) {
       <span className="seal-small">
         {trial.command} / {(trial.durationMs / 1000).toFixed(1)} s / run by the harness on a copy of the project, before review
         {trial.isolated === undefined ? "" : trial.isolated ? ", shut in a sandbox with no network" : ", not isolated from this machine"}
+        {/* Said plainly, or a reader would take the tests that ran for the ones the project has now. */}
+        {trial.asBefore !== undefined && `. ${trial.asBefore.join(", ")} ran as ${trial.asBefore.length === 1 ? "it was" : "they were"} before the run, because what ${trial.asBefore.length === 1 ? "it expects" : "they expect"} now is not all done yet`}
+        {trial.leftOut !== undefined && `. ${trial.leftOut.join(", ")} ${trial.leftOut.length === 1 ? "was" : "were"} left out, because ${trial.leftOut.length === 1 ? "it" : "they"} cannot pass before another task has done its part`}
+        {trial.unfinished !== undefined && `. Part of what ${trial.unfinished.join(", ")} ${trial.unfinished.length === 1 ? "expects" : "expect"} now is for another task to do, so this is held against nobody yet`}
       </span>
       {!trial.passed && (
         <details className="more">
@@ -395,11 +406,11 @@ function FindingList({ findings }: { findings: Finding[] }) {
 }
 
 /** What the reviewer said about a draft it sent back, and whether a later draft put it right. */
-function Review({ draft, resolved }: { draft: Draft; resolved: boolean }) {
+function Review({ draft, resolved, author = "its developer" }: { draft: Pick<Draft, "n" | "sentBackBy" | "findings">; resolved: boolean; author?: string }) {
   return (
     <div className="review">
       <p className="review-head">
-        {draft.sentBackBy === "harness" ? `The harness sent draft ${draft.n} back to its developer before any review` : `The reviewer sent draft ${draft.n} back`}{" "}
+        {draft.sentBackBy === "harness" ? `The harness sent draft ${draft.n} back to ${author} before any review` : `The reviewer sent draft ${draft.n} back`}{" "}
         {resolved && (
           <Tag dim>Put right by a later draft</Tag>
         )}
@@ -495,6 +506,204 @@ function Task({ task, liveText, writing, over }: { task: TaskView; liveText: Map
                 <DraftBody draft={draft} />
                 {draft.trial && <Trial trial={draft.trial} n={draft.n} />}
                 {draft.verdict === "sent_back" && <Review draft={draft} resolved={task.drafts.some((later) => later.n > draft.n && later.verdict === "approved")} />}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </article>
+  );
+}
+
+/** How many tests a list of them names. */
+const testCount = (tests: readonly OutdatedTests[]): number => tests.reduce((sum, one) => sum + one.tests.length, 0);
+
+/** Tests the project already had that somebody on the team says the requirements make untrue: the criterion, the tests, and why. */
+function OutdatedList({ tests, label }: { tests: readonly OutdatedTests[]; label: string }) {
+  return (
+    <ul className="lines" aria-label={label}>
+      {tests.map((one, i) => (
+        <li key={i} className="hang">
+          <span>
+            <span className="tag id">{one.criterion}</span>
+          </span>
+          <span>
+            {one.tests.map((test) => `"${test}"`).join(", ")}
+            <br />
+            <span className="prose sm">{one.why}</span>
+            <br />
+            <Labelled name="File">
+              <span className="path">{one.file}</span>
+            </Labelled>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * The tests the project has now that this work would change, listed with the plan. A test that is changed holds
+ * the work to something else than it did, so the owner reads which ones, and why, before saying yes.
+ */
+function PlanChangesTests({ doc }: { doc: RunDocument }): ReactNode {
+  const tests = testsThePlanChanges(doc);
+  if (tests.length === 0) return null;
+  const count = testCount(tests);
+  const it = count === 1 ? "it" : "them";
+  return (
+    <div className="arrive">
+      <h3 className="sub">Tests you have that this changes</h3>
+      <p className="prose">
+        What you asked for contradicts {plural(count, "test")} the project has now.{" "}
+        {doc.team?.size === "small" ? `The developer changes ${it} with the code` : `QA brings ${it} up to date before the code is written, without seeing any of it`}
+        {doc.without?.includes("reviewer") === true ? "." : ", and the reviewer holds the change to the criterion."}
+      </p>
+      <OutdatedList tests={tests} label="Tests this changes" />
+    </div>
+  );
+}
+
+/** What the harness found when it ran a changed test file where nothing else has been changed. A test that holds the change fails there. */
+function UpdateSeal({ trial }: { trial: UpdateTrial }) {
+  const found =
+    trial.found === "fails" ? "fails on the project as it was, as it should" : trial.found === "passes" ? "passes on the project as it was, so it shows nothing new" : "came to no answer on the project as it was";
+  return (
+    <div className="seal arrive">
+      <span className="ic ink" aria-hidden="true" style={{ backgroundPosition: trial.found === "fails" ? "-144px 0" : "-180px 0" }} />
+      <span className="seal-big">
+        {trial.file.slice(trial.file.lastIndexOf("/") + 1)} {found}
+      </span>
+      <span className="seal-small">
+        {trial.command} / {(trial.durationMs / 1000).toFixed(1)} s / run by the harness on a copy of the project from before the run, with only {trial.along === undefined ? "this file" : `this file and ${trial.along.join(", ")}`} changed
+        {trial.isolated === undefined ? "" : trial.isolated ? ", shut in a sandbox with no network" : ", not isolated from this machine"}
+      </span>
+      <details className="more">
+        <summary>
+          <span className="fold-mark" aria-hidden="true" />
+          What the tests printed
+        </summary>
+        <pre className="code plain wrap" tabIndex={0}>{trial.output.replace(/\u001b\[[0-9;]*m/g, "").trim() || "(nothing)"}</pre>
+      </details>
+    </div>
+  );
+}
+
+/** One version of QA's change to the project's own tests: what each test expects now, the change itself, and what was left alone. */
+function UpdateBody({ draft }: { draft: UpdateDraft }) {
+  return (
+    <>
+      {draft.changed.length > 0 && (
+        <ul className="lines" aria-label="Tests changed">
+          {draft.changed.map((one, i) => (
+            <li key={i} className="hang">
+              <span>
+                <span className="tag id">{one.criterion}</span>
+              </span>
+              <span>
+                &quot;{one.test}&quot;
+                <br />
+                <span className="prose sm">{one.change}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <DraftBody draft={{ edits: draft.edits, files: [], deletes: draft.deletes }} />
+      {draft.stands.length > 0 && (
+        <>
+          <p className="prose sm" style={{ marginTop: 12 }}>
+            QA left {draft.stands.length === 1 ? "this one as it is" : "these as they are"}, because nothing in the requirements contradicts {draft.stands.length === 1 ? "it" : "them"}:
+          </p>
+          <ul className="lines" aria-label="Tests left as they are">
+            {draft.stands.map((one, i) => (
+              <li key={i} className="hang">
+                <span aria-hidden="true">-</span>
+                <span>
+                  &quot;{one.test}&quot;
+                  <br />
+                  <span className="prose sm">{one.why}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {draft.trials.map((trial) => (
+        <UpdateSeal key={trial.seq} trial={trial} />
+      ))}
+    </>
+  );
+}
+
+const UPDATE_STATE: Record<TestUpdate["state"], string> = {
+  writing: "Being brought up to date",
+  in_trial: "Being tried on the project as it was",
+  in_review: "With the reviewer",
+  reworking: "Being reworked",
+  landed: "Reviewed and in place",
+  left: "Left as they are",
+};
+
+/** Tests the project already had and the requirements make untrue: who found that, what QA changed, what the harness saw, and what the reviewer said. */
+function OwnTests({ update, doc, liveText, writing }: { update: TestUpdate; doc: RunDocument; liveText: Map<string, LiveText>; writing: RunDocument["writing"] }) {
+  const headId = useId();
+  const latest = update.drafts.at(-1);
+  const earlier = update.drafts.slice(0, -1);
+  const busy = writing.find((w) => w.kind === "test_update");
+  const reviewing = writing.find((w) => w.kind === "review" && w.subject === PROJECT_TESTS);
+  const read = doc.without?.includes("reviewer") !== true;
+  return (
+    <article className="task arrive" aria-labelledby={headId}>
+      <h3 className="task-title" id={headId}>
+        Tests you already had
+      </h3>
+      <p className="pnl-by">
+        <span className="lbl">QA</span>
+        {update.state === "landed" && !read ? "In place" : UPDATE_STATE[update.state]}
+      </p>
+      <p className="prose" style={{ marginTop: 12 }}>
+        {update.by === "architect"
+          ? "Before any code was written, the architect found that what you asked for contradicts tests the project has."
+          : "Once the tests had failed, the tech lead found that what you asked for contradicts tests the project has, and not that the code was wrong."}
+      </p>
+      {/* Which ones, for as long as QA has not said what it did with each. The tech lead's are in the verdict above. */}
+      {latest === undefined && update.by === "architect" && <OutdatedList tests={update.named} label="Tests said to be out of date" />}
+      {latest && (
+        <div className="arrive" key={latest.seq}>
+          {update.drafts.length > 1 && (
+            <p className="prose" style={{ marginTop: 12 }}>
+              <span className="lbl">Draft {latest.n}</span>
+            </p>
+          )}
+          <UpdateBody draft={latest} />
+        </div>
+      )}
+      {busy && <Writing ink="qa" live={liveText.get(busy.agent)} what={latest ? "another draft" : "what they should expect now"} />}
+      {reviewing && <Writing ink="rv" live={liveText.get(reviewing.agent)} what="a review of this change" />}
+      {latest?.verdict === "sent_back" && <Review draft={latest} resolved={false} author="QA" />}
+      {latest?.verdict === "approved" && update.state === "landed" && (
+        <div className="review">
+          <p className="review-head">
+            <Tag>Approved by the reviewer</Tag> {latest.findings.length > 0 ? `with ${plural(latest.findings.length, "note")}` : ""}
+          </p>
+          <FindingList findings={latest.findings} />
+        </div>
+      )}
+      {earlier.length > 0 && (
+        <details className="more">
+          <summary>
+            <span className="fold-mark" aria-hidden="true" />
+            {plural(earlier.length, "earlier draft")}
+          </summary>
+          <div className="more-in">
+            {earlier.map((draft) => (
+              <div key={draft.seq}>
+                <p className="prose" style={{ marginTop: 12 }}>
+                  <span className="lbl">Draft {draft.n}</span>
+                </p>
+                <UpdateBody draft={draft} />
+                {draft.verdict === "sent_back" && <Review draft={draft} resolved={update.drafts.some((later) => later.n > draft.n && later.verdict === "approved")} author="QA" />}
               </div>
             ))}
           </div>
@@ -1039,6 +1248,7 @@ function Approval({ doc, runId, canAct, asking, setAsking }: ApprovalProps) {
     );
   }
 
+  const opens = testCount(testsThePlanChanges(doc));
   const send = async (approved: boolean): Promise<void> => {
     if (!approved && note.trim() === "") {
       setError("Say what should change, so the team knows why.");
@@ -1064,13 +1274,13 @@ function Approval({ doc, runId, canAct, asking, setAsking }: ApprovalProps) {
           // What a yes agrees to on a small job, said where the yes is given.
           <p className="prose">
             Nothing is written until you approve. This is a small job, so approving gives it to one developer, who writes the change and its tests, and
-            a reviewer who reads both. No tester who has not seen the code writes tests for it. To have the whole team on it, send the plan back and
-            start the run again with the whole team chosen.
+            a reviewer who reads both. No tester who has not seen the code writes tests for it.{opens > 0 && ` It also lets the developer change the ${plural(opens, "test")} listed above.`} To have
+            the whole team on it, send the plan back and start the run again with the whole team chosen.
           </p>
         ) : (
           <p className="prose">
-            Nothing is written until you approve. Approving lets the developers start on the tasks above. Sending the plan back ends this run and
-            changes nothing.
+            Nothing is written until you approve. Approving lets the developers start on the tasks above{opens > 0 && `, and lets QA change the ${plural(opens, "test")} listed above`}. Sending the plan back
+            ends this run and changes nothing.
           </p>
         )}
         {asking ? (
@@ -1218,7 +1428,7 @@ function continueSays(cause: EndCause | undefined): string {
     case "attempts":
       return `Continuing gives the agent a fresh set of tries at the answer it could not get right. ${kept}`;
     case "review":
-      return `Continuing gives ${cause.taskId} more rounds between its developer and the reviewer. ${kept}`;
+      return `Continuing gives ${workWords(cause.taskId)} more rounds between ${cause.taskId === PROJECT_TESTS ? "QA" : "its developer"} and the reviewer. ${kept}`;
     case "tests":
       return `Continuing gives the team more rounds to fix what the tests found. ${kept}`;
     case "security":
@@ -1573,6 +1783,7 @@ export function RunView({ id }: { id: string }) {
   const wDesign = writingOf("design_spec");
   const wPlan = writingOf("task_plan");
   const wSuite = writingOf("test_suite");
+  const wUpdate = writingOf("test_update");
   const wTriage = writingOf("defect_report");
   const wSecurity = writingOf("security_review");
   const wRelease = writingOf("release_note");
@@ -1608,7 +1819,9 @@ export function RunView({ id }: { id: string }) {
   // A run that ended early leaves a stage "running" in its log. Nothing is running any more.
   if (over) for (const chip of chips) if (chip.state === "running" || chip.state === "gate") chip.state = "pending";
 
-  let failedRuns = 0;
+  // Tests the project had that were brought up to date before the tests were first run on the work: the design named them.
+  const foreseen = doc.updates.filter((one) => one.seq < (doc.testRuns[0]?.seq ?? Infinity));
+  const ownTestsOf = (updates: readonly TestUpdate[]): ReactNode => updates.map((one) => <OwnTests key={one.seq} update={one} doc={doc} liveText={run.liveText} writing={over || one !== doc.updates.at(-1) ? [] : doc.writing} />);
   const share = run.events.length > 1 ? ((run.position - 1) / (run.events.length - 1)) * 100 : 100;
 
   // A run that stopped short says so before anything else on its page, with what can be done about it. The box
@@ -1930,6 +2143,7 @@ export function RunView({ id }: { id: string }) {
               </ol>
             )}
             {wPlan && <Writing ink="tl" live={run.liveText.get(wPlan.agent)} what="the plan" />}
+            {doc.tasks.length > 0 && <PlanChangesTests doc={doc} />}
             {doc.tasks.length > 0 && !cut && <Approval doc={doc} runId={id} canAct={canAct} asking={asking} setAsking={setAsking} />}
           </>
         ) : undefined}
@@ -1954,6 +2168,15 @@ export function RunView({ id }: { id: string }) {
                 </a>
               ))}
             </nav>
+            {!over && foreseen.some((one) => one.state !== "landed" && one.state !== "left") && (
+              <p className="prose" style={{ marginTop: 15 }}>
+                No task has started yet. First QA brings tests the project has up to date, which is{" "}
+                <a href="#sec-tests" onClick={jumpTo}>
+                  under Tests
+                </a>
+                .
+              </p>
+            )}
             {doc.tasks.map((task) => (
               <Task key={task.id} task={task} liveText={run.liveText} writing={over ? [] : doc.writing} over={over} />
             ))}
@@ -1964,24 +2187,35 @@ export function RunView({ id }: { id: string }) {
       <Panel
         id="sec-tests"
         title="Tests"
-        {...(ownTests ? {} : { seat: SEAT.qa })}
-        stance={stanceOf(doc.stages.verification, "test_suite")}
-        by={doc.suite ? `${plural(doc.suite.files.length, "test file")}, written by QA without seeing the code` : ownTests ? "Written with the change, by its developer. They are in the task above" : undefined}
+        {...(ownTests && doc.updates.length === 0 ? {} : { seat: SEAT.qa })}
+        stance={stanceOf(doc.stages.verification, "test_suite", "test_update")}
+        by={
+          doc.suite
+            ? `${plural(doc.suite.files.length, "test file")}, written by QA without seeing the code`
+            : ownTests
+              ? "Written with the change, by its developer. They are in the task above"
+              : doc.updates.length > 0
+                ? "QA writes tests for this work once the code is in place"
+                : undefined
+        }
         side={
           testing ? (
             stageTag("running", "Running")
           ) : lastRun && !wSuite ? (
             <Tag dim={lastRun.passed}>{lastRun.passed ? "Passing" : "Failing"}</Tag>
           ) : (
-            stageTag(wSuite ? "running" : over && doc.stages.verification === "running" ? "pending" : doc.stages.verification)
+            stageTag(wSuite || wUpdate ? "running" : over && doc.stages.verification === "running" ? "pending" : doc.stages.verification)
           )
         }
-        unlit={!doc.suite && !wSuite && !(ownTests && doc.testRuns.length > 0)}
+        unlit={!doc.suite && !wSuite && doc.updates.length === 0 && !(ownTests && doc.testRuns.length > 0)}
       >
-        {doc.suite || wSuite || (ownTests && doc.testRuns.length > 0) ? (
+        {doc.suite || wSuite || doc.updates.length > 0 || (ownTests && doc.testRuns.length > 0) ? (
           <>
+            {ownTestsOf(foreseen)}
             {doc.suite && (
               <div className="arrive" key={doc.suite.version}>
+                {/* Named only where another kind of test stands above them. */}
+                {foreseen.length > 0 && <h3 className="sub">Tests QA wrote for this work</h3>}
                 <ul className="lines">
                   {doc.suite.covers.map((cover, i) => (
                     <li key={i} className="hang">
@@ -2007,7 +2241,10 @@ export function RunView({ id }: { id: string }) {
             )}
             {wSuite && <Writing ink="qa" live={run.liveText.get(wSuite.agent)} what="the tests" />}
             {doc.testRuns.map((testRun, i) => {
-              const round = testRun.passed ? undefined : doc.triage[failedRuns++];
+              // What was made of a test run is what the log holds between it and the next one.
+              const until = doc.testRuns[i + 1]?.seq ?? Infinity;
+              const madeOfIt = (one: { seq: number }): boolean => one.seq > testRun.seq && one.seq < until;
+              const round = doc.triage.find(madeOfIt);
               return (
                 <div key={testRun.seq}>
                   <Seal run={testRun} n={i + 1} />
@@ -2023,9 +2260,20 @@ export function RunView({ id }: { id: string }) {
                             <span>{defect.description}</span>
                           </li>
                         ))}
+                        {round.outdated.map((one, j) => (
+                          <li key={`o${j}`} className="hang">
+                            <span>
+                              <span className="tag id">{one.criterion}</span>
+                            </span>
+                            <span>
+                              {one.tests.map((test) => `"${test}"`).join(", ")} in <span className="path">{one.file}</span> {one.tests.length === 1 ? "is" : "are"} out of date. {one.why}
+                            </span>
+                          </li>
+                        ))}
                       </ul>
                     </div>
                   )}
+                  {ownTestsOf(doc.updates.filter(madeOfIt))}
                 </div>
               );
             })}
@@ -2106,6 +2354,18 @@ export function RunView({ id }: { id: string }) {
               </div>
             )}
             {doc.status === "succeeded" && <CannotDo doc={doc} at="end" />}
+            {doc.status === "succeeded" && doc.testsChanged !== undefined && (
+              // Every check passed, and some of the checks were changed for the work. A reader has to have both.
+              <p className="notice">
+                <span>
+                  This work changed {plural(doc.testsChanged, "test file")} you already had. What was changed in {doc.testsChanged === 1 ? "it" : "them"}, and why, is{" "}
+                  <a href={doc.updates.some((one) => one.state === "landed") ? "#sec-tests" : "#sec-changes"} onClick={jumpTo}>
+                    {doc.updates.some((one) => one.state === "landed") ? "under Tests" : "in the change above"}
+                  </a>
+                  .
+                </span>
+              </p>
+            )}
             <Commits doc={doc} />
             {doc.status === "succeeded" && (
               <Offer

@@ -28,6 +28,12 @@ export interface DraftTrial {
   durationMs: number;
   output: string;
   isolated?: boolean;
+  /** Test files QA had brought up to date that this was tried with as they were before the run: what they expect was not all done yet. */
+  asBefore?: string[];
+  /** Test files that were not run with it, because they cannot pass before another task has done its part. */
+  leftOut?: string[];
+  /** The same, where no other test was there to run without them. A failure is then nobody's yet. */
+  unfinished?: string[];
 }
 
 export interface Draft {
@@ -60,6 +66,56 @@ export interface TaskView {
   drafts: Draft[];
   /** What a failed test run said about this task, newest last. */
   reopened: string[][];
+}
+
+/** Tests that were in the project before the run, and that somebody on the team says the requirements make untrue. */
+export interface OutdatedTests {
+  file: string;
+  tests: string[];
+  criterion: string;
+  why: string;
+}
+
+/** What the harness found when it ran a test file QA had changed on the project as it was before the run. */
+export interface UpdateTrial {
+  seq: number;
+  file: string;
+  command: string;
+  /** "fails" is what a test that holds the change does there. "unclear" is a run that did not get to an answer. */
+  found: "fails" | "passes" | "unclear";
+  /** Changed files without a test in them, such as a helper, that were put there with it. */
+  along?: string[];
+  durationMs: number;
+  output: string;
+  isolated?: boolean;
+}
+
+/** One version of QA's change to tests that were in the project before the run. */
+export interface UpdateDraft {
+  n: number;
+  seq: number;
+  edits: { path: string; find: string; replace: string }[];
+  /** Test files the version removes. */
+  deletes: string[];
+  changed: { file: string; test: string; criterion: string; change: string }[];
+  /** Tests QA was given and left as they are, with its reason. */
+  stands: { file: string; test: string; why: string }[];
+  trials: UpdateTrial[];
+  /** undefined while the reviewer has not answered. */
+  verdict?: "approved" | "sent_back";
+  sentBackBy?: "reviewer" | "harness";
+  findings: Finding[];
+}
+
+/** Tests the project already had being brought up to date: who said they were out of date, and what came of it. */
+export interface TestUpdate {
+  seq: number;
+  /** The architect, in the design, or the tech lead, once the tests had failed. */
+  by: "architect" | "tech_lead";
+  named: OutdatedTests[];
+  /** "left" is QA finding that nothing in the requirements contradicts any of them. Nothing is changed then. */
+  state: "writing" | "in_trial" | "in_review" | "reworking" | "landed" | "left";
+  drafts: UpdateDraft[];
 }
 
 export interface TestRun {
@@ -107,6 +163,8 @@ export interface Architecture {
   interfaces: { file: string; contract: string }[];
   decisions: { title: string; decision: string; rationale: string }[];
   risks: string[];
+  /** Tests this change makes out of date. Absent from designs written before there was a place for it. */
+  outdated?: OutdatedTests[];
 }
 export interface DesignSpec {
   screens: { name: string; purpose: string; states: string[] }[];
@@ -203,7 +261,11 @@ export interface RunDocument {
   pullRequest?: { repo: string; number: number; url: string; draft: boolean; updated?: true };
   /** The last time what came back on the draft was read, as the log says it. */
   draftRead?: { at: string; state: "open" | "closed" | "merged"; said: number; changes: number; failing: number; pending: number };
-  triage: { seq: number; defects: { owner: string; description: string }[] }[];
+  triage: { seq: number; defects: { owner: string; description: string }[]; outdated: OutdatedTests[] }[];
+  /** Each time tests the project already had were brought up to date, oldest first. */
+  updates: TestUpdate[];
+  /** How many of the project's own test files were not as they had been once the run had ended. Absent when all of them were. */
+  testsChanged?: number;
   security?: { verdict: "pass" | "block"; findings: Finding[] };
   release?: { title: string; summary: string; changes: string[]; risks: string[] };
   sentBack: SentBack[];
@@ -261,12 +323,17 @@ const KIND_WORDS: Record<string, string> = {
   change_set: "a change",
   review: "a review",
   test_suite: "the tests",
+  test_update: "the change to the project's own tests",
   defect_report: "a verdict on the failing tests",
   security_review: "the security review",
   release_note: "the release note",
 };
+/** What the log calls QA's change to the tests the project already had, where a task has its id. */
+export const PROJECT_TESTS = "tests";
+/** A piece of work by the name the log has for it, in words: a task keeps its id. */
+export const workWords = (id: string): string => (id === PROJECT_TESTS ? "the change to the project's own tests" : id);
 export const kindWords = (kind: string, subject?: string): string =>
-  `${KIND_WORDS[kind] ?? kind}${subject === undefined ? "" : ` for ${subject}`}`;
+  subject === PROJECT_TESTS ? `${KIND_WORDS[kind] ?? kind} of ${workWords(subject)}` : `${KIND_WORDS[kind] ?? kind}${subject === undefined ? "" : ` for ${subject}`}`;
 
 export function buildDocument(events: readonly RunEvent[]): RunDocument {
   const doc: RunDocument = {
@@ -280,6 +347,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
     tasks: [],
     testRuns: [],
     triage: [],
+    updates: [],
     sentBack: [],
     commits: [],
     lookups: [],
@@ -294,6 +362,16 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
   const seen = new Set<Ink>();
   const inFlight = new Map<string, { agent: string; ink: Ink; kind: string; subject?: string }>();
   const task = (id: string | undefined): TaskView | undefined => doc.tasks.find((t) => t.id === id);
+  /** The change to the project's own tests that is being worked on, or a new one where the last is over. */
+  const update = (seq: number): TestUpdate => {
+    const last = doc.updates.at(-1);
+    if (last !== undefined && last.state !== "landed" && last.state !== "left") return last;
+    // The design is read before any test has run, and a verdict only after one has failed: whichever is newest asked for this.
+    const verdict = doc.triage.at(-1);
+    const next: TestUpdate = { seq, by: verdict === undefined ? "architect" : "tech_lead", named: verdict?.outdated ?? outdatedIn(doc.architecture), state: "writing", drafts: [] };
+    doc.updates.push(next);
+    return next;
+  };
 
   for (const event of events) {
     doc.seq = event.seq;
@@ -327,6 +405,12 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         const t = event.kind === "change_set" ? task(event.subject) : undefined;
         if (t && t.state !== "landed") t.state = t.drafts.length > 0 || t.reopened.length > 0 ? "reworking" : "writing";
         if (t && t.state === "landed" && t.reopened.length > 0) t.state = "reworking";
+        if (event.kind === "test_update") {
+          const one = update(event.seq);
+          one.state = one.drafts.length > 0 ? "reworking" : "writing";
+        }
+        const read = event.kind === "review" && event.subject === PROJECT_TESTS ? doc.updates.at(-1) : undefined;
+        if (read !== undefined) read.state = "in_review";
         break;
       }
       case "model.responded":
@@ -382,13 +466,27 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
             // The harness tries a draft before a reviewer reads it, where the run tries drafts at all.
             t.state = doc.trials === true ? "in_trial" : "in_review";
           }
+        } else if (event.kind === "test_update") {
+          const one = update(event.seq);
+          const draft: UpdateDraft = {
+            n: one.drafts.length + 1,
+            seq: event.seq,
+            edits: (a["edits"] ?? []) as UpdateDraft["edits"],
+            deletes: (a["deletes"] ?? []) as string[],
+            changed: (a["changed"] ?? []) as UpdateDraft["changed"],
+            stands: (a["stands"] ?? []) as UpdateDraft["stands"],
+            trials: [],
+            findings: [],
+          };
+          one.drafts.push(draft);
+          one.state = draft.edits.length + draft.deletes.length === 0 ? "left" : doc.trials === true ? "in_trial" : "in_review";
         } else if (event.kind === "review") {
-          const draft = task(event.subject)?.drafts.at(-1);
+          const draft = event.subject === PROJECT_TESTS ? doc.updates.at(-1)?.drafts.at(-1) : task(event.subject)?.drafts.at(-1);
           if (draft) draft.findings = (a["findings"] ?? []) as Finding[];
         } else if (event.kind === "test_suite") {
           doc.suite = { files: (a["files"] ?? []) as { path: string; content: string }[], covers: (a["covers"] ?? []) as { criterion: string; test: string }[], version: (doc.suite?.version ?? 0) + 1 };
         } else if (event.kind === "defect_report") {
-          doc.triage.push({ seq: event.seq, defects: (a["defects"] ?? []) as { owner: string; description: string }[] });
+          doc.triage.push({ seq: event.seq, defects: (a["defects"] ?? []) as { owner: string; description: string }[], outdated: outdatedIn(a) });
         } else if (event.kind === "security_review") {
           doc.security = { verdict: a["verdict"] as "pass" | "block", findings: (a["findings"] ?? []) as Finding[] };
         } else if (event.kind === "release_note") {
@@ -407,7 +505,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
       }
       case "gate.evaluated": {
         if (event.gate !== "review") break;
-        const draft = task(event.subject)?.drafts.at(-1);
+        const draft = event.subject === PROJECT_TESTS ? doc.updates.at(-1)?.drafts.at(-1) : task(event.subject)?.drafts.at(-1);
         if (draft) {
           draft.verdict = event.passed ? "approved" : "sent_back";
           if (!event.passed) draft.sentBackBy = "reviewer";
@@ -427,11 +525,35 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
           durationMs: event.durationMs,
           output: event.outputTail,
           ...(event.sandbox === undefined ? {} : { isolated: event.sandbox !== "none" }),
+          ...(event.asBefore === undefined || event.asBefore.length === 0 ? {} : { asBefore: event.asBefore }),
+          ...(event.leftOut === undefined || event.leftOut.length === 0 ? {} : { leftOut: event.leftOut }),
+          ...(event.unfinished === undefined || event.unfinished.length === 0 ? {} : { unfinished: event.unfinished }),
         };
         if (t.state === "in_trial") t.state = "in_review";
         break;
       }
+      case "update.tried":
+        doc.updates.at(-1)?.drafts.at(-1)?.trials.push({
+          seq: event.seq,
+          file: event.file,
+          command: event.command,
+          found: event.timedOut || event.exitCode === null || event.stoppedFor !== undefined ? "unclear" : event.exitCode === 0 ? "passes" : "fails",
+          ...(event.along === undefined || event.along.length === 0 ? {} : { along: event.along }),
+          durationMs: event.durationMs,
+          output: event.outputTail,
+          ...(event.sandbox === undefined ? {} : { isolated: event.sandbox !== "none" }),
+        });
+        break;
       case "rework.requested": {
+        if (event.taskId === PROJECT_TESTS) {
+          const one = doc.updates.at(-1);
+          const draft = one?.drafts.at(-1);
+          if (one === undefined || draft === undefined) break;
+          one.state = "reworking";
+          draft.verdict = "sent_back";
+          draft.sentBackBy = event.source === "trial" ? "harness" : "reviewer";
+          break;
+        }
         const t = task(event.taskId);
         if (!t) break;
         if (event.source === "tests") t.reopened.push(event.reasons);
@@ -449,6 +571,11 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         const touched = [...event.paths, ...(event.removed ?? [])];
         for (const t of doc.tasks) {
           if (t.agent === event.agent && (t.state === "in_review" || t.state === "in_trial") && touched.some((p) => t.files.includes(p))) t.state = "landed";
+        }
+        const one = doc.updates.at(-1);
+        const draft = one?.drafts.at(-1);
+        if (one !== undefined && draft !== undefined && event.agent === "qa" && (one.state === "in_review" || one.state === "in_trial")) {
+          if ([...draft.edits.map((edit) => edit.path), ...draft.deletes].some((path) => touched.includes(path))) one.state = "landed";
         }
         break;
       }
@@ -530,6 +657,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         doc.status = event.status;
         if (event.reason !== undefined) doc.reason = event.reason;
         if (event.cause !== undefined) doc.cause = event.cause;
+        if (event.testsChanged !== undefined && event.testsChanged > 0) doc.testsChanged = event.testsChanged;
         inFlight.clear();
         // Whoever was waiting for an answer has gone. If the work is taken up again, it asks again.
         doc.asks = [];
@@ -576,11 +704,38 @@ export function cannotDo(doc: RunDocument): { asked: string; why: string }[] {
   });
 }
 
+/**
+ * Tests that a design or a verdict says the requirements make untrue. A model wrote it and a log can hold
+ * anything, so only what has the shape is kept.
+ */
+function outdatedIn(said: unknown): OutdatedTests[] {
+  const list = typeof said === "object" && said !== null ? (said as { outdated?: unknown }).outdated : undefined;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((one: unknown) => {
+    if (typeof one !== "object" || one === null) return [];
+    const { file, tests, criterion, why } = one as Record<string, unknown>;
+    if (typeof file !== "string" || !Array.isArray(tests)) return [];
+    return [{ file, tests: tests.filter((test): test is string => typeof test === "string"), criterion: typeof criterion === "string" ? criterion : "", why: typeof why === "string" ? why : "" }];
+  });
+}
+
+/**
+ * The tests a yes to the plan opens for change: those the design says the requirements make untrue, on a team
+ * that has somebody to change them. That is QA, or on a small job its developer.
+ */
+export function testsThePlanChanges(doc: RunDocument): OutdatedTests[] {
+  return doc.team?.size !== "small" && doc.without?.includes("qa") === true ? [] : outdatedIn(doc.architecture);
+}
+
 /** One line on where the run stands, for the header and for screen readers. */
 export function statusLine(doc: RunDocument): string {
   const short = cannotDo(doc).length > 0;
-  // Work that passed every check is not all that was asked when the team said it could not do part of it.
-  if (doc.status === "succeeded") return short ? "Finished. Every check passed, and part of what you asked was not done." : "Finished. Every check passed.";
+  // Work that passed every check is not all that was asked when the team said it could not do part of it. And
+  // passing says less where a check was changed for the work, so that is said with it.
+  if (doc.status === "succeeded") {
+    const changed = doc.testsChanged === undefined ? "" : ` ${doc.testsChanged === 1 ? "One test file" : `${doc.testsChanged} test files`} you already had ${doc.testsChanged === 1 ? "was" : "were"} changed for it.`;
+    return `Finished. Every check passed${short ? ", and part of what you asked was not done" : ""}.${changed}`;
+  }
   if (doc.status === "rejected") return "Stopped. The plan was sent back.";
   // A reason that already says who stopped the run does not need to be told it stopped.
   if (doc.status === "failed" && /^stopped\b/i.test(doc.reason ?? "")) return sentence(doc.reason ?? "");
@@ -595,6 +750,7 @@ export function statusLine(doc: RunDocument): string {
     const others = doc.writing.length - 1;
     return `${who} is writing ${kindWords(busy.kind, busy.subject)}${others > 0 ? `, and ${others} more ${others === 1 ? "is" : "are"} at work` : ""}.`;
   }
+  if (doc.updates.at(-1)?.state === "in_trial") return "The harness is trying the changed tests on the project as it was.";
   if (doc.stages.verification === "running") return "The harness is running the tests.";
   return "Working.";
 }

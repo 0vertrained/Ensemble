@@ -134,7 +134,10 @@ export type EventBody =
   | { type: "task.assigned"; taskId: string; agent: string }
   | { type: "task.completed"; taskId: string; agent: string }
   | { type: "gate.evaluated"; gate: "review" | "tests" | "security" | "plan_approval"; subject?: string; passed: boolean; detail: string }
-  /** `trial` is the harness itself: it tried a change against the project's tests before any reviewer read it. */
+  /**
+   * `trial` is the harness itself: it tried a change against the project's tests before any reviewer read it.
+   * `taskId` is "tests" where what goes back is QA's change to tests the project already had.
+   */
   | { type: "rework.requested"; taskId: string; source: "review" | "tests" | "trial"; round: number; reasons: string[] }
   /** `removed` are the files a change took away. Absent from logs written before a change could remove one. */
   | { type: "files.written"; agent: string; paths: string[]; removed?: string[] }
@@ -157,6 +160,38 @@ export type EventBody =
       sandbox?: "bubblewrap" | "seatbelt" | "none";
       stoppedFor?: "disk";
       before: "passed" | "failed";
+      /**
+       * Test files this run had brought up to date that were put back as they were for this trial, because nothing
+       * had been done yet about what changed in them. Brought up to date, they fail until it has.
+       */
+      asBefore?: string[];
+      /**
+       * Test files that were left out of this trial, because they fail in either version: some task has done its
+       * part of what changed in them, and another has not.
+       */
+      leftOut?: string[];
+      /** The same, where there was no other test to run without them. What failed here is held against nobody. */
+      unfinished?: string[];
+    }
+  /**
+   * QA changed a test file the project already had, and the harness ran it on a copy of the project as it was
+   * before the run. A test that holds what the requirements changed fails there, because nothing in that copy
+   * has been changed. One that passes there says nothing about the change.
+   */
+  | {
+      type: "update.tried";
+      file: string;
+      /** Changed files without a test in them, such as a helper, that were put there with it: the test may need them. */
+      along?: string[];
+      /** Which version of this file it was, from 1. */
+      round: number;
+      command: string;
+      exitCode: number | null;
+      timedOut: boolean;
+      durationMs: number;
+      outputTail: string;
+      sandbox?: "bubblewrap" | "seatbelt" | "none";
+      stoppedFor?: "disk";
     }
   /** The harness recorded landed work as a commit on the run's own branch. `taskId` is left out for the tests. */
   | { type: "commit.made"; sha: string; message: string; branch: string; taskId?: string }
@@ -288,8 +323,11 @@ export type EventBody =
    * whether the search could go by meaning as well as by words.
    */
   | { type: "wiki.consulted"; pages: { slug: string; title: string; by?: "words" | "meaning" | "both" }[]; of: number; meaning?: boolean }
-  /** The plan waits for the owner. `cannotDo` is how many things the request asks for that the team said it has no way to do, when there are any. */
-  | { type: "approval.requested"; gate: "plan"; cannotDo?: number }
+  /**
+   * The plan waits for the owner. `cannotDo` is how many things the request asks for that the team said it has no
+   * way to do, and `outdated` how many of the project's own test files the design says it makes untrue, when there are any.
+   */
+  | { type: "approval.requested"; gate: "plan"; cannotDo?: number; outdated?: number }
   /** The owner's answer to the plan. `via` is where they gave it when that was not the app itself, such as "discord". */
   | { type: "approval.resolved"; gate: "plan"; approved: boolean; by: string; note?: string; via?: string }
   /**
@@ -308,8 +346,12 @@ export type EventBody =
       again?: { kind: ArtifactKind; subject?: string };
     }
   /** `cause` is absent from logs written before it was recorded; `endCause` works it out from the reason. */
-  /** `cannotDo` is there when the run finished its work and the team had said it could not do that many things the request asked for. */
-  | { type: "run.finished"; status: RunStatus; reason?: string; cause?: EndCause; cannotDo?: number };
+  /**
+   * `cannotDo` is there when the run finished its work and the team had said it could not do that many things the
+   * request asked for. `testsChanged` is there when it finished and that many of the project's own test files are
+   * not as they were: every check passed, and some of the checks were changed for it.
+   */
+  | { type: "run.finished"; status: RunStatus; reason?: string; cause?: EndCause; cannotDo?: number; testsChanged?: number };
 
 export type RunEvent = EventBody & { seq: number; runId: string; at: string };
 

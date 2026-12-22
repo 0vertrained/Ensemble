@@ -1,7 +1,7 @@
 import type { RunEvent } from "@ensemble/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isStatic, openStream } from "./data.js";
-import { buildDocument, inkOf, kindWords, type RunDocument } from "./model/document.js";
+import { PROJECT_TESTS, buildDocument, inkOf, kindWords, workWords, type RunDocument } from "./model/document.js";
 import { withChunk, without, type LiveText } from "./model/live.js";
 import { Meter } from "./monitor/meter.js";
 import { seatOf } from "./monitor/model.js";
@@ -115,10 +115,14 @@ function describe(event: RunEvent | undefined): string {
       return `${event.taskId} goes to ${who("developer", event.agent)}`;
     case "task.completed":
       return `${event.taskId} is in place`;
-    case "rework.requested":
-      return event.source === "trial" ? `${event.taskId} is sent back by the harness, which tried it` : `${event.taskId} is sent back by the ${event.source === "tests" ? "tests" : "reviewer"}`;
+    case "rework.requested": {
+      const work = workWords(event.taskId);
+      return `${work.charAt(0).toUpperCase()}${work.slice(1)} is sent back by the ${event.source === "trial" ? "harness, which tried it" : event.source === "tests" ? "tests" : "reviewer"}`;
+    }
     case "trial.ran":
       return `The harness tries ${event.taskId} at a desk: the tests ${event.exitCode === 0 && !event.timedOut ? "pass" : "fail"}`;
+    case "update.tried":
+      return `The harness runs ${event.file} as QA changed it on the project as it was: ${event.timedOut || event.exitCode === null ? "it comes to no answer" : event.exitCode === 0 ? "it passes there, so it shows nothing new" : "it fails there, as it should"}`;
     case "commit.made":
       return `The harness records ${event.taskId ?? "the tests"} as a commit`;
     case "branch.added":
@@ -130,7 +134,7 @@ function describe(event: RunEvent | undefined): string {
     case "pull_request.updated":
       return `You push this run's work to pull request ${event.number}`;
     case "gate.evaluated":
-      return `${GATES[event.gate] ?? event.gate}${event.subject ? ` of ${event.subject}` : ""} ${event.passed ? "passes" : "does not pass"}`;
+      return `${GATES[event.gate] ?? event.gate}${event.subject ? ` of ${workWords(event.subject)}` : ""} ${event.passed ? "passes" : "does not pass"}`;
     case "command.ran":
       return `The harness runs the tests: they ${event.exitCode === 0 ? "pass" : "fail"}`;
     case "project.read":
@@ -178,15 +182,18 @@ export function anchorOf(event: RunEvent | undefined): string | undefined {
   if (!event) return undefined;
   const byKind: Record<string, string> = {
     prd: "sec-requirements", architecture: "sec-architecture", design_spec: "sec-design", task_plan: "sec-plan",
-    test_suite: "sec-tests", defect_report: "sec-tests", security_review: "sec-security", release_note: "sec-release",
+    test_suite: "sec-tests", test_update: "sec-tests", defect_report: "sec-tests", security_review: "sec-security", release_note: "sec-release",
   };
+  // The change to the project's own tests is QA's, and is shown with the tests. A task has a place of its own.
+  const work = (id: string | undefined): string => (id === PROJECT_TESTS ? "sec-tests" : `task-${id}`);
   switch (event.type) {
     case "agent.called":
     case "artifact.accepted":
-      return event.kind === "change_set" || event.kind === "review" ? `task-${event.subject}` : byKind[event.kind];
+      return event.kind === "change_set" || event.kind === "review" ? work(event.subject) : byKind[event.kind];
     case "rework.requested":
     case "trial.ran":
-      return `task-${event.taskId}`;
+      return work(event.taskId);
+    case "update.tried":
     case "command.ran":
       return "sec-tests";
     case "approval.requested":

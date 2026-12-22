@@ -60,6 +60,8 @@ export interface RunCommandOptions {
 const OUTPUT_TAIL_BYTES = 16_000;
 const SKIPPED_DIRS = new Set([".git", "node_modules", "dist", ".ensemble"]);
 const BINARY_SNIFF_BYTES = 8_000;
+/** The longest file that is read as text, unless whoever asks says otherwise. What a run keeps of a project, to start from when it is continued, is no longer either. */
+export const TEXT_BYTES = 512_000;
 
 /** True when a path runs through a directory the team never works in (dependencies, build output, VCS data). */
 export function isIgnoredPath(relative: string): boolean {
@@ -242,7 +244,7 @@ export class Workspace {
   }
 
   /** A file as text, or the reason it cannot be shown. Reads nothing larger than `maxBytes`. */
-  async readText(relative: string, maxBytes = 512_000): Promise<TextRead> {
+  async readText(relative: string, maxBytes = TEXT_BYTES): Promise<TextRead> {
     const absolute = await this.resolve(relative, false);
     const stat = await lstat(absolute).catch(() => null);
     if (stat === null || !stat.isFile()) return { skipped: "missing" };

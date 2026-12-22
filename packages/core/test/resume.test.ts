@@ -28,58 +28,12 @@ import {
   type TeamConfigInput,
   type Workspace,
 } from "../src/index.js";
+import { CutStore, answers, endsAsItWouldHave, live, steps, type Scenario } from "./cuts.js";
 import { approveAll, tempWorkspace } from "./helpers.js";
-import { shop, shopScript, smallShopScript } from "./shop.js";
+import { CART_WITH_DISCOUNT, shop, shopScript, smallShopScript } from "./shop.js";
 
 const ofType = <T extends RunEvent["type"]>(events: readonly RunEvent[], type: T) =>
   events.filter((e): e is Extract<RunEvent, { type: T }> => e.type === type);
-
-/** A log that takes no more than `limit` events, and says when it has them: the moment the process dies. */
-class CutStore implements EventStore {
-  constructor(
-    private readonly log: RunEvent[],
-    private readonly limit = Infinity,
-    private readonly full: () => void = () => {},
-  ) {}
-  append(event: RunEvent): void {
-    if (this.log.length >= this.limit) return;
-    this.log.push(event);
-    if (this.log.length === this.limit) this.full();
-  }
-  read(): RunEvent[] {
-    return [...this.log];
-  }
-}
-
-type Tests = (workspace: Workspace) => Promise<Pick<CommandResult, "exitCode" | "outputTail">>;
-
-/**
- * A workspace that does nothing more once `dead` says so, the way a process that was killed writes nothing
- * more. With `tests`, the test command is answered from the files instead of being run, which keeps a test that
- * cuts a run at every event from starting a few hundred processes.
- */
-function mortal(real: Workspace, dead: () => boolean, tests?: Tests): Workspace {
-  return new Proxy(real, {
-    get(target, property) {
-      if (property === "write" || property === "remove") {
-        return async (...args: unknown[]) => (dead() ? undefined : (target[property] as (...a: unknown[]) => Promise<void>)(...args));
-      }
-      if (property === "run" && tests !== undefined) {
-        return async (): Promise<CommandResult> => ({ timedOut: false, durationMs: 1, sandbox: "none", ...(await tests(target)) });
-      }
-      const value: unknown = Reflect.get(target, property, target);
-      return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
-    },
-  });
-}
-
-interface Scenario {
-  request: { title: string; body: string };
-  config: TeamConfigInput;
-  script: () => Record<string, ScriptedReply[]>;
-  workspace: () => Promise<Workspace>;
-  tests: Tests;
-}
 
 const demo: Scenario = {
   request: demoRequest,
@@ -110,90 +64,6 @@ const small: Scenario = {
   tests: async () => ({ exitCode: 0, outputTail: "pass 3" }),
 };
 
-interface Life {
-  result: RunResult;
-  provider: ScriptedProvider;
-}
-
-/** Run a scenario until its log holds `killAt` events, then stop it dead. Without `killAt` it runs to its end. */
-async function live(
-  scenario: Scenario,
-  at: { workspace: Workspace; log: RunEvent[]; before: ReadonlyMap<string, string>; killAt?: number; resume?: boolean; script?: Record<string, ScriptedReply[]> },
-  options: Partial<RunOptions> = {},
-): Promise<Life> {
-  let dead = false;
-  const abort = new AbortController();
-  const store = new CutStore(at.log, at.killAt ?? Infinity, () => {
-    dead = true;
-    abort.abort();
-  });
-  const provider = new ScriptedProvider({ ...scenario.script(), ...at.script });
-  if (at.resume === true) provider.resumeAfter(at.log);
-  const result = await runTeam({
-    request: scenario.request,
-    workspace: mortal(at.workspace, () => dead, scenario.tests),
-    provider,
-    config: scenario.config,
-    approve: approveAll,
-    store,
-    signal: abort.signal,
-    ...(at.resume === true ? { resume: { events: [...at.log], before: at.before, by: "you" as const } } : {}),
-    ...options,
-  });
-  return { result, provider };
-}
-
-/** What the pipeline itself wrote, with developers made alike: which of two free developers takes a task is luck. */
-const steps = (events: readonly RunEvent[]): string[] =>
-  events
-    .flatMap((e) => {
-      switch (e.type) {
-        case "stage.started":
-        case "stage.completed":
-        case "stage.skipped":
-          return [`${e.type} ${e.stage}`];
-        case "task.assigned":
-        case "task.completed":
-          return [`${e.type} ${e.taskId}`];
-        case "gate.evaluated":
-          return [`${e.type} ${e.gate} ${e.subject ?? ""} ${e.passed}`];
-        case "rework.requested":
-          return [`${e.type} ${e.taskId} ${e.source} ${e.round}`];
-        case "files.written":
-          return [`${e.type} ${e.paths.join(",")}`];
-        case "command.ran":
-          return [`${e.type} ${e.exitCode}`];
-        case "approval.requested":
-        case "approval.resolved":
-          return [e.type];
-        case "code.mapped":
-          // Once a run, wherever it was cut: what the map held when the team began.
-          return [`${e.type} ${e.files} ${e.symbols}`];
-        case "team.sized":
-          return [`${e.type} ${e.size} ${e.by}`];
-        case "plan.made":
-          return [`${e.type} ${e.plan.tasks.map((task) => task.id).join(",")}`];
-        default:
-          return [];
-      }
-    })
-    .sort();
-
-const answers = (events: readonly RunEvent[]): string[] =>
-  ofType(events, "artifact.accepted")
-    .map((e) => `${e.kind} ${e.subject ?? ""} ${JSON.stringify(e.artifact)}`)
-    .sort();
-
-/** Calls that were made for work the log does not show finished: they are the ones a cut loses. */
-function lostCalls(events: readonly RunEvent[]): number {
-  const open = new Map<string, number>();
-  for (const e of events) {
-    if (e.type === "agent.called") open.set(`${e.kind} ${e.subject ?? ""}`, (open.get(`${e.kind} ${e.subject ?? ""}`) ?? 0) + 1);
-    if (e.type === "artifact.accepted") open.set(`${e.kind} ${e.subject ?? ""}`, 0);
-  }
-  return [...open.values()].reduce((sum, n) => sum + n, 0);
-}
-
 describe("a run cut off at any point and continued", () => {
   for (const [name, scenario] of [
     ["an empty folder, with a retry, a rework and a fix after the tests", demo],
@@ -201,44 +71,13 @@ describe("a run cut off at any point and continued", () => {
     ["a small job, sized by the harness and given to one developer with its tests", small],
   ] as const) {
     it(`ends as it would have: ${name}`, async () => {
-      const whole = { workspace: await scenario.workspace(), log: [] as RunEvent[] };
-      const before = await snapshotWorkspace(whole.workspace);
-      const reference = await live(scenario, { ...whole, before });
-      expect(reference.result.status).toBe("succeeded");
-      const files = await snapshotWorkspace(whole.workspace);
-      const total = whole.log.length;
-      expect(total).toBeGreaterThan(scenario === small ? 25 : 40);
+      const log = await endsAsItWouldHave(scenario);
+      expect(log.length).toBeGreaterThan(scenario === small ? 25 : 40);
       // A folder with code in it is mapped before anyone is asked anything. An empty one has nothing to map.
-      expect(ofType(whole.log, "code.mapped")).toHaveLength(scenario === demo ? 0 : 1);
+      expect(ofType(log, "code.mapped")).toHaveLength(scenario === demo ? 0 : 1);
       // Only a run whose team is sized to its job says what size it was given, and only a small one has a plan no role wrote.
-      expect(ofType(whole.log, "team.sized")).toHaveLength(scenario === small ? 1 : 0);
-      expect(ofType(whole.log, "plan.made")).toHaveLength(scenario === small ? 1 : 0);
-
-      for (let cut = 1; cut < total; cut++) {
-        const workspace = await scenario.workspace();
-        const log: RunEvent[] = [];
-        await live(scenario, { workspace, log, before, killAt: cut });
-        expect(log, `cut at ${cut}`).toHaveLength(cut);
-        const lost = lostCalls(log);
-
-        const { result } = await live(scenario, { workspace, log, before, resume: true });
-        const where = `cut at ${cut}, after ${log[cut - 1]?.type}`;
-        expect(result.reason, where).toBeUndefined();
-        expect(result.status, where).toBe("succeeded");
-        expect(await snapshotWorkspace(workspace), where).toEqual(files);
-        // One log, in order, with one start, one mark where it was picked up, and one end.
-        expect(log.map((e) => e.seq), where).toEqual(log.map((_, i) => i + 1));
-        expect(ofType(log, "run.started"), where).toHaveLength(1);
-        expect(ofType(log, "run.resumed"), where).toHaveLength(1);
-        expect(ofType(log, "run.finished"), where).toHaveLength(1);
-        expect(log.at(-1)?.type, where).toBe("run.finished");
-        expect(log[cut]?.type, where).toBe("run.resumed");
-        // Nothing the pipeline did is in the log twice, and no finished answer was asked for again.
-        expect(steps(log), where).toEqual(steps(whole.log));
-        expect(answers(log), where).toEqual(answers(whole.log));
-        expect(ofType(log, "agent.called").length, where).toBe(ofType(whole.log, "agent.called").length + lost);
-        expect(result.modelCalls, where).toBe(ofType(log, "agent.called").length);
-      }
+      expect(ofType(log, "team.sized")).toHaveLength(scenario === small ? 1 : 0);
+      expect(ofType(log, "plan.made")).toHaveLength(scenario === small ? 1 : 0);
     }, 120_000);
   }
 
@@ -262,6 +101,39 @@ describe("a run cut off at any point and continued", () => {
     expect(steps(log)).toEqual(steps(whole.log));
     expect(answers(log)).toEqual(answers(whole.log));
     expect(projectRun(log).status).toBe("succeeded");
+  });
+
+  it("follows a log of the version before, which asked nobody whose fault a small job's failing test was", async () => {
+    const broken = "export function total(items) {\n  return items.length;\n}\n";
+    const script = smallShopScript();
+    const given = script["change_set:T-1"]?.[0] as { files: { path: string; content: string }[] };
+    const change = (cart: string): ScriptedReply => ({ ...given, edits: [], files: [...given.files, { path: "src/cart.js", content: cart }] });
+    const scenario: Scenario = {
+      ...small,
+      script: () => ({ ...script, "change_set:T-1": [change(broken), change(CART_WITH_DISCOUNT)] }),
+      // It names no file, so that the tech lead is not asked, and the log is what that version wrote.
+      tests: async (workspace) => ((await workspace.read("src/cart.js")) === broken ? { exitCode: 1, outputTail: "1 failed" } : { exitCode: 0, outputTail: "pass 3" }),
+    };
+    const workspace = await shop();
+    const before = await snapshotWorkspace(workspace);
+    const whole: RunEvent[] = [];
+    const first = await live(scenario, { workspace, log: whole, before });
+    expect(first.result.reason).toBeUndefined();
+    const files = await snapshotWorkspace(workspace);
+    // With the file named, this version asks the tech lead, unless the log has gone on without one.
+    const old = whole.map((e) => (e.type === "command.ran" && e.exitCode === 1 ? { ...e, outputTail: "not ok - total multiplies price by quantity\n  at test/cart.test.js:6:3" } : e));
+    const back = old.findIndex((e) => e.type === "rework.requested");
+    expect(old[back]).toMatchObject({ source: "tests", round: 1 });
+    for (let cut = back + 1; cut < old.length; cut++) {
+      const log = old.slice(0, cut);
+      const at = await shop();
+      const { result } = await live(scenario, { workspace: at, log, before, resume: true });
+      const where = `cut at ${cut}, after ${old[cut - 1]?.type}`;
+      expect(result.reason, where).toBeUndefined();
+      expect(ofType(log, "agent.called").filter((e) => e.role === "tech_lead" || e.role === "qa"), where).toEqual([]);
+      expect(await snapshotWorkspace(at), where).toEqual(files);
+      expect(steps(log), where).toEqual(steps(whole));
+    }
   });
 
   it("runs the real tests again when it was cut off in the middle of them", async () => {

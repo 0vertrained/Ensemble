@@ -60,6 +60,8 @@ interface Boot {
   signIn?: boolean;
   port?: number;
   dataDir?: string;
+  /** More files of the sample project. */
+  files?: Record<string, string>;
 }
 
 async function boot(options: Boot = {}) {
@@ -70,6 +72,10 @@ async function boot(options: Boot = {}) {
   await mkdir(dataDir, { recursive: true });
   await writeFile(path.join(notes, "README.md"), "# Notes\nA small project.\n");
   await writeFile(path.join(notes, "src", "notes.js"), "export const count = (notes) => notes.length;\n");
+  for (const [file, content] of Object.entries(options.files ?? {})) {
+    await mkdir(path.dirname(path.join(notes, file)), { recursive: true });
+    await writeFile(path.join(notes, file), content);
+  }
   const webRoot = path.join(root, "web");
   await mkdir(webRoot, { recursive: true });
   await writeFile(path.join(webRoot, "index.html"), '<meta name="ensemble-token" content="__ENSEMBLE_TOKEN__"><div id="root"></div>');
@@ -254,6 +260,29 @@ describe("what the terminal prints", () => {
     // The team said it could not do part of the request: said where the plan waits, and again at the end.
     expect(eventLine(event({ type: "approval.requested", gate: "plan", cannotDo: 1 }))?.text).toBe("The plan is ready, and waits for you. The team says it cannot do part of what was asked. /plan reads it.");
     expect(eventLine(event({ type: "run.finished", status: "succeeded", cannotDo: 1 }))?.text).toBe("Finished. Every check passed. Part of what was asked was not done: /plan says which.");
+    // The plan changes tests the project has, and the finished work did. Both are said where the owner answers, and where they read the end.
+    expect(eventLine(event({ type: "approval.requested", gate: "plan", outdated: 1 }))?.text).toBe("The plan is ready, and waits for you. It changes tests you have, in 1 test file. /plan reads it.");
+    expect(eventLine(event({ type: "approval.requested", gate: "plan", cannotDo: 1, outdated: 2 }))?.text).toBe(
+      "The plan is ready, and waits for you. The team says it cannot do part of what was asked. It changes tests you have, in 2 test files. /plan reads it.",
+    );
+    expect(eventLine(event({ type: "run.finished", status: "succeeded", testsChanged: 1 }))?.text).toBe("Finished. Every check passed. 1 test file you already had was changed for it.");
+    expect(eventLine(event({ type: "run.finished", status: "succeeded", testsChanged: 3 }))?.text).toBe("Finished. Every check passed. 3 test files you already had were changed for it.");
+    // QA's change to them, which the log keeps under a name that is no task's.
+    expect(eventLine(event({ type: "agent.called", role: "qa", agent: "qa", kind: "test_update", attempt: 1 }))?.text).toBe("  qa is writing the change to the project's own tests");
+    expect(eventLine(event({ type: "agent.called", role: "reviewer", agent: "reviewer", kind: "review", subject: "tests", attempt: 1 }))?.text).toBe("  reviewer is writing a review of the change to the project's own tests");
+    expect(eventLine(event({ type: "gate.evaluated", gate: "review", subject: "tests", passed: true, detail: "ok" }))?.text).toBe("  review of the change to the project's own tests: passed");
+    expect(eventLine(event({ type: "gate.evaluated", gate: "review", subject: "T-1", passed: true, detail: "ok" }))?.text).toBe("  review for T-1: passed");
+    expect(eventLine(event({ type: "rework.requested", taskId: "tests", source: "review", round: 1, reasons: ["say what the total is"] }))?.text).toBe("  the change to the project's own tests goes back after review, round 1: say what the total is");
+    const tried = { type: "update.tried", file: "test/cart.test.js\u001b[2J", round: 1, command: "node --test", exitCode: 1, timedOut: false, durationMs: 340, outputTail: "" };
+    expect(eventLine(event(tried))?.text).toBe("  the harness ran test/cart.test.js, as QA changed it, on the project as it was: it fails there, as it should, 0.3 s");
+    expect(eventLine(event({ ...tried, exitCode: 0 }))?.text).toBe("  the harness ran test/cart.test.js, as QA changed it, on the project as it was: it passes there, so it shows nothing new, 0.3 s");
+    expect(eventLine(event({ ...tried, exitCode: null, timedOut: true }))?.text).toContain("it came to no answer");
+    expect(
+      eventLine(event({ type: "trial.ran", taskId: "T-1", agent: "developer-1", round: 1, command: "node --test", exitCode: 0, timedOut: false, durationMs: 900, outputTail: "", before: "passed", asBefore: ["test/cart.test.js"] }))?.text,
+    ).toBe("  the harness tried T-1 at a desk: node --test passed, 0.9 s, with test/cart.test.js as before the run");
+    const waits = { type: "trial.ran", taskId: "T-1", agent: "developer-1", round: 1, command: "node --test", exitCode: 0, timedOut: false, durationMs: 900, outputTail: "", before: "passed", leftOut: ["test/cart.test.js\u001b[2J"] };
+    expect(eventLine(event(waits))?.text).toBe("  the harness tried T-1 at a desk: node --test passed, 0.9 s, without test/cart.test.js, which waits for another task");
+    expect(eventLine(event({ ...waits, exitCode: 1, before: "failed", leftOut: [], unfinished: ["test/cart.test.js"] }))?.text).toBe("  the harness tried T-1 at a desk: node --test failed (exit 1), and was failing before it, 0.9 s, and test/cart.test.js waits for another task");
     // Which roles were given the owner's standing instructions, as a person names them, and nothing of what they say.
     expect(eventLine(event({ type: "roles.instructed", roles: { developer: "Keep functions short.", reviewer: "Ask for tests." } }))?.text).toBe("  your standing instructions went to the developers and the code reviewer");
     expect(eventLine(event({ type: "roles.instructed", roles: { qa: "x", security: "y", release: "z" } }))?.text).toBe("  your standing instructions went to the QA engineer, the security reviewer and the release engineer");
@@ -289,7 +318,16 @@ describe("what the terminal prints", () => {
     expect(readRun([...events, event(asked), event({ type: "tool.answered", ask: "a1", allowed: false, by: "you" })]).asks).toEqual([]);
     // A question from before the run stopped waits for nobody once the run has been picked up again.
     expect(readRun([...events, event(asked), event({ type: "run.resumed", by: "restart", limits: {} })]).asks).toEqual([]);
-    expect(readRun([])).toEqual({ title: "", body: "", planWaits: false, asks: [], cannotDo: [] });
+    // The tests the project has that the design says the request makes untrue. A team without QA changes none of them, unless a small job's developer does.
+    const out = { file: "test/cart.test.js", tests: ["total adds up"], criterion: "AC-1", why: "It expects cents." };
+    const design = (outdated: unknown) => event({ type: "artifact.accepted", role: "architect", agent: "architect", kind: "architecture", artifact: { approach: "a", outdated } });
+    expect(readRun([...events, design([out])]).outdated).toEqual([out]);
+    expect(readRun([...events, design([out, null, "all", { file: 7, tests: ["x"] }, { file: "a.test.js", tests: ["b", 7] }])]).outdated).toEqual([out, { file: "a.test.js", tests: ["b", "7"], criterion: "", why: "" }]);
+    for (const odd of [undefined, null, "all of them", {}]) expect(readRun([...events, design(odd)]).outdated).toEqual([]);
+    const without = event({ type: "run.started", request: { title: "T", body: "B" }, developers: 1, without: ["qa", "reviewer"] });
+    expect(readRun([without, design([out])])).toMatchObject({ outdated: [], without: ["qa", "reviewer"] });
+    expect(readRun([without, design([out]), event({ type: "team.sized", size: "small", by: "harness", why: "w" })]).outdated).toEqual([out]);
+    expect(readRun([])).toEqual({ title: "", body: "", planWaits: false, asks: [], cannotDo: [], outdated: [], without: [] });
   });
 
   it("takes an address as it is typed, and keeps a session where only this account can read it", async () => {
@@ -531,6 +569,35 @@ describe("the terminal app against a running app", () => {
     const read = JSON.parse(script.take()) as { cannotDo: { asked: string }[]; tasks: { id: string }[] };
     expect(read.cannotDo).toHaveLength(1);
     expect(read.tasks[0]?.id).toBe("T-1");
+  });
+
+  it("lists the tests a plan changes before its tasks, and says it again when the plan is approved", async () => {
+    const outdated = [{ file: "test/notes.test.js", tests: ["counts the notes"], criterion: "AC-1", why: "It expects\u001b[2J a number." }];
+    const design = { ...(demoScript()["architecture"]?.at(-1) as object), outdated };
+    const app = await boot({ script: { architecture: [design] }, files: { "test/notes.test.js": 'import { test } from "node:test";\n\ntest("counts the notes", () => {});\n' } });
+    const run = await app.manager.start({ source: "sample", sample: "notes", title: "Count the notes", body: "Show how many, in words.", testCommand: "node --test" });
+    await until(async () => (await app.manager.summary(run.id)).status === "awaiting_approval", "the plan to wait");
+
+    const me = desk();
+    const terminal = new Terminal(new Client(app.url), me.io);
+    await terminal.command("plan", []);
+    const plan = me.take();
+    expect(plan).not.toContain("\u001b");
+    expect(plan.replace(/\s+/g, " ")).toContain(
+      'What you asked for contradicts 1 test the project has. QA brings it up to date before the code is written, and the reviewer reads the change. - "counts the notes" in test/notes.test.js, by AC-1 It expects a number.',
+    );
+    expect(plan.indexOf("What you asked for contradicts")).toBeLessThan(plan.indexOf("T-1"));
+
+    me.answers.push("n");
+    await terminal.command("approve", []);
+    expect(me.asked.at(-1)).toContain("3 tasks? It changes 1 test you have: /plan says which. The team starts writing code.");
+
+    const script = desk([], { interactive: false });
+    await new Terminal(new Client(app.url), script.io, { json: true }).command("plan", []);
+    const read = JSON.parse(script.take()) as { outdated: { file: string }[]; tasks: { id: string }[]; cannotDo?: unknown };
+    expect(read.outdated).toMatchObject([{ file: "test/notes.test.js", criterion: "AC-1" }]);
+    expect(read.tasks[0]?.id).toBe("T-1");
+    expect(read.cannotDo).toBeUndefined();
   });
 
   it("shows what a waiting tool would be sent before it asks, and answers for the person", async () => {

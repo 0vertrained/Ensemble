@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ScriptedProvider, Skills, Wiki, type ModelProvider, type RunEvent, type ScriptedReply } from "@ensemble/core";
+import { COUNT, OUTDATED, TOTAL, UPDATE, eurosScript, runEuros } from "../../core/test/euros.js";
 import { ChatManager, RunManager, runDigest, startUiServer, type ChatEvent, type ChatSummary, type RunSummary, type UiServer } from "../src/index.js";
 
 let server: UiServer | undefined;
@@ -198,6 +199,39 @@ describe("talking with the aide", () => {
     // Requirements from before there was such a place say nothing of it.
     const { cannotDo: _none, ...older } = prd;
     expect(runDigest([{ ...at, seq: 1, type: "artifact.accepted", role: "product_owner", agent: "product-owner", kind: "prd", artifact: older }])).not.toContain("no way to do it");
+  });
+
+  it("is shown which tests the project had were changed for a run, so it never says only that every check passed", async () => {
+    const { result, events } = await runEuros({
+      ...eurosScript([OUTDATED, { ...OUTDATED, tests: [COUNT], why: "It counts." }]),
+      test_update: [{ ...UPDATE, stands: [{ file: "test/cart.test.js", test: COUNT, why: "How many there are is still a number." }] }],
+      "review:tests": [{ verdict: "request_changes", findings: [{ severity: "major", file: "test/cart.test.js", comment: "Say what the total is." }] }, { verdict: "approve", findings: [] }],
+    });
+    expect(result.status).toBe("succeeded");
+    const digest = runDigest(events);
+    expect(digest).toContain(`## Tests the project had that the request makes untrue\n- "${TOTAL}" in test/cart.test.js, by AC-1 (${OUTDATED.why})\n- "${COUNT}" in test/cart.test.js, by AC-1 (It counts.)`);
+    expect(digest).toContain(`## What QA changed in them\n- "${TOTAL}" in test/cart.test.js: It expected 600. It expects '6.00'.`);
+    expect(digest).toContain(`## What QA left as it is\n- "${COUNT}" in test/cart.test.js: How many there are is still a number.`);
+    expect(digest).toContain("- The change to the project's own tests, by the reviewer: ");
+    // A design that names none says nothing of it, and neither does a log from before there was a place for them.
+    for (const design of [{ approach: "as it was", outdated: [] }, { approach: "as it was" }]) {
+      const quiet = runDigest(events.map((event) => (event.type === "artifact.accepted" && event.kind === "architecture" ? { ...event, artifact: design } : event)));
+      expect(quiet).toContain("## Architecture\nas it was");
+      expect(quiet).not.toContain("makes untrue");
+    }
+  });
+
+  it("is told who was called in on a small job, and what the harness itself sent back", () => {
+    const at = { runId: "r1", at: "2026-12-22T08:00:00.000Z" };
+    const small = [
+      { ...at, seq: 1, type: "run.started", request: { title: "Euros", body: "" }, developers: 1, limits: { maxModelCalls: 10, maxTokens: 1000 }, models: { fast: "m", strong: "m", roles: {} } },
+      { ...at, seq: 2, type: "team.sized", size: "small", by: "harness", why: "its design changes one file" },
+      { ...at, seq: 3, type: "rework.requested", taskId: "T-1", source: "trial", round: 1, reasons: ["the tests fail with it"] },
+    ] as unknown as RunEvent[];
+    expect(runDigest(small)).toContain("No tech lead, designer or QA was asked.");
+    expect(runDigest(small)).toContain("- T-1, by the harness, which tried it: the tests fail with it");
+    const judged = { ...at, seq: 4, type: "agent.called", role: "tech_lead", agent: "tech-lead", kind: "defect_report", attempt: 1 } as unknown as RunEvent;
+    expect(runDigest([...small, judged])).toContain("The tech lead, and QA if it was needed, were called in once tests the project already had failed.");
   });
 
   it("spends from the same day as the runs, and stops when the day is used up", async () => {

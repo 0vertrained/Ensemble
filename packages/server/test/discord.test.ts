@@ -609,6 +609,31 @@ describe("words on their way to Discord", () => {
     expect(planSays("Add slugs", [whole, plan])).not.toContain("A small job");
   });
 
+  it("lists with a plan the tests the project has that it changes, before the yes that lets it", () => {
+    const at = { runId: "r", at: "2026-12-22T00:00:00.000Z" };
+    const design = (outdated: unknown) => ({ type: "artifact.accepted", role: "architect", agent: "architect", kind: "architecture", artifact: { outdated }, seq: 5, ...at }) as RunEvent;
+    const plan = { type: "artifact.accepted", role: "tech_lead", agent: "tech-lead", kind: "task_plan", artifact: { tasks: [{ id: "T-1", title: "Use euros" }] }, seq: 9, ...at } as RunEvent;
+    const one = { file: "test/cart.test.js", tests: ["total adds up"], criterion: "AC-1", why: "It expects cents." };
+    const said = (events: RunEvent[]): string[] => planSays("Euros", events).split("\n").slice(5);
+    expect(said([design([one]), plan])).toEqual([
+      "**What you asked for contradicts one test the project has.** QA brings it up to date before the code is written, and the reviewer reads the change:",
+      '- "total adds up" in `test/cart.test.js` (It expects cents.)',
+    ]);
+    // Its developer does it on a small job.
+    const small = { type: "team.sized", size: "small", by: "harness", why: "w", seq: 6, ...at } as RunEvent;
+    expect(said([design([{ ...one, tests: ["a", "b"] }]), small, plan])).toContain("**What you asked for contradicts 2 tests the project has.** The developer changes them with the code, and the reviewer reads the change:");
+    // The words are a model's: a name can hold a link, and a path a backtick.
+    expect(said([design([{ file: "test/`x`.js", tests: ["[a](https://example.com)\n@everyone"], why: "" }]), plan])[1]).toBe(`- "a (https://example.com) @everyone" in \`test/'x'.js\``);
+    // No more than fit, and nothing where a log holds something else or nobody would change them.
+    const many = said([design([{ ...one, tests: Array.from({ length: 9 }, (_, n) => `test ${n}`) }]), plan]);
+    expect(many).toHaveLength(8);
+    expect(many.at(-1)).toBe("And 3 more, in the app.");
+    for (const odd of [undefined, null, "all", [null, 3, {}]]) expect(said([design(odd), plan])).toEqual([]);
+    const without = (roles: string[]) => ({ type: "run.started", request: { title: "Euros", body: "" }, developers: 1, without: roles, seq: 1, ...at }) as unknown as RunEvent;
+    expect(said([without(["qa"]), design([one]), plan])).toEqual([]);
+    expect(said([without(["reviewer"]), design([one]), plan])[0]).toBe("**What you asked for contradicts one test the project has.** QA brings it up to date before the code is written:");
+  });
+
   it("says with a plan what its work will be checked with, where the run's project was read", () => {
     const at = { runId: "r", at: "2026-11-19T00:00:00.000Z" };
     const plan = { type: "artifact.accepted", role: "tech_lead", agent: "tech-lead", kind: "task_plan", artifact: { tasks: [{ id: "T-1", title: "Add the slug function" }] }, seq: 9, ...at } as RunEvent;

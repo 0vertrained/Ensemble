@@ -41,7 +41,9 @@ export function describe(event: RunEvent): string | null {
     case "files.written":
       return `  ${event.agent} wrote ${event.paths.join(", ") || "nothing"}${(event.removed ?? []).length > 0 ? `, removed ${(event.removed ?? []).join(", ")}` : ""}`;
     case "trial.ran":
-      return `  TRIED  ${event.taskId} at a desk: \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms (${event.before} before the change)`;
+      return `  TRIED  ${event.taskId} at a desk: \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms (${event.before} before the change${(event.asBefore ?? []).length > 0 ? `, with ${(event.asBefore ?? []).join(", ")} as before the run` : ""}${(event.leftOut ?? []).length > 0 ? `, without ${(event.leftOut ?? []).join(", ")}, which waits for another task` : ""}${(event.unfinished ?? []).length > 0 ? `, and ${(event.unfinished ?? []).join(", ")} waits for another task` : ""})`;
+    case "update.tried":
+      return `  TRIED  ${event.file} as QA changed it, on the project as it was: \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.exitCode === 0 ? " (it shows nothing new)" : event.timedOut || event.exitCode === null ? "" : " (as it should)"}`;
     case "commit.made":
       return `  COMMIT ${event.sha.slice(0, 7)} on ${event.branch}: ${event.message}`;
     case "branch.added":
@@ -67,11 +69,11 @@ export function describe(event: RunEvent): string | null {
     case "code.mapped":
       return `MAP    ${event.files} ${event.files === 1 ? "file" : "files"} of code, ${event.symbols} ${event.symbols === 1 ? "definition" : "definitions"}${event.partial ? " (part of the project: it is larger than the map holds)" : ""}`;
     case "approval.requested":
-      return `  WAITING for your approval of the ${event.gate}${(event.cannotDo ?? 0) > 0 ? `. The team says it cannot do ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for` : ""}`;
+      return `  WAITING for your approval of the ${event.gate}${(event.cannotDo ?? 0) > 0 ? `. The team says it cannot do ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for` : ""}${(event.outdated ?? 0) > 0 ? `. It changes tests the project has, in ${event.outdated === 1 ? "one file" : `${event.outdated} files`}` : ""}`;
     case "approval.resolved":
       return `  ${event.approved ? "APPROVED" : "DECLINED"} by ${event.by}${event.via === undefined ? "" : ` (${event.via})`}`;
     case "run.finished":
-      return `DONE   ${event.status}${event.reason === undefined ? "" : `: ${event.reason}`}${(event.cannotDo ?? 0) > 0 ? `, with ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for not done` : ""}`;
+      return `DONE   ${event.status}${event.reason === undefined ? "" : `: ${event.reason}`}${(event.cannotDo ?? 0) > 0 ? `, with ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for not done` : ""}${(event.testsChanged ?? 0) > 0 ? `, with ${event.testsChanged === 1 ? "one test file" : `${event.testsChanged} test files`} the project had changed for it` : ""}`;
     default:
       return null;
   }

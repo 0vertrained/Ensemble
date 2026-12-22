@@ -250,6 +250,11 @@ function describePlan(request: PlanApprovalRequest): string {
     const after = t.dependsOn.length > 0 ? ` (after ${t.dependsOn.join(", ")})` : "";
     lines.push(`  ${t.id}  ${t.title}${after}`, `        ${t.files.join(", ")}`);
   }
+  // A test that is changed holds the work to something else than it did, so which ones is read before a yes.
+  // A design from a log written before there was a place for them has no such list.
+  const outdated = request.architecture.outdated ?? [];
+  if (outdated.length > 0) lines.push("", "Tests the project has that this changes");
+  for (const one of outdated) lines.push(`  ${one.criterion}  ${one.tests.map((test) => `"${test}"`).join(", ")} in ${one.file}`, `        ${one.why}`);
   return lines.join("\n");
 }
 

@@ -2,6 +2,29 @@ import { describe, expect, it } from "vitest";
 import type { RunEvent } from "@ensemble/core";
 import { describe as line } from "../src/format.js";
 
+const event = (more: object): RunEvent => ({ seq: 1, runId: "r", at: "2026-11-21T00:00:00.000Z", ...more }) as RunEvent;
+
+describe("tests the project had, on the command line", () => {
+  it("says which file was tried where nothing else has changed, and what that shows", () => {
+    const tried = { type: "update.tried", file: "test/cart.test.js", round: 1, command: "node --test", exitCode: 1, timedOut: false, durationMs: 340, outputTail: "" };
+    expect(line(event(tried))).toBe("  TRIED  test/cart.test.js as QA changed it, on the project as it was: `node --test` -> exit 1 in 340 ms (as it should)");
+    expect(line(event({ ...tried, exitCode: 0 }))).toMatch(/exit 0 in 340 ms \(it shows nothing new\)$/);
+    expect(line(event({ ...tried, exitCode: null, timedOut: true }))).toMatch(/exit null in 340 ms$/);
+    const trial = { type: "trial.ran", taskId: "T-1", agent: "developer-1", round: 1, command: "node --test", exitCode: 0, timedOut: false, durationMs: 90, outputTail: "", before: "passed" };
+    expect(line(event(trial))).toMatch(/\(passed before the change\)$/);
+    expect(line(event({ ...trial, asBefore: ["test/cart.test.js"] }))).toMatch(/\(passed before the change, with test\/cart\.test\.js as before the run\)$/);
+    expect(line(event({ ...trial, leftOut: ["test/cart.test.js"] }))).toMatch(/\(passed before the change, without test\/cart\.test\.js, which waits for another task\)$/);
+    expect(line(event({ ...trial, exitCode: 1, before: "failed", unfinished: ["test/cart.test.js"] }))).toMatch(/exit 1 in 90 ms \(failed before the change, and test\/cart\.test\.js waits for another task\)$/);
+  });
+
+  it("says so where the plan waits and where the run ends", () => {
+    expect(line(event({ type: "approval.requested", gate: "plan", outdated: 1 }))).toBe("  WAITING for your approval of the plan. It changes tests the project has, in one file");
+    expect(line(event({ type: "approval.requested", gate: "plan", cannotDo: 1, outdated: 2 }))).toBe("  WAITING for your approval of the plan. The team says it cannot do one thing that was asked for. It changes tests the project has, in 2 files");
+    expect(line(event({ type: "run.finished", status: "succeeded", testsChanged: 1 }))).toBe("DONE   succeeded, with one test file the project had changed for it");
+    expect(line(event({ type: "run.finished", status: "succeeded" }))).toBe("DONE   succeeded");
+  });
+});
+
 const started = (more: object = {}): RunEvent =>
   ({ type: "run.started", request: { title: "Add codes", body: "" }, developers: 2, seq: 1, runId: "r", at: "2026-11-21T00:00:00.000Z", ...more }) as RunEvent;
 

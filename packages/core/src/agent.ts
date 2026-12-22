@@ -45,8 +45,8 @@ export interface AgentCall<K extends ArtifactKind> {
   subject?: string;
   instructions: string;
   context: ContextSection[];
-  /** Checks beyond the schema. Return every problem found; empty means accepted. */
-  validate?: (artifact: ArtifactOf<K>) => string[];
+  /** Checks beyond the schema. Return every problem found; empty means accepted. One that has to read a file may take its time. */
+  validate?: (artifact: ArtifactOf<K>) => string[] | Promise<string[]>;
   /** Lets the agent look at the repository before it answers. Needs the repo.read capability. */
   tools?: ToolBox;
   /**
@@ -529,7 +529,8 @@ export class AgentRunner {
           errors = ["You have no lookups left in this turn. Reply with the complete artifact, not a use_tools request."];
         } else {
           const parsed = parseArtifact(call.kind, response.text);
-          errors = parsed.ok ? (call.validate?.(parsed.value) ?? []) : parsed.errors;
+          const found = parsed.ok ? (call.validate?.(parsed.value) ?? []) : parsed.errors;
+          errors = Array.isArray(found) ? found : await found;
           if (parsed.ok && errors.length === 0) {
             const tools = call.tools;
             const unread =

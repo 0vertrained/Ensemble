@@ -20,6 +20,7 @@
  * cannot be delivered, nothing is switched on.
  */
 import { randomBytes } from "node:crypto";
+import { PROJECT_TESTS } from "@ensemble/core";
 import { RunError, type Heard } from "./runs.js";
 import type { SettingsStore } from "./settings.js";
 
@@ -246,7 +247,7 @@ export function messageFor(heard: Heard, names: boolean): Outgoing | undefined {
       return {
         kind: "plan",
         title: "A plan is waiting for you",
-        text: `${run}: the team has a plan${(event.cannotDo ?? 0) > 0 ? ", and says it cannot do part of what was asked" : ""}. No code is written until you approve it.`,
+        text: `${run}: the team has a plan${(event.outdated ?? 0) > 0 ? " that changes tests you already have" : ""}${(event.cannotDo ?? 0) > 0 ? ", and says it cannot do part of what was asked" : ""}. No code is written until you approve it.`,
         path,
         urgent: true,
       };
@@ -263,7 +264,9 @@ export function messageFor(heard: Heard, names: boolean): Outgoing | undefined {
     case "run.finished": {
       if (event.status === "succeeded") {
         const short = (event.cannotDo ?? 0) > 0;
-        return { kind: "ended", title: "A run finished", text: `${run}: the work is done and ready for you to read${short ? ". Part of what was asked was not done, as the team said before you approved the plan" : ""}.`, path };
+        const changed = event.testsChanged ?? 0;
+        const tests = changed === 0 ? "" : ` It changed ${changed === 1 ? "one test file" : `${changed} test files`} you already had.`;
+        return { kind: "ended", title: "A run finished", text: `${run}: the work is done and ready for you to read${short ? ". Part of what was asked was not done, as the team said before you approved the plan" : ""}.${tests}`, path };
       }
       const cause = event.cause;
       // What the owner did themselves is not news to them.
@@ -276,7 +279,7 @@ export function messageFor(heard: Heard, names: boolean): Outgoing | undefined {
             : cause.kind === "attempts"
               ? "an agent ran out of attempts"
               : cause.kind === "review"
-                ? "a task was still not approved when its rounds ran out"
+                ? `${cause.taskId === PROJECT_TESTS ? "the change to tests you already had" : "a task"} was still not approved when its rounds ran out`
                 : cause.kind === "tests"
                   ? "the tests still failed when the rounds for fixing them ran out"
                   : cause.kind === "security"

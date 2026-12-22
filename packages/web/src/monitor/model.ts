@@ -9,6 +9,7 @@
  * seats. A role this run has no use for keeps its seat, unlit.
  */
 import type { RunEvent } from "@ensemble/core";
+import { PROJECT_TESTS } from "../model/document.js";
 
 export type AgentState = "work" | "wait" | "gate" | "done" | "paused";
 export type StageLight = "ghost" | "lit" | "alarm";
@@ -114,6 +115,7 @@ const KIND: Record<string, { short: string; doing: string }> = {
   change_set: { short: "change", doing: "Writing a change." },
   review: { short: "review", doing: "Reviewing a change." },
   test_suite: { short: "tests", doing: "Writing tests from the requirements." },
+  test_update: { short: "update", doing: "Bringing tests you had up to date." },
   defect_report: { short: "verdict", doing: "Judging why the tests failed." },
   security_review: { short: "security", doing: "Checking the change for security problems." },
   release_note: { short: "release", doing: "Writing the release note." },
@@ -210,6 +212,9 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
   let criteria = 0;
   /** Whether the job was sized as small, for one developer and a reviewer. */
   let small = false;
+  /** What QA has handed in: tests of its own, and tests the project had, brought up to date. */
+  let suite = false;
+  let updated = false;
 
   for (const event of events) {
     switch (event.type) {
@@ -288,6 +293,8 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
           }
         }
         if (event.kind === "prd" && Array.isArray(artifact?.acceptanceCriteria)) criteria = artifact.acceptanceCriteria.length;
+        if (event.kind === "test_suite") suite = true;
+        if (event.kind === "test_update") updated = true;
         break;
       }
       case "team.sized":
@@ -307,6 +314,10 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
         say(event.agent, `[ok] ${event.taskId} landed`);
         break;
       case "rework.requested": {
+        if (event.taskId === PROJECT_TESTS) {
+          say("qa", `[fail] update back from ${event.source}`);
+          break;
+        }
         const dev = owner.get(event.taskId);
         // The task stays counted as landed: it is in the copy, and it is being put right there.
         if (dev !== undefined) say(dev, `[fail] ${event.taskId} back from ${event.source}`);
@@ -317,12 +328,17 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
         break;
       case "gate.evaluated": {
         const where = { review: "reviewer", tests: "qa", security: "security", plan_approval: "tech-lead" }[event.gate];
-        if (event.gate === "review" && event.passed && event.subject !== undefined) reviewed.add(event.subject);
+        // The change to the project's own tests is no task, and the count beside the reviewer is of tasks.
+        if (event.gate === "review" && event.passed && event.subject !== undefined && event.subject !== PROJECT_TESTS) reviewed.add(event.subject);
         if (event.gate !== "plan_approval") {
           say(where, `[gate] ${event.gate}${event.subject === undefined ? "" : ` ${event.subject}`} ${event.passed ? "pass" : "fail"}`);
         }
         break;
       }
+      case "update.tried":
+        // Run where nothing else has been changed. A test that holds the change fails there.
+        say("qa", `$ try ${event.file.slice(event.file.lastIndexOf("/") + 1)} on old code`, event.timedOut || event.exitCode === null ? "[fail] came to no answer" : event.exitCode === 0 ? "[fail] passes there as well" : "[ok] fails there, as it should");
+        break;
       case "command.ran":
         say("qa", `$ ${event.command}`, `${event.exitCode === 0 ? "[ok]" : "[fail]"} exit ${event.timedOut ? "timeout" : (event.exitCode ?? "none")} in ${Math.round(event.durationMs / 1000)}s`);
         break;
@@ -403,8 +419,9 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
 
   const seats = SEATS.map((plan, index): Seat => {
     const track = tracks.get(plan.id) ?? fresh();
-    // A small job is one developer's and a reviewer's: the tech lead, the designer and QA are not on it.
-    const offThisJob = small && (plan.id === "tech-lead" || plan.id === "designer" || plan.id === "qa");
+    // A small job is one developer's and a reviewer's: the tech lead, the designer and QA are not on it. The
+    // first and the last are called in after all when a test the project had fails and is not its developer's.
+    const offThisJob = small && !track.asked && (plan.id === "tech-lead" || plan.id === "designer" || plan.id === "qa");
     const present = status !== "idle" && !(plan.id === "designer" && designSkipped) && !offThisJob;
     const finished = over || stages.get(plan.until) === "done" || stages.get(plan.until) === "skipped";
     // The plan waits at the seat of whoever it came from: the tech lead, or on a small job the architect, whose design it is.
@@ -443,7 +460,14 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
       next = "Goes on when you resume it";
     } else if (state === "work") {
       const doing = KIND[track.kind ?? ""]?.doing ?? "Working.";
-      task = track.kind === "change_set" && what !== undefined ? `Writing ${what}.` : track.kind === "review" && what !== undefined ? `Reviewing ${what}.` : doing;
+      task =
+        track.kind === "change_set" && what !== undefined
+          ? `Writing ${what}.`
+          : track.kind === "review" && subject === PROJECT_TESTS
+            ? "Reviewing the change to tests you had."
+            : track.kind === "review" && what !== undefined
+              ? `Reviewing ${what}.`
+              : doing;
       if (track.attempt > 1) task = `${task} Try ${track.attempt}.`;
       next = NEXT[track.kind ?? ""] ?? "Hands it on";
       if (track.kind === "architecture" && designSkipped) next = "Tech lead plans the work";
@@ -451,7 +475,9 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
     } else if (state === "done") {
       task = plan.done;
       if (plan.id === "product-owner" && criteria > 0) task = `Wrote ${criteria} acceptance ${criteria === 1 ? "criterion" : "criteria"}.`;
-      if (plan.id === "tech-lead" && titles.size > 0) task = `Planned ${titles.size} task${titles.size === 1 ? "" : "s"}.`;
+      // On a small job the harness makes the plan, and a tech lead was called in for the tests alone.
+      if (plan.id === "tech-lead" && titles.size > 0) task = small ? "Judged why the tests failed." : `Planned ${titles.size} task${titles.size === 1 ? "" : "s"}.`;
+      if (plan.id === "qa" && updated && !suite) task = "Brought tests you had up to date.";
       if (plan.id.startsWith("developer")) task = track.landed.size === 0 ? "Had no task this run." : `Landed ${track.landed.size} task${track.landed.size === 1 ? "" : "s"}.`;
       if (plan.id === "reviewer" && reviewed.size > 0) task = `Passed ${reviewed.size} change${reviewed.size === 1 ? "" : "s"}.`;
       if (!track.asked && !plan.id.startsWith("developer")) task = "Was not needed this run.";
@@ -509,6 +535,7 @@ const NEXT: Record<string, string> = {
   change_set: "Reviewer checks it",
   review: "Lands if it passes",
   test_suite: "The tests run for real",
+  test_update: "Reviewer checks it",
   defect_report: "The fix goes to its owner",
   security_review: "The release note is written",
   release_note: "The run ends",

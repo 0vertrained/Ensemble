@@ -419,6 +419,8 @@
 .app .track a.alarm { border-color: var(--al); color: var(--bg); }
 .app .task { min-width: 0; margin-top: 18px; padding-top: 15px; border-top: 3px dotted var(--mid); }
 .app .task:first-of-type { margin-top: 12px; }
+/* Right under a panel's own line, another line parts it from nothing. */
+.app .pnl-body > .task:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .app .task-head { display: flex; align-items: flex-end; gap: 12px; }
 .app .task-head > .mb, .app .task-head > .mbc { flex: none; }
 .app .task-title { margin: 0; font-size: 26px; line-height: 27px; font-weight: 400; overflow-wrap: anywhere; }
