@@ -1,0 +1,194 @@
+diff -ruN -x .ensemble examples/tasklist/src/cli.js /home/runner/work/_temp/workspace/src/cli.js
+--- examples/tasklist/src/cli.js	2026-12-22 16:13:42.865639029 +0000
++++ /home/runner/work/_temp/workspace/src/cli.js	2026-12-22 16:14:20.197702447 +0000
+@@ -12,7 +12,25 @@
+   const [command, ...rest] = args;
+   switch (command) {
+     case "add": {
+-      const task = store.add(rest.join(" "));
++      let priority = "normal";
++      const titleArgs = [];
++
++      for (let i = 0; i < rest.length; i++) {
++        if (rest[i] === "--priority") {
++          const value = rest[++i];
++          if (value === undefined) {
++            throw new Error("The --priority flag requires a value");
++          }
++          if (!["high", "normal", "low"].includes(value)) {
++            throw new Error(`Invalid priority: ${value}`);
++          }
++          priority = value;
++        } else {
++          titleArgs.push(rest[i]);
++        }
++      }
++
++      const task = store.add(titleArgs.join(" "), priority);
+       return `Added ${task.id}: ${task.title}`;
+     }
+     case "done": {
+diff -ruN -x .ensemble examples/tasklist/src/format.js /home/runner/work/_temp/workspace/src/format.js
+--- examples/tasklist/src/format.js	2026-12-22 16:13:42.865726733 +0000
++++ /home/runner/work/_temp/workspace/src/format.js	2026-12-22 16:14:14.103669306 +0000
+@@ -1,11 +1,14 @@
+-/** One task as a line of text, for example "[x] 3 Buy milk". */
++/** One task as a line of text, for example "[x] 3 Buy milk (high)". */
+ export function formatTask(task) {
+   const box = task.done ? "[x]" : "[ ]";
+-  return `${box} ${task.id} ${task.title}`;
++  const priority = (task.priority === "high" || task.priority === "low")
++    ? ` (${task.priority})`
++    : "";
++  return `${box} ${task.id} ${task.title}${priority}`;
+ }
+ 
+ /** Every task on its own line, or a short message when there are none. */
+ export function formatList(tasks) {
+-  if (tasks.length === 0) return "No tasks.";
++  if (tasks.length === 0) return "Nothing to do.";
+   return tasks.map(formatTask).join("\n");
+ }
+diff -ruN -x .ensemble examples/tasklist/src/store.js /home/runner/work/_temp/workspace/src/store.js
+--- examples/tasklist/src/store.js	2026-12-22 16:13:42.865726733 +0000
++++ /home/runner/work/_temp/workspace/src/store.js	2026-12-22 16:14:11.252653669 +0000
+@@ -3,6 +3,8 @@
+   const tasks = [];
+   let nextId = 1;
+ 
++  const PRIORITY_MAP = { high: 0, normal: 1, low: 2 };
++
+   function find(id) {
+     const task = tasks.find((t) => t.id === id);
+     if (!task) throw new Error(`No task with id ${id}`);
+@@ -10,10 +12,10 @@
+   }
+ 
+   return {
+-    add(title) {
++    add(title, priority = "normal") {
+       const trimmed = String(title ?? "").trim();
+       if (trimmed === "") throw new Error("A task needs a title");
+-      const task = { id: nextId++, title: trimmed, done: false };
++      const task = { id: nextId++, title: trimmed, done: false, priority };
+       tasks.push(task);
+       return { ...task };
+     },
+@@ -29,9 +31,11 @@
+       tasks.splice(tasks.indexOf(task), 1);
+     },
+ 
+-    /** Copies of every task, in the order they were added. */
++    /** Copies of every task, sorted by priority: high, then normal, then low. */
+     all() {
+-      return tasks.map((t) => ({ ...t }));
++      return [...tasks]
++        .sort((a, b) => PRIORITY_MAP[a.priority] - PRIORITY_MAP[b.priority])
++        .map((t) => ({ ...t }));
+     },
+   };
+ }
+diff -ruN -x .ensemble examples/tasklist/test/cli.test.js /home/runner/work/_temp/workspace/test/cli.test.js
+--- examples/tasklist/test/cli.test.js	2026-12-22 16:13:42.865726733 +0000
++++ /home/runner/work/_temp/workspace/test/cli.test.js	2026-12-22 16:14:31.563757841 +0000
+@@ -12,14 +12,14 @@
+ });
+ 
+ test("list says so when there is nothing to show", () => {
+-  assert.equal(run(["list"], createStore()), "No tasks.");
++  assert.equal(run(["list"], createStore()), "Nothing to do.");
+ });
+ 
+ test("remove deletes a task", () => {
+   const store = createStore();
+   run(["add", "Buy milk"], store);
+   assert.equal(run(["remove", "1"], store), "Removed 1");
+-  assert.equal(run(["list"], store), "No tasks.");
++  assert.equal(run(["list"], store), "Nothing to do.");
+ });
+ 
+ test("a bad id or an unknown command is an error", () => {
+diff -ruN -x .ensemble examples/tasklist/test/priority_cli.test.js /home/runner/work/_temp/workspace/test/priority_cli.test.js
+--- examples/tasklist/test/priority_cli.test.js	1970-01-01 00:00:00.000000000 +0000
++++ /home/runner/work/_temp/workspace/test/priority_cli.test.js	2026-12-22 16:14:28.638446489 +0000
+@@ -0,0 +1,25 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { run } from "../src/cli.js";
++import { createStore } from "../src/store.js";
++
++test("AC-2: add command with valid priorities", () => {
++  const store = createStore();
++  
++  run(["add", "Task High", "--priority", "high"], store);
++  run(["add", "Task Normal", "--priority", "normal"], store);
++  run(["add", "Task Low", "--priority", "low"], store);
++
++  const tasks = store.all();
++  assert.equal(tasks[0].priority, "high");
++  assert.equal(tasks[1].priority, "normal");
++  assert.equal(tasks[2].priority, "low");
++});
++
++test("AC-3: add command with invalid priority throws error", () => {
++  const store = createStore();
++  assert.throws(() => {
++    run(["add", "Task Invalid", "--priority", "urgent"], store);
++  }, Error);
++  assert.deepEqual(store.all(), []);
++});
+\ No newline at end of file
+diff -ruN -x .ensemble examples/tasklist/test/priority_format.test.js /home/runner/work/_temp/workspace/test/priority_format.test.js
+--- examples/tasklist/test/priority_format.test.js	1970-01-01 00:00:00.000000000 +0000
++++ /home/runner/work/_temp/workspace/test/priority_format.test.js	2026-12-22 16:14:28.638815108 +0000
+@@ -0,0 +1,20 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { formatTask, formatList } from "../src/format.js";
++
++test("AC-6: high and low priority display labels", () => {
++  const highTask = { id: 1, title: "Task Name", priority: "high", done: false };
++  const lowTask = { id: 2, title: "Task Name", priority: "low", done: false };
++  
++  assert.equal(formatTask(highTask), "[ ] 1 Task Name (high)");
++  assert.equal(formatTask(lowTask), "[ ] 2 Task Name (low)");
++});
++
++test("AC-7: normal priority does not display label", () => {
++  const normalTask = { id: 3, title: "Task Name", priority: "normal", done: false };
++  assert.equal(formatTask(normalTask), "[ ] 3 Task Name");
++});
++
++test("AC-8: empty list message", () => {
++  assert.equal(formatList([]), "Nothing to do.");
++});
+\ No newline at end of file
+diff -ruN -x .ensemble examples/tasklist/test/priority_store.test.js /home/runner/work/_temp/workspace/test/priority_store.test.js
+--- examples/tasklist/test/priority_store.test.js	1970-01-01 00:00:00.000000000 +0000
++++ /home/runner/work/_temp/workspace/test/priority_store.test.js	2026-12-22 16:14:28.636745038 +0000
+@@ -0,0 +1,24 @@
++import assert from "node:assert/strict";
++import { test } from "node:test";
++import { createStore } from "../src/store.js";
++
++test("AC-1: add without priority defaults to normal", () => {
++  const store = createStore();
++  store.add("Default Task");
++  const tasks = store.all();
++  assert.equal(tasks[0].priority, "normal");
++});
++
++test("AC-4 & AC-5: all() returns tasks sorted by priority then insertion order", () => {
++  const store = createStore();
++  store.add("Low 1", "low");
++  store.add("High 1", "high");
++  store.add("Normal 1", "normal");
++  store.add("High 2", "high");
++  store.add("Low 2", "low");
++
++  const tasks = store.all();
++  const titles = tasks.map(t => t.title);
++  
++  assert.deepEqual(titles, ["High 1", "High 2", "Normal 1", "Low 1", "Low 2"]);
++});
+\ No newline at end of file
