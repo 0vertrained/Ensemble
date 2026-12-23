@@ -87,6 +87,157 @@ describe("holding the tests to the values the criteria state", () => {
   });
 });
 
+describe("a value that a test writes out in its own way", () => {
+  /** What a criterion states and these tests do not have. */
+  const missing = (statement: string, ...tests: string[]): string[] =>
+    unheldValues([{ id: "AC-1", statement }], tests.map((content) => ({ content }))).flatMap(({ values }) => values);
+
+  // The criterion and the calls are a real model's, which was sent back for them twice in one run and once in the run before.
+  const LEVELS = "When the 'add' command is used with '--priority high', '--priority normal', or '--priority low', the task is saved with that specific priority level.";
+  const CALLS = `test("AC-2: add with priority flag saves specific level", () => {
+  run(["add", "--priority", "high", "High Task"], store);
+  run(["add", "--priority", "low", "Low Task"], storeLow);
+  run(["add", "--priority", "normal", "Normal Task"], storeNormal);
+});
+`;
+
+  it("may be a command whose words it passes one after another", () => {
+    expect(missing(LEVELS, CALLS)).toEqual([]);
+    // One that no test passes is still missed, and so is one whose words stand in two calls.
+    expect(missing(LEVELS, CALLS.replace('"low"', "level"))).toEqual(["--priority low"]);
+    expect(missing(LEVELS, CALLS.replace('"--priority", "low"', '"--priority"], store);\n  run(["low"'))).toEqual(["--priority low"]);
+  });
+
+  it.each([
+    ["JavaScript, over several lines", 'run(\n  [\n    "add",\n    "Buy milk",\n    "--priority",\n    "high",\n  ],\n  store,\n);'],
+    ["JavaScript, a word at a time", "run(['add', 'Buy', 'milk', '--priority', 'high'], store);"],
+    ["JavaScript, as a shell takes it", "execSync('node src/cli.js add Buy milk --priority high');"],
+    ["Python", 'result = runner.invoke(cli, ["add", "Buy milk", "--priority", "high"])'],
+    ["Go", 'cmd := exec.Command("tasks", "add", "Buy milk", "--priority", "high")'],
+    ["Rust", 'Command::cargo_bin("tasks")?\n    .arg("add")\n    .arg("Buy milk")\n    .args(["--priority", "high"])\n    .assert();'],
+    ["Java", 'int code = commandLine.execute("add", "Buy milk", "--priority", "high");'],
+  ])("is found in %s", (_, test) => {
+    expect(missing("'add Buy milk --priority high' saves the task with that priority.", test)).toEqual([]);
+    expect(missing("'add Buy milk --priority low' saves the task with that priority.", test)).toEqual(["add Buy milk --priority low"]);
+  });
+
+  it("is found without the quotes that a shell takes off, where its words are passed one after another", () => {
+    const states = "'add \"Buy milk\" --priority high' saves the task with that priority.";
+    expect(missing(states, 'run(["add", "Buy milk", "--priority", "high"], store);')).toEqual([]);
+    // In one string they are part of what is said: a message that quotes a name is not one that does not.
+    expect(missing(states, "execSync('node src/cli.js add Buy milk --priority high');")).toEqual(['add "Buy milk" --priority high']);
+    expect(missing("It fails with \"No such command 'pause'.\"", 'assert.equal(message, "No such command pause.");')).toEqual(["No such command 'pause'."]);
+  });
+
+  it("is found however many spaces are around its words", () => {
+    // As a real product owner wrote it, and as the tests of that run had it.
+    const states = "'rename 2   Call Sam back' gives task 2 the title 'Call Sam back'.";
+    expect(missing(states, 'run(["rename", "2", "  Call Sam back  "], store);')).toEqual([]);
+    expect(missing(states, 'run(["rename", "2", "Call Sam back"], store);')).toEqual([]);
+  });
+
+  it("is found where PHP gives an option its value with an arrow", () => {
+    expect(missing("'--priority high' saves the task with that priority.", "$tester->execute(['title' => 'Buy milk', '--priority' => 'high']);")).toEqual([]);
+  });
+
+  it("is not found where its words stand in another order, have one between them, or are parts of other words", () => {
+    const states = "'--priority high' is accepted.";
+    expect(missing(states, 'run(["add", "high", "--priority"], store);')).toEqual(["--priority high"]);
+    expect(missing(states, 'run(["add", "--priority", "low", "high"], store);')).toEqual(["--priority high"]);
+    expect(missing(states, 'run(["add", "--priority", "highest"], store);')).toEqual(["--priority high"]);
+    expect(missing(states, 'run(["add", "--priority"], store); expect(level).toBe("high");')).toEqual(["--priority high"]);
+  });
+
+  it("is a command only as far as it goes: one that goes on is another", () => {
+    const states = "'rename 2' without a title is an error.";
+    expect(missing(states, 'run(["rename", "2", "Call Sam"], store);')).toEqual(["rename 2"]);
+    expect(missing(states, 'run(["rename", "2", "Call Sam"], store);\nrun(["rename", "2"], store);')).toEqual([]);
+    // After the name of the program it is the same command. An option is none, and may stand before other words.
+    expect(missing(states, 'execFileSync("node", ["src/cli.js", "rename", "2"]);')).toEqual([]);
+    expect(missing("'--priority high' is accepted.", 'parse(["--priority", "high", "Buy milk"]);')).toEqual([]);
+  });
+
+  it("is found whatever a string or a pattern needs a backslash for", () => {
+    expect(missing('It prints "It\'s done." at the end.', "assert.equal(out, 'It\\'s done.');")).toEqual([]);
+    expect(missing("It prints '[ ] 1 Buy milk (high)'.", "assert.match(out, /^\\[ \\] 1 Buy milk \\(high\\)$/m);")).toEqual([]);
+    expect(missing("It fails with 'No task (7)'.", "assert.throws(run, { message: /No task \\(7\\)/ });")).toEqual([]);
+    expect(missing("It fails with 'No task (7)'.", "assert.throws(run, { message: /No task \\(8\\)/ });")).toEqual(["No task (7)"]);
+  });
+
+  it("is looked for in a file of any length without delay", () => {
+    const from = performance.now();
+    for (const long of [`"a"${" ".repeat(100_000)}"b"`, `(${" ".repeat(100_000)}/x`, "\\'".repeat(200_000)]) expect(missing("'--priority high' is accepted.", long)).toHaveLength(1);
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
+});
+
+describe("a value that is a form with a blank in it", () => {
+  const missing = (statement: string, ...tests: string[]): string[] =>
+    unheldValues([{ id: "AC-1", statement }], tests.map((content) => ({ content }))).flatMap(({ values }) => values);
+
+  it("is found where a test has what stands around the blank, as no test can have the blank itself", () => {
+    // Each of these is how a real product owner wrote it, and how the tests of that run had it.
+    expect(missing("The system replies 'Added [ID]: [title]'.", "assert.match(result, /^Added \\d+: Buy milk$/);")).toEqual([]);
+    expect(missing("Each replies with the usual 'Added <id>: <title>' message.", 'assert.equal(run(["add", "A"], store), "Added 1: A");')).toEqual([]);
+    expect(missing("A task is displayed as '[ ] [ID] [title] (due YYYY-MM-DD)'.", 'assert.ok(result.includes("[ ] 1 Buy milk (due 2025-12-25)"));')).toEqual([]);
+    expect(missing("When running 'overdue YYYY-MM-DD', late tasks are listed.", 'const result = run(["overdue", "2025-01-01"], store);')).toEqual([]);
+    expect(missing("Running undo replies 'Undid remove N'.", 'assert.equal(run(["undo"], store), "Undid remove 2");')).toEqual([]);
+    expect(missing("It replies 'Added 1: ...' rather than 'Added ...'.", 'assert.equal(run(["add", "A"], store), "Added 1: A");')).toEqual([]);
+    expect(missing("'rename [not-an-id] [title]' replies 'Not a task id: [not-an-id]'.", 'assert.throws(() => run(["rename", "abc", "Call Sam"], store), /Not a task id: abc/);')).toEqual([]);
+    // And one that says how a time is written, one in braces, and one that a test fills in as it runs.
+    expect(missing("The list starts with 'At HH:MM' and ends with '{count} left'.", "expect(lines[0]).toBe(\"At 09:30\");\nexpect(lines[1]).toBe(`${open.length} left`);")).toEqual([]);
+  });
+
+  it("is missed where a test has no more than a part of it, or nothing in the blank", () => {
+    const states = "The system replies 'Added [ID]: [title]'.";
+    for (const reply of ["Added 1", "Added 1: ", "Added: Buy milk", "1: Buy milk", "Buy milk: Added 1"]) expect(missing(states, `assert.equal(reply, "${reply}");`), reply).toEqual(["Added [ID]: [title]"]);
+    // A blank is not filled by what stands on the next line, or in another string.
+    expect(missing(states, 'assert.equal(reply, "Added 1\\n2: Buy milk");')).toEqual(["Added [ID]: [title]"]);
+    expect(missing(states, 'assert.ok(reply.startsWith("Added ") && reply.includes(": Buy milk"));')).toEqual(["Added [ID]: [title]"]);
+  });
+
+  it("still shows what the first real run on the sample project never tested", () => {
+    // Its tests stored tasks by calling the store, and ran the command with a level that is refused and with no other.
+    const states = "When a task is added using 'add [title] --priority high', the task is saved with high priority. 'add [title] --priority urgent' is an error.";
+    const tests = [
+      "test('AC-2: add task with high priority', () => {\n  saveTask({ title: 'High Task' }, 'high');\n  assert.strictEqual(getTasks()[0].priority, 'high');\n});",
+      "test('AC-5: CLI returns error for unsupported priority', () => {\n  execSync('node src/cli.js add \"Urgent Task\" --priority urgent');\n});",
+    ];
+    expect(missing(states, ...tests)).toEqual(["add [title] --priority high"]);
+    expect(missing(states, ...tests, 'run(["add", "High Task", "--priority", "high"], store);')).toEqual([]);
+  });
+
+  it("is not found in what a test or a group of tests is called", () => {
+    const states = "When running 'overdue YYYY-MM-DD', late tasks are listed.";
+    const named = 'describe("the overdue command", () => {\n  test("overdue lists what is late", () => {\n    assert.equal(store.overdue("2026-12-15").length, 1);\n  });\n});';
+    expect(missing(states, named)).toEqual(["overdue YYYY-MM-DD"]);
+    expect(missing(states, named.replace("store.overdue(", 'run(["overdue", '))).toEqual([]);
+    // A test that is called after a command takes nothing away from the command.
+    expect(missing("'done 3' completes the task.", 'test("done", () => { run(["done", "3"], store); });')).toEqual([]);
+  });
+
+  it("is told apart from what is printed as it is written", () => {
+    expect(missing("A done task is shown as '[x] 1 Buy milk'.", 'assert.equal(line, "[ ] 1 Buy milk");')).toEqual(["[x] 1 Buy milk"]);
+    expect(missing("It logs '[ERROR] No such task'.", 'assert.equal(line, "Error: No such task");')).toEqual(["[ERROR] No such task"]);
+    expect(missing("truncate('Hello, World!', 8) returns 'Hello...'.", 'assert.equal(truncate("Hello, World!", 8), shorten("Hello, World!"));')).toEqual(["Hello..."]);
+    expect(missing("The page has '<h1>Tasks</h1>'.", 'assert.ok(page.includes("<h2>Tasks</h1>"));')).toEqual(["<h1>Tasks</h1>"]);
+    expect(missing("It prints 'Usage: tasks add <title>'.", 'assert.equal(out, "Usage: tasks add TITLE");')).toEqual(["Usage: tasks add <title>"]);
+    expect(missing("It is typed as 'Promise<string>'.", 'assert.equal(typed, "Promise<number>");')).toEqual(["Promise<string>"]);
+    expect(missing("It asks 'Sure? [y/N]' first.", 'assert.equal(asked, "Sure? [y/n]");')).toEqual(["Sure? [y/N]"]);
+    expect(missing("The entry '[3, 4]' is used as it is.", 'assert.equal(entry, "(3, 4)");')).toEqual(["[3, 4]"]);
+    // Nothing but a blank says nothing to look for, and is looked for as it stands.
+    expect(missing("The file has a section '[dependencies]'.", 'assert.equal(section, "[packages]");')).toEqual(["[dependencies]"]);
+    expect(missing("The file has a section '[dependencies]'.", 'assert.equal(section, "[dependencies]");')).toEqual([]);
+  });
+
+  it("is put to the tests' author with what to do about the blank", () => {
+    const [, what] = unprovenValues([{ id: "AC-1", statement: "'add [title] --priority high' saves the task." }], [{ content: "nothing at all" }]);
+    expect(what).toContain("Where a value has a blank in it, as '[title]' is one, write it with the blank filled in. Do not work a value out");
+    const [, plain] = unprovenValues([{ id: "AC-1", statement: "It prints '[x] 1 Buy milk' and '[title]'." }], [{ content: "nothing at all" }]);
+    expect(plain).not.toContain("blank");
+  });
+});
+
 describe("a tester whose tests leave out a value a criterion states", () => {
   it("is sent back once, told which value, and whatever comes back is taken", async () => {
     // The scripted tester does not have this value in its tests, and says the same thing however often it is asked.
@@ -117,6 +268,16 @@ describe("a tester whose tests leave out a value a criterion states", () => {
   it("is not sent back when its tests have the value written out", async () => {
     // "hello-world" is in the scripted tester's tests.
     const { result } = await runDemo({ script: { prd: [prdStating("slugify of a title with punctuation is 'hello-world'.")] } });
+    expect(result.status).toBe("succeeded");
+    expect(sentBack(result.events, "test_suite")).toEqual([]);
+    expect(result.pullRequest?.body).not.toContain("in no test");
+  });
+
+  it("is not sent back when its tests pass a command word by word, or fill in the blank of a form", async () => {
+    const suite = structuredClone(demoScript()["test_suite"]?.at(-1)) as { files: { content: string }[] };
+    (suite.files[0] as { content: string }).content += `\ntest("the same from a list of words", () => {\n  assert.equal(["Hello", "World"].map(slugify).join("-"), "hello-world");\n});\n`;
+    const statement = "slugify of 'Hello World' is 'hello-[word]', with no punctuation.";
+    const { result } = await runDemo({ script: { prd: [prdStating(statement)], test_suite: [suite] } });
     expect(result.status).toBe("succeeded");
     expect(sentBack(result.events, "test_suite")).toEqual([]);
     expect(result.pullRequest?.body).not.toContain("in no test");
