@@ -23,6 +23,8 @@ export interface OpenAiOptions extends WireOptions {
    * OpenAI-style service gets. Nothing to leave it to those, and to asking again where that can help.
    */
   refuse?: (status: number, failure: string, request: ModelRequest) => string | undefined;
+  /** Which model answered, where the service says so in a reply's headers: one that picks a model for each call. */
+  answeredBy?: (headers: Headers) => string | undefined;
 }
 
 interface Chunk {
@@ -78,6 +80,7 @@ export class OpenAiProvider implements ModelProvider {
   private readonly wire: Wire;
   private readonly headersFor: ((request: ModelRequest) => Record<string, string>) | undefined;
   private readonly refuse: ((status: number, failure: string, request: ModelRequest) => string | undefined) | undefined;
+  private readonly answeredBy: ((headers: Headers) => string | undefined) | undefined;
 
   constructor(options: OpenAiOptions) {
     this.base = options.baseUrl.replace(/\/+$/, "");
@@ -86,6 +89,7 @@ export class OpenAiProvider implements ModelProvider {
     this.wire = new Wire(options);
     this.headersFor = options.headersFor;
     this.refuse = options.refuse;
+    this.answeredBy = options.answeredBy;
   }
 
   private headers(request?: ModelRequest): Record<string, string> {
@@ -136,6 +140,10 @@ export class OpenAiProvider implements ModelProvider {
           : status === 404
             ? `${this.who} has no model called "${request.model}" (${failure}).`
             : undefined),
+      answered: (headers) => {
+        const by = this.answeredBy?.(headers);
+        return by === request.model ? undefined : by;
+      },
       read: reader(this.who),
     });
   }

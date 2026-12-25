@@ -112,6 +112,8 @@ export interface Exchange {
    * for a status that needs no words of its own.
    */
   refusal?(status: number, failure: string): string | undefined;
+  /** The model that answered, where the reply's headers say it was another than the one asked for. */
+  answered?(headers: Headers): string | undefined;
   /** Read the reply as it arrives, handing each piece of text on, and telling the watch that something came. */
   read(response: Response, watch: Watch, onText: (chunk: string) => void, onThinking?: (chars: number) => void): Promise<Read>;
 }
@@ -242,8 +244,10 @@ export class Wire {
         },
         request.onThinking,
       );
+      const by = exchange.answered?.(response.headers);
       return {
         reply: {
+          ...(by === undefined ? {} : { model: by }),
           text: read.text,
           // Token counts are missing from some replies; fall back to an estimate so budgets still hold.
           inputTokens: read.inputTokens ?? estimateTokens(request.system + request.prompt),

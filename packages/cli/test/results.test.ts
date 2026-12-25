@@ -16,6 +16,9 @@ async function put(file: string, content: unknown): Promise<void> {
 const check = (passed: boolean) => ({ name: "a check", passed });
 const task = (id: string, title: string, more: Record<string, unknown> = {}) => ({ id, kind: "feature", title, status: "succeeded", checks: [check(true), check(true)], solved: true, overclaimed: false, modelCalls: 10, tokens: 1000, durationSec: 60, models: ["the-model"], ...more });
 
+/** A task as it is reported when this model answered every call of it. */
+const by = (...models: string[]) => (done: ReturnType<typeof task>) => ({ ...done, models });
+
 /**
  * A runs folder as the live-runs branch keeps it: a report from before crews and repeats, one from after with
  * the team and Aider each doing each task twice, a run that stopped before its report, one that left nothing to
@@ -32,7 +35,7 @@ async function runsFolder(): Promise<string> {
       task("undo", 'Add an undo <script>alert("x")</script> command', { status: "escalated", checks: [check(true), check(false)], solved: false, modelCalls: 14, tokens: 3000, durationSec: 180 }),
       // Left out: no checks ran, so it says nothing of how the team does, whatever it says of itself.
       task("rust-only", "Needs Rust", { status: "skipped", checks: [], solved: true, modelCalls: 0, tokens: 0, durationSec: 0 }),
-    ],
+    ].map(by("gemma4:31b")),
   });
   await put(path.join(runs, "20261121-120000-benchmark7", "benchmark.json"), {
     startedAt: "2026-11-21T12:00:00.000Z",
@@ -48,7 +51,7 @@ async function runsFolder(): Promise<string> {
       task("undo", "Add an undo command", { crew: "aider", round: 1, checks: [check(false)], solved: false }),
       task("undo", "Add an undo command", { crew: "team", round: 2, checks: [check(false)], solved: false }),
       task("undo", "Add an undo command", { crew: "aider", round: 2, checks: [check(false)], solved: false }),
-    ],
+    ].map(by("coder-x", "glm-5.3", "small-one")),
   });
   // Stopped before its report: what each task it finished wrote beside its log is what there is.
   await put(path.join(runs, "20261121-130000-benchmark8", "cents", "result.json"), task("cents", "Show prices in cents", { crew: "team" }));
@@ -183,6 +186,45 @@ describe("the benchmark's results, from what its runs kept", () => {
       ["glm-5.3", "team", 3, 4, 1],
       ["glm-5.3", "aider", 1, 4, 1],
     ]);
+  });
+});
+
+describe("runs through a route, whose name says nothing of the model behind it", () => {
+  const HAIKU = "switchyard/anthropic/claude-haiku-5-5";
+  const GEMMA = "switchyard/ollama-cloud/gemma4:31b";
+  const route = { strong: "switchyard/ensemble", fast: "switchyard/ensemble", roles: {} };
+  const kept = (day: string, ...tasks: object[]) => ({ startedAt: `2026-12-${day}T12:00:00.000Z`, models: route, crews: ["team"], repeats: 1, tasks });
+
+  it("say which models answered, and stand together only where the same ones did", async () => {
+    const runs = path.join(await mkdtemp(path.join(tmpdir(), "ensemble-results-test-")), "runs");
+    const done = task("cents", "Show prices in cents");
+    await put(path.join(runs, "20261219-120000-benchmark4", "benchmark.json"), kept("19", by(GEMMA)({ ...done, checks: [check(false)] })));
+    await put(path.join(runs, "20261225-120000-benchmark5", "benchmark.json"), kept("25", by(HAIKU)(done)));
+    await put(path.join(runs, "20261226-120000-benchmark6", "benchmark.json"), kept("26", by(HAIKU)(done)));
+    // The model alone, by its own name: nothing is behind it.
+    await put(path.join(runs, "20261227-120000-benchmark7", "benchmark.json"), { ...kept("27", by(HAIKU)(done)), models: { strong: HAIKU, fast: HAIKU, roles: {} } });
+
+    const results = await buildResults(runs);
+    expect(results.runs.map((run) => [run.number, run.answered])).toEqual([[7, []], [6, [HAIKU]], [5, [HAIKU]], [4, [GEMMA]]]);
+    expect(results.groups[0]?.models.map((line) => [line.model, line.runs, line.solved])).toEqual([
+      [HAIKU, 1, 1],
+      ["switchyard/ensemble (anthropic/claude-haiku-5-5)", 2, 2],
+      ["switchyard/ensemble (ollama-cloud/gemma4:31b)", 1, 0],
+    ]);
+    const text = resultsPage(results).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+    expect(text).toContain("switchyard/ensemble, answered by anthropic/claude-haiku-5-5");
+    expect(text).toContain("switchyard/ensemble (ollama-cloud/gemma4:31b), the team");
+  });
+
+  it("name every model that answered where a backup took some of the calls, and none where the report never said", async () => {
+    const runs = path.join(await mkdtemp(path.join(tmpdir(), "ensemble-results-test-")), "runs");
+    await put(path.join(runs, "20261225-120000-benchmark5", "benchmark.json"), kept("25", by(HAIKU, GEMMA)(task("cents", "Show prices in cents"))));
+    await put(path.join(runs, "20261226-120000-benchmark6", "cents", "result.json"), by(HAIKU)(task("cents", "Show prices in cents")));
+    const [stopped, whole] = await collectRuns(runs);
+    expect(whole?.answered).toEqual([HAIKU, GEMMA]);
+    expect(resultsPage(await buildResults(runs))).toContain("answered by anthropic/claude-haiku-5-5 and ollama-cloud/gemma4:31b");
+    // It stopped before its report, so nothing says what was asked for: its models are the ones that answered.
+    expect([stopped?.models.strong, stopped?.answered]).toEqual([HAIKU, []]);
   });
 });
 

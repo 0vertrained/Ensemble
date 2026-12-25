@@ -69,7 +69,10 @@ export interface ModelResponse {
   text: string;
   inputTokens: number;
   outputTokens: number;
-  /** The model that answered, where it is not the one that was asked: a backup took the call. */
+  /**
+   * The model that answered, where it is not the one that was asked: a backup took the call, or the name that was
+   * asked for stands for other models, as a route of Switchyard's does.
+   */
   model?: string;
 }
 

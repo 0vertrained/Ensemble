@@ -49,19 +49,24 @@ function switchyardFrom(env: NodeJS.ProcessEnv): SavedService[] {
   return [{ id: "switchyard", kind: "switchyard", name: "Switchyard", baseUrl: url.replace(/\/+$/, ""), apiKey: key }];
 }
 
+/** The services beside Ollama that the environment sets up, each by its key: the same names other tools read. */
+export function servicesIn(env: NodeJS.ProcessEnv): SavedService[] {
+  return [
+    ...(env["ANTHROPIC_API_KEY"]?.trim() ? [{ id: "anthropic", kind: "anthropic" as const, name: "Anthropic", baseUrl: env["ANTHROPIC_BASE_URL"]?.trim() || ANTHROPIC_URL, apiKey: env["ANTHROPIC_API_KEY"].trim() }] : []),
+    ...(env["OPENAI_API_KEY"]?.trim() ? [{ id: "openai", kind: "openai" as const, name: "OpenAI", baseUrl: env["OPENAI_BASE_URL"]?.trim() || "https://api.openai.com/v1", apiKey: env["OPENAI_API_KEY"].trim() }] : []),
+    ...(env["OPENROUTER_API_KEY"]?.trim() ? [{ id: "openrouter", kind: "openai" as const, name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", apiKey: env["OPENROUTER_API_KEY"].trim() }] : []),
+    ...switchyardFrom(env),
+  ];
+}
+
 /** A model access as the app builds it: from what is kept, and from what the environment names. */
 export async function accessFor(dataDir: string, env: NodeJS.ProcessEnv, more: { fetch?: typeof fetch } = {}): Promise<{ store: SettingsStore; access: ModelAccess }> {
   const dailyTokens = env["ENSEMBLE_DAILY_TOKENS"]?.trim() ? Number(env["ENSEMBLE_DAILY_TOKENS"]) : undefined;
   if (dailyTokens !== undefined && (!Number.isInteger(dailyTokens) || dailyTokens < 0)) throw new Error("ENSEMBLE_DAILY_TOKENS must be a whole number of tokens; 0 means no limit");
   const dailyUsd = env["ENSEMBLE_DAILY_USD"]?.trim() ? Number(env["ENSEMBLE_DAILY_USD"]) : undefined;
   if (dailyUsd !== undefined && (!Number.isFinite(dailyUsd) || dailyUsd < 0)) throw new Error("ENSEMBLE_DAILY_USD must be an amount in dollars; 0 means no limit");
-  // A key in the environment sets a service up without the app: the same names other tools read.
-  const envServices: SavedService[] = [
-    ...(env["ANTHROPIC_API_KEY"]?.trim() ? [{ id: "anthropic", kind: "anthropic" as const, name: "Anthropic", baseUrl: env["ANTHROPIC_BASE_URL"]?.trim() || ANTHROPIC_URL, apiKey: env["ANTHROPIC_API_KEY"].trim() }] : []),
-    ...(env["OPENAI_API_KEY"]?.trim() ? [{ id: "openai", kind: "openai" as const, name: "OpenAI", baseUrl: env["OPENAI_BASE_URL"]?.trim() || "https://api.openai.com/v1", apiKey: env["OPENAI_API_KEY"].trim() }] : []),
-    ...(env["OPENROUTER_API_KEY"]?.trim() ? [{ id: "openrouter", kind: "openai" as const, name: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", apiKey: env["OPENROUTER_API_KEY"].trim() }] : []),
-    ...switchyardFrom(env),
-  ];
+  // A key in the environment sets a service up without the app.
+  const envServices = servicesIn(env);
   // Opening the settings reads them and makes nothing: no folder and no file until something is kept.
   const store = await SettingsStore.open(dataDir);
   const access = new ModelAccess({

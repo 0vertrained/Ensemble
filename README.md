@@ -108,7 +108,7 @@ This builds everything and opens the app at `http://localhost:4317`. Without a k
 - **A password where others can reach it.** Started with `--listen` on a private network address, the app asks for the owner's password before it answers anything. The first person to open it chooses the password. It is kept as an scrypt hash, a browser is signed in by a cookie scripts cannot read, and five wrong tries in a row lock sign-in for a growing while. `reset-password` forgets it for an owner who is locked out.
 - **The key stays put.** A key entered in Settings is checked with Ollama, kept in one file only your account can read, and never sent back to a page. No agent and no command of a run can read it.
 - **More than one model service, and a backup.** **Settings** adds services beside Ollama: Anthropic, OpenAI and OpenRouter by name, and anything else that speaks the OpenAI API by its address, such as LM Studio or vLLM on your own machine. A model on one is written with the service in front, `anthropic/claude-sonnet-5-5`, and a name with nothing in front is Ollama's, as it always was. You choose the model for the roles that design, write and check code, for the lighter roles, for the aide and for any single role. You can also name up to three backups. When a model does not answer, after the attempts its service is given, the same call goes to the first backup and the run goes on. The run's page says whose call moved, from which model to which, and what the first one's service said.
-- **Through Switchyard, with an account of every call.** [Switchyard](https://github.com/0vertrained/Switchyard) is an LLM gateway: one key in front of the services, a backup when one fails, limits and a daily budget, and a ledger of what every call cost. Add it in **Settings** with its address and a key it made, or start the app with `SWITCHYARD_URL` and `SWITCHYARD_API_KEY`. Its routes are written with `switchyard/` in front. Each call tells it which role made it and for which artifact, `ensemble.developer.change_set`, and which run or conversation it belongs to, `run:<id>`, so the gateway can say what each role and each run cost. `scripts/proof/rehearse-switchyard.mjs` rehearses a whole run through it with the stand-in model, takes the stand-in's first service down part-way, and checks the gateway's ledger against the run's log, token for token.
+- **Through Switchyard, with an account of every call.** [Switchyard](https://github.com/0vertrained/Switchyard) is an LLM gateway: one key in front of the services, a backup when one fails, limits and a daily budget, and a ledger of what every call cost. Add it in **Settings** with its address and a key it made, or start the app with `SWITCHYARD_URL` and `SWITCHYARD_API_KEY`. Its routes are written with `switchyard/` in front. Each call tells it which role made it and for which artifact, `ensemble.developer.change_set`, and which run or conversation it belongs to, `run:<id>`, so the gateway can say what each role and each run cost. A route's name stands for several models, so the run's log keeps which of them wrote each reply. A command takes the same two variables. `scripts/proof/rehearse-switchyard.mjs` rehearses a whole run through it with the stand-in model, takes the stand-in's first service down part-way, and checks the gateway's ledger against the run's log, token for token.
 - **The web, when you turn it on.** **Settings** has a switch for the web and a tick for each of those who may use it: the aide, and the five roles that plan and build. Those you tick can search the web and read a page, for what a project and the wiki cannot tell them. Ollama does the searching with the key it already has, so a page is fetched by Ollama's service and never from your machine. Turning it on tries one search first, so a key that may not search is found out there. It is off until you turn it on.
 - **Tools from servers you connect.** **Settings** connects tool servers: any server that speaks the Model Context Protocol (MCP), by the command that starts it or by its address. The app connects to it, reads what it offers and shows you every tool in its server's own words. Nobody may use a new server until you tick who may. A server started by a command runs inside the sandbox a run's commands use, with a folder of its own and only the keys you enter for it.
 - **Each tool is off, asks you, or is allowed.** A tool starts as allowed only where its server says it only reads; every other tool asks you first, and you can change any of them. A tool that asks stops its agent until you answer: the run's page puts the question first, with exactly what would be sent and two keys, **Allow this once** and **Do not allow**. The bell rings for it, the monitor shows who waits, and the answer is written to the run's log. The aide asks the same way, as a card in the conversation.
@@ -217,10 +217,11 @@ To use it away from your computer, [`deploy/README.md`](deploy/README.md) puts i
 
 ## Run it from the command line
 
-Ensemble talks to [Ollama](https://ollama.com), either Ollama Cloud or a local server.
+A model's name says where a command asks for it. A name with nothing in front goes to [Ollama](https://ollama.com), either Ollama Cloud or a local server. `switchyard/ensemble` goes through [Switchyard](https://github.com/0vertrained/Switchyard) by the route of that name, and `anthropic/claude-haiku-5-5` to Anthropic. A command is not begun when the service of a model it was given is not set up.
 
 ```sh
 export OLLAMA_API_KEY=...            # Ollama Cloud only; create one at ollama.com/settings/keys
+# Or through Switchyard: export SWITCHYARD_URL=http://localhost:8080/v1 SWITCHYARD_API_KEY=... ENSEMBLE_MODEL=switchyard/ensemble
 npm run build
 node packages/cli/dist/main.js run \
   --dir ../some-project \
@@ -238,14 +239,14 @@ It reads the project in `--dir` as the app does, says what it found, and install
 | `ENSEMBLE_MODEL_STRONG` | Model for the architect, designer, tech lead, developers, reviewer, QA and security | `ENSEMBLE_MODEL` |
 | `ENSEMBLE_MODEL_FAST` | Model for the product owner and release notes | `ENSEMBLE_MODEL` |
 | `ENSEMBLE_ROLE_MODELS` | A model for single roles, as `reviewer=name,qa=name` | none |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` | In the app only: sets that service up without adding it in Settings. `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` move the first two | none |
-| `SWITCHYARD_URL`, `SWITCHYARD_API_KEY` | In the app only: sets up Switchyard, an LLM gateway, without adding it in Settings. Both or neither: its address up to `/v1`, and a key it made | none |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` | Sets that service up, for a command and for the app, where it then need not be added in Settings. `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` move the first two | none |
+| `SWITCHYARD_URL`, `SWITCHYARD_API_KEY` | Sets up Switchyard, an LLM gateway, in the same way. Both or neither: its address up to `/v1`, and a key it made | none |
 | `ENSEMBLE_EMBED_MODEL` | Embedding model for search by meaning, in the wiki and in a project's code, until one is named in Settings | `embeddinggemma` |
 | `ENSEMBLE_EMBED_HOST` | An Ollama server that makes the embeddings, where the one above does not. It is never sent the key | `OLLAMA_HOST` |
 | `ENSEMBLE_MAP` | `off` runs the team without the map of the code. The same tasks run both ways say what the map buys | on |
 | `ENSEMBLE_TEAM` | Who works on a job when a run does not say: `sized` to the job, `whole` for the whole team always, `short` for one developer and a reviewer always | `sized` |
 
-Each of the four model settings is also a flag (`--model`, `--strong-model`, `--fast-model`, `--role-model reviewer=name`), and a role's own model wins over its tier's. `node packages/cli/dist/main.js models` lists the models the account can use.
+Each of the four model settings is also a flag (`--model`, `--strong-model`, `--fast-model`, `--role-model reviewer=name`), and a role's own model wins over its tier's. `node packages/cli/dist/main.js models` lists the models of every service that is set up, by the names to give.
 
 `--max-calls` and `--max-tokens` cap a run; the defaults are 80 calls and 2,000,000 tokens.
 
@@ -349,7 +350,7 @@ The **Publish the benchmark results** workflow puts every run of the benchmark o
 node packages/cli/dist/main.js results --runs <live-runs checkout>/runs --out ./results
 ```
 
-- **The page** is built from the reports the **Benchmark** workflow keeps on the `live-runs` branch, newest first. A run that stopped before its report is told from the tasks it had finished, and says so. A task the model service cut off or never answered is shown as that and counts for nothing, also in a report that scored it as failed. Models are put side by side only over runs that gave the same tasks, since a share solved means nothing beside a share of other work. Each task links to the real change it was taken from, where there is one.
+- **The page** is built from the reports the **Benchmark** workflow keeps on the `live-runs` branch, newest first. A run that stopped before its report is told from the tasks it had finished, and says so. A task the model service cut off or never answered is shown as that and counts for nothing, also in a report that scored it as failed. Models are put side by side only over runs that gave the same tasks, since a share solved means nothing beside a share of other work. A run through a route of Switchyard's is named by the models that answered as well, and stands together only with runs where the same ones did. Each task links to the real change it was taken from, where there is one.
 - **It is one static file**, on the app's display, in the night colouring or the daylight one as the reader's system prefers. It runs no scripts, asks no other site for anything and keeps nothing: the typeface is written into it, and its licence sits beside it. Every task title, model name and link from a report is written out as text. `results.json` beside it holds the same numbers.
 - **The workflow** builds it whenever a run of the **Benchmark** workflow ends, and can be started by hand. Publishing writes only the `ensemble/results/` folder of the site's repository, through a repository secret named `PORTFOLIO_TOKEN`: a fine-grained token with read and write access to the contents of `0vertrained/0vertrained.github.io` and nothing else. The job that holds it only copies the page the build made. Without the secret the page is built and kept with the workflow's run, and nothing is published. A build that would change nothing but the time it was built is not published.
 
@@ -488,7 +489,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | `core/src/providers/wire.ts` | What every model service adapter shares: one attempt watched, asking again, reading a stream |
 | `core/src/providers/ollama.ts`, `openai.ts`, `anthropic.ts` | Ollama Cloud and local Ollama; any service that speaks the OpenAI chat API; Anthropic's Messages API |
 | `core/src/providers/services.ts`, `backup.ts` | Sending a call to the service its model names; turning to a backup when a model does not answer |
-| `core/src/providers/switchyard.ts` | Switchyard, an LLM gateway: the OpenAI adapter, with each call's role, artifact and run told to it |
+| `core/src/providers/switchyard.ts` | Switchyard, an LLM gateway: the OpenAI adapter, with each call's role, artifact and run told to it, and the model that answered read from its reply |
 | `server/src/chats.ts` | Conversations with the aide, kept as logs; the tools that read the runs and put one up; starting a run that was put up; the tools that look into earlier conversations, and skills put up for the person to take away |
 | `server/src/settings.ts` | The model services and their keys, which model does what, the daily limits and the embedding model |
 | `server/src/outside.ts` | What the owner lets in from outside: the web and the tool servers, who may use each, what each tool may do, the connections, and the program of a server started in the sandbox |
@@ -513,6 +514,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | `web/src/TerminalSettings.tsx` | The Settings panel with the two lines that fetch the terminal app and run it |
 | `cli/src/term.ts` | The terminal app: one file that stands alone, a client of the running app |
 | `cli/src/setup.ts` | The check-up, which looks at a machine and changes nothing, and the setup, which asks for a model service, a model and a day's limit |
+| `cli/src/services.ts` | The model services a command asks: the ones the environment sets up, each model at the one its name says |
 | `core/src/coverage.ts` | What a test suite is held to in code: the values the requirements put in quotes, and which of them no test has written out |
 | `core/src/outdated.ts` | What is looked up in code when a project's own tests are brought up to date: which tests a file has, which of them a change touches, takes away or switches off, and which files a failing run names |
 | `core/src/nearest.ts` | Which of a project's tests are nearest to a change, by their words and by the files they use, as the architect is shown them |
@@ -543,7 +545,7 @@ What was planned at the start, M0 to M5, is built but for a few pieces, and thos
 | 3. Cheaper runs | One conversation for each agent, kept going while it works, so that it does not read and think through everything again at every look, and the model services' own caching where they have it |
 | 4. Stronger checks | Commands of your own that every change must pass, such as a type check or a linter, with files the team may not touch. A draft followed until GitHub's checks have finished |
 | 5. A team that learns | Skills read by every role, and every finished run filed in the wiki without being asked |
-| 6. Easier to run and to share | Every model service on the command line, the team's size and a run's limits in Settings, starting at login, an installer for Windows, a licence, and a GitHub App in place of a token |
+| 6. Easier to run and to share | The team's size and a run's limits in Settings, starting at login, an installer for Windows, a licence, and a GitHub App in place of a token |
 
 Accounts for more than one person wait until somebody needs them. More chat apps, voice and making pictures are left out on purpose: they would not make the code any better.
 

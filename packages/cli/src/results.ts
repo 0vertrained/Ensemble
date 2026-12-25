@@ -67,6 +67,8 @@ export interface ResultRun {
   /** Times a task was cut off, or never started, because the model service had stopped answering. None is scored. */
   cutOff: number;
   models: { strong: string; fast: string; roles: Record<string, string> };
+  /** The models that did the work, where what was asked for is a name that stands for others, as a route of Switchyard's is. */
+  answered: string[];
   repeats: number;
   crews: ResultCrew[];
   tasks: ResultTask[];
@@ -74,6 +76,7 @@ export interface ResultRun {
 
 /** A model and a crew over every run of one set of tasks. */
 export interface ResultModel {
+  /** The model that was asked for, and the ones behind it where that name stands for others. */
   model: string;
   crew: string;
   runs: number;
@@ -231,6 +234,7 @@ async function runIn(folder: string): Promise<ResultRun | undefined> {
   // A run that stopped before its report names its models only by what its tasks used, if they used any.
   const strong = words(given["strong"], used.join(", "));
   const roles = Object.fromEntries(Object.entries(loose(given["roles"])).filter((pair): pair is [string, string] => typeof pair[1] === "string"));
+  const asked = new Set([strong, words(given["fast"], strong), ...Object.values(roles)]);
   const listed = listOf(report["crews"]).filter((crew): crew is string => typeof crew === "string");
   const crews = [...new Set([...listed, ...tasks.map((task) => task.crew)])];
   const startedAt = words(report["startedAt"]);
@@ -245,6 +249,7 @@ async function runIn(folder: string): Promise<ResultRun | undefined> {
     finished: reported && tasks.at(-1)?.status !== "cut_off",
     cutOff: tasks.filter((task) => task.status === "cut_off").length,
     models: { strong, fast: words(given["fast"], strong), roles },
+    answered: given["strong"] === undefined ? [] : used.filter((model) => !asked.has(model)),
     repeats: Math.max(1, Math.floor(amount(report["repeats"])) || 1),
     crews: (crews.length === 0 ? ["team"] : crews).map((crew) => crewOf(crew, tasks.filter((task) => task.crew === crew))),
     tasks: order.flatMap((id) => (crews.length === 0 ? ["team"] : crews).flatMap((crew) => {
@@ -266,6 +271,15 @@ export async function collectRuns(runsDir: string): Promise<ResultRun[]> {
   return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.number - a.number);
 }
 
+/** A model as Switchyard names it, which is enough beside the name it was asked for by. */
+const behind = (model: string): string => model.replace(/^switchyard\//, "");
+
+/**
+ * The model a run is told from others by. A route's name stays the same when the model behind it is changed, so two
+ * runs of a route are the same model's only where the same models answered.
+ */
+const modelOf = (run: ResultRun): string => (run.answered.length === 0 ? run.models.strong : `${run.models.strong} (${run.answered.map(behind).join(", ")})`);
+
 /** Runs put together by the tasks they gave, and each model and crew over the runs of each set of tasks. */
 export function groupRuns(runs: readonly ResultRun[]): ResultGroup[] {
   const groups = new Map<string, { tasks: { id: string; title: string }[]; runs: ResultRun[] }>();
@@ -283,8 +297,8 @@ export function groupRuns(runs: readonly ResultRun[]): ResultGroup[] {
     for (const run of group.runs) {
       for (const crew of run.crews) {
         if (crew.scored === 0) continue;
-        const key = `${run.models.strong}\u0000${crew.crew}`;
-        const line = models.get(key) ?? { model: run.models.strong, crew: crew.crew, runs: 0, scored: 0, solved: 0, modelCalls: 0, tokens: 0, durationSec: 0 };
+        const key = `${modelOf(run)}\u0000${crew.crew}`;
+        const line = models.get(key) ?? { model: modelOf(run), crew: crew.crew, runs: 0, scored: 0, solved: 0, modelCalls: 0, tokens: 0, durationSec: 0 };
         line.runs += 1;
         line.scored += crew.scored;
         line.solved += crew.solved;
@@ -345,7 +359,8 @@ const meter = (share: number): string => {
 const modelsLine = (run: ResultRun): string => {
   if (run.models.strong === "") return "No model was recorded";
   const roles = Object.entries(run.models.roles).map(([role, model]) => `${role.replace(/_/g, " ")} ${model}`);
-  return [run.models.strong, ...(run.models.fast === run.models.strong ? [] : [`fast ${run.models.fast}`]), ...roles].join(", ");
+  const behindThem = run.answered.length === 0 ? [] : [`answered by ${run.answered.map(behind).join(" and ")}`];
+  return [run.models.strong, ...(run.models.fast === run.models.strong ? [] : [`fast ${run.models.fast}`]), ...roles, ...behindThem].join(", ");
 };
 
 /** What a crew did over a run, as a line and its meter. */

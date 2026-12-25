@@ -33,7 +33,7 @@ import { ABLATABLE_ROLES, resolveConfig, runTeam, type AblatableRole, type RunRe
 import { MemoryEventStore, type EventStore, type RunEvent, type RunStatus } from "../events.js";
 import { isTestPath } from "../project.js";
 import { projectRun } from "../projection.js";
-import type { ModelProvider } from "../provider.js";
+import { inSession, type ModelProvider } from "../provider.js";
 import { endCause } from "../resume.js";
 import { machineOf, readWorkspace, type Reading } from "../reading.js";
 import type { RoleInstructions } from "../roles.js";
@@ -511,11 +511,25 @@ export function cutOff(run: { status: string; reason?: string }): boolean {
   return cause?.kind === "provider" && !AFTER_THE_CODE.has(cause.agent) && !REQUEST_AT_FAULT.test(run.reason ?? "");
 }
 
-async function runOne(loaded: LoadedTask, crew: Crew, round: number, options: BenchmarkOptions): Promise<{ result: BenchmarkTaskResult; diff: string }> {
+/** The most Switchyard keeps of what a call says it belongs to. */
+const SESSION_CHARS = 64;
+
+/**
+ * What one go at a task is called where a service keeps an account of its calls, so that what each go cost can be
+ * read off there: when the benchmark started, the task, and who did it which time. A long name of a task is cut,
+ * and never what tells one go at it from another.
+ */
+export function benchmarkSession(startedAt: string, task: string, crew: Crew, round: number): string {
+  const when = `bench:${startedAt.replace(/\D/g, "").slice(0, 14)}:`;
+  const which = `${crew === "team" ? "" : `-${crew}`}${round > 1 ? `-${round}` : ""}`;
+  return `${when}${task.slice(0, SESSION_CHARS - when.length - which.length)}${which}`;
+}
+
+async function runOne(loaded: LoadedTask, crew: Crew, round: number, options: BenchmarkOptions, session: string): Promise<{ result: BenchmarkTaskResult; diff: string }> {
   if (!(await exists(loaded.base))) return { result: { ...empty(loaded, crew, "skipped", notHere(loaded)), round }, diff: "" };
   const workspace = await prepareTask(loaded, await mkdtemp(path.join(tmpdir(), `ensemble-bench-${loaded.task.id}-${crew}-`)), options.sandbox);
   try {
-    const done = await workOn(loaded, crew, round, options, workspace);
+    const done = await workOn(loaded, crew, round, options, workspace, session);
     return { result: { ...done.result, round }, diff: done.diff };
   } finally {
     // What it came to is in the result and the diff. A real project, installed and built, takes room a long
@@ -525,7 +539,7 @@ async function runOne(loaded: LoadedTask, crew: Crew, round: number, options: Be
   }
 }
 
-async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: BenchmarkOptions, workspace: Workspace): Promise<{ result: BenchmarkTaskResult; diff: string }> {
+async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: BenchmarkOptions, workspace: Workspace, session: string): Promise<{ result: BenchmarkTaskResult; diff: string }> {
   const { task } = loaded;
   if (task.source !== undefined && !workspace.isolated) return { result: empty(loaded, crew, "skipped", NEEDS_ISOLATION), diff: "" };
   if (crew === "aider" && options.outside === undefined) return { result: empty(loaded, crew, "skipped", "Aider is not set up for this benchmark"), diff: "" };
@@ -541,7 +555,7 @@ async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: Be
   const given = {
     request: { title: task.title, body: task.body },
     workspace,
-    provider: options.provider,
+    provider: inSession(options.provider, session),
     store,
     config: {
       ...options.config,
@@ -567,6 +581,7 @@ async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: Be
         request: given.request,
         workspace,
         harness,
+        session,
         config: given.config,
         ...(reading.facts.rules === undefined || reading.facts.rules.path === "" ? {} : { rules: reading.facts.rules.path }),
         store,
@@ -685,7 +700,7 @@ export async function runBenchmark(options: BenchmarkOptions): Promise<Benchmark
   const queue = Array.from({ length: repeats }, (_, index) => index + 1).flatMap((round) => options.tasks.flatMap((loaded) => crews.map((crew) => ({ loaded, crew, round }))));
   const worker = async (): Promise<void> => {
     for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-      const { result, diff } = await runOne(next.loaded, next.crew, next.round, options);
+      const { result, diff } = await runOne(next.loaded, next.crew, next.round, options, benchmarkSession(startedAt, next.loaded.task.id, next.crew, next.round));
       results.set(`${next.round}/${next.crew}/${next.loaded.task.id}`, result);
       await options.onResult?.(result, diff);
       if (result.status === "cut_off") {
@@ -799,7 +814,10 @@ export function summarizeBenchmark(report: BenchmarkReport): string {
       ? `Desks     ${report.desks.trial ? `${summary.trials} change(s) tried before review, ${summary.trialsFailed} of them failing the project's tests` : "no trials"}; ` +
         `${report.desks.commands ? `${summary.commands} command(s) run by developers` : "no commands for developers"}`
       : `Desks     off: no change was tried before review, and developers ran no commands`;
-  const lines = [`Models    strong=${report.models.strong} fast=${report.models.fast}${roles.join("")}`];
+  // A name that stands for others, as a route of Switchyard's does, says nothing of who did the work.
+  const asked = new Set([report.models.strong, report.models.fast, ...Object.values(report.models.roles)]);
+  const answered = [...new Set(report.tasks.flatMap((task) => task.models))].filter((model) => !asked.has(model)).sort();
+  const lines = [`Models    strong=${report.models.strong} fast=${report.models.fast}${roles.join("")}`, ...(answered.length === 0 ? [] : [`Answered  by ${answered.join(", ")}`])];
   const ids = [...new Set(report.tasks.map((task) => task.id))];
   const runsOf = (id: string, crew: Crew): BenchmarkTaskResult[] => report.tasks.filter((one) => one.id === id && one.crew === crew);
 

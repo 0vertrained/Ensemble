@@ -64,7 +64,7 @@ export class BackedProvider implements ModelProvider {
         });
         this.resting.delete(model);
         // Said only where it differs from what was asked, so a reply with no model on it is from the one asked.
-        return model === request.model ? reply : { ...reply, model };
+        return model === request.model ? reply : { ...reply, model: reply.model ?? model };
       } catch (error) {
         // A run that is over wants no reply from any model.
         if (request.signal?.aborted === true) throw error;

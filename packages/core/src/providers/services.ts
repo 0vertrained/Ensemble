@@ -51,6 +51,7 @@ export class RoutedProvider implements ModelProvider {
         ),
       );
     }
-    return provider.complete({ ...request, model });
+    // A service that says which of its models answered names it as it knows it. Here it has its service in front.
+    return provider.complete({ ...request, model }).then((reply) => (reply.model === undefined ? reply : { ...reply, model: joinModel(service, reply.model, this.standard) }));
   }
 }

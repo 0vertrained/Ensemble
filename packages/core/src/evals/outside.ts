@@ -28,8 +28,12 @@ export interface OutsideHarness {
   name: "aider";
   /** The program that runs it. */
   program: string;
-  /** The model service's OpenAI-style API, and its key. The harness is shown neither. */
-  upstream: { url: string; key?: string };
+  /**
+   * The model service's OpenAI-style API, and its key. The harness is shown neither. A service that keeps an
+   * account of its calls is told in each call's headers which session it belongs to, and may say in a reply's
+   * which model answered.
+   */
+  upstream: { url: string; key?: string; headersFor?: (session: string | undefined) => Record<string, string>; answeredBy?: (headers: Headers) => string | undefined };
   /** The model it works with, as the service names it. */
   model: string;
   /** The longest it may work on one task. */
@@ -55,6 +59,8 @@ export interface OutsideOptions {
   keep?: (name: string, text: string) => void | Promise<void>;
   now?: () => Date;
   runId?: string;
+  /** What this go at a task is called where the model service keeps an account of its calls. */
+  session?: string;
 }
 
 /** Why another harness did not run: it is not on this machine. Its task is then left out, not scored. */
@@ -197,7 +203,7 @@ export async function runOutside(options: OutsideOptions): Promise<RunResult> {
       const target = `${harness.upstream.url.replace(/\/+$/, "")}${(req.url ?? "").slice("/v1".length)}`;
       const answer = await fetch(target, {
         method: req.method ?? "GET",
-        headers: { "content-type": "application/json", ...(harness.upstream.key === undefined ? {} : { authorization: `Bearer ${harness.upstream.key}` }) },
+        headers: { ...harness.upstream.headersFor?.(options.session), "content-type": "application/json", ...(harness.upstream.key === undefined ? {} : { authorization: `Bearer ${harness.upstream.key}` }) },
         ...(text === undefined ? {} : { body: text }),
       }).catch((error: unknown) => error as Error);
       if (answer instanceof Error) {
@@ -220,7 +226,7 @@ export async function runOutside(options: OutsideOptions): Promise<RunResult> {
         const inputTokens = usage?.prompt_tokens ?? Math.ceil((text ?? "").length / 4);
         const outputTokens = usage?.completion_tokens ?? Math.ceil(reply.length / 4);
         tokens += inputTokens + outputTokens;
-        recorder.emit({ type: "model.responded", role: "developer", agent: OUTSIDE_AGENT, kind: "change_set", model: harness.model, inputTokens, outputTokens, costUsd: 0 });
+        recorder.emit({ type: "model.responded", role: "developer", agent: OUTSIDE_AGENT, kind: "change_set", model: harness.upstream.answeredBy?.(answer.headers) ?? harness.model, inputTokens, outputTokens, costUsd: 0 });
       }
       res.writeHead(answer.status, { "content-type": answer.headers.get("content-type") ?? "application/json" });
       res.end(reply);

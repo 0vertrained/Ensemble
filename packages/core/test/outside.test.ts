@@ -62,15 +62,15 @@ afterEach(() => servers.splice(0).forEach((server) => server.close()));
 
 /** A model service that answers each call with the next of `plans`, or with the status one gives, and remembers what it was asked. */
 async function service(plans: object[]) {
-  const asked: { authorization: string | undefined; body: { model: string; seenKey: string; argsKey: string } }[] = [];
+  const asked: { authorization: string | undefined; about: string; body: { model: string; seenKey: string; argsKey: string } }[] = [];
   const server = createServer((req, res) => {
     let text = "";
     req.on("data", (chunk) => (text += chunk));
     req.on("end", () => {
-      asked.push({ authorization: req.headers.authorization, body: JSON.parse(text) });
+      asked.push({ authorization: req.headers.authorization, about: `${req.headers["x-about"] ?? ""}`, body: JSON.parse(text) });
       const plan = plans[Math.min(asked.length - 1, plans.length - 1)] as { refuse?: number };
       if (plan.refuse !== undefined) return res.writeHead(plan.refuse).end(JSON.stringify({ error: { message: "not this time" } }));
-      res.writeHead(200, { "content-type": "application/json" });
+      res.writeHead(200, { "content-type": "application/json", "x-answered": "a-model-behind-it" });
       res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: JSON.stringify(plan) } }], usage: { prompt_tokens: 100, completion_tokens: 20 } }));
     });
   });
@@ -79,7 +79,7 @@ async function service(plans: object[]) {
   return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, asked };
 }
 
-async function bench(plans: object[], harness: Partial<OutsideHarness> = {}, config: TeamConfigInput = {}, crews: Crew[] = ["aider"]) {
+async function bench(plans: object[], harness: Partial<OutsideHarness> | ((url: string) => Partial<OutsideHarness>) = {}, config: TeamConfigInput = {}, crews: Crew[] = ["aider"]) {
   const root = await mkdtemp(path.join(tmpdir(), "ensemble-outside-test-"));
   await put(path.join(root, "shop/package.json"), '{ "name": "shop", "type": "module" }\n');
   await put(path.join(root, "shop/src/cart.js"), CART);
@@ -125,7 +125,7 @@ async function bench(plans: object[], harness: Partial<OutsideHarness> = {}, con
     provider: new ScriptedProvider({}),
     config: { models: { strong: "the-model", fast: "small" }, ...config },
     crews,
-    outside: { name: "aider", program, upstream: { url: model.url, key: "the-real-key" }, model: "the-model", timeoutMs: 60_000, ...harness },
+    outside: { name: "aider", program, upstream: { url: model.url, key: "the-real-key" }, model: "the-model", timeoutMs: 60_000, ...(typeof harness === "function" ? harness(model.url) : harness) },
     onEvent: (_, event) => void events.push(event),
     onKept: (_, __, ___, name, text) => void (kept[name] = text),
     // The team has no model here, which ends its run as a model service that does not answer would.
@@ -178,6 +178,16 @@ describe("another harness on the benchmark's tasks", () => {
     expect(said).toContain("Who       the team, then Aider, each on a fresh copy of each task, with the same budget, and Aider with the model that writes the team's code");
     expect(said).toMatch(/^Aider\s+solved 0 of 1, 2 of 3 checks passed, no claim of success, 1 model calls, 120 tokens/m);
     expect(said).toMatch(/^ {4}Aider\s+FAILED {2}2\/3 checks, run succeeded, 1 calls, 120 tokens, 1 test run\(s\)$/m);
+  });
+
+  it("tells a service that keeps an account which go at a task each call is for, and keeps which model answered", async () => {
+    const key = "the-real-key";
+    // What is said of a call never stands in for the key.
+    const upstream = { headersFor: (session: string | undefined) => ({ "x-about": `aider on ${session}`, authorization: "Bearer another" }), answeredBy: (headers: Headers) => headers.get("x-answered") ?? undefined };
+    const { result, asked } = await bench([RIGHT], (url) => ({ upstream: { url, key, ...upstream } }));
+    expect(asked[0]?.about).toMatch(/^aider on bench:\d{14}:discount-aider$/);
+    expect(asked[0]?.authorization).toBe("Bearer the-real-key");
+    expect(result).toMatchObject({ status: "succeeded", solved: true, models: ["a-model-behind-it"] });
   });
 
   it("refuses a call past the team's budget, and says the budget was spent", async () => {

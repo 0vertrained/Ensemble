@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   MemoryEventStore,
+  benchmarkSession,
   crewsFrom,
   cutOff,
   ScriptedProvider,
@@ -109,6 +110,54 @@ describe("who does the benchmark's work", () => {
     expect(crewsFrom(" team, without-qa ,alone,team")).toEqual(["team", "without-qa", "alone"]);
     expect(crewsFrom("team,aider")).toEqual(["team", "aider"]);
     expect(() => crewsFrom("without-architect")).toThrow(/^who does the work is "team", "alone", "aider", "both", "roles", or "without-tech_lead", .* not "without-architect"$/);
+  });
+});
+
+describe("the account a service keeps of a benchmark", () => {
+  it("can tell every go at every task from the others, in the sixty-four characters Switchyard keeps", async () => {
+    const root = path.resolve(import.meta.dirname, "../../..");
+    const ids = (await loadBenchmark(path.join(root, "benchmarks"), root)).map(({ task }) => task.id);
+    const crews = [...new Set([...crewsFrom("roles"), ...crewsFrom("both"), ...crewsFrom("aider")])];
+    const names = ids.flatMap((id) => crews.flatMap((crew) => [1, 2, 10].map((round) => benchmarkSession("2026-12-25T01:19:01.000Z", id, crew, round))));
+    expect(names).toContain("bench:20261225011901:rename");
+    expect(names).toContain("bench:20261225011901:rename-without-reviewer-2");
+    expect(names.length).toBeGreaterThan(700);
+    expect(new Set(names).size).toBe(names.length);
+    expect(names.filter((name) => !/^[A-Za-z0-9_.:-]{1,64}$/.test(name))).toEqual([]);
+  });
+
+  it("is told with each call which go it belongs to, and the report says which models were behind a name", async () => {
+    const sessions = new Set<string | undefined>();
+    const scripted = new Map<string, ScriptedProvider>();
+    const provider: ModelProvider = {
+      name: "switchyard",
+      complete: async (request) => {
+        sessions.add(request.session);
+        const of = request.session ?? "";
+        if (!scripted.has(of)) scripted.set(of, new ScriptedProvider(of.includes("-alone") ? { change_set: [alone()] } : shopScript()));
+        const reply = await (scripted.get(of) as ScriptedProvider).complete(request);
+        // The route went to its second model for the reviewer.
+        return { ...reply, model: request.role === "reviewer" ? "switchyard/ollama-cloud/deepseek-v4.1-flash" : "switchyard/anthropic/claude-haiku-5-5" };
+      },
+    };
+    const report = await runBenchmark({
+      tasks: (await fixture()).tasks,
+      provider,
+      crews: ["team", "alone"],
+      repeats: 2,
+      config: { models: { fast: "switchyard/ensemble", strong: "switchyard/ensemble" } },
+      now: () => new Date("2026-12-25T01:19:01.000Z"),
+    });
+
+    expect([...sessions].sort()).toEqual(["discount", "discount-2", "discount-alone", "discount-alone-2"].map((name) => `bench:20261225011901:${name}`));
+    expect(report.tasks.map((task) => [task.crew, task.solved, task.models.length])).toEqual([["team", true, 2], ["team", true, 2], ["alone", true, 1], ["alone", true, 1]]);
+    expect(summarizeBenchmark(report)).toContain(
+      "Models    strong=switchyard/ensemble fast=switchyard/ensemble\nAnswered  by switchyard/anthropic/claude-haiku-5-5, switchyard/ollama-cloud/deepseek-v4.1-flash\n",
+    );
+  });
+
+  it("says nothing of who answered where the models that were asked did", async () => {
+    expect(summarizeBenchmark((await run()).report)).not.toContain("Answered");
   });
 });
 

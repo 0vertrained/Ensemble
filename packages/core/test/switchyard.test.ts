@@ -24,10 +24,10 @@ function fakeFetch(...replies: (() => Response)[]) {
   return { impl, calls };
 }
 
-const answered = (text: string): (() => Response) => () =>
+const answered = (text: string, by: Record<string, string> = {}): (() => Response) => () =>
   new Response(
     [{ choices: [{ delta: { content: text } }] }, { choices: [], usage: { prompt_tokens: 11, completion_tokens: 4 } }].map((part) => `data: ${JSON.stringify(part)}\n\n`).join("") + "data: [DONE]\n\n",
-    { status: 200, headers: { "content-type": "text/event-stream" } },
+    { status: 200, headers: { "content-type": "text/event-stream", ...by } },
   );
 const refused = (status: number, message: string, code: string): (() => Response) => () =>
   new Response(JSON.stringify({ error: { message, type: "rate_limit_error", code } }), { status, headers: { "content-type": "application/json" } });
@@ -56,6 +56,23 @@ describe("Switchyard", () => {
     const { impl, calls } = fakeFetch(answered("ok"));
     await switchyardProvider({ baseUrl: "http://switchyard:8080/v1", apiKey: "k", fetch: impl }).complete(request);
     expect(Object.keys(calls[0]?.headers ?? {})).not.toContain(SWITCHYARD_SESSION);
+  });
+
+  it("says which model answered where a route was asked for, and nothing where that model was", async () => {
+    const by = { "X-Switchyard-Route": "ensemble", "X-Switchyard-Provider": "anthropic", "X-Switchyard-Model": "claude-haiku-5-5" };
+    const { impl } = fakeFetch(answered("done", by));
+    const provider = switchyardProvider({ baseUrl: "http://switchyard:8080/v1", apiKey: "k", fetch: impl });
+
+    expect((await provider.complete({ ...request, model: "ensemble" })).model).toBe("anthropic/claude-haiku-5-5");
+    expect(await provider.complete({ ...request, model: "anthropic/claude-haiku-5-5" })).toEqual({ text: "done", inputTokens: 11, outputTokens: 4 });
+
+    // Among the services the name has Switchyard in front, which is how a run asks for that model by itself. Where
+    // a backup of Ensemble's own took the call, it is still the model behind the backup's name that is said.
+    const failing: ModelProvider = { name: "o", complete: () => Promise.reject(new Error("down")) };
+    const services = new RoutedProvider(new Map<string, ModelProvider>([["switchyard", provider], ["ollama", failing]]), "ollama");
+    expect((await services.complete({ ...request, model: "switchyard/ensemble" })).model).toBe("switchyard/anthropic/claude-haiku-5-5");
+    const backed = new BackedProvider(services, { backups: () => ["switchyard/ensemble"] });
+    expect((await backed.complete({ ...request, model: "gemma4:31b" })).model).toBe("switchyard/anthropic/claude-haiku-5-5");
   });
 
   it("does not ask again once the key's daily budget is spent, and says so plainly", async () => {

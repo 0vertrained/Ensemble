@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -8,7 +9,6 @@ import { parseArgs } from "node:util";
 import {
   JsonlEventStore,
   OLLAMA_CLOUD_URL,
-  OllamaProvider,
   ROLES,
   ScriptedProvider,
   Skills,
@@ -27,6 +27,7 @@ import {
   checkKey,
   crewsFrom,
   fetchSource,
+  inSession,
   loadBenchmark,
   machineOf,
   projectRun,
@@ -55,13 +56,14 @@ import {
 import { ChatManager, DiscordBot, Notifier, Offering, OutsideAccess, Owner, RunManager, StandingInstructions, StandingOrders, WikiEmbedding, readCommit, readInstructions, startUiServer } from "@ensemble/server";
 import { describe, summarize } from "./format.js";
 import { buildResults, resultsPage } from "./results.js";
+import { commandServices } from "./services.js";
 import { DEFAULT_MODEL, DEFAULT_SERVER, accessFor, defaultDataDir, doctor, keyboard, setup } from "./setup.js";
 import { runTerminal, serverAddress } from "./term.js";
 
 const USAGE = `ensemble <command>
 
   run --dir <path> --title <text> [options]
-        Run the team on a directory with a real model (Ollama).
+        Run the team on a directory with a real model.
           --body <text> | --body-file <path>   Details of the request
           --setup <command>                    Install command (default: found in the project)
           --test <command>                     Test command (default: found in the project)
@@ -81,9 +83,17 @@ const USAGE = `ensemble <command>
           --fast-model <name>      Product owner, release    ENSEMBLE_MODEL_FAST
           --role-model <role=name> One role; repeat or separate with commas
                                                              ENSEMBLE_ROLE_MODELS
-        Environment:
-          OLLAMA_API_KEY         Required for Ollama Cloud
-          OLLAMA_HOST            Server URL (default: ${OLLAMA_CLOUD_URL})
+        Environment, for the service each model belongs to:
+          OLLAMA_API_KEY         Ollama Cloud, for a name with nothing in front
+          OLLAMA_HOST            Ollama elsewhere (default: ${OLLAMA_CLOUD_URL})
+          SWITCHYARD_URL, SWITCHYARD_API_KEY
+                                 Switchyard, an LLM gateway, for
+                                 switchyard/NAME: one of its routes, or a model
+                                 as it names it. Each run tells it which run,
+                                 role and artifact a call is for
+          ANTHROPIC_API_KEY, OPENAI_API_KEY, OPENROUTER_API_KEY
+                                 For anthropic/NAME, openai/NAME and
+                                 openrouter/NAME
 
   check-reviewer --dir <path> [--repeats <n>]
         Measure the reviewer with a real model: five changes with a planted
@@ -132,7 +142,8 @@ const USAGE = `ensemble <command>
         the app's display, with the typeface written into it.
 
   models
-        List the models the Ollama account can use.
+        List the models of every service the environment sets up, by the
+        names a run would use for them.
 
   sandbox
         Say how the commands of a run (installing a project, running its
@@ -320,12 +331,8 @@ function describeModels(settings: ModelSettings): string {
   return `strong=${settings.models.strong} fast=${settings.models.fast}${roles.join("")}`;
 }
 
-function ollama(): { provider: OllamaProvider; baseUrl: string } {
-  // A name that is set and empty names no server: it is the same as no name.
-  const baseUrl = process.env["OLLAMA_HOST"]?.trim() || OLLAMA_CLOUD_URL;
-  const apiKey = process.env["OLLAMA_API_KEY"];
-  return { provider: new OllamaProvider({ baseUrl, ...(apiKey ? { apiKey } : {}) }), baseUrl };
-}
+/** Every model a run with these settings may ask. */
+const modelsIn = (settings: ModelSettings): string[] => [settings.models.strong, settings.models.fast, ...Object.values(settings.roleModels)];
 
 /** One line saying how commands will run. Stops the command when they must be isolated and cannot be. */
 async function isolation(): Promise<string> {
@@ -381,8 +388,8 @@ async function run(argv: string[]): Promise<number> {
   if (!values.dir || !values.title) throw new Error("run needs --dir and --title");
   verbose = values.verbose;
 
-  const { provider, baseUrl } = ollama();
   const settings = modelSettings(values);
+  const services = commandServices(process.env, modelsIn(settings));
   const config: TeamConfigInput = { ...settings, budget: {} };
   const testTimeout = positiveInt(values["test-timeout"], "--test-timeout");
   if (testTimeout !== undefined) config.testTimeoutMs = testTimeout * 1000;
@@ -408,7 +415,7 @@ async function run(argv: string[]): Promise<number> {
   const install = values["no-install"] ? undefined : facts.setup?.command;
   console.log(
     [
-      `Provider   ollama at ${baseUrl}`,
+      `Provider   ${services.at(modelsIn(settings))}`,
       `Models     ${describeModels(settings)}`,
       `Isolation  ${await isolation()}`,
       `Project    ${facts.stack ?? "nothing in it says what it is built with"}`,
@@ -426,10 +433,13 @@ async function run(argv: string[]): Promise<number> {
 
   // What the owner tells each role in the app is told here too: it is the same team.
   const instructions = await readInstructions(path.join(path.resolve(values.data ?? defaultDataDir()), "roles"));
+  const runId = randomUUID();
   const result = await runTeam({
     request: { title: values.title, body },
     workspace,
-    provider,
+    runId,
+    // A service that keeps an account of its calls, as Switchyard does, adds the run up under the id in its log.
+    provider: inSession(services.provider, `run:${runId}`),
     config,
     project: facts,
     instructions,
@@ -448,13 +458,13 @@ async function checkReviewer(argv: string[]): Promise<number> {
   if (!values.dir) throw new Error("check-reviewer needs --dir");
   const repeats = positiveInt(values.repeats, "--repeats") ?? 1;
 
-  const { provider, baseUrl } = ollama();
   const settings = modelSettings(values);
   const model = settings.roleModels.reviewer ?? settings.models.strong;
-  console.log(`REVIEWER CHECK  model ${model} at ${baseUrl}, ${repeats} run(s) per case\n`);
+  const services = commandServices(process.env, [model]);
+  console.log(`REVIEWER CHECK  model ${model}, ${services.at([model])}, ${repeats} run(s) per case\n`);
 
   const report = await runReviewerCheck({
-    provider,
+    provider: inSession(services.provider, `reviewer-check:${randomUUID()}`),
     model,
     repeats,
     onTrial: (testCase, trial) => {
@@ -509,14 +519,14 @@ async function bench(argv: string[]): Promise<number> {
   const out = path.resolve(values.out);
   const tasks = pickTasks(await loadBenchmark(path.resolve(values.tasks ?? "benchmarks"), root), (values.only ?? "").split(","));
 
-  const { provider, baseUrl } = ollama();
   const settings = modelSettings(values);
+  const services = commandServices(process.env, modelsIn(settings));
   const maxCalls = positiveInt(values["max-calls"], "--max-calls");
   const benchTeam = teamFlag(values.team);
   const crews = crewsFrom(values.who);
   const repeats = positiveInt(values.repeats, "--repeats") ?? 1;
   console.log(
-    `BENCHMARK  ${tasks.length} task(s), models ${describeModels(settings)} at ${baseUrl}\n` +
+    `BENCHMARK  ${tasks.length} task(s), models ${describeModels(settings)}, ${services.at(modelsIn(settings))}\n` +
       `Who        ${crews.map((crew) => CREW_WORDS[crew]).join(", then ")}${crews.length > 1 ? ", each task on a copy of its own" : ""}\n` +
       (repeats > 1 ? `Repeats    each task ${repeats} times${crews.length > 1 ? " by each" : ""}, each time on a fresh copy\n` : "") +
       `Isolation  ${await isolation()}\n`,
@@ -537,8 +547,7 @@ async function bench(argv: string[]): Promise<number> {
     ? {
         name: "aider",
         program: process.env["ENSEMBLE_AIDER"]?.trim() || "aider",
-        upstream: { url: `${baseUrl.replace(/\/+$/, "")}/v1`, ...(process.env["OLLAMA_API_KEY"] ? { key: process.env["OLLAMA_API_KEY"] } : {}) },
-        model: settings.roleModels.developer ?? settings.models.strong,
+        ...services.upstream(settings.roleModels.developer ?? settings.models.strong),
         timeoutMs: AIDER_MINUTES * 60_000,
         ...(process.env["ENSEMBLE_AIDER_EDIT_FORMAT"]?.trim() ? { editFormat: process.env["ENSEMBLE_AIDER_EDIT_FORMAT"].trim() } : {}),
       }
@@ -546,7 +555,7 @@ async function bench(argv: string[]): Promise<number> {
 
   const report = await runBenchmark({
     tasks,
-    provider,
+    provider: services.provider,
     config: { ...settings, ...(maxCalls === undefined ? {} : { budget: { maxModelCalls: maxCalls } }), ...(values["no-desks"] ? { trial: false, commands: false } : {}), ...(benchTeam === undefined ? {} : { team: benchTeam }) },
     crews,
     repeats,
@@ -669,10 +678,12 @@ async function results(argv: string[]): Promise<number> {
 }
 
 async function models(): Promise<number> {
-  const { provider, baseUrl } = ollama();
-  const names = await provider.listModels();
-  console.log(`${names.length} model(s) at ${baseUrl}\n${names.join("\n")}`);
-  return 0;
+  const services = await commandServices(process.env).list();
+  for (const { name, address, models: names, failed } of services) {
+    if (names !== undefined) console.log([`${names.length} model(s) of ${name} at ${address}`, ...names, ""].join("\n"));
+    else console.error(`${name} at ${address}: ${failed}`);
+  }
+  return services.some((service) => service.failed !== undefined) ? 1 : 0;
 }
 
 async function ui(argv: string[]): Promise<number> {

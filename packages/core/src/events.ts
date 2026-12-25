@@ -83,7 +83,7 @@ export type EventBody =
       /** What the reply was for. Absent from logs written before this was recorded. */
       kind?: ArtifactKind;
       subject?: string;
-      /** The model that answered. A backup, where the one the agent asked did not. */
+      /** The model that answered. A backup, where the one the agent asked did not; behind a route of Switchyard's, the model it went to. */
       model: string;
       inputTokens: number;
       outputTokens: number;

@@ -5,6 +5,9 @@
  * tokens, the cost and the model that answered, so what each role and each run costs can be read off there,
  * and the gateway's own fallback, limits and budgets apply to every call the team makes.
  *
+ * A call may ask for a route, which stands for several models, so a reply is said to be from the model that wrote
+ * it. That model's own name can be asked for as well, and has no fallback then: ollama-cloud/gemma4:31b.
+ *
  * Nothing secret goes in those headers: a role, an artifact kind and a run's id.
  */
 import type { ModelRequest } from "../provider.js";
@@ -42,9 +45,15 @@ function refusal(status: number, failure: string, request: ModelRequest): string
   return undefined;
 }
 
-export type SwitchyardOptions = Omit<OpenAiOptions, "headersFor" | "refuse">;
+/** The model that answered, as Switchyard names it: its provider there, and what that provider calls it. */
+export function switchyardAnswered(headers: Headers): string | undefined {
+  const [provider, model] = [headers.get("X-Switchyard-Provider"), headers.get("X-Switchyard-Model")];
+  return provider === null || provider === "" || model === null || model === "" ? undefined : `${provider}/${model}`.slice(0, 200);
+}
+
+export type SwitchyardOptions = Omit<OpenAiOptions, "headersFor" | "refuse" | "answeredBy">;
 
 /** A model service reached through Switchyard: the address of its OpenAI API, such as http://switchyard:8080/v1, and a key it made. */
 export function switchyardProvider(options: SwitchyardOptions): OpenAiProvider {
-  return new OpenAiProvider({ label: "Switchyard", ...options, headersFor: switchyardHeaders, refuse: refusal });
+  return new OpenAiProvider({ label: "Switchyard", ...options, headersFor: switchyardHeaders, refuse: refusal, answeredBy: switchyardAnswered });
 }

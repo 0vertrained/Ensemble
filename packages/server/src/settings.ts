@@ -252,6 +252,14 @@ export interface ModelAccessOptions {
   fetch?: typeof fetch;
 }
 
+/** What speaks to a service beside Ollama, in the way of its kind. */
+export function adapterFor(service: SavedService, fetchImpl?: typeof fetch): AnthropicProvider | OpenAiProvider {
+  const shared = fetchImpl === undefined ? {} : { fetch: fetchImpl };
+  if (service.kind === "anthropic") return new AnthropicProvider({ ...shared, apiKey: service.apiKey ?? "", baseUrl: service.baseUrl });
+  const options = { ...shared, baseUrl: service.baseUrl, label: service.name, ...(service.apiKey ? { apiKey: service.apiKey } : {}) };
+  return service.kind === "switchyard" ? switchyardProvider(options) : new OpenAiProvider(options);
+}
+
 export type KeySource = "environment" | "saved" | "none";
 
 /** Where the model key comes from, and how much may be spent in a day. */
@@ -339,10 +347,7 @@ export class ModelAccess {
   }
 
   private adapter(service: SavedService): AnthropicProvider | OpenAiProvider {
-    const shared = this.options.fetch ? { fetch: this.options.fetch } : {};
-    if (service.kind === "anthropic") return new AnthropicProvider({ ...shared, apiKey: service.apiKey ?? "", baseUrl: service.baseUrl });
-    const options = { ...shared, baseUrl: service.baseUrl, label: service.name, ...(service.apiKey ? { apiKey: service.apiKey } : {}) };
-    return service.kind === "switchyard" ? switchyardProvider(options) : new OpenAiProvider(options);
+    return adapterFor(service, this.options.fetch);
   }
 
   /**
