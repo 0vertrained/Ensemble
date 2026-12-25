@@ -51,8 +51,10 @@ runs:
         REF: ${{ inputs.ref }}
       run: |
         dir="$RUNNER_TEMP/switchyard"
-        git init -q "$dir/source"
-        git -C "$dir/source" fetch -q --depth 1 https://github.com/0vertrained/Switchyard "$REF"
+        # Cloned first and then moved to the version asked for: a clone takes on the way the repository names its
+        # commits, which a new one would have to be told, and a branch and a commit are fetched alike.
+        git clone -q --depth 1 --no-checkout https://github.com/0vertrained/Switchyard "$dir/source"
+        git -C "$dir/source" fetch -q --depth 1 origin "$REF"
         git -C "$dir/source" checkout -q --detach FETCH_HEAD
         # What it needs, at the versions its own lock file names and checked against the hashes there. Nothing is
         # built: the gateway is run from its source.
