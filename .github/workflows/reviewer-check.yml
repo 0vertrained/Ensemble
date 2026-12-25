@@ -1,21 +1,27 @@
 name: Reviewer check
 
 # Started by hand from the Actions tab. Gives the reviewer five changes with a
-# planted defect and three correct ones, using a real Ollama model, and saves
-# the scores to the live-runs branch.
-# Needs a repository secret named OLLAMA_API_KEY.
+# planted defect and three correct ones, using a real model, and saves the
+# scores to the live-runs branch.
+# Its model calls go through a Switchyard of the job's own (.github/actions/switchyard), by the route the app uses,
+# and what they cost is saved with the scores. Needs the repository secrets ANTHROPIC_API_KEY and OLLAMA_API_KEY;
+# without one of them, the models of the other service answer.
 
 on:
   workflow_dispatch:
     inputs:
       model:
-        description: Ollama model to test as the reviewer
+        description: Model to test as the reviewer. switchyard/ensemble is the route the app uses; one model alone is switchyard/ollama-cloud/gemma4:31b
         required: true
-        default: "gemma4:31b"
+        default: "switchyard/ensemble"
       repeats:
         description: Runs per case
         required: true
         default: "3"
+      max_dollars:
+        description: Most dollars the check may spend, by Switchyard's count
+        required: true
+        default: "1"
 
 permissions:
   contents: read
@@ -34,9 +40,18 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Start Switchyard, which every model call goes through
+        id: switchyard
+        uses: ./.github/actions/switchyard
+        with:
+          model: ${{ inputs.model }}
+          dollars: ${{ inputs.max_dollars }}
+          anthropic-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          ollama-key: ${{ secrets.OLLAMA_API_KEY }}
       - name: Check the reviewer
         env:
-          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          SWITCHYARD_URL: ${{ steps.switchyard.outputs.url }}
+          SWITCHYARD_API_KEY: ${{ steps.switchyard.outputs.key }}
           ENSEMBLE_MODEL: ${{ inputs.model }}
           REPEATS: ${{ inputs.repeats }}
         run: |
@@ -45,6 +60,9 @@ jobs:
           node packages/cli/dist/main.js check-reviewer \
             --dir "$RUNNER_TEMP/workspace" \
             --repeats "$REPEATS" 2>&1 | tee "$RUNNER_TEMP/workspace/.ensemble/console.log"
+      - name: Say what it cost
+        if: always()
+        run: node scripts/switchyard.mjs account --dir "$RUNNER_TEMP/switchyard" --out "$RUNNER_TEMP/workspace/.ensemble/switchyard.json"
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v6
@@ -74,6 +92,7 @@ jobs:
           MODEL: ${{ inputs.model }}
         run: |
           status=$(jq -r '"caught \(.defects.caught)/\(.defects.trials), false alarms \(.clean.falseAlarms)/\(.clean.trials)"' out/.ensemble/reviewer-check.json 2>/dev/null || true)
+          answered=$(jq -r '[.models[].model] | join(", ")' out/.ensemble/switchyard.json 2>/dev/null || true)
           dest="runs/$(date -u +%Y%m%d-%H%M%S)-reviewer-check${GITHUB_RUN_NUMBER}"
 
           git init -q repo
@@ -90,6 +109,6 @@ jobs:
           git add -A
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -q -m "Reviewer check ${GITHUB_RUN_NUMBER}: ${status:-no report} (${MODEL})"
+              commit -q -m "Reviewer check ${GITHUB_RUN_NUMBER}: ${status:-no report} (${MODEL}${answered:+, answered by $answered})"
           git push -q origin live-runs
           echo "Saved to ${dest} on the live-runs branch"

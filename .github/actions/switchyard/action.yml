@@ -1,0 +1,78 @@
+name: Start Switchyard
+description: >-
+  Starts a Switchyard of this job's own for a run's model calls to go through, and asks the model one question to
+  see who answers. When the run is over, "node scripts/switchyard.mjs account" reads what it cost and stops it.
+
+# Switchyard is the owner's LLM gateway, the one the app asks its models through. Its code and its routes are taken
+# from its repository, so a run here goes to the models the app's own runs go to: when the route is changed there,
+# the next run follows. The commit it was is in the account.
+#
+# The model services' keys go to the gateway alone. The run is given its address and a key that may spend so many
+# dollars and dies with the job.
+
+inputs:
+  model:
+    description: The model the run will ask for, by its name in Switchyard with switchyard/ in front
+    required: true
+  dollars:
+    description: The most the run may spend, at the prices in Switchyard's config
+    required: true
+  anthropic-key:
+    description: The key for the models at Anthropic
+    required: false
+    default: ""
+  ollama-key:
+    description: The key for the models at Ollama
+    required: false
+    default: ""
+  config:
+    description: A routing config of this repository, in place of the one Switchyard has for Ensemble
+    required: false
+    default: ""
+  ref:
+    description: Switchyard's branch, or the full id of a commit
+    required: false
+    default: main
+
+outputs:
+  url:
+    description: The gateway's address, for SWITCHYARD_URL
+    value: ${{ steps.start.outputs.url }}
+  key:
+    description: The run's key, for SWITCHYARD_API_KEY
+    value: ${{ steps.start.outputs.key }}
+
+runs:
+  using: composite
+  steps:
+    - name: Get Switchyard
+      shell: bash
+      env:
+        REF: ${{ inputs.ref }}
+      run: |
+        dir="$RUNNER_TEMP/switchyard"
+        git init -q "$dir/source"
+        git -C "$dir/source" fetch -q --depth 1 https://github.com/0vertrained/Switchyard "$REF"
+        git -C "$dir/source" checkout -q --detach FETCH_HEAD
+        # What it needs, at the versions its own lock file names and checked against the hashes there. Nothing is
+        # built: the gateway is run from its source.
+        python3 -m venv "$dir/uv"
+        "$dir/uv/bin/python" -m pip install -q --disable-pip-version-check uv==0.11.32
+        "$dir/uv/bin/uv" sync -q --project "$dir/source" --python "$(command -v python3)" --frozen --no-dev --no-install-workspace --package switchyard-gateway
+    - name: Start it and see who answers
+      id: start
+      shell: bash
+      env:
+        ANTHROPIC_API_KEY: ${{ inputs.anthropic-key }}
+        OLLAMA_API_KEY: ${{ inputs.ollama-key }}
+        MODEL: ${{ inputs.model }}
+        DOLLARS: ${{ inputs.dollars }}
+        CONFIG: ${{ inputs.config }}
+      run: |
+        node scripts/switchyard.mjs start \
+          --source "$RUNNER_TEMP/switchyard/source" \
+          --version "$(git -C "$RUNNER_TEMP/switchyard/source" rev-parse HEAD)" \
+          --dir "$RUNNER_TEMP/switchyard" \
+          --config="$CONFIG" \
+          --model="$MODEL" \
+          --dollars="$DOLLARS"

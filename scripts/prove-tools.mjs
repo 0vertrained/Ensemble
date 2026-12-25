@@ -27,7 +27,9 @@
 // is a whole run with its own budget of model calls. --minutes is for all of them together: when the time is
 // up the run in hand is stopped, the rest are not started, and the count says so.
 //
-// Needs OLLAMA_API_KEY in the environment. Nothing outside the data folder it is given is changed.
+// Needs a model service in the environment, as the app does: OLLAMA_API_KEY, or SWITCHYARD_URL and
+// SWITCHYARD_API_KEY with a model of Switchyard's in ENSEMBLE_MODEL. The web is searched with OLLAMA_API_KEY
+// whoever serves the model. Nothing outside the data folder it is given is changed.
 import { spawn } from "node:child_process";
 import { appendFile, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -56,8 +58,8 @@ if (values.data === undefined) {
   console.error("Say where the proof may keep its data: --data <folder>");
   process.exit(2);
 }
-if (!process.env.OLLAMA_API_KEY && !process.env.OLLAMA_HOST) {
-  console.error("OLLAMA_API_KEY is not set, so there is no model to ask.");
+if (!process.env.OLLAMA_API_KEY && !process.env.OLLAMA_HOST && !process.env.SWITCHYARD_API_KEY) {
+  console.error("Neither OLLAMA_API_KEY nor SWITCHYARD_API_KEY is set, so there is no model to ask.");
   process.exit(2);
 }
 // What is asked of the team. Without the web it is asked for nothing it would need the web for: a team that is
@@ -69,6 +71,10 @@ const saysSo = values["says-so"];
 const times = Math.min(10, Math.max(1, Math.trunc(Number(values.times)) || 1));
 // The web is switched on only for the proof that uses it.
 const web = !values["skip-web"] && !saysSo;
+if (web && !process.env.OLLAMA_API_KEY) {
+  console.error("The web is searched with an Ollama key, and OLLAMA_API_KEY is not set. --skip-web proves the tool server alone.");
+  process.exit(2);
+}
 const body =
   values.body ??
   (values["skip-web"] && !saysSo

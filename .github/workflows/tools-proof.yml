@@ -2,7 +2,7 @@ name: "Proof: tools from outside"
 
 # Started by hand from the Actions tab. Starts the app as the deploy guide does, and does through its own API
 # what a person does in Settings: turns the web on, connects a small tool server, and gives both to the team.
-# Then it runs the team with a real Ollama model on a copy of the sample project, on a request that cannot be
+# Then it runs the team with a real model on a copy of the sample project, on a request that cannot be
 # met from memory: part of the answer is on the web and part is on the tool server.
 #
 # The job passes when the run's log shows the model searching the web and using the connected tool, and the
@@ -21,19 +21,27 @@ name: "Proof: tools from outside"
 # a good day. Each time is a whole run with its own budget of model calls. The proof is given 50 minutes for all
 # of them: a time that cannot begin by then is not made, and the count says so.
 #
-# Nothing in this repository is changed. Needs a repository secret named OLLAMA_API_KEY.
+# Its model calls go through a Switchyard of the job's own (.github/actions/switchyard), by the route the app uses.
+# Needs the repository secrets ANTHROPIC_API_KEY and OLLAMA_API_KEY; without one of them, the models of the other
+# service answer. The web is searched with the Ollama key, which the app is given for that proof alone.
+#
+# Nothing in this repository is changed.
 
 on:
   workflow_dispatch:
     inputs:
       model:
-        description: Ollama model used for every role
+        description: Model for every role. switchyard/ensemble is the route the app uses; one model alone is switchyard/ollama-cloud/gemma4:31b
         required: true
-        default: "gemma4:31b"
+        default: "switchyard/ensemble"
       max_calls:
         description: Most model calls one run may make
         required: true
         default: "90"
+      max_dollars:
+        description: Most dollars all the runs of the proof may spend, by Switchyard's count
+        required: true
+        default: "2"
       times:
         description: Times to make the proof, for a pass rate (1 to 10, each a whole run)
         required: true
@@ -68,7 +76,7 @@ jobs:
       - run: npm run build
       - run: npm run build:web
       - name: Set up the sandbox for the commands a run executes and for the tool server's program
-        # Without it the proof still runs, with neither isolated; the summary says which it was.
+        # Without it no run is started: what a model writes must not run where the gateway's keys could be read.
         continue-on-error: true
         run: |
           sudo apt-get update -y
@@ -76,10 +84,22 @@ jobs:
           # A runner is thrown away after the job. This lets its unprivileged account build the sandbox.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           node packages/cli/dist/main.js sandbox
+      - name: Start Switchyard, which every model call goes through
+        id: switchyard
+        uses: ./.github/actions/switchyard
+        with:
+          model: ${{ inputs.model }}
+          dollars: ${{ inputs.max_dollars }}
+          anthropic-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          ollama-key: ${{ secrets.OLLAMA_API_KEY }}
       - name: Run the proof
         env:
-          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          SWITCHYARD_URL: ${{ steps.switchyard.outputs.url }}
+          SWITCHYARD_API_KEY: ${{ steps.switchyard.outputs.key }}
           ENSEMBLE_MODEL: ${{ inputs.model }}
+          ENSEMBLE_SANDBOX: required
+          # For the web search alone. The models are asked through Switchyard, which holds its own.
+          WEB_KEY: ${{ secrets.OLLAMA_API_KEY }}
           MAX_CALLS: ${{ inputs.max_calls }}
           # What to prove arrives as the words that were chosen, and the shell below decides. It was once a
           # tick for the web, worked out here as inputs.web && '' || '--skip-web'. That always gives --skip-web:
@@ -91,8 +111,12 @@ jobs:
           case "$PROVE" in
             "A connected tool, without the web") which="--skip-web" ;;
             "That the team says what it cannot do") which="--says-so" ;;
+            *) export OLLAMA_API_KEY="$WEB_KEY" ;;
           esac
           node scripts/prove-tools.mjs --data "$RUNNER_TEMP/proof-data" --max-calls "$MAX_CALLS" --times "$TIMES" --minutes 50 $which
+      - name: Say what it cost
+        if: always()
+        run: node scripts/switchyard.mjs account --dir "$RUNNER_TEMP/switchyard" --out "$RUNNER_TEMP/proof-data/runs/switchyard.json"
       - name: Keep the run's log
         if: always()
         uses: actions/upload-artifact@v6

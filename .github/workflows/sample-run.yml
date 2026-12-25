@@ -2,10 +2,12 @@ name: Live run on the sample project
 
 # Started by hand from the Actions tab. Copies the small project in
 # examples/tasklist into a scratch folder and runs the team on it with a real
-# Ollama model, so the agents have existing code to read, search and edit.
+# model, so the agents have existing code to read, search and edit.
 # Nothing in this repository is changed. The result, with a diff of what the
 # team changed, is saved to the live-runs branch.
-# Needs a repository secret named OLLAMA_API_KEY.
+# Its model calls go through a Switchyard of the job's own (.github/actions/switchyard), by the route the app uses,
+# and what each role cost is saved with the result. Needs the repository secrets ANTHROPIC_API_KEY and
+# OLLAMA_API_KEY; without one of them, the models of the other service answer.
 
 on:
   workflow_dispatch:
@@ -26,13 +28,17 @@ on:
           the title, for example "[ ] 2 Pay rent (high)". Everything that works today must keep working,
           and the existing tests must still pass. Plain ES modules, no dependencies.
       model:
-        description: Ollama model used for every role
+        description: Model for every role. switchyard/ensemble is the route the app uses; one model alone is switchyard/ollama-cloud/gemma4:31b
         required: true
-        default: "gemma4:31b"
+        default: "switchyard/ensemble"
       max_calls:
         description: Most model calls the run may make
         required: true
         default: "90"
+      max_dollars:
+        description: Most dollars the run may spend, by Switchyard's count
+        required: true
+        default: "1"
 
 permissions:
   contents: read
@@ -54,7 +60,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Set up the sandbox for the commands a run executes
-        # Without it the run still works, with its commands not isolated; the log of the run says which it was.
+        # Without it no run is started: what a model writes must not run where the gateway's keys could be read.
         continue-on-error: true
         run: |
           sudo apt-get update -y
@@ -62,10 +68,20 @@ jobs:
           # A runner is thrown away after the job. This lets its unprivileged account build the sandbox.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
           node packages/cli/dist/main.js sandbox
+      - name: Start Switchyard, which every model call goes through
+        id: switchyard
+        uses: ./.github/actions/switchyard
+        with:
+          model: ${{ inputs.model }}
+          dollars: ${{ inputs.max_dollars }}
+          anthropic-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          ollama-key: ${{ secrets.OLLAMA_API_KEY }}
       - name: Run the team
         env:
-          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          SWITCHYARD_URL: ${{ steps.switchyard.outputs.url }}
+          SWITCHYARD_API_KEY: ${{ steps.switchyard.outputs.key }}
           ENSEMBLE_MODEL: ${{ inputs.model }}
+          ENSEMBLE_SANDBOX: required
           TITLE: ${{ inputs.title }}
           BODY: ${{ inputs.body }}
           MAX_CALLS: ${{ inputs.max_calls }}
@@ -81,6 +97,9 @@ jobs:
             --max-calls "$MAX_CALLS" \
             --verbose \
             --yes 2>&1 | tee "$RUNNER_TEMP/workspace/.ensemble/console.log"
+      - name: Say what it cost
+        if: always()
+        run: node scripts/switchyard.mjs account --dir "$RUNNER_TEMP/switchyard" --out "$RUNNER_TEMP/workspace/.ensemble/switchyard.json"
       - name: Record what the team changed
         if: always()
         run: |
@@ -116,6 +135,7 @@ jobs:
           MODEL: ${{ inputs.model }}
         run: |
           status=$(jq -r 'select(.type == "run.finished") | .status' out/.ensemble/events.jsonl 2>/dev/null | tail -n 1)
+          answered=$(jq -r '[.models[].model] | join(", ")' out/.ensemble/switchyard.json 2>/dev/null || true)
           dest="runs/$(date -u +%Y%m%d-%H%M%S)-sample${GITHUB_RUN_NUMBER}"
 
           git init -q repo
@@ -132,6 +152,6 @@ jobs:
           git add -A
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -q -m "Sample project run ${GITHUB_RUN_NUMBER}: ${status:-unknown} (${MODEL})"
+              commit -q -m "Sample project run ${GITHUB_RUN_NUMBER}: ${status:-unknown} (${MODEL}${answered:+, answered by $answered})"
           git push -q origin live-runs
           echo "Saved to ${dest} on the live-runs branch"

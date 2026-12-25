@@ -38,16 +38,23 @@ name: Benchmark
 # the benchmark stops and this workflow shows as failed. What was done by
 # then is saved all the same, and its summary names the tasks still to do.
 #
+# Every model call goes through a Switchyard of the job's own
+# (.github/actions/switchyard), by the route the app uses. The report names
+# the models that really answered, and beside it is what each role and each
+# task cost. "Most dollars" ends it as a usage limit would: what was done by
+# then is kept. A key for each service is read from the repository secrets
+# ANTHROPIC_API_KEY and OLLAMA_API_KEY; without one of them, the models of
+# the other service answer.
+#
 # The report is saved to the live-runs branch.
-# Needs a repository secret named OLLAMA_API_KEY.
 
 on:
   workflow_dispatch:
     inputs:
       model:
-        description: Model for every role
+        description: Model for every role. switchyard/ensemble is the route the app uses; one model alone is switchyard/ollama-cloud/gemma4:31b
         required: true
-        default: "gemma4:31b"
+        default: "switchyard/ensemble"
       strong_model:
         description: Optional. A stronger model for the roles that design, write and check code
         required: false
@@ -83,6 +90,10 @@ on:
         description: Most model calls one task may make
         required: true
         default: "90"
+      max_dollars:
+        description: Most dollars the whole benchmark may spend, by Switchyard's count
+        required: true
+        default: "2"
       desks:
         description: Try each change before review, and let developers run commands
         required: true
@@ -116,7 +127,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Set up the sandbox for the commands a run executes
-        # Without it the run still works, with its commands not isolated; the log of the run says which it was.
+        # Without it no run is started: what a model writes must not run where the gateway's keys could be read.
         continue-on-error: true
         run: |
           sudo apt-get update -y
@@ -145,17 +156,28 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/aider"
           "$RUNNER_TEMP/aider/bin/python" -m pip install -q aider-chat==0.86.2
           echo "ENSEMBLE_AIDER=$RUNNER_TEMP/aider/bin/aider" >> "$GITHUB_ENV"
-      - name: List the models the account offers
+      - name: Start Switchyard, which every model call goes through
+        id: switchyard
+        uses: ./.github/actions/switchyard
+        with:
+          model: ${{ inputs.model }}
+          dollars: ${{ inputs.max_dollars }}
+          anthropic-key: ${{ secrets.ANTHROPIC_API_KEY }}
+          ollama-key: ${{ secrets.OLLAMA_API_KEY }}
+      - name: List the models Switchyard offers
         continue-on-error: true
         env:
-          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          SWITCHYARD_URL: ${{ steps.switchyard.outputs.url }}
+          SWITCHYARD_API_KEY: ${{ steps.switchyard.outputs.key }}
         run: |
           mkdir -p "$RUNNER_TEMP/bench"
           node packages/cli/dist/main.js models | tee "$RUNNER_TEMP/bench/models.txt"
       - name: Run the benchmark
         env:
-          OLLAMA_API_KEY: ${{ secrets.OLLAMA_API_KEY }}
+          SWITCHYARD_URL: ${{ steps.switchyard.outputs.url }}
+          SWITCHYARD_API_KEY: ${{ steps.switchyard.outputs.key }}
           ENSEMBLE_MODEL: ${{ inputs.model }}
+          ENSEMBLE_SANDBOX: required
           ENSEMBLE_MODEL_STRONG: ${{ inputs.strong_model }}
           ENSEMBLE_ROLE_MODELS: ${{ inputs.role_models }}
           ONLY: ${{ inputs.tasks }}
@@ -190,6 +212,9 @@ jobs:
           else
             echo "The benchmark did not finish, so there is no summary. What each task that finished came to is in the report." >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Say what it cost
+        if: always()
+        run: node scripts/switchyard.mjs account --dir "$RUNNER_TEMP/switchyard" --out "$RUNNER_TEMP/bench/switchyard.json"
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v6
@@ -221,6 +246,7 @@ jobs:
           STRONG: ${{ inputs.strong_model }}
         run: |
           solved=$(jq -r '(if ((.crews // ["team"]) | length) > 1 then ([.crews[] as $c | "\($c) \(.by[$c].solved) of \(.by[$c].scored)"] | join(", ")) + " solved" else "\(.summary.solved) of \(.summary.scored) solved" end) + (if (.repeats // 1) > 1 then ", each task \(.repeats) times" else "" end) + (if .tasks[-1].status == "cut_off" then ", stopped short" else "" end)' out/benchmark.json 2>/dev/null || echo "unfinished")
+          answered=$(jq -r '[.models[].model] | join(", ")' out/switchyard.json 2>/dev/null || true)
           dest="runs/$(date -u +%Y%m%d-%H%M%S)-benchmark${GITHUB_RUN_NUMBER}"
 
           git init -q repo
@@ -237,6 +263,6 @@ jobs:
           git add -A
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -q -m "Benchmark ${GITHUB_RUN_NUMBER}: ${solved} (${STRONG:-$MODEL})"
+              commit -q -m "Benchmark ${GITHUB_RUN_NUMBER}: ${solved} (${STRONG:-$MODEL}${answered:+, answered by $answered})"
           git push -q origin live-runs
           echo "Saved to ${dest} on the live-runs branch"

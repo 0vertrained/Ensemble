@@ -3,13 +3,18 @@ name: Rehearse a run through Switchyard
 # Started by hand from the Actions tab. Runs no model and needs no secret.
 #
 # Switchyard is an LLM gateway the app can send its model calls through: it is added in Settings, or with
-# SWITCHYARD_URL and SWITCHYARD_API_KEY. This rehearses that with the real app and the real gateway.
-# Switchyard is installed at the commit given, with a database of its own, and put in front of a stand-in
+# SWITCHYARD_URL and SWITCHYARD_API_KEY. The first job rehearses that with the real app and the real gateway.
+# Switchyard is installed at the version given, with a database of its own, and put in front of a stand-in
 # that plays the team from a script. The tools proof then makes a whole run through it. Part-way through,
 # the stand-in's first service goes down, and the gateway must move the calls to its backup without the
 # run noticing. Then the gateway's ledger is held up against the run's log: the same calls and the same
 # tokens, each counted under the role and artifact it was for, and a sample of each kept. What it found is
 # written to the job's summary.
+#
+# The second job rehearses what the workflows that ask real models do around a run: a Switchyard of the job's
+# own is started by the action they all use, a run asks through it with what that step left, and its account is
+# read. The same is then done for a benchmark, for a route whose first choice has no key, and for a run that is
+# given less than it takes. Start it after a change to either side, before a real run is spent on it.
 #
 # Nothing in this repository is changed.
 
@@ -17,9 +22,9 @@ on:
   workflow_dispatch:
     inputs:
       switchyard:
-        description: Switchyard commit to rehearse with (its full id)
+        description: Switchyard's branch, or the full id of a commit. The real runs take main
         required: true
-        default: "653710b584e9fd58d52a5efaa5d5f3384f7aec5a364f6a37d77ad43c3ae3aa01"
+        default: "main"
 
 permissions:
   contents: read
@@ -102,3 +107,64 @@ jobs:
       - name: Show the gateway's log
         if: failure()
         run: cat "$RUNNER_TEMP/switchyard.log"
+
+  # A run as the workflows make one, with the action they share. The stand-in is what is behind the gateway, so
+  # there is no key to give it.
+  runs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Set up the sandbox for the commands a run executes
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y bubblewrap
+          # A runner is thrown away after the job. This lets its unprivileged account build the sandbox.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          node packages/cli/dist/main.js sandbox
+      - name: Start the stand-in
+        run: |
+          nohup node scripts/proof/stand-in-model.mjs 11435 > "$RUNNER_TEMP/stand-in.log" 2>&1 &
+          for _ in $(seq 20); do
+            if curl -sf http://127.0.0.1:11435/api/tags > /dev/null; then exit 0; fi
+            sleep 0.5
+          done
+          cat "$RUNNER_TEMP/stand-in.log"
+          exit 1
+      - name: Start Switchyard, which every model call goes through
+        id: switchyard
+        uses: ./.github/actions/switchyard
+        with:
+          model: switchyard/stand-in
+          dollars: "1"
+          config: scripts/proof/switchyard-rehearsal.yaml
+          ref: ${{ inputs.switchyard }}
+      - name: Run the team on a benchmark task
+        env:
+          SWITCHYARD_URL: ${{ steps.switchyard.outputs.url }}
+          SWITCHYARD_API_KEY: ${{ steps.switchyard.outputs.key }}
+          ENSEMBLE_MODEL: switchyard/stand-in
+          ENSEMBLE_SANDBOX: required
+        run: |
+          node packages/cli/dist/main.js models
+          node packages/cli/dist/main.js bench --only rename --max-calls 60 --out "$RUNNER_TEMP/bench"
+      - name: Say what it cost
+        if: always()
+        run: node scripts/switchyard.mjs account --dir "$RUNNER_TEMP/switchyard" --out "$RUNNER_TEMP/bench/switchyard.json"
+      - name: Hold the account up against the run's log
+        run: |
+          logged=$(jq -s '[.[] | select(.type == "model.responded")] | {calls: length, inputTokens: (map(.inputTokens) | add), outputTokens: (map(.outputTokens) | add)}' "$RUNNER_TEMP/bench/rename/events.jsonl")
+          counted=$(jq '.sessions[] | select(.session | endswith(":rename")) | {calls, inputTokens, outputTokens}' "$RUNNER_TEMP/bench/switchyard.json")
+          echo "The run's log: $logged"
+          echo "The account: $counted"
+          test -n "$logged" && test "$(jq -c . <<< "$logged")" = "$(jq -c . <<< "$counted")"
+      - name: Rehearse the rest
+        run: node scripts/proof/rehearse-runs.mjs --source "$RUNNER_TEMP/switchyard/source"

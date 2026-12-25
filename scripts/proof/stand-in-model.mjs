@@ -10,6 +10,7 @@
 // What it cannot stand in for is a model's judgement. A rehearsal that passes says the proof works. It says
 // nothing about how well any model does the job.
 import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
 
 const json = (value) => JSON.stringify(value);
 
@@ -304,7 +305,9 @@ function openAiReply(res, request, reply, prompt) {
  *
  * The OpenAI-style call is also answered under a prefix, /NAME/v1/chat/completions, so that a gateway can be given
  * two services that are both this stand-in, playing the same script. `fails(name, n)` says whether the nth call
- * under a name is to be answered with a 503 instead, for rehearsing a service that goes down part-way through.
+ * under a name is to be answered with a 503 instead, or with the status it gives, for rehearsing a service that
+ * goes down part-way through or does not take the key. A call that no seat makes, such as a gateway's first
+ * question, is not counted, and `n` is 0 for it.
  * `served` lists, in order, which name each seat call went to and which seat it played.
  */
 export function startStandIn({ port = 0, seats = {}, fails = () => false } = {}) {
@@ -330,8 +333,9 @@ export function startStandIn({ port = 0, seats = {}, fails = () => false } = {})
         const name = openAi[1] ?? "";
         const n = (calls.get(name) ?? 0) + 1;
         calls.set(name, n);
-        if (fails(name, n)) {
-          res.writeHead(503, { "content-type": "application/json" }).end(json({ error: { message: `the stand-in's ${name || "service"} is down for this rehearsal` } }));
+        const down = fails(name, n);
+        if (down) {
+          res.writeHead(down === true ? 503 : down, { "content-type": "application/json" }).end(json({ error: { message: `the stand-in's ${name || "service"} is down for this rehearsal` } }));
           return;
         }
         const seat = says[openAiKind];
@@ -344,17 +348,19 @@ export function startStandIn({ port = 0, seats = {}, fails = () => false } = {})
         openAiReply(res, openAiRequest, seat(openAiPrompt), openAiPrompt);
         return;
       }
-      // The OpenAI-style call another harness makes, Aider's. It is answered as Aider asks a model to answer when
-      // it writes whole files: a path on a line of its own, then the file. The file is a new one, so the answer
-      // holds whatever the project is.
-      if (req.method === "POST" && req.url === "/v1/chat/completions") {
-        const request = openAiRequest;
+      // Any other OpenAI-style call. A gateway that is tried before a run is asked one short question. The rest are
+      // another harness's, Aider's, and are answered as Aider asks a model to answer when it writes whole files: a
+      // path on a line of its own, then the file. The file is a new one, so the answer holds whatever the project is.
+      if (openAi !== null) {
+        const name = openAi[1] ?? "";
+        const down = fails(name, 0);
+        if (down) {
+          res.writeHead(down === true ? 503 : down, { "content-type": "application/json" }).end(json({ error: { message: `the stand-in's ${name || "service"} is down for this rehearsal` } }));
+          return;
+        }
         asked.push("openai");
-        const reply = ["src/about.js", "```js", 'export const about = "TaskList keeps a list of tasks.";', "```", ""].join("\n");
-        const prompt = request.messages.map((message) => (typeof message.content === "string" ? message.content : "")).join("\n\n");
-        res
-          .writeHead(200, { "content-type": "application/json" })
-          .end(json({ id: "stand-in", object: "chat.completion", model: request.model, choices: [{ index: 0, message: { role: "assistant", content: reply }, finish_reason: "stop" }], usage: { prompt_tokens: Math.ceil(prompt.length / 4), completion_tokens: Math.ceil(reply.length / 4), total_tokens: Math.ceil(prompt.length / 4) + Math.ceil(reply.length / 4) } }));
+        const reply = /^Answer with one word/.test(openAiPrompt) ? "Ready." : ["src/about.js", "```js", 'export const about = "TaskList keeps a list of tasks.";', "```", ""].join("\n");
+        openAiReply(res, openAiRequest, reply, openAiPrompt);
         return;
       }
       if (req.method !== "POST" || req.url !== "/api/chat") {
@@ -381,4 +387,10 @@ export function startStandIn({ port = 0, seats = {}, fails = () => false } = {})
   return new Promise((resolve) => {
     server.listen(port, "127.0.0.1", () => resolve({ host: `http://127.0.0.1:${server.address().port}`, asked, served, stop: () => new Promise((done) => server.close(done)) }));
   });
+}
+
+// Started by itself, it plays the whole team on the port it is given, until it is stopped.
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { host } = await startStandIn({ port: Number(process.argv[2] ?? 0), seats: { prd: answersAtOnce } });
+  console.log(`The stand-in is at ${host}`);
 }
