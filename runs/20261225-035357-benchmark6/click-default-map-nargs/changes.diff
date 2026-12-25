@@ -1,0 +1,79 @@
+### src/click/core.py
+@@ -2310,7 +2310,11 @@
+         name = self.name
+         value = ctx.lookup_default(name, call=False) if name is not None else None
+ 
+-        if value is None and not ctx._default_map_has(name):
++        # An empty string in default_map for a multi-value parameter counts as unset,
++        # the same as an empty environment variable.
++        if (value is None and not ctx._default_map_has(name)) or (
++            isinstance(value, str) and self._split_string_value(value) is UNSET
++        ):
+             value = self.default
+ 
+         if call and callable(value):
+@@ -2352,7 +2356,11 @@
+ 
+         if value is UNSET:
+             default_map_value = ctx.lookup_default(self.name)  # type: ignore[arg-type]
+-            if default_map_value is not None or ctx._default_map_has(self.name):
++            if isinstance(default_map_value, str):
++                default_map_value = self._split_string_value(default_map_value)
++            if default_map_value is not UNSET and (
++                default_map_value is not None or ctx._default_map_has(self.name)
++            ):
+                 value = default_map_value
+                 source = ParameterSource.DEFAULT_MAP
+ 
+@@ -2549,6 +2557,22 @@
+ 
+         return None
+ 
++    def _split_string_value(self, rv: str) -> t.Any:
++        """Split a string default from :attr:`Context.default_map` the same way
++        a string from the environment variable is split. Single-value parameters
++        (``nargs=1``) are returned unchanged.
++
++        :meta private:
++        """
++        if self.nargs == 1:
++            return rv
++
++        # An empty string counts as unset, as it does for an environment variable.
++        if rv == "":
++            return UNSET
++
++        return self.type.split_envvar_value(rv)
++
+     def value_from_envvar(self, ctx: Context) -> str | cabc.Sequence[str] | None:
+         """Process the raw environment variable string for this parameter.
+ 
+@@ -3252,6 +3276,28 @@
+                 return rv
+ 
+         return None
++
++    def _split_string_value(self, rv: str) -> t.Any:
++        """Split a string default from :attr:`Context.default_map` the same way
++        :meth:`value_from_envvar` splits an environment variable value. Flags and
++        single-value options are returned unchanged. Repeated options are batched
++        into tuples of :attr:`nargs` items.
++
++        :meta private:
++        """
++        if self.is_flag or self.nargs == 1:
++            return rv
++
++        # An empty string counts as unset, as it does for an environment variable.
++        if rv == "":
++            return UNSET
++
++        parts = self.type.split_envvar_value(rv)
++
++        if self.multiple:
++            return batch(parts, self.nargs)
++
++        return parts
+ 
+     def value_from_envvar(self, ctx: Context) -> t.Any:
+         """For :class:`Option`, this method processes the raw environment variable

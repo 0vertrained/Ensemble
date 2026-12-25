@@ -1,0 +1,12 @@
+### completions.go
+@@ -314,6 +314,10 @@
+ }
+ 
+ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCompDirective, error) {
++	// Work on a private copy so that completion never writes into the caller's
++	// slice (for example os.Args[1:]), neither its elements nor its spare capacity.
++	args = append([]string(nil), args...)
++
+ 	// The last argument, which is not completely typed by the user,
+ 	// should not be part of the list of arguments
+ 	toComplete := args[len(args)-1]

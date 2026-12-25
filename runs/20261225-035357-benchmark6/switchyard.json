@@ -1,0 +1,397 @@
+{
+  "model": "switchyard/ensemble",
+  "switchyard": "3eb3d0b987c5b06737434a34be88ef0d5cb7fafd100f550430d85aef6b77a23b",
+  "config": "ensemble.yaml",
+  "startedAt": "2026-12-25T03:25:24.317Z",
+  "endedAt": "2026-12-25T03:53:41.198Z",
+  "limitUsd": 5,
+  "total": {
+    "calls": 233,
+    "failed": 0,
+    "fellBack": 0,
+    "inputTokens": 3205198,
+    "outputTokens": 574515,
+    "costUsd": 0.6077773
+  },
+  "models": [
+    {
+      "model": "anthropic/claude-haiku-5-5",
+      "calls": 233,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 3205198,
+      "outputTokens": 574515,
+      "costUsd": 0.6077773
+    }
+  ],
+  "roles": [
+    {
+      "role": "architect",
+      "calls": 50,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 856040,
+      "outputTokens": 138993,
+      "costUsd": 0.1551005
+    },
+    {
+      "role": "one agent alone",
+      "calls": 46,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 440458,
+      "outputTokens": 140649,
+      "costUsd": 0.1143703
+    },
+    {
+      "role": "developer",
+      "calls": 28,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 904201,
+      "outputTokens": 45011,
+      "costUsd": 0.1129256
+    },
+    {
+      "role": "qa",
+      "calls": 33,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 372960,
+      "outputTokens": 129959,
+      "costUsd": 0.1022755
+    },
+    {
+      "role": "tech lead",
+      "calls": 20,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 311639,
+      "outputTokens": 35577,
+      "costUsd": 0.0489524
+    },
+    {
+      "role": "reviewer",
+      "calls": 22,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 176247,
+      "outputTokens": 27260,
+      "costUsd": 0.0312547
+    },
+    {
+      "role": "product owner",
+      "calls": 11,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 39244,
+      "outputTokens": 34173,
+      "costUsd": 0.0210109
+    },
+    {
+      "role": "release",
+      "calls": 11,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 40339,
+      "outputTokens": 17969,
+      "costUsd": 0.0130184
+    },
+    {
+      "role": "security",
+      "calls": 11,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 64052,
+      "outputTokens": 4919,
+      "costUsd": 0.0088647
+    },
+    {
+      "role": "the first question",
+      "calls": 1,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 18,
+      "outputTokens": 5,
+      "costUsd": 0.0000043
+    }
+  ],
+  "sessions": [
+    {
+      "session": "bench:20261225032524:click-command-suggestions",
+      "calls": 26,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 418734,
+      "outputTokens": 68044,
+      "costUsd": 0.0758954,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:click-command-suggestions-alone",
+      "calls": 6,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 61842,
+      "outputTokens": 22239,
+      "costUsd": 0.0173037,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:click-default-map-nargs",
+      "calls": 16,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 266923,
+      "outputTokens": 44788,
+      "costUsd": 0.0490863,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:click-default-map-nargs-alone",
+      "calls": 7,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 74292,
+      "outputTokens": 10275,
+      "costUsd": 0.0125667,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:click-func-type-message",
+      "calls": 14,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 131818,
+      "outputTokens": 16489,
+      "costUsd": 0.0214263,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:click-func-type-message-alone",
+      "calls": 2,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 12084,
+      "outputTokens": 2322,
+      "costUsd": 0.0023694,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:click-prompt-ansi",
+      "calls": 18,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 281418,
+      "outputTokens": 46993,
+      "costUsd": 0.0516383,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:click-prompt-ansi-alone",
+      "calls": 5,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 55999,
+      "outputTokens": 36554,
+      "costUsd": 0.0238769,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:cobra-completion-os-args",
+      "calls": 12,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 106765,
+      "outputTokens": 25303,
+      "costUsd": 0.023328,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:cobra-completion-os-args-alone",
+      "calls": 4,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 34707,
+      "outputTokens": 21659,
+      "costUsd": 0.0143002,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:cobra-no-duplicate-args",
+      "calls": 11,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 100275,
+      "outputTokens": 26584,
+      "costUsd": 0.0233195,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:cobra-no-duplicate-args-alone",
+      "calls": 2,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 13675,
+      "outputTokens": 3529,
+      "costUsd": 0.003132,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:commander-help-group-conflict",
+      "calls": 21,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 313740,
+      "outputTokens": 45987,
+      "costUsd": 0.0543675,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:commander-help-group-conflict-alone",
+      "calls": 3,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 26817,
+      "outputTokens": 4859,
+      "costUsd": 0.0051112,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:commander-inspect-ipv6",
+      "calls": 13,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 194251,
+      "outputTokens": 32528,
+      "costUsd": 0.0356891,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:commander-inspect-ipv6-alone",
+      "calls": 2,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 19187,
+      "outputTokens": 6962,
+      "costUsd": 0.0053997,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:commander-unicode-variadic",
+      "calls": 14,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 147452,
+      "outputTokens": 25778,
+      "costUsd": 0.0276342,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:commander-unicode-variadic-alone",
+      "calls": 3,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 25555,
+      "outputTokens": 4581,
+      "costUsd": 0.004846,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:ron-char-apostrophe",
+      "calls": 20,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 329967,
+      "outputTokens": 43469,
+      "costUsd": 0.0547312,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:ron-char-apostrophe-alone",
+      "calls": 6,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 54772,
+      "outputTokens": 12623,
+      "costUsd": 0.0117887,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:ron-implicit-some",
+      "calls": 21,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 473379,
+      "outputTokens": 57898,
+      "costUsd": 0.0762869,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225032524:ron-implicit-some-alone",
+      "calls": 6,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 61528,
+      "outputTokens": 15046,
+      "costUsd": 0.0136758,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "start",
+      "calls": 1,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 18,
+      "outputTokens": 5,
+      "costUsd": 0.0000043,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    }
+  ]
+}

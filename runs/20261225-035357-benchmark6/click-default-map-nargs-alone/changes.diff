@@ -1,0 +1,46 @@
+### src/click/core.py
+@@ -2353,7 +2353,7 @@
+         if value is UNSET:
+             default_map_value = ctx.lookup_default(self.name)  # type: ignore[arg-type]
+             if default_map_value is not None or ctx._default_map_has(self.name):
+-                value = default_map_value
++                value = self._split_default_map_value(default_map_value)
+                 source = ParameterSource.DEFAULT_MAP
+ 
+         if value is UNSET:
+@@ -2364,6 +2364,17 @@
+ 
+         return value, source
+ 
++    def _split_default_map_value(self, value: t.Any) -> t.Any:
++        """Split a string from the default map the same way an environment
++        variable value is split, when the parameter takes more than one value.
++
++        :meta private:
++        """
++        if isinstance(value, str) and self.nargs != 1:
++            return self.type.split_envvar_value(value)
++
++        return value
++
+     def type_cast_value(self, ctx: Context, value: t.Any) -> t.Any:
+         """Convert and validate a value against the parameter's
+         :attr:`type`, :attr:`multiple`, and :attr:`nargs`.
+@@ -3294,6 +3305,17 @@
+             return multi_rv
+ 
+         return rv
++
++    def _split_default_map_value(self, value: t.Any) -> t.Any:
++        if isinstance(value, str) and self.nargs != 1:
++            value = self.type.split_envvar_value(value)
++
++            if self.multiple:
++                value = batch(value, self.nargs)  # type: ignore[assignment]
++
++            return value
++
++        return super()._split_default_map_value(value)
+ 
+     def consume_value(
+         self, ctx: Context, opts: cabc.Mapping[str, Parameter]

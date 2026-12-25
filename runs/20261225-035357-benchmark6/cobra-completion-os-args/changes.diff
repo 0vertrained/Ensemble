@@ -1,0 +1,17 @@
+### completions.go
+@@ -314,6 +314,15 @@
+ }
+ 
+ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCompDirective, error) {
++	// Work on a private copy of the caller's slice. Every later slice, append and
++	// flag parse below then operates on this copy only, so the caller's backing
++	// array (for example os.Args) is never written to, on success or error paths.
++	args = append([]string(nil), args...)
++	if len(args) == 0 {
++		// An empty command line is treated as a single empty word.
++		args = append(args, "")
++	}
++
+ 	// The last argument, which is not completely typed by the user,
+ 	// should not be part of the list of arguments
+ 	toComplete := args[len(args)-1]

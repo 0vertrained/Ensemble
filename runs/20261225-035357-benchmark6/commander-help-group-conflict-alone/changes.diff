@@ -1,0 +1,29 @@
+### lib/help.js
+@@ -81,6 +81,13 @@
+     const visibleOptions = cmd.options.filter((option) => !option.hidden);
+     // Built-in help option.
+     const helpOption = cmd._getHelpOption();
++    // Copy of help option with a subset of flags keeps the group heading.
++    const copyHelpOption = (flags) => {
++      const option = cmd.createOption(flags, helpOption.description);
++      if (helpOption.helpGroupHeading)
++        option.helpGroup(helpOption.helpGroupHeading);
++      return option;
++    };
+     if (helpOption && !helpOption.hidden) {
+       // Automatically hide conflicting flags. Bit dubious but a historical behaviour that is convenient for single-command programs.
+       const removeShort = helpOption.short && cmd._findOption(helpOption.short);
+@@ -89,11 +96,11 @@
+         visibleOptions.push(helpOption); // no changes needed
+       } else if (helpOption.long && !removeLong) {
+         visibleOptions.push(
+-          cmd.createOption(helpOption.long, helpOption.description),
++          copyHelpOption(helpOption.long),
+         );
+       } else if (helpOption.short && !removeShort) {
+         visibleOptions.push(
+-          cmd.createOption(helpOption.short, helpOption.description),
++          copyHelpOption(helpOption.short),
+         );
+       }
+     }

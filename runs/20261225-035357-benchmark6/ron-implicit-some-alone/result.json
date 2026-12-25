@@ -1,0 +1,42 @@
+{
+  "id": "ron-implicit-some",
+  "crew": "alone",
+  "kind": "bugfix",
+  "title": "implicit_some drops a Some that has no parentheses",
+  "source": {
+    "repo": "ron-rs/ron",
+    "link": "https://github.com/ron-rs/ron/pull/655"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A Some with no parenthesis is refused with implicit_some",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 6,
+  "tokens": 76574,
+  "lookups": 13,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 106,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/de/mod.rs"
+  ],
+  "round": 1
+}

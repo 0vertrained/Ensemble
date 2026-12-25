@@ -1,0 +1,42 @@
+{
+  "id": "commander-unicode-variadic",
+  "crew": "alone",
+  "kind": "bugfix",
+  "title": "Option placeholders in other scripts are not recognised as variadic",
+  "source": {
+    "repo": "tj/commander.js",
+    "link": "https://github.com/tj/commander.js/pull/2615"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A placeholder in any script before the dots is variadic",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 3,
+  "tokens": 30136,
+  "lookups": 3,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 60,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "lib/option.js"
+  ],
+  "round": 1
+}

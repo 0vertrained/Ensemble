@@ -1,0 +1,62 @@
+### src/parse.rs
+@@ -154,6 +154,15 @@
+         }
+     }
+ 
++    /// Refuses an unescaped apostrophe in a char or byte literal. The cursor is
++    /// moved just past the apostrophe, and the error span is set to run from
++    /// `start` to that position, as `span_error` reports it.
++    fn refuse_apostrophe(&mut self, start: ParserCursor, code: Error) -> Error {
++        self.advance_bytes(1);
++        self.prev_cursor = start;
++        code
++    }
++
+     pub fn is_number_start(&self, c: char) -> bool {
+         matches!(c, '0'..='9' | '+' | '-' | '.' | 'b') && (c != 'b' || self.src().starts_with("b'"))
+     }
+@@ -341,6 +350,7 @@
+ 
+     #[allow(clippy::too_many_lines)]
+     pub fn integer<T: Integer>(&mut self) -> Result<T> {
++        let start = self.cursor;
+         let src_backup = self.src();
+ 
+         let is_negative = match self.peek_char_or_eof()? {
+@@ -354,6 +364,11 @@
+             }
+             'b' if self.consume_str("b'") => {
+                 // Parse a byte literal
++                // An unescaped apostrophe is not a valid body, it must be written as b'\''
++                if self.check_char('\'') {
++                    return Err(self.refuse_apostrophe(start, Error::ExpectedByteLiteral));
++                }
++
+                 let byte = match self.next_char()? {
+                     '\\' => match self.parse_escape(EscapeEncoding::Binary, true)? {
+                         // we know that this byte is an ASCII character
+@@ -586,7 +601,13 @@
+     }
+ 
+     pub fn char(&mut self) -> Result<char> {
++        let start = self.cursor;
+         self.expect_char('\'', Error::ExpectedChar)?;
++
++        // An unescaped apostrophe is not a valid body, it must be written as '\''
++        if self.check_char('\'') {
++            return Err(self.refuse_apostrophe(start, Error::ExpectedChar));
++        }
+ 
+         let c = self.next_char()?;
+ 
+
+### src/ser/mod.rs
+@@ -820,6 +820,8 @@
+         Ok(())
+     }
+ 
++    // A backslash or an apostrophe char is written with a leading backslash escape,
++    // so the apostrophe is written as '\'' and never as a bare ''' literal.
+     fn serialize_char(self, v: char) -> Result<()> {
+         self.output.write_char('\'')?;
+         if v == '\\' || v == '\'' {

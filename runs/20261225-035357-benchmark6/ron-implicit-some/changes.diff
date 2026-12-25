@@ -1,0 +1,64 @@
+### src/de/mod.rs
+@@ -363,6 +363,9 @@
+         } else if self.parser.consume_ident("false") {
+             return visitor.visit_bool(false);
+         } else if self.parser.check_ident("Some") {
++            // `Some` is handled by `deserialize_option`, which also rejects a
++            // bare `Some` (no following `(`) with `Error::ExpectedOption` when
++            // `implicit_some` is enabled, so the `ron::Value` path matches the typed path.
+             return self.deserialize_option(visitor);
+         } else if self.parser.consume_ident("None") {
+             return visitor.visit_none();
+@@ -567,10 +570,11 @@
+     {
+         if self.parser.consume_ident("None") {
+             visitor.visit_none()
+-        } else if self.parser.consume_ident("Some") && {
+-            self.parser.skip_ws()?;
+-            self.parser.consume_char('(')
+-        } {
++        } else if self.parser.consume_ident("Some") {
++            if !self.parser.consume_some_open_paren()? {
++                return Err(Error::ExpectedOption);
++            }
++
+             self.parser.skip_ws()?;
+ 
+             self.newtype_variant = self
+
+### src/parse.rs
+@@ -246,6 +246,34 @@
+         Ok(false)
+     }
+ 
++    /// Consumes the optional whitespace, comments and opening parenthesis
++    /// after an already consumed `Some` identifier. Returns `true` if an
++    /// opening parenthesis was consumed.
++    ///
++    /// With [`Extensions::IMPLICIT_SOME`] enabled, a missing parenthesis
++    /// places the error span on the single character right after `Some`
++    /// (or an empty span at the end of input). Does not add an error kind.
++    pub fn consume_some_open_paren(&mut self) -> Result<bool> {
++        let after_some = self.cursor;
++
++        self.skip_ws()?;
++
++        if self.consume_char('(') {
++            return Ok(true);
++        }
++
++        if self.exts.contains(Extensions::IMPLICIT_SOME) {
++            self.prev_cursor = after_some;
++            self.cursor = after_some;
++
++            if let Some(c) = self.peek_char() {
++                self.cursor.cursor += c.len_utf8();
++            }
++        }
++
++        Ok(false)
++    }
++
+     fn consume_all(&mut self, all: &[&str]) -> Result<bool> {
+         all.iter()
+             .map(|elem| {

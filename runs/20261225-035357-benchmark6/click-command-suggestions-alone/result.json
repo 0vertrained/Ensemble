@@ -1,0 +1,49 @@
+{
+  "id": "click-command-suggestions",
+  "crew": "alone",
+  "kind": "feature",
+  "title": "Suggest commands for a misspelled command name",
+  "source": {
+    "repo": "pallets/click",
+    "link": "https://github.com/pallets/click/pull/3228"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass, as far as the change leaves them",
+      "passed": true
+    },
+    {
+      "name": "A misspelled command gets the closest command names",
+      "passed": true
+    },
+    {
+      "name": "An unknown option is worded the new way, with its suggestions",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 6,
+  "tokens": 84081,
+  "lookups": 15,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 2,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 105,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/click/__init__.py",
+    "src/click/core.py",
+    "src/click/exceptions.py",
+    "src/click/parser.py"
+  ],
+  "round": 1
+}

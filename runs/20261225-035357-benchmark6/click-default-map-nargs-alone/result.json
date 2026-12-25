@@ -1,0 +1,42 @@
+{
+  "id": "click-default-map-nargs",
+  "crew": "alone",
+  "kind": "bugfix",
+  "title": "A string in default_map is not split for options that take several values",
+  "source": {
+    "repo": "pallets/click",
+    "link": "https://github.com/pallets/click/pull/3364"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A default_map string is split for an option that takes several values",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 7,
+  "tokens": 84567,
+  "lookups": 12,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 0,
+  "testRuns": 2,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 2,
+  "durationSec": 79,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/click/core.py"
+  ],
+  "round": 1
+}

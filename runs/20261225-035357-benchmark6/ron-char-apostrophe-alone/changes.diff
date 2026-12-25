@@ -1,0 +1,19 @@
+### src/parse.rs
+@@ -364,6 +364,7 @@
+                             ))
+                         }
+                     },
++                    '\'' => return Err(Error::ExpectedByteLiteral),
+                     b if b.is_ascii() => b as u8,
+                     _ => return Err(Error::ExpectedByteLiteral),
+                 };
+@@ -589,6 +590,9 @@
+         self.expect_char('\'', Error::ExpectedChar)?;
+ 
+         let c = self.next_char()?;
++        if c == '\'' {
++            return Err(Error::ExpectedChar);
++        }
+ 
+         let c = if c == '\\' {
+             match self.parse_escape(EscapeEncoding::Utf8, true)? {

@@ -1,0 +1,42 @@
+{
+  "id": "click-func-type-message",
+  "crew": "alone",
+  "kind": "bugfix",
+  "title": "A parameter type function's error message is thrown away",
+  "source": {
+    "repo": "pallets/click",
+    "link": "https://github.com/pallets/click/pull/3211"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A function's ValueError message is the error shown, and the value when there is none",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 2,
+  "tokens": 14406,
+  "lookups": 2,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 22,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/click/types.py"
+  ],
+  "round": 1
+}

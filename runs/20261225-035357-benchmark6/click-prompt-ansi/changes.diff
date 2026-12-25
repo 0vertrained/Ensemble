@@ -1,0 +1,23 @@
+### src/click/termui.py
+@@ -11,6 +11,7 @@
+ from contextlib import redirect_stdout
+ from gettext import gettext as _
+ 
++from . import _compat
+ from ._compat import isatty
+ from ._compat import strip_ansi
+ from .exceptions import Abort
+@@ -83,7 +84,13 @@
+ def _readline_prompt(func: t.Callable[[str], str], text: str, err: bool) -> str:
+     """Call a prompt function, passing the full prompt on non-Windows so
+     readline can handle line editing and cursor positioning correctly.
++
++    ANSI style codes are removed from the prompt text when color is off for
++    the stream the prompt is written to, using the same rule as :func:`echo`.
+     """
++    stream = _compat._default_text_stderr() if err else _compat._default_text_stdout()
++    if _compat.should_strip_ansi(stream, resolve_color_default(None)):
++        text = _compat.strip_ansi(text)
+     if err:
+         with redirect_stdout(sys.stderr):
+             return func(text)

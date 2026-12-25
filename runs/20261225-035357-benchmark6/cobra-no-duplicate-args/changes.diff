@@ -1,0 +1,21 @@
+### args.go
+@@ -70,6 +70,19 @@
+ 	return nil
+ }
+ 
++// NoDuplicateArgs returns an error if any positional argument appears more than once.
++// The error names the argument whose second occurrence comes earliest in the list.
++func NoDuplicateArgs(cmd *Command, args []string) error {
++	seen := make(map[string]struct{}, len(args))
++	for _, arg := range args {
++		if _, ok := seen[arg]; ok {
++			return fmt.Errorf("duplicate argument %q for %q", arg, cmd.CommandPath())
++		}
++		seen[arg] = struct{}{}
++	}
++	return nil
++}
++
+ // MinimumNArgs returns an error if there is not at least N args.
+ func MinimumNArgs(n int) PositionalArgs {
+ 	return func(cmd *Command, args []string) error {

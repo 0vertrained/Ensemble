@@ -1,0 +1,21 @@
+### args.go
+@@ -122,6 +122,19 @@
+ 	}
+ }
+ 
++// NoDuplicateArgs returns an error for the first argument that is seen a second
++// time among the positional args. It returns nil when no argument repeats.
++func NoDuplicateArgs(cmd *Command, args []string) error {
++	seen := make(map[string]struct{}, len(args))
++	for _, v := range args {
++		if _, ok := seen[v]; ok {
++			return fmt.Errorf("duplicate argument %q for %q", v, cmd.CommandPath())
++		}
++		seen[v] = struct{}{}
++	}
++	return nil
++}
++
+ // ExactValidArgs returns an error if there are not exactly N positional args OR
+ // there are any positional args that are not in the `ValidArgs` field of `Command`
+ //

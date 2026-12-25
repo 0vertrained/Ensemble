@@ -1,0 +1,25 @@
+### lib/help.js
+@@ -88,13 +88,19 @@
+       if (!removeShort && !removeLong) {
+         visibleOptions.push(helpOption); // no changes needed
+       } else if (helpOption.long && !removeLong) {
+-        visibleOptions.push(
+-          cmd.createOption(helpOption.long, helpOption.description),
++        const longOption = cmd.createOption(
++          helpOption.long,
++          helpOption.description,
+         );
++        longOption.helpGroupHeading = helpOption.helpGroupHeading;
++        visibleOptions.push(longOption);
+       } else if (helpOption.short && !removeShort) {
+-        visibleOptions.push(
+-          cmd.createOption(helpOption.short, helpOption.description),
++        const shortOption = cmd.createOption(
++          helpOption.short,
++          helpOption.description,
+         );
++        shortOption.helpGroupHeading = helpOption.helpGroupHeading;
++        visibleOptions.push(shortOption);
+       }
+     }
+     if (this.sortOptions) {

@@ -1,0 +1,42 @@
+{
+  "id": "commander-inspect-ipv6",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "The inspector port is not moved on for an IPv6 host",
+  "source": {
+    "repo": "tj/commander.js",
+    "link": "https://github.com/tj/commander.js/pull/2636"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "An IPv6 host keeps its brackets and gets the next port",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 13,
+  "tokens": 226779,
+  "lookups": 7,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 0,
+  "testRuns": 2,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 182,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "lib/command.js"
+  ],
+  "round": 1
+}

@@ -1,0 +1,42 @@
+{
+  "id": "ron-char-apostrophe",
+  "crew": "alone",
+  "kind": "bugfix",
+  "title": "An unescaped apostrophe is accepted as a char and a byte literal",
+  "source": {
+    "repo": "ron-rs/ron",
+    "link": "https://github.com/ron-rs/ron/pull/656"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "An apostrophe must be escaped in a char and a byte literal",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 6,
+  "tokens": 67395,
+  "lookups": 10,
+  "rejectedArtifacts": 2,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 100,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/parse.rs"
+  ],
+  "round": 1
+}

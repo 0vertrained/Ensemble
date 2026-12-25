@@ -1,0 +1,42 @@
+{
+  "id": "click-prompt-ansi",
+  "crew": "alone",
+  "kind": "bugfix",
+  "title": "prompt and confirm keep color codes when color is off",
+  "source": {
+    "repo": "pallets/click",
+    "link": "https://github.com/pallets/click/pull/3653"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "prompt and confirm drop color codes when color is off, and keep them when it is on",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 5,
+  "tokens": 92553,
+  "lookups": 7,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 0,
+  "testRuns": 2,
+  "trials": {
+    "made": 0,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 140,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/click/termui.py"
+  ],
+  "round": 1
+}
