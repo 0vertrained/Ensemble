@@ -1,0 +1,49 @@
+{
+  "id": "due-dates",
+  "crew": "team",
+  "kind": "feature",
+  "title": "Add due dates to tasks",
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "add takes a due date and list shows it",
+      "passed": true
+    },
+    {
+      "name": "a date that is not real or not in the format is refused",
+      "passed": true
+    },
+    {
+      "name": "overdue lists unfinished tasks due before the given date",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 17,
+  "tokens": 150127,
+  "lookups": 9,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 4,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 118,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/cli.js",
+    "src/dates.js",
+    "src/format.js",
+    "src/store.js"
+  ],
+  "round": 1
+}

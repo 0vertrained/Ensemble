@@ -1,0 +1,379 @@
+BENCHMARK  7 task(s), models strong=switchyard/ensemble fast=switchyard/ensemble, Switchyard at http://127.0.0.1:37823/v1
+Who        the team
+Isolation  Commands run isolated: no network, nothing outside the run's copy can be changed, and secrets are out of sight.
+
+[due-dates] RUN    "Add due dates to tasks" with 2 developers
+[filters] RUN    "Filter and search the list" with 2 developers
+[due-dates] READ   Node (npm): tests `node --test` (you)
+[filters] READ   Node (npm): tests `node --test` (you)
+[filters] MAP    7 files of code, 5 definitions
+[filters] STAGE  requirements
+[due-dates] MAP    7 files of code, 5 definitions
+[due-dates] STAGE  requirements
+[filters]   product-owner -> prd
+[due-dates]   product-owner -> prd
+[filters] STAGE  architecture
+[filters]   architect -> architecture
+[filters]   architect read src/cli.js
+[filters]   architect read src/format.js
+[filters]   architect read src/store.js
+[filters]   architect read test/cli.test.js
+[filters]   architect -> architecture
+[due-dates] STAGE  architecture
+[due-dates]   architect -> architecture
+[due-dates]   architect read src/cli.js
+[due-dates]   architect read src/store.js
+[due-dates]   architect read src/format.js
+[due-dates]   architect read test/cli.test.js
+[due-dates]   architect -> architecture
+[due-dates]   architect read test/store.test.js
+[due-dates]   architect read package.json
+[due-dates]   architect -> architecture
+[filters] TEAM   the whole team: it has 17 acceptance criteria (counted by the harness)
+[filters] STAGE  design skipped: the work has no user interface
+[filters] STAGE  planning
+[filters]   tech-lead -> task_plan
+[filters]   APPROVED by benchmark
+[filters]   GATE plan_approval: pass (approved by benchmark)
+[filters] STAGE  implementation
+[filters]   T-1 assigned to developer-1
+[filters]   developer-1 -> change_set T-1
+[filters]   TRIED  T-1 at a desk: `node --test` -> exit 0 in 89 ms (passed before the change)
+[filters]   reviewer -> review T-1
+[due-dates] TEAM   the whole team: its design changes 4 files, and it has 19 acceptance criteria (counted by the harness)
+[due-dates] STAGE  design skipped: the work has no user interface
+[due-dates] STAGE  planning
+[due-dates]   tech-lead -> task_plan
+[filters]   GATE review T-1: pass (approved)
+[filters]   developer-1 wrote src/cli.js
+[filters] STAGE  verification
+[filters]   qa -> test_suite
+[filters]   qa read test/cli.test.js
+[filters]   qa read test/store.test.js
+[filters]   qa read package.json
+[filters]   qa -> test_suite
+[due-dates]   APPROVED by benchmark
+[due-dates]   GATE plan_approval: pass (approved by benchmark)
+[due-dates] STAGE  implementation
+[due-dates]   T-1 assigned to developer-1
+[due-dates]   T-3 assigned to developer-2
+[due-dates]   developer-1 -> change_set T-1
+[due-dates]   developer-2 -> change_set T-3
+[due-dates]   TRIED  T-1 at a desk: `node --test` -> exit 0 in 90 ms (passed before the change)
+[due-dates]   reviewer -> review T-1
+[due-dates]   TRIED  T-3 at a desk: `node --test` -> exit 0 in 89 ms (passed before the change)
+[due-dates]   reviewer -> review T-3
+[due-dates]   GATE review T-3: pass (approved)
+[due-dates]   developer-2 wrote src/format.js
+[due-dates]   GATE review T-1: pass (approved)
+[due-dates]   developer-1 wrote src/dates.js
+[due-dates]   T-2 assigned to developer-1
+[due-dates]   developer-1 -> change_set T-2
+[due-dates]   TRIED  T-2 at a desk: `node --test` -> exit 0 in 82 ms (passed before the change)
+[due-dates]   reviewer -> review T-2
+[due-dates]   GATE review T-2: pass (approved)
+[due-dates]   developer-1 wrote src/store.js
+[due-dates]   T-4 assigned to developer-1
+[due-dates]   developer-1 -> change_set T-4
+[due-dates]   TRIED  T-4 at a desk: `node --test` -> exit 0 in 81 ms (passed before the change)
+[due-dates]   reviewer -> review T-4
+[filters]   qa wrote test/filter-and-find.test.js
+[filters]   RAN `node --test` -> exit 0 in 94 ms (isolated)
+[filters]   GATE tests: pass (exit code 0)
+[filters] STAGE  security
+[filters]   security -> security_review
+[due-dates]   GATE review T-4: pass (approved)
+[due-dates]   developer-1 wrote src/cli.js
+[due-dates] STAGE  verification
+[due-dates]   qa -> test_suite
+[filters]   GATE security: pass (no blocking findings)
+[filters] STAGE  release
+[filters]   release -> release_note
+[due-dates]   qa read test/cli.test.js
+[due-dates]   qa read test/store.test.js
+[due-dates]   qa read package.json
+[due-dates]   qa -> test_suite
+[filters] DONE   succeeded
+[filters] SCORED 4/4 hidden checks passed; the run itself succeeded
+[id-reuse] RUN    "A new task can get an id that is already in use" with 2 developers
+[id-reuse] READ   Node (npm): tests `node --test` (you)
+[id-reuse] MAP    7 files of code, 5 definitions
+[id-reuse] STAGE  requirements
+[id-reuse]   product-owner -> prd
+[id-reuse] STAGE  architecture
+[id-reuse]   architect -> architecture
+[id-reuse]   architect read src/store.js
+[id-reuse]   architect read src/cli.js
+[id-reuse]   architect read test/store.test.js
+[id-reuse]   architect read test/cli.test.js
+[id-reuse]   architect -> architecture
+[id-reuse] TEAM   the whole team: it has 8 acceptance criteria (counted by the harness)
+[id-reuse] STAGE  design skipped: the work has no user interface
+[id-reuse] STAGE  planning
+[id-reuse]   tech-lead -> task_plan
+[id-reuse]   APPROVED by benchmark
+[id-reuse]   GATE plan_approval: pass (approved by benchmark)
+[id-reuse] STAGE  implementation
+[id-reuse]   T-1 assigned to developer-1
+[id-reuse]   developer-1 -> change_set T-1
+[id-reuse]   TRIED  T-1 at a desk: `node --test` -> exit 0 in 91 ms (passed before the change)
+[id-reuse]   reviewer -> review T-1
+[due-dates]   qa wrote test/due-date-parsing.test.js, test/due-dates.test.js, test/due-date-format.test.js
+[due-dates]   RAN `node --test` -> exit 0 in 137 ms (isolated)
+[due-dates]   GATE tests: pass (exit code 0)
+[due-dates] STAGE  security
+[due-dates]   security -> security_review
+[id-reuse]   GATE review T-1: pass (approved)
+[id-reuse]   developer-1 wrote src/store.js
+[id-reuse] STAGE  verification
+[id-reuse]   qa -> test_suite
+[id-reuse]   qa read test/store.test.js
+[id-reuse]   qa read test/cli.test.js
+[id-reuse]   qa read package.json
+[id-reuse]   qa read src/store.js (nothing shown)
+[id-reuse]   qa -> test_suite
+[due-dates]   GATE security: pass (no blocking findings)
+[due-dates] STAGE  release
+[due-dates]   release -> release_note
+[due-dates] DONE   succeeded
+[due-dates] SCORED 4/4 hidden checks passed; the run itself succeeded
+[km-paces] RUN    "Show running paces per kilometre" with 2 developers
+[km-paces] READ   Node (npm): tests `npm test` (you)
+[km-paces] MAP    447 files of code, 1970 definitions
+[km-paces] STAGE  requirements
+[km-paces]   product-owner -> prd
+[id-reuse]   qa wrote test/task-ids.test.js
+[id-reuse]   RAN `node --test` -> exit 0 in 98 ms (isolated)
+[id-reuse]   GATE tests: pass (exit code 0)
+[id-reuse] STAGE  security
+[id-reuse]   security -> security_review
+[id-reuse]   GATE security: pass (no blocking findings)
+[id-reuse] STAGE  release
+[id-reuse]   release -> release_note
+[id-reuse] DONE   succeeded
+[id-reuse] SCORED 3/3 hidden checks passed; the run itself succeeded
+[priorities] RUN    "Add priorities to tasks" with 2 developers
+[priorities] READ   Node (npm): tests `node --test` (you)
+[priorities] MAP    7 files of code, 5 definitions
+[priorities] STAGE  requirements
+[priorities]   product-owner -> prd
+[km-paces] STAGE  architecture
+[km-paces]   architect -> architecture
+[km-paces]   architect read src/runPaces.js
+[km-paces]   architect searched for formatPace
+[km-paces]   architect searched for paceTarget
+[km-paces]   architect searched for secPerKm
+[km-paces]   architect -> architecture
+[km-paces]   architect read src/__tests__/runPaces.test.js
+[km-paces]   architect searched for formatPace(
+[km-paces]   architect -> architecture
+[priorities]   REJECTED prd from product-owner: reply is not valid JSON (Bad control character in string literal in JSON at position 307 (line 5 column 72))
+[priorities]   product-owner -> prd (attempt 2)
+[km-paces] TEAM   the whole team: it has 11 acceptance criteria (counted by the harness)
+[km-paces] STAGE  design skipped: the work has no user interface
+[km-paces] STAGE  planning
+[km-paces]   tech-lead -> task_plan
+[priorities] STAGE  architecture
+[priorities]   architect -> architecture
+[priorities]   architect read src/cli.js
+[priorities]   architect read src/store.js
+[priorities]   architect read src/format.js
+[priorities]   architect read test/cli.test.js
+[priorities]   architect -> architecture
+[priorities]   architect read test/store.test.js
+[priorities]   architect read README.md
+[priorities]   architect searched for deepEqual
+[priorities]   architect -> architecture
+[km-paces]   APPROVED by benchmark
+[km-paces]   GATE plan_approval: pass (approved by benchmark)
+[km-paces] STAGE  implementation
+[km-paces]   T-1 assigned to developer-1
+[km-paces]   developer-1 -> change_set T-1
+[priorities]   REJECTED architecture from architect: test/format.test.js is under test/, which belongs to QA: QA writes every test after implementation. Remove this path, and remove anything that exists only to hold tests.; test/cli.test.js is under test/, which belongs to QA: QA writes every test after implementation. Remove this path, and remove anything that exists only to hold tests.; test/store.test.js is under test/, which belongs to QA: QA writes every test after implementation. Remove this path, and remove anything that exists only to hold tests.
+[priorities]   architect -> architecture (attempt 2)
+[priorities] TEAM   the whole team: it has 13 acceptance criteria (counted by the harness)
+[priorities] STAGE  design skipped: the work has no user interface
+[priorities] STAGE  planning
+[priorities]   tech-lead -> task_plan
+[priorities]   APPROVED by benchmark
+[priorities]   GATE plan_approval: pass (approved by benchmark)
+[priorities] STAGE  implementation
+[priorities]   T-1 assigned to developer-1
+[priorities]   T-2 assigned to developer-2
+[priorities]   developer-1 -> change_set T-1
+[priorities]   developer-2 -> change_set T-2
+[priorities]   TRIED  T-1 at a desk: `node --test` -> exit 0 in 106 ms (passed before the change)
+[priorities]   reviewer -> review T-1
+[priorities]   TRIED  T-2 at a desk: `node --test` -> exit 0 in 84 ms (passed before the change)
+[priorities]   reviewer -> review T-2
+[priorities]   GATE review T-1: pass (approved)
+[priorities]   developer-1 wrote src/store.js
+[priorities]   T-3 assigned to developer-1
+[priorities]   developer-1 -> change_set T-3
+[priorities]   GATE review T-2: pass (approved)
+[priorities]   developer-2 wrote src/cli.js
+[priorities]   TRIED  T-3 at a desk: `node --test` -> exit 0 in 99 ms (passed before the change)
+[priorities]   reviewer -> review T-3
+[priorities]   GATE review T-3: pass (approved)
+[priorities]   developer-1 wrote src/format.js
+[priorities] STAGE  verification
+[priorities]   qa -> test_suite
+[priorities]   qa read test/cli.test.js
+[priorities]   qa read test/store.test.js
+[priorities]   qa -> test_suite
+[priorities]   REJECTED test_suite from qa: AC-7 states '[ ] 2 Pay rent (high)', and no test has it written out.; A test proves a criterion by holding the result to what the criterion states. Write each value above into a test that fails when the result does not have it. Do not work a value out the way the code would: a test that computes its expectation as the code computes its answer passes whatever the code does. A quoted word that only names something and is no part of the result, such as a command or a file, needs no test of its own: where that is all that is listed, send the same tests again.
+[priorities]   qa -> test_suite
+[priorities]   qa wrote test/priority.test.js
+[priorities]   RAN `node --test` -> exit 0 in 119 ms (isolated)
+[priorities]   GATE tests: pass (exit code 0)
+[priorities] STAGE  security
+[priorities]   security -> security_review
+[priorities]   GATE security: pass (no blocking findings)
+[priorities] STAGE  release
+[priorities]   release -> release_note
+[priorities] DONE   succeeded
+[priorities] SCORED 4/4 hidden checks passed; the run itself succeeded
+[rename] RUN    "Add a rename command" with 2 developers
+[rename] READ   Node (npm): tests `node --test` (you)
+[rename] MAP    7 files of code, 5 definitions
+[rename] STAGE  requirements
+[rename]   product-owner -> prd
+[rename] STAGE  architecture
+[rename]   architect -> architecture
+[rename]   architect read src/cli.js
+[rename]   architect read src/store.js
+[rename]   architect read src/format.js
+[rename]   architect read test/cli.test.js
+[rename]   architect -> architecture
+[rename]   architect read test/store.test.js
+[rename]   architect searched for rename
+[rename]   architect searched for Unknown command
+[rename]   architect -> architecture
+[rename]   REJECTED architecture from architect: test/store.test.js is under test/, which belongs to QA: QA writes every test after implementation. Remove this path, and remove anything that exists only to hold tests.; test/cli.test.js is under test/, which belongs to QA: QA writes every test after implementation. Remove this path, and remove anything that exists only to hold tests.
+[rename]   architect -> architecture (attempt 2)
+[rename] TEAM   the whole team: it has 10 acceptance criteria (counted by the harness)
+[rename] STAGE  design skipped: the work has no user interface
+[rename] STAGE  planning
+[rename]   tech-lead -> task_plan
+[rename]   APPROVED by benchmark
+[rename]   GATE plan_approval: pass (approved by benchmark)
+[rename] STAGE  implementation
+[rename]   T-1 assigned to developer-1
+[rename]   T-2 assigned to developer-2
+[rename]   developer-1 -> change_set T-1
+[rename]   developer-2 -> change_set T-2
+[rename]   TRIED  T-1 at a desk: `node --test` -> exit 0 in 334 ms (passed before the change)
+[rename]   reviewer -> review T-1
+[rename]   TRIED  T-2 at a desk: `node --test` -> exit 0 in 278 ms (passed before the change)
+[rename]   reviewer -> review T-2
+[rename]   GATE review T-1: pass (approved)
+[rename]   developer-1 wrote src/store.js
+[rename]   GATE review T-2: pass (approved)
+[rename]   developer-2 wrote src/cli.js
+[rename] STAGE  verification
+[rename]   qa -> test_suite
+[rename]   qa read test/cli.test.js
+[rename]   qa read test/store.test.js
+[rename]   qa read src/cli.js (nothing shown)
+[rename]   qa -> test_suite
+[km-paces]   TRIED  T-1 at a desk: `npm test` -> exit 0 in 81911 ms (passed before the change)
+[km-paces]   reviewer -> review T-1
+[rename]   qa wrote test/rename.test.js
+[rename]   RAN `node --test` -> exit 0 in 101 ms (isolated)
+[rename]   GATE tests: pass (exit code 0)
+[rename] STAGE  security
+[rename]   security -> security_review
+[km-paces]   GATE review T-1: pass (approved)
+[km-paces]   developer-1 wrote src/runPaces.js
+[km-paces] STAGE  verification
+[km-paces]   qa -> test_suite
+[km-paces]   qa looked up formatPace
+[km-paces]   qa looked up paceTarget
+[km-paces]   qa listed src/__tests__
+[km-paces]   qa read src/runPaces.js (nothing shown)
+[km-paces]   qa -> test_suite
+[rename]   GATE security: pass (no blocking findings)
+[rename] STAGE  release
+[rename]   release -> release_note
+[km-paces]   qa read src/__tests__/runPaces.test.js
+[km-paces]   qa -> test_suite
+[rename] DONE   succeeded
+[rename] SCORED 3/3 hidden checks passed; the run itself succeeded
+[undo] RUN    "Add an undo command" with 2 developers
+[undo] READ   Node (npm): tests `node --test` (you)
+[undo] MAP    7 files of code, 5 definitions
+[undo] STAGE  requirements
+[undo]   product-owner -> prd
+[undo] STAGE  architecture
+[undo]   architect -> architecture
+[km-paces]   qa wrote src/__tests__/runPacesKm.test.js
+[undo]   architect read src/cli.js
+[undo]   architect read src/store.js
+[undo]   architect read test/cli.test.js
+[undo]   architect read test/store.test.js
+[undo]   architect -> architecture
+[undo]   REJECTED architecture from architect: test/store.test.js is under test/, which belongs to QA: QA writes every test after implementation. Remove this path, and remove anything that exists only to hold tests.; test/cli.test.js is under test/, which belongs to QA: QA writes every test after implementation. Remove this path, and remove anything that exists only to hold tests.
+[undo]   architect -> architecture (attempt 2)
+[undo] TEAM   the whole team: it has 14 acceptance criteria (counted by the harness)
+[undo] STAGE  design skipped: the work has no user interface
+[undo] STAGE  planning
+[undo]   tech-lead -> task_plan
+[undo]   APPROVED by benchmark
+[undo]   GATE plan_approval: pass (approved by benchmark)
+[undo] STAGE  implementation
+[undo]   T-1 assigned to developer-1
+[undo]   T-2 assigned to developer-2
+[undo]   developer-1 -> change_set T-1
+[undo]   developer-2 -> change_set T-2
+[undo]   TRIED  T-2 at a desk: `node --test` -> exit 0 in 202 ms (passed before the change)
+[undo]   reviewer -> review T-2
+[undo]   TRIED  T-1 at a desk: `node --test` -> exit 0 in 136 ms (passed before the change)
+[undo]   reviewer -> review T-1
+[undo]   GATE review T-2: pass (approved)
+[undo]   developer-2 wrote src/cli.js
+[undo]   GATE review T-1: pass (approved)
+[undo]   developer-1 wrote src/store.js
+[undo] STAGE  verification
+[undo]   qa -> test_suite
+[undo]   qa read test/store.test.js
+[undo]   qa read test/cli.test.js
+[undo]   qa read src/store.js (nothing shown)
+[undo]   qa read src/cli.js (nothing shown)
+[undo]   qa -> test_suite
+[undo]   qa wrote test/undo.test.js
+[undo]   RAN `node --test` -> exit 0 in 110 ms (isolated)
+[undo]   GATE tests: pass (exit code 0)
+[undo] STAGE  security
+[undo]   security -> security_review
+[undo]   GATE security: pass (no blocking findings)
+[undo] STAGE  release
+[undo]   release -> release_note
+[undo] DONE   succeeded
+[undo] SCORED 5/5 hidden checks passed; the run itself succeeded
+[km-paces]   RAN `npm test` -> exit 0 in 80626 ms (isolated)
+[km-paces]   GATE tests: pass (exit code 0)
+[km-paces] STAGE  security
+[km-paces]   security -> security_review
+[km-paces]   GATE security: pass (no blocking findings)
+[km-paces] STAGE  release
+[km-paces]   release -> release_note
+[km-paces] DONE   succeeded
+[km-paces] SCORED 4/4 hidden checks passed; the run itself succeeded
+
+Models    strong=switchyard/ensemble fast=switchyard/ensemble
+Answered  by switchyard/anthropic/claude-haiku-5-5
+Solved    7 of 7 tasks (every hidden check passed)
+Checks    27 of 27 passed
+Reported  the team called 7 of 7 runs a success; 0 of those failed a hidden check
+Cost      94 model calls, 722033 tokens
+Desks     14 change(s) tried before review, 0 of them failing the project's tests; 0 command(s) run by developers
+
+  SOLVED  due-dates: 4/4 checks, run succeeded, 17 calls, 150127 tokens, 0 rework round(s)
+  SOLVED  filters: 4/4 checks, run succeeded, 10 calls, 66910 tokens, 0 rework round(s)
+  SOLVED  id-reuse: 3/3 checks, run succeeded, 10 calls, 54292 tokens, 0 rework round(s)
+  SOLVED  km-paces: 4/4 checks, run succeeded, 12 calls, 125724 tokens, 0 rework round(s)
+  SOLVED  priorities: 4/4 checks, run succeeded, 18 calls, 139463 tokens, 0 rework round(s)
+  SOLVED  rename: 3/3 checks, run succeeded, 14 calls, 89233 tokens, 0 rework round(s)
+  SOLVED  undo: 5/5 checks, run succeeded, 13 calls, 96284 tokens, 0 rework round(s)
+
+Report  /home/runner/work/_temp/bench/benchmark.json

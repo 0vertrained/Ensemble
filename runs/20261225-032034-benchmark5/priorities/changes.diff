@@ -1,0 +1,68 @@
+### src/cli.js
+@@ -12,6 +12,14 @@
+   const [command, ...rest] = args;
+   switch (command) {
+     case "add": {
++      if (rest.includes("--priority")) {
++        const i = rest.indexOf("--priority");
++        if (rest.indexOf("--priority", i + 1) !== -1 || rest[i + 1] === undefined || rest.length > i + 2) {
++          throw new Error("Add takes one --priority <level> after the title");
++        }
++        const prioritised = store.add(rest.slice(0, i).join(" "), rest[i + 1]);
++        return `Added ${prioritised.id}: ${prioritised.title}`;
++      }
+       const task = store.add(rest.join(" "));
+       return `Added ${task.id}: ${task.title}`;
+     }
+
+### src/format.js
+@@ -1,11 +1,21 @@
+-/** One task as a line of text, for example "[x] 3 Buy milk". */
++const RANK = { high: 0, normal: 1, low: 2 };
++
++/** Rank used for ordering: lower ranks are listed first. */
++function rankOf(task) {
++  const priority = task.priority === undefined ? "normal" : task.priority;
++  return RANK[priority] === undefined ? RANK.normal : RANK[priority];
++}
++
++/** One task as a line of text, for example "[x] 3 Buy milk" or "[ ] 2 Pay rent (high)". */
+ export function formatTask(task) {
+   const box = task.done ? "[x]" : "[ ]";
+-  return `${box} ${task.id} ${task.title}`;
++  const suffix = task.priority === "high" || task.priority === "low" ? ` (${task.priority})` : "";
++  return `${box} ${task.id} ${task.title}${suffix}`;
+ }
+ 
+-/** Every task on its own line, or a short message when there are none. */
++/** Every task on its own line, high priority first, then normal, then low; add order within each level. */
+ export function formatList(tasks) {
+   if (tasks.length === 0) return "No tasks.";
+-  return tasks.map(formatTask).join("\n");
++  const sorted = tasks.slice().sort((a, b) => rankOf(a) - rankOf(b));
++  return sorted.map(formatTask).join("\n");
+ }
+
+### src/store.js
+@@ -1,3 +1,5 @@
++export const PRIORITIES = ["low", "normal", "high"];
++
+ /** An in-memory list of tasks. Ids start at 1 and are never reused. */
+ export function createStore() {
+   const tasks = [];
+@@ -10,10 +12,13 @@
+   }
+ 
+   return {
+-    add(title) {
++    add(title, priority = "normal") {
+       const trimmed = String(title ?? "").trim();
+       if (trimmed === "") throw new Error("A task needs a title");
+-      const task = { id: nextId++, title: trimmed, done: false };
++      if (!PRIORITIES.includes(priority)) {
++        throw new Error(`Unknown priority: ${priority}`);
++      }
++      const task = { id: nextId++, title: trimmed, done: false, priority };
+       tasks.push(task);
+       return { ...task };
+     },

@@ -1,0 +1,46 @@
+{
+  "id": "filters",
+  "crew": "team",
+  "kind": "feature",
+  "title": "Filter and search the list",
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "list --open and list --done show the right tasks",
+      "passed": true
+    },
+    {
+      "name": "find matches titles without regard to case",
+      "passed": true
+    },
+    {
+      "name": "a filter list does not know, or find without text, is an error",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 10,
+  "tokens": 66910,
+  "lookups": 7,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 77,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/cli.js"
+  ],
+  "round": 1
+}

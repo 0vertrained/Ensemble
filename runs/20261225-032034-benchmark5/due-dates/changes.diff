@@ -1,0 +1,136 @@
+### src/cli.js
+@@ -1,18 +1,30 @@
+-import { formatList } from "./format.js";
++import { formatList, formatOverdue } from "./format.js";
+ 
+ /**
+  * Run one command against a store and return the text to print.
+  *
+- *   add <title...>   add a task
+- *   done <id>        mark a task as done
+- *   remove <id>      delete a task
+- *   list             show every task
++ *   add <title...> [--due date]   add a task, optionally with a due date (YYYY-MM-DD)
++ *   done <id>                     mark a task as done
++ *   remove <id>                   delete a task
++ *   list                          show every task
++ *   overdue <date>                show unfinished tasks due before a date (YYYY-MM-DD)
+  */
+ export function run(args, store) {
+   const [command, ...rest] = args;
+   switch (command) {
+     case "add": {
+-      const task = store.add(rest.join(" "));
++      const dueIndex = rest.indexOf("--due");
++      if (dueIndex === -1) {
++        const task = store.add(rest.join(" "));
++        return `Added ${task.id}: ${task.title}`;
++      }
++      const titleParts = rest.slice(0, dueIndex);
++      const due = rest[dueIndex + 1];
++      if (due === undefined) throw new Error("A due date needs a value");
++      if (dueIndex + 2 < rest.length) {
++        throw new Error(`Unexpected argument: ${rest[dueIndex + 2]}`);
++      }
++      const task = store.add(titleParts.join(" "), due);
+       return `Added ${task.id}: ${task.title}`;
+     }
+     case "done": {
+@@ -26,6 +38,10 @@
+     }
+     case "list":
+       return formatList(store.all());
++    case "overdue": {
++      if (rest[0] === undefined) throw new Error("overdue needs a date (YYYY-MM-DD)");
++      return formatOverdue(store.overdue(rest[0]));
++    }
+     default:
+       throw new Error(`Unknown command: ${command ?? "(none)"}`);
+   }
+
+### src/dates.js
+@@ -1,0 +1,24 @@
++// Calendar date validation for due dates in YYYY-MM-DD form.
++// Pure: does not read the current date and has no dependencies.
++
++const SHAPE = /^\d{4}-\d{2}-\d{2}$/;
++
++export function parseDate(text) {
++  if (typeof text === 'string' && SHAPE.test(text)) {
++    const year = Number(text.slice(0, 4));
++    const month = Number(text.slice(5, 7));
++    const day = Number(text.slice(8, 10));
++    // setUTCFullYear avoids Date.UTC's mapping of years 0-99 to 1900-1999.
++    const probe = new Date(0);
++    probe.setUTCFullYear(year, month - 1, day);
++    if (
++      probe.getUTCFullYear() === year &&
++      probe.getUTCMonth() === month - 1 &&
++      probe.getUTCDate() === day
++    ) {
++      return text;
++    }
++  }
++  const shown = text === undefined ? '(none)' : text;
++  throw new Error(`Not a date (use YYYY-MM-DD): ${shown}`);
++}
+
+### src/format.js
+@@ -1,11 +1,18 @@
+-/** One task as a line of text, for example "[x] 3 Buy milk". */
++/** One task as a line of text, for example "[x] 3 Buy milk" or "[ ] 1 Pay rent (due 2026-12-01)". */
+ export function formatTask(task) {
+   const box = task.done ? "[x]" : "[ ]";
+-  return `${box} ${task.id} ${task.title}`;
++  const due = typeof task.due === "string" ? ` (due ${task.due})` : "";
++  return `${box} ${task.id} ${task.title}${due}`;
+ }
+ 
+ /** Every task on its own line, or a short message when there are none. */
+ export function formatList(tasks) {
+   if (tasks.length === 0) return "No tasks.";
++  return tasks.map(formatTask).join("\n");
++}
++
++/** Overdue tasks on their own lines, in the order given, or a short message when there are none. */
++export function formatOverdue(tasks) {
++  if (tasks.length === 0) return "Nothing overdue.";
+   return tasks.map(formatTask).join("\n");
+ }
+
+### src/store.js
+@@ -1,3 +1,5 @@
++import { parseDate } from "./dates.js";
++
+ /** An in-memory list of tasks. Ids start at 1 and are never reused. */
+ export function createStore() {
+   const tasks = [];
+@@ -10,10 +12,11 @@
+   }
+ 
+   return {
+-    add(title) {
++    add(title, due) {
+       const trimmed = String(title ?? "").trim();
+       if (trimmed === "") throw new Error("A task needs a title");
+-      const task = { id: nextId++, title: trimmed, done: false };
++      const dueValue = due === undefined || due === null ? null : parseDate(due);
++      const task = { id: nextId++, title: trimmed, done: false, due: dueValue };
+       tasks.push(task);
+       return { ...task };
+     },
+@@ -32,6 +35,14 @@
+     /** Copies of every task, in the order they were added. */
+     all() {
+       return tasks.map((t) => ({ ...t }));
++    },
++
++    /** Copies of unfinished tasks due strictly before the given date. */
++    overdue(date) {
++      const cutoff = parseDate(date);
++      return tasks
++        .filter((t) => !t.done && t.due !== null && t.due < cutoff)
++        .map((t) => ({ ...t }));
+     },
+   };
+ }

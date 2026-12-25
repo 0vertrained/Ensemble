@@ -1,0 +1,48 @@
+{
+  "id": "priorities",
+  "crew": "team",
+  "kind": "feature",
+  "title": "Add priorities to tasks",
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "add takes a priority and refuses an unknown one",
+      "passed": true
+    },
+    {
+      "name": "list puts high first and low last, in the order added within a level",
+      "passed": true
+    },
+    {
+      "name": "list labels a priority only when it is not normal",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 18,
+  "tokens": 139463,
+  "lookups": 9,
+  "rejectedArtifacts": 3,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 3,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 138,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/cli.js",
+    "src/format.js",
+    "src/store.js"
+  ],
+  "round": 1
+}

@@ -1,0 +1,46 @@
+{
+  "id": "km-paces",
+  "crew": "team",
+  "kind": "feature",
+  "title": "Show running paces per kilometre",
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The app's own test suite still passes",
+      "passed": true
+    },
+    {
+      "name": "formatPace gives the pace per kilometre and treats any other unit as miles",
+      "passed": true
+    },
+    {
+      "name": "secPerKm converts a pace and refuses what is not a positive number",
+      "passed": true
+    },
+    {
+      "name": "paceTarget labels in kilometres and leaves secPerMile alone",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 12,
+  "tokens": 125724,
+  "lookups": 11,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 417,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/runPaces.js"
+  ],
+  "round": 1
+}

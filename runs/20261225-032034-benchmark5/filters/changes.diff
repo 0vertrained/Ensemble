@@ -1,0 +1,53 @@
+### src/cli.js
+@@ -3,10 +3,13 @@
+ /**
+  * Run one command against a store and return the text to print.
+  *
+- *   add <title...>   add a task
+- *   done <id>        mark a task as done
+- *   remove <id>      delete a task
+- *   list             show every task
++ *   add <title...>      add a task
++ *   done <id>           mark a task as done
++ *   remove <id>         delete a task
++ *   list                show every task
++ *   list --open         show only tasks that are not done
++ *   list --done         show only tasks that are done
++ *   find <text...>      show tasks whose title contains the text (case-insensitive)
+  */
+ export function run(args, store) {
+   const [command, ...rest] = args;
+@@ -25,10 +28,32 @@
+       return `Removed ${id}`;
+     }
+     case "list":
+-      return formatList(store.all());
++      return listCommand(rest, store);
++    case "find":
++      return findCommand(rest, store);
+     default:
+       throw new Error(`Unknown command: ${command ?? "(none)"}`);
+   }
++}
++
++function listCommand(rest, store) {
++  if (rest.length === 0) return formatList(store.all());
++  if (rest.length !== 1) {
++    throw new Error("list accepts at most one option: --open or --done");
++  }
++  const [option] = rest;
++  if (option === "--open") return formatList(store.all().filter((t) => !t.done));
++  if (option === "--done") return formatList(store.all().filter((t) => t.done));
++  throw new Error(`Unknown list option: ${option}`);
++}
++
++function findCommand(rest, store) {
++  const query = rest.join(" ");
++  if (query.trim() === "") throw new Error("find needs text to search for");
++  const needle = query.toLowerCase();
++  return formatList(
++    store.all().filter((t) => t.title.toLowerCase().includes(needle)),
++  );
+ }
+ 
+ function parseId(text) {

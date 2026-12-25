@@ -1,0 +1,208 @@
+{
+  "model": "switchyard/ensemble",
+  "switchyard": "3eb3d0b987c5b06737434a34be88ef0d5cb7fafd100f550430d85aef6b77a23b",
+  "config": "ensemble.yaml",
+  "startedAt": "2026-12-25T03:11:24.776Z",
+  "endedAt": "2026-12-25T03:20:21.191Z",
+  "limitUsd": 2,
+  "total": {
+    "calls": 95,
+    "failed": 0,
+    "fellBack": 0,
+    "inputTokens": 562474,
+    "outputTokens": 159582,
+    "costUsd": 0.1360384
+  },
+  "models": [
+    {
+      "model": "anthropic/claude-haiku-5-5",
+      "calls": 95,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 562474,
+      "outputTokens": 159582,
+      "costUsd": 0.1360384
+    }
+  ],
+  "roles": [
+    {
+      "role": "qa",
+      "calls": 16,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 115216,
+      "outputTokens": 51873,
+      "costUsd": 0.0374581
+    },
+    {
+      "role": "architect",
+      "calls": 21,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 141856,
+      "outputTokens": 38926,
+      "costUsd": 0.0336486
+    },
+    {
+      "role": "developer",
+      "calls": 14,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 99900,
+      "outputTokens": 16121,
+      "costUsd": 0.0180505
+    },
+    {
+      "role": "reviewer",
+      "calls": 14,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 95893,
+      "outputTokens": 9349,
+      "costUsd": 0.0142638
+    },
+    {
+      "role": "product owner",
+      "calls": 8,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 16111,
+      "outputTokens": 20262,
+      "costUsd": 0.0117421
+    },
+    {
+      "role": "tech lead",
+      "calls": 7,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 32487,
+      "outputTokens": 9892,
+      "costUsd": 0.0081947
+    },
+    {
+      "role": "release",
+      "calls": 7,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 23136,
+      "outputTokens": 10748,
+      "costUsd": 0.0076876
+    },
+    {
+      "role": "security",
+      "calls": 7,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 37857,
+      "outputTokens": 2406,
+      "costUsd": 0.0049887
+    },
+    {
+      "role": "the first question",
+      "calls": 1,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 18,
+      "outputTokens": 5,
+      "costUsd": 0.0000043
+    }
+  ],
+  "sessions": [
+    {
+      "session": "bench:20261225031125:due-dates",
+      "calls": 17,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 119430,
+      "outputTokens": 30697,
+      "costUsd": 0.0272915,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225031125:filters",
+      "calls": 10,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 48516,
+      "outputTokens": 18394,
+      "costUsd": 0.0140486,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225031125:id-reuse",
+      "calls": 10,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 42086,
+      "outputTokens": 12206,
+      "costUsd": 0.0103116,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225031125:km-paces",
+      "calls": 12,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 105338,
+      "outputTokens": 20386,
+      "costUsd": 0.0207268,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225031125:priorities",
+      "calls": 18,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 104339,
+      "outputTokens": 35124,
+      "costUsd": 0.0279959,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225031125:rename",
+      "calls": 14,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 69946,
+      "outputTokens": 19287,
+      "costUsd": 0.0166381,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "bench:20261225031125:undo",
+      "calls": 13,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 72801,
+      "outputTokens": 23483,
+      "costUsd": 0.0190216,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    },
+    {
+      "session": "start",
+      "calls": 1,
+      "failed": 0,
+      "fellBack": 0,
+      "inputTokens": 18,
+      "outputTokens": 5,
+      "costUsd": 0.0000043,
+      "models": [
+        "anthropic/claude-haiku-5-5"
+      ]
+    }
+  ]
+}

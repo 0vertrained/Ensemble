@@ -1,0 +1,77 @@
+### src/cli.js
+@@ -7,6 +7,7 @@
+  *   done <id>        mark a task as done
+  *   remove <id>      delete a task
+  *   list             show every task
++ *   undo               reverse the most recent add, done or remove
+  */
+ export function run(args, store) {
+   const [command, ...rest] = args;
+@@ -23,6 +24,11 @@
+       const id = parseId(rest[0]);
+       store.remove(id);
+       return `Removed ${id}`;
++    }
++    case "undo": {
++      const result = store.undo();
++      if (result === null) return "Nothing to undo.";
++      return `Undid ${result.kind} ${result.id}`;
+     }
+     case "list":
+       return formatList(store.all());
+
+### src/store.js
+@@ -2,6 +2,8 @@
+ export function createStore() {
+   const tasks = [];
+   let nextId = 1;
++  // LIFO history of successful add, complete and remove changes.
++  const history = [];
+ 
+   function find(id) {
+     const task = tasks.find((t) => t.id === id);
+@@ -15,18 +17,43 @@
+       if (trimmed === "") throw new Error("A task needs a title");
+       const task = { id: nextId++, title: trimmed, done: false };
+       tasks.push(task);
++      history.push({ kind: "add", id: task.id });
+       return { ...task };
+     },
+ 
+     complete(id) {
+       const task = find(id);
++      const previousDone = task.done;
+       task.done = true;
++      history.push({ kind: "done", id: task.id, previousDone });
+       return { ...task };
+     },
+ 
+     remove(id) {
+       const task = find(id);
+-      tasks.splice(tasks.indexOf(task), 1);
++      const index = tasks.indexOf(task);
++      tasks.splice(index, 1);
++      history.push({ kind: "remove", id: task.id, index, task: { ...task } });
++    },
++
++    /**
++     * Reverses the newest recorded change without recording the reversal.
++     * Returns { kind, id }, or null when there is nothing to undo.
++     */
++    undo() {
++      const record = history.pop();
++      if (!record) return null;
++
++      if (record.kind === "add") {
++        const index = tasks.findIndex((t) => t.id === record.id);
++        if (index !== -1) tasks.splice(index, 1);
++      } else if (record.kind === "done") {
++        find(record.id).done = record.previousDone;
++      } else if (record.kind === "remove") {
++        tasks.splice(record.index, 0, { ...record.task });
++      }
++
++      return { kind: record.kind, id: record.id };
+     },
+ 
+     /** Copies of every task, in the order they were added. */

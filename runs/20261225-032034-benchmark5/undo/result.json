@@ -1,0 +1,51 @@
+{
+  "id": "undo",
+  "crew": "team",
+  "kind": "feature",
+  "title": "Add an undo command",
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "undo reverses an add without reusing its id",
+      "passed": true
+    },
+    {
+      "name": "undo reverses done",
+      "passed": true
+    },
+    {
+      "name": "undo puts a removed task back where it was",
+      "passed": true
+    },
+    {
+      "name": "undo steps back one command at a time and stops at the start",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 13,
+  "tokens": 96284,
+  "lookups": 8,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 2,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 94,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/cli.js",
+    "src/store.js"
+  ],
+  "round": 1
+}

@@ -1,0 +1,38 @@
+### src/cli.js
+@@ -6,6 +6,7 @@
+  *   add <title...>   add a task
+  *   done <id>        mark a task as done
+  *   remove <id>      delete a task
++ *   rename <id> <title...>  change a task's title
+  *   list             show every task
+  */
+ export function run(args, store) {
+@@ -23,6 +24,11 @@
+       const id = parseId(rest[0]);
+       store.remove(id);
+       return `Removed ${id}`;
++    }
++    case "rename": {
++      const id = parseId(rest[0]);
++      const task = store.rename(id, rest.slice(1).join(" "));
++      return `Renamed ${task.id}: ${task.title}`;
+     }
+     case "list":
+       return formatList(store.all());
+
+### src/store.js
+@@ -24,6 +24,14 @@
+       return { ...task };
+     },
+ 
++    rename(id, title) {
++      const task = find(id);
++      const trimmed = String(title ?? "").trim();
++      if (trimmed === "") throw new Error("A task needs a title");
++      task.title = trimmed;
++      return { ...task };
++    },
++
+     remove(id) {
+       const task = find(id);
+       tasks.splice(tasks.indexOf(task), 1);

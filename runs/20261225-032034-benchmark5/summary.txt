@@ -1,0 +1,15 @@
+Models    strong=switchyard/ensemble fast=switchyard/ensemble
+Answered  by switchyard/anthropic/claude-haiku-5-5
+Solved    7 of 7 tasks (every hidden check passed)
+Checks    27 of 27 passed
+Reported  the team called 7 of 7 runs a success; 0 of those failed a hidden check
+Cost      94 model calls, 722033 tokens
+Desks     14 change(s) tried before review, 0 of them failing the project's tests; 0 command(s) run by developers
+
+  SOLVED  due-dates: 4/4 checks, run succeeded, 17 calls, 150127 tokens, 0 rework round(s)
+  SOLVED  filters: 4/4 checks, run succeeded, 10 calls, 66910 tokens, 0 rework round(s)
+  SOLVED  id-reuse: 3/3 checks, run succeeded, 10 calls, 54292 tokens, 0 rework round(s)
+  SOLVED  km-paces: 4/4 checks, run succeeded, 12 calls, 125724 tokens, 0 rework round(s)
+  SOLVED  priorities: 4/4 checks, run succeeded, 18 calls, 139463 tokens, 0 rework round(s)
+  SOLVED  rename: 3/3 checks, run succeeded, 14 calls, 89233 tokens, 0 rework round(s)
+  SOLVED  undo: 5/5 checks, run succeeded, 13 calls, 96284 tokens, 0 rework round(s)

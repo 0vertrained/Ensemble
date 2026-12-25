@@ -1,0 +1,43 @@
+{
+  "id": "rename",
+  "crew": "team",
+  "kind": "feature",
+  "title": "Add a rename command",
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "rename changes the title and nothing else",
+      "passed": true
+    },
+    {
+      "name": "rename refuses a bad id or an empty title and changes nothing",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 14,
+  "tokens": 89233,
+  "lookups": 10,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 2,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 79,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/cli.js",
+    "src/store.js"
+  ],
+  "round": 1
+}
