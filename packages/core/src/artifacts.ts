@@ -16,8 +16,15 @@ export function isSafeRelativePath(p: string): boolean {
   return parts[0] !== ".git";
 }
 
+/**
+ * What a model may put after a path in a list of files, to say what becomes of the file: "src/store.js (modified)".
+ * It is no part of the name, and an agent that was given a file by such a name could not write the real one.
+ */
+const REMARK = /\s+\((?:(?:new|existing|unchanged|modif(?:y|ied)|updated?|changed?|edit(?:ed)?|created?|added|removed?|deleted?|renamed?|to be|file|and)[\s,/]*)+\)$/i;
+
 export const RepoPath = z
   .string()
+  .overwrite((path) => path.replace(REMARK, ""))
   .refine(isSafeRelativePath, "must be a normalized relative path inside the workspace");
 
 const CriterionId = z.string().regex(/^AC-\d+$/, "criterion ids look like AC-1");

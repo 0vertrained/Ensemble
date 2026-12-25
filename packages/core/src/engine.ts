@@ -166,9 +166,12 @@ export const DEFAULT_CONFIG: TeamConfig = {
   without: [],
 };
 
-/** How large a job the short path takes: the files its design changes, not counting tests, and its acceptance criteria. */
+/**
+ * How large a job the short path takes: the files its design changes, not counting tests. Its acceptance criteria
+ * are not counted. They were, six at most, until 18 jobs done with a real model had from 8 to 19 each, one of
+ * them for a change of two lines: how many there are says more about who writes them than about the job.
+ */
 export const SMALL_FILES = 3;
-export const SMALL_CRITERIA = 6;
 
 export type TeamConfigInput = Partial<Omit<TeamConfig, "budget" | "limits" | "models">> & {
   budget?: Partial<TeamConfig["budget"]>;
@@ -1088,7 +1091,6 @@ class TeamRun {
     const against: string[] = [];
     if (prd.hasUserInterface) against.push("it has a screen, which the designer specifies");
     if (files > SMALL_FILES) against.push(`its design changes ${files} files`);
-    if (prd.acceptanceCriteria.length > SMALL_CRITERIA) against.push(`it has ${prd.acceptanceCriteria.length} acceptance criteria`);
     if (tests === 0) against.push("its design names no test that would prove it");
     const small = kept !== undefined ? kept === "small" : choice === "short" || against.length === 0;
     this.small = small;

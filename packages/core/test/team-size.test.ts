@@ -5,7 +5,7 @@
  * either would fail the run. The files, the tests and the log are real.
  */
 import { describe, expect, it } from "vitest";
-import { ScriptedProvider, runTeam, snapshotWorkspace, type RunEvent, type ScriptedReply } from "../src/index.js";
+import { RepoPath, ScriptedProvider, runTeam, snapshotWorkspace, type RunEvent, type ScriptedReply } from "../src/index.js";
 import { approveAll } from "./helpers.js";
 import { CART_EDITS, DISCOUNT_TESTS, runShop, shop, shopScript, smallShopScript } from "./shop.js";
 
@@ -64,7 +64,7 @@ describe("a team sized to the job", () => {
     const many = await runShop({ architecture: [{ use_tools: [{ tool: "read_file", path: "src/cart.js" }] }, wide] }, undefined, sized);
     expect(ofType(many.result.events, "team.sized")).toMatchObject([{ size: "whole", why: "its design changes 4 files" }]);
 
-    // Work with a screen goes to the designer, and requirements too many for one sitting to the whole team.
+    // Work with a screen goes to the designer, and so to the whole team.
     const prd = (base["prd"] ?? [])[0] as Record<string, unknown>;
     const criteria = Array.from({ length: 7 }, (_, n) => ({ id: `AC-${n + 1}`, statement: `total holds for case ${n + 1}.` }));
     const broad = await runShop(
@@ -83,8 +83,45 @@ describe("a team sized to the job", () => {
       sized,
     );
     expect(broad.result.reason).toBeUndefined();
-    expect(ofType(broad.result.events, "team.sized")).toMatchObject([{ size: "whole", why: "it has a screen, which the designer specifies, and it has 7 acceptance criteria" }]);
+    expect(ofType(broad.result.events, "team.sized")).toMatchObject([{ size: "whole", why: "it has a screen, which the designer specifies" }]);
     expect(ofType(broad.result.events, "stage.skipped")).toEqual([]);
+  });
+
+  it("does not take a job for a large one because its requirements are many", async () => {
+    // Real product owners write from 8 to 19 criteria for a change of a few lines.
+    const small = smallShopScript();
+    const prd = (small["prd"] ?? [])[0] as { acceptanceCriteria: { id: string; statement: string }[] };
+    const more = Array.from({ length: 19 - prd.acceptanceCriteria.length }, (_, n) => ({ id: `AC-${prd.acceptanceCriteria.length + n + 1}`, statement: `total holds for case ${n + 1}.` }));
+    const { result, provider } = await runShop({ ...small, prd: [{ ...prd, acceptanceCriteria: [...prd.acceptanceCriteria, ...more] }] }, undefined, sized);
+    expect(result.reason).toBeUndefined();
+    expect(ofType(result.events, "team.sized")).toMatchObject([{ size: "small", by: "harness", why: "its design changes 2 files and names one test file to prove it" }]);
+    // All of them are its one developer's.
+    expect(ofType(result.events, "plan.made")[0]?.plan.tasks.map((task) => task.criteria.length)).toEqual([19]);
+    expect(provider.requests.some((request) => request.role === "tech_lead" || request.role === "qa")).toBe(false);
+  });
+
+  it("gives the developer the files themselves where the design says beside each what becomes of it", async () => {
+    // As a real architect wrote them. On the short path nobody comes between its list and the developer.
+    const small = smallShopScript();
+    const said = {
+      ...design(small),
+      components: [{ name: "discount", responsibility: "Knows the codes", files: ["src/discount.js (new)", "src/cart.js (modified)"] }],
+      interfaces: [{ file: "src/cart.js", contract: "total(items, code) returns cents" }, { file: "src/discount.js (new file)", contract: "applyDiscount(cents, code) returns cents" }],
+      tests: ["test/discount.test.js (to be created)"],
+    };
+    const { result, workspace } = await runShop({ ...small, architecture: [...(small["architecture"] ?? []).slice(0, -1), said] }, undefined, sized);
+    expect(result.reason).toBeUndefined();
+    expect(ofType(result.events, "team.sized")).toMatchObject([{ size: "small", why: "its design changes 2 files and names one test file to prove it" }]);
+    expect(ofType(result.events, "plan.made")[0]?.plan.tasks[0]?.files).toEqual(["src/discount.js", "src/cart.js", "test/discount.test.js"]);
+    expect(await workspace.read("test/discount.test.js")).toBe(DISCOUNT_TESTS);
+  });
+
+  it("takes only such a remark from a path, and nothing that is part of a name", () => {
+    const read = (path: string): string | undefined => RepoPath.safeParse(path).data;
+    expect(["a.js (new)", "a.js (Modified)", "a.js (existing, modified)", "a.js (to be updated)", "a.js  (new file)", "a.js (deleted)"].map(read)).toEqual(Array(6).fill("a.js"));
+    for (const name of ["a.js", "docs/Plan (new).md", "app/(new)/page.tsx", "notes (draft)", "notes (news)", "a(new)", "copy (2)"]) expect(read(name)).toBe(name);
+    expect(read("../a.js (new)")).toBeUndefined();
+    expect(read("(new)")).toBe("(new)");
   });
 
   it("takes the short path or the whole team when whoever started the run chose, and says who chose", async () => {
