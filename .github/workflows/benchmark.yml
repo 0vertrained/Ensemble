@@ -8,10 +8,10 @@ name: Benchmark
 # "Who does the work" can give each task to one agent working alone instead,
 # with the same model, tools and budget, or to both, each on a copy of its
 # own: that is the comparison that says whether the team is worth its cost.
-# Both takes about twice as long and spends about twice as much. "The team,
-# and without each role in turn" runs the whole team and then the team
-# without each of five roles, which says what each role is worth: it takes
-# about six times as long.
+# Both spends about a quarter more than the team alone. "The team, and
+# without each role in turn" runs the whole team and then the team without
+# each of five roles, which says what each role is worth: it takes about six
+# times as long.
 #
 # "The team, then Aider" gives each task to the team and then to Aider, the
 # open-source pair programmer, with the model that writes the team's code,
