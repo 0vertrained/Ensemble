@@ -1,0 +1,13 @@
+11 model(s) of Switchyard at http://127.0.0.1:41761/v1
+switchyard/anthropic/claude-haiku-4-5
+switchyard/anthropic/claude-haiku-5-5
+switchyard/anthropic/claude-opus-5-5
+switchyard/anthropic/claude-sonnet-5-5
+switchyard/ensemble
+switchyard/home-gpu/gemma-4-31b
+switchyard/ollama-cloud/deepseek-v4-pro:0813
+switchyard/ollama-cloud/deepseek-v4.1-flash
+switchyard/ollama-cloud/gemma4:31b
+switchyard/ollama-cloud/glm-5.4
+switchyard/ollama-cloud/kimi-k2.7-code
+

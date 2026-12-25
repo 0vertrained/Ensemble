@@ -1,0 +1,75 @@
+### src/click/core.py
+@@ -2146,6 +2146,10 @@
+ 
+     param_type_name = "parameter"
+ 
++    #: Whether the parameter is a flag. Only :class:`Option` can be a flag, so this
++    #: is ``False`` for every other parameter. :class:`Option` sets it per instance.
++    is_flag: bool = False
++
+     def __init__(
+         self,
+         param_decls: cabc.Sequence[str] | None = None,
+@@ -2352,6 +2356,14 @@
+ 
+         if value is UNSET:
+             default_map_value = ctx.lookup_default(self.name)  # type: ignore[arg-type]
++            # A string default for a parameter that takes several values is split
++            # the same way as an environment variable string.
++            if (
++                isinstance(default_map_value, str)
++                and default_map_value != ""
++                and not self.is_flag
++            ):
++                default_map_value = self._split_string_value(default_map_value)
+             if default_map_value is not None or ctx._default_map_has(self.name):
+                 value = default_map_value
+                 source = ParameterSource.DEFAULT_MAP
+@@ -2561,10 +2573,28 @@
+         rv = self.resolve_envvar_value(ctx)
+ 
+         if rv is not None and self.nargs != 1:
+-            return self.type.split_envvar_value(rv)
++            return self._split_string_value(rv)
+ 
+         return rv
+ 
++    def _split_string_value(self, rv: str) -> str | cabc.Sequence[str]:
++        """Turn a raw string into the value sequence for a parameter whose
++        :attr:`nargs` is not ``1``. This is the single splitting rule used for
++        environment variable strings and for string values from
++        :attr:`Context.default_map`. A string for ``nargs == 1`` is returned as-is.
++
++        :meta private:
++        """
++        if self.nargs == 1:
++            return rv
++
++        values = self.type.split_envvar_value(rv)
++
++        if self.multiple:
++            return batch(values, self.nargs)
++
++        return values
++
+     def handle_parse_result(
+         self, ctx: Context, opts: cabc.Mapping[str, t.Any], args: list[str]
+     ) -> tuple[t.Any, list[str]]:
+@@ -3285,13 +3315,11 @@
+             return types.BoolParamType.str_to_bool(rv)
+ 
+         # Split the envvar value if it is allowed to be repeated.
+-        value_depth = (self.nargs != 1) + bool(self.multiple)
+-        if value_depth > 0:
+-            multi_rv = self.type.split_envvar_value(rv)
+-            if self.multiple and self.nargs != 1:
+-                multi_rv = batch(multi_rv, self.nargs)  # type: ignore[assignment]
++        if self.nargs != 1:
++            return self._split_string_value(rv)
+ 
+-            return multi_rv
++        if self.multiple:
++            return self.type.split_envvar_value(rv)
+ 
+         return rv
+ 

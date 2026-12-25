@@ -1,0 +1,52 @@
+### src/click/termui.py
+@@ -11,6 +11,9 @@
+ from contextlib import redirect_stdout
+ from gettext import gettext as _
+ 
++from . import _compat
++from ._compat import _default_text_stderr
++from ._compat import _default_text_stdout
+ from ._compat import isatty
+ from ._compat import strip_ansi
+ from .exceptions import Abort
+@@ -108,6 +111,16 @@
+     return f"{prompt}{suffix}"
+ 
+ 
++def _strip_prompt_ansi(text: str, err: bool) -> str:
++    """Remove ANSI codes from prompt text when color is off for the stream
++    the prompt is written to, using the same rule as :func:`echo`.
++    """
++    stream = _default_text_stderr() if err else _default_text_stdout()
++    if _compat.should_strip_ansi(stream, resolve_color_default()):
++        return strip_ansi(text)
++    return text
++
++
+ def _format_default(default: t.Any) -> t.Any:
+     if isinstance(default, (io.IOBase, LazyFile)) and hasattr(default, "name"):
+         return default.name
+@@ -195,6 +208,7 @@
+     prompt = _build_prompt(
+         text, prompt_suffix, show_default, default, show_choices, type
+     )
++    prompt = _strip_prompt_ansi(prompt, err)
+ 
+     if confirmation_prompt:
+         if confirmation_prompt is True:
+@@ -201,6 +215,7 @@
+             confirmation_prompt = _("Repeat for confirmation")
+ 
+         confirmation_prompt = _build_prompt(confirmation_prompt, prompt_suffix)
++        confirmation_prompt = _strip_prompt_ansi(confirmation_prompt, err)
+ 
+     while True:
+         while True:
+@@ -266,6 +281,7 @@
+         show_default,
+         "y/n" if default is None else ("Y/n" if default else "y/N"),
+     )
++    prompt = _strip_prompt_ansi(prompt, err)
+ 
+     while True:
+         try:

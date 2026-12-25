@@ -1,0 +1,25 @@
+### lib/command.js
+@@ -2722,6 +2722,7 @@
+   //  --inspect-brk[=[host:]port]
+   //  --inspect-wait[=[host:]port]
+   //  --inspect-port=[host:]port
++  //  where host may be a bracketed IPv6 address, e.g. --inspect=[::1] or --inspect=[::1]:port
+   return args.map((arg) => {
+     if (!arg.startsWith('--inspect')) {
+       return arg;
+@@ -2744,6 +2745,15 @@
+         // e.g. --inspect=localhost
+         debugHost = match[3];
+       }
++    } else if (
++      (match = arg.match(
++        /^(--inspect(-brk|-port|-wait)?)=(\[[^\]]*:[^\]]*\])(?::(\d+))?$/,
++      )) !== null
++    ) {
++      // e.g. --inspect=[::1] or --inspect=[::1]:1234
++      debugOption = match[1];
++      debugHost = match[3];
++      debugPort = match[4] ?? '9229';
+     } else if (
+       (match = arg.match(/^(--inspect(-brk|-port|-wait)?)=([^:]+):(\d+)$/)) !==
+       null

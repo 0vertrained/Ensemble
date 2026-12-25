@@ -1,0 +1,36 @@
+### CHANGES.rst
+@@ -51,6 +51,9 @@
+     commands. :issue:`3107` :pr:`3228`
+ -   Add ``click.get_pager_file`` for file-like access to an output
+     pager. :pr:`1572`
++-   When a plain function used as a parameter type raises ``ValueError`` with
++    a message, the usage error shows that message instead of the input value.
++    A message-less ``ValueError`` still shows the input value.
+ 
+ Version 8.3.3
+ -------------
+
+### src/click/types.py
+@@ -195,13 +195,16 @@
+     ) -> ParamTypeValue:
+         try:
+             return self.func(value)
+-        except ValueError:
+-            try:
+-                value = str(value)
+-            except UnicodeError:
+-                value = value.decode("utf-8", "replace")
++        except ValueError as exc:
++            message = str(exc)
+ 
+-            self.fail(value, param, ctx)
++            if not message:
++                if isinstance(value, bytes):
++                    message = value.decode("utf-8", "replace")
++                else:
++                    message = str(value)
++
++            self.fail(message, param, ctx)
+ 
+ 
+ class UnprocessedParamType(ParamType[t.Any]):

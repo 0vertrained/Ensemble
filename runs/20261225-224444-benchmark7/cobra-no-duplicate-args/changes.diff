@@ -1,0 +1,23 @@
+### args.go
+@@ -65,6 +65,21 @@
+ 	return nil
+ }
+ 
++// NoDuplicateArgs returns an error if any positional argument appears more than
++// once. Arguments are compared by exact string equality (case-sensitive, without
++// trimming or stripping ValidArgs descriptions). The error reports the first
++// argument seen a second time when scanning from left to right.
++func NoDuplicateArgs(cmd *Command, args []string) error {
++	seen := make(map[string]struct{}, len(args))
++	for _, v := range args {
++		if _, ok := seen[v]; ok {
++			return fmt.Errorf("duplicate argument %q for %q", v, cmd.CommandPath())
++		}
++		seen[v] = struct{}{}
++	}
++	return nil
++}
++
+ // ArbitraryArgs never returns an error.
+ func ArbitraryArgs(cmd *Command, args []string) error {
+ 	return nil

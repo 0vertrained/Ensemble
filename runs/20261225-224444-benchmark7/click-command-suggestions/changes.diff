@@ -1,0 +1,140 @@
+### src/click/__init__.py
+@@ -33,6 +33,7 @@
+ from .exceptions import ClickException as ClickException
+ from .exceptions import FileError as FileError
+ from .exceptions import MissingParameter as MissingParameter
++from .exceptions import NoSuchCommand as NoSuchCommand
+ from .exceptions import NoSuchOption as NoSuchOption
+ from .exceptions import UsageError as UsageError
+ from .formatting import HelpFormatter as HelpFormatter
+
+### src/click/core.py
+@@ -29,6 +29,7 @@
+ from .exceptions import Exit
+ from .exceptions import MissingParameter
+ from .exceptions import NoArgsIsHelpError
++from .exceptions import NoSuchCommand
+ from .exceptions import UsageError
+ from .formatting import HelpFormatter
+ from .formatting import join_options
+@@ -1957,7 +1958,10 @@
+         if cmd is None and not ctx.resilient_parsing:
+             if _split_opt(cmd_name)[0]:
+                 self.parse_args(ctx, args)
+-            ctx.fail(_("No such command {name!r}.").format(name=original_cmd_name))
++            possibilities = self.list_commands(ctx)
++            raise NoSuchCommand(
++                original_cmd_name, possibilities=possibilities, ctx=ctx
++            )
+         return cmd_name if cmd else None, cmd, args[1:]
+ 
+     def shell_complete(self, ctx: Context, incomplete: str) -> list[CompletionItem]:
+
+### src/click/exceptions.py
+@@ -209,6 +209,52 @@
+             return self.message
+ 
+ 
++def _suggest_suffix(possibilities: list[str]) -> str:
++    """Build the "Did you mean" suffix shared by NoSuchCommand and NoSuchOption."""
++    if not possibilities:
++        return ""
++
++    names = ", ".join(repr(name) for name in sorted(possibilities))
++    return ngettext(
++        " Did you mean {possibility}?",
++        " (Did you mean one of: {possibilities}?)",
++        len(possibilities),
++    ).format(possibility=names, possibilities=names)
++
++
++class NoSuchCommand(UsageError):
++    """Raised if a group is invoked with a command name that does not exist.
++
++    :param command_name: the command name that was given.
++    :param message: the error message to display. Defaults to a message
++                    built from ``command_name``.
++    :param possibilities: candidate command names. The close matches are
++                          selected with ``difflib.get_close_matches``.
++    :param ctx: optionally the context that caused this error.
++    """
++
++    def __init__(
++        self,
++        command_name: str,
++        message: str | None = None,
++        possibilities: cabc.Iterable[str] | None = None,
++        ctx: Context | None = None,
++    ) -> None:
++        if message is None:
++            message = _("No such command {name!r}.").format(name=command_name)
++
++        super().__init__(message, ctx)
++        import difflib
++
++        self.command_name = command_name
++        self.possibilities: list[str] = difflib.get_close_matches(
++            command_name, list(possibilities or ())
++        )
++
++    def format_message(self) -> str:
++        return self.message + _suggest_suffix(self.possibilities)
++
++
+ class NoSuchOption(UsageError):
+     """Raised if click attempted to handle an option that does not
+     exist.
+@@ -220,27 +266,22 @@
+         self,
+         option_name: str,
+         message: str | None = None,
+-        possibilities: cabc.Sequence[str] | None = None,
++        possibilities: cabc.Iterable[str] | None = None,
+         ctx: Context | None = None,
+     ) -> None:
+         if message is None:
+-            message = _("No such option: {name}").format(name=option_name)
++            message = _("No such option {name!r}.").format(name=option_name)
+ 
+         super().__init__(message, ctx)
++        import difflib
++
+         self.option_name = option_name
+-        self.possibilities = possibilities
++        self.possibilities: list[str] = difflib.get_close_matches(
++            option_name, list(possibilities or ())
++        )
+ 
+     def format_message(self) -> str:
+-        if not self.possibilities:
+-            return self.message
+-
+-        possibility_str = ", ".join(sorted(self.possibilities))
+-        suggest = ngettext(
+-            "Did you mean {possibility}?",
+-            "(Possible options: {possibilities})",
+-            len(self.possibilities),
+-        ).format(possibility=possibility_str, possibilities=possibility_str)
+-        return f"{self.message} {suggest}"
++        return self.message + _suggest_suffix(self.possibilities)
+ 
+ 
+ class BadOptionUsage(UsageError):
+
+### src/click/parser.py
+@@ -360,10 +360,11 @@
+         self, opt: str, explicit_value: str | None, state: _ParsingState
+     ) -> None:
+         if opt not in self._long_opt:
+-            from difflib import get_close_matches
+-
+-            possibilities = get_close_matches(opt, self._long_opt)
+-            raise NoSuchOption(opt, possibilities=possibilities, ctx=self.ctx)
++            # Offer every long option name the parser knows. _long_opt is
++            # filled only with names that _Option classifies as long (not a
++            # single prefix character followed by a single value character),
++            # so short option names are never offered as suggestions.
++            raise NoSuchOption(opt, possibilities=self._long_opt, ctx=self.ctx)
+ 
+         option = self._long_opt[opt]
+         if option.takes_value:

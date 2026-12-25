@@ -1,0 +1,42 @@
+{
+  "id": "commander-help-group-conflict",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "The help option leaves its group when one of its flags is taken",
+  "source": {
+    "repo": "tj/commander.js",
+    "link": "https://github.com/tj/commander.js/pull/2637"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "The help option keeps its group when a flag of it is taken",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 9,
+  "tokens": 143538,
+  "lookups": 10,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 120,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "lib/help.js"
+  ],
+  "round": 1
+}

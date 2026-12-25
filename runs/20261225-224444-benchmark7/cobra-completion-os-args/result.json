@@ -1,0 +1,42 @@
+{
+  "id": "cobra-completion-os-args",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "Shell completion writes into os.Args",
+  "source": {
+    "repo": "spf13/cobra",
+    "link": "https://github.com/spf13/cobra/pull/2356"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "Completion leaves os.Args as it was",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 10,
+  "tokens": 236517,
+  "lookups": 9,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 171,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "completions.go"
+  ],
+  "round": 1
+}

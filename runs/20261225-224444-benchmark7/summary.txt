@@ -1,0 +1,19 @@
+Models    strong=switchyard/ensemble fast=switchyard/ensemble
+Answered  by switchyard/anthropic/claude-haiku-5-5
+Solved    11 of 11 tasks (every hidden check passed)
+Checks    23 of 23 passed
+Reported  the team called 11 of 11 runs a success; 0 of those failed a hidden check
+Cost      144 model calls, 3224371 tokens
+Desks     19 change(s) tried before review, 5 of them failing the project's tests; 0 command(s) run by developers
+
+  SOLVED  click-command-suggestions: 3/3 checks, run succeeded, 36 calls, 838358 tokens, 5 rework round(s)
+  SOLVED  click-default-map-nargs: 2/2 checks, run succeeded, 13 calls, 634722 tokens, 1 rework round(s)
+  SOLVED  click-func-type-message: 2/2 checks, run succeeded, 9 calls, 181584 tokens, 0 rework round(s)
+  SOLVED  click-prompt-ansi: 2/2 checks, run succeeded, 14 calls, 336125 tokens, 0 rework round(s)
+  SOLVED  cobra-completion-os-args: 2/2 checks, run succeeded, 10 calls, 236517 tokens, 0 rework round(s)
+  SOLVED  cobra-no-duplicate-args: 2/2 checks, run succeeded, 11 calls, 120522 tokens, 0 rework round(s)
+  SOLVED  commander-help-group-conflict: 2/2 checks, run succeeded, 9 calls, 143538 tokens, 0 rework round(s)
+  SOLVED  commander-inspect-ipv6: 2/2 checks, run succeeded, 11 calls, 162247 tokens, 0 rework round(s)
+  SOLVED  commander-unicode-variadic: 2/2 checks, run succeeded, 8 calls, 100840 tokens, 0 rework round(s)
+  SOLVED  ron-char-apostrophe: 2/2 checks, run succeeded, 12 calls, 226884 tokens, 0 rework round(s)
+  SOLVED  ron-implicit-some: 2/2 checks, run succeeded, 11 calls, 243034 tokens, 0 rework round(s)
