@@ -59,7 +59,8 @@ export interface AgentCall<K extends ArtifactKind> {
   /**
    * What a reply is sent back for once, and no more. Unlike `validate`, a reply that still has the same fault
    * the second time is taken as it is. It is for a check that reads text and can be wrong: such a check gets
-   * its say, the agent gets to answer it, and it never ends a run.
+   * its say, the agent gets to answer it, and it never ends a run. Where none of the answers can be taken, the
+   * reply it was asked about is, since there was nothing wrong with that one but the question.
    */
   insist?: (artifact: ArtifactOf<K>) => string[];
   /**
@@ -303,7 +304,8 @@ export function extractJson(text: string): { ok: true; value: unknown } | { ok: 
   const fenced = /```(?:json)?\s*\n([\s\S]*?)\n```/.exec(text);
   const object = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
   // The mended object comes last, so a reply that can be read as it stands is never read any other way.
-  const candidates = [fenced?.[1], object, text, withoutStrayClosers(object)];
+  const written = withControlsWrittenOut(object);
+  const candidates = [fenced?.[1], object, text, withoutStrayClosers(object), written, withoutStrayClosers(written)];
   let ofObject: string | undefined;
   let ofRest: string | undefined;
   for (const candidate of candidates) {
@@ -341,13 +343,34 @@ function withoutStrayClosers(text: string): string {
   });
 }
 
+/**
+ * A text whose strings have their line breaks and tabs written as JSON writes them. Models at times put the lines of
+ * a file into a string as they are, which JSON does not allow and which can mean nothing else.
+ */
+const withControlsWrittenOut = (text: string): string =>
+  text.replace(/"[^"\\]*(?:\\[^][^"\\]*)*"?/g, (string) => string.replace(/[\u0000-\u001f]/g, (control) => JSON.stringify(control).slice(1, -1)));
+
+/**
+ * A change set with each edit in the list of edits. Models at times put one into the list of whole files, where it
+ * can be told from a file by what it has: a text to find and what to put in its place, and no contents.
+ */
+function editsInTheirPlace(value: unknown): unknown {
+  const { files, edits = [] } = (value ?? {}) as { files?: unknown; edits?: unknown };
+  if (!Array.isArray(files) || !Array.isArray(edits)) return value;
+  const isEdit = (one: unknown): boolean => {
+    const { content, find, replace } = (one ?? {}) as Record<string, unknown>;
+    return content === undefined && typeof find === "string" && typeof replace === "string";
+  };
+  return files.some(isEdit) ? { ...(value as object), files: files.filter((one) => !isEdit(one)), edits: [...files.filter(isEdit), ...edits] } : value;
+}
+
 export function parseArtifact<K extends ArtifactKind>(
   kind: K,
   text: string,
 ): { ok: true; value: ArtifactOf<K> } | { ok: false; errors: string[] } {
   const json = extractJson(text);
   if (!json.ok) return { ok: false, errors: [json.error] };
-  const result = ArtifactSchemas[kind].safeParse(json.value);
+  const result = ArtifactSchemas[kind].safeParse(kind === "change_set" ? editsInTheirPlace(json.value) : json.value);
   if (result.success) return { ok: true, value: result.data as ArtifactOf<K> };
   return {
     ok: false,
@@ -503,6 +526,8 @@ export class AgentRunner {
     const read = new Set<string>();
     let groundings = 0;
     let insisted = false;
+    /** The reply that was sent back for a question alone. */
+    let stood: ArtifactOf<K> | undefined;
 
     let calls = 0;
     try {
@@ -624,6 +649,7 @@ export class AgentRunner {
             // Sent back once for what a reading of its text found. Whatever comes back is taken: this is not a
             // failed attempt, and the check behind it does not get to end the run.
             insisted = true;
+            stood = parsed.value;
             recorder.emit({ type: "artifact.rejected", ...who, kind: call.kind, ...subject, errors: asked, reply: response.text.slice(0, REPLY_EXCERPT_CHARS) });
             rejection = { errors: asked, reply: response.text, once: true };
             continue;
@@ -642,6 +668,10 @@ export class AgentRunner {
         // one that can be read does.
         if (lookupsLeft > 0 && ASKING.test(response.text)) lookupsLeft -= 1;
         else attempt += 1;
+      }
+      if (stood !== undefined) {
+        recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: stood });
+        return stood;
       }
     } finally {
       this.doing.delete(call.agent);

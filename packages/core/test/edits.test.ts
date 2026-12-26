@@ -51,6 +51,18 @@ describe("targeted edits", () => {
     expect(problems[0]).toContain("must not include the line numbers");
   });
 
+  it("says so when find text has lost half its backslashes on the way into JSON", () => {
+    // As a real model wrote it: the file compares a character with '\\\\', and what came out of the reply was '\\'.
+    const file = new Map([["src/parse.rs", "let c = if c == '\\\\' {\n"]]);
+    const edit = (find: string) => resolveChange({ taskId: "T-1", summary: "s", files: [], deletes: [], edits: [{ path: "src/parse.rs", find, replace: "x" }] }, file);
+    const slip = edit("let c = if c == '\\' {");
+    expect(slip.ok ? [] : slip.problems).toEqual([expect.stringContaining("is not in the file, but it is there with twice the backslashes. In a JSON string each backslash of the file is written as two")]);
+    // It is told, and never put right. Text that is there either way, or neither, is told what it always was.
+    expect(edit("let c = if c == '\\\\' {").ok).toBe(true);
+    const other = edit("let d = if d == '\\' {");
+    expect(other.ok ? [] : other.problems).toEqual([expect.stringContaining("It has to match the file character for character")]);
+  });
+
   it("refuses find text that matches more than one place", () => {
     const problems = problemsOf({ edits: [{ path: "src/shape.js", find: "(w, h)", replace: "(width, height)" }] });
     expect(problems[0]).toContain("appears 2 times");

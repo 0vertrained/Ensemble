@@ -172,9 +172,35 @@ describe("reading model replies", () => {
       const read = extractJson(reply);
       expect(read.ok ? "" : read.error).toMatch(/^reply is not valid JSON \(Expected ',' or '\}' after property value in JSON at position 22 /);
     }
-    // Nor with a fence that is part of the object, where its author broke the lines of a string.
-    const broken = extractJson('{"content": "# Start\n```\nnpm start\n```\n"}');
-    expect(broken.ok ? "" : broken.error).toMatch(/^reply is not valid JSON \(Bad control character in string literal in JSON at position 20 /);
+    // Nor with a fence that is part of the object.
+    const broken = extractJson('{"content": "# Start\\n```\\nnpm start\\n```\\n" "more": 1}');
+    expect(broken.ok ? "" : broken.error).toMatch(/^reply is not valid JSON \(Expected ',' or '\}' after property value in JSON at position 45 /);
+  });
+
+  it("reads a file whose lines were put into a string as they are", () => {
+    // As a model wrote it three times in one run. A line break can mean nothing else there.
+    const content = 'import click\n\n\ndef test_prompt():\n\treturn "a \\"b\\" \\\\ c"\n';
+    const reply = `{\n  "files": [{ "path": "a.py", "content": "import click\n\n\ndef test_prompt():\n\treturn \\"a \\\\\\"b\\\\\\" \\\\\\\\ c\\"\n" }]\n}`;
+    expect(extractJson(reply)).toEqual({ ok: true, value: { files: [{ path: "a.py", content }] } });
+    expect(extractJson(`Here it is:\n\`\`\`json\n${reply}\n\`\`\``)).toEqual({ ok: true, value: { files: [{ path: "a.py", content }] } });
+    // With a closing bracket too many as well.
+    expect(extractJson('{"a": [{"b": "1\n2"}]}]}')).toEqual({ ok: true, value: { a: [{ b: "1\n2" }] } });
+    // A string that is not closed is not guessed at.
+    expect(extractJson('{"summary": "one,\n "files": []}').ok).toBe(false);
+  });
+
+  it("takes an edit in the list of whole files for the edit it is, and nothing else", () => {
+    const edit = { path: "a.js", find: "one", replace: "two" };
+    const read = (files: unknown, edits?: unknown) => parseArtifact("change_set", JSON.stringify({ taskId: "T-1", summary: "s", files, ...(edits === undefined ? {} : { edits }) }));
+    expect(read([{ path: "b.js", content: "b\n" }, edit])).toMatchObject({ ok: true, value: { files: [{ path: "b.js", content: "b\n" }], edits: [edit] } });
+    // Beside the ones that stand where they belong, and with an empty text to put in.
+    const other = { path: "c.js", find: "x", replace: "" };
+    expect(read([other], [edit])).toMatchObject({ ok: true, value: { files: [], edits: [other, edit] } });
+    // What is neither a file nor an edit is turned down as it was, and so is an entry that is both.
+    expect(read([{ path: "b.js" }])).toMatchObject({ ok: false, errors: ["files.0.content: Invalid input: expected string, received undefined"] });
+    expect(read([{ path: "b.js", find: "one" }])).toMatchObject({ ok: false });
+    expect(read([{ ...edit, content: "whole" }])).toMatchObject({ ok: true, value: { files: [{ path: "a.js", content: "whole" }], edits: [] } });
+    for (const odd of [null, "files", { files: "all" }, { files: [null] }]) expect(parseArtifact("change_set", JSON.stringify(odd)).ok).toBe(false);
   });
 
   it("reports schema errors with their path", () => {

@@ -2065,7 +2065,7 @@ class TeamRun {
     // On a small job the task's files hold its tests as well, and its developer writes them.
     const ownTests = this.small ? task.files.filter((file) => isTestPath(this.tests, file)) : [];
     const wasThere = before;
-    // Tests that were there before the run and that its developer has been asked about once.
+    // What its developer has been asked about once: tests that were there before the run, and values no test has.
     const asked = new Set<string>();
 
     try {
@@ -2173,8 +2173,11 @@ class TeamRun {
                   const now = new Map(base);
                   for (const file of resolved.change.files) now.set(file.path, file.content);
                   for (const path of resolved.change.deletes ?? []) now.delete(path);
+                  // Once for the task, and not once more in every round: what was answered then was taken.
+                  const unproven = asked.has("values") ? [] : unprovenValues(this.must(this.prd).acceptanceCriteria, ownTests.flatMap((path) => (now.has(path) ? [{ content: now.get(path) as string }] : [])));
+                  if (unproven.length > 0) asked.add("values");
                   return [
-                    ...unprovenValues(this.must(this.prd).acceptanceCriteria, ownTests.flatMap((path) => (now.has(path) ? [{ content: now.get(path) as string }] : []))),
+                    ...unproven,
                     ...this.testsAltered(ownTests, wasThere, now, asked),
                   ];
                 },

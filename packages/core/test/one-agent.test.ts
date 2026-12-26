@@ -141,6 +141,21 @@ describe("one agent with a small job", () => {
     expect(prompts(provider, "developer").at(-1)).toContain("- [major] src/cart.js: total gives text where it gave a number.");
   });
 
+  it("keeps the job where a question put to it is followed by replies that cannot be taken", async () => {
+    // As it went with a real model: its change was good, and asked about, and each answer to that had a slip in it.
+    const request = { title: "Add discount codes", body: "total should accept a discount code. SAVE10 takes 10% off, and the total then says 'ten off'." };
+    const slip = { ...ONE_CHANGE, edits: [{ path: "src/cart.js", find: "no such text", replace: "x" }] };
+    const { result } = await runOnly({ "change_set:T-0": [ONE_CHANGE, slip], "review:T-0": [approve] }, undefined, {}, { request });
+    expect(result.reason).toBeUndefined();
+    expect(result.status).toBe("succeeded");
+    expect(ofType(result.events, "handed.over")).toEqual([]);
+    expect(ofType(result.events, "artifact.rejected").map((event) => event.errors[0])).toEqual([
+      "The request states 'ten off', and no test has it written out.",
+      ...Array(3).fill(expect.stringContaining("edits[0] (src/cart.js): the find text is not in the file")),
+    ]);
+    expect(ofType(result.events, "files.written").map((event) => event.paths)).toEqual([["src/discount.js", "test/discount.test.js", "src/cart.js"]]);
+  });
+
   it("is asked once for tests, for the values the request states, and about tests that were there, and is then taken at its word", async () => {
     const request = { title: "Say the total", body: "say(items) should give 'Total: 600' for the cart in the tests. total stays as it is." };
     const say = { path: "src/say.js", content: 'import { total } from "./cart.js";\n\nexport const say = (items) => `Total: ${total(items)}`;\n' };

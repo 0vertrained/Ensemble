@@ -195,6 +195,19 @@ describe("a team sized to the job", () => {
     expect(provider.requests.some((request) => request.role === "tech_lead")).toBe(false);
   });
 
+  it("puts that question once for the task, and not once more in every round", async () => {
+    const small = smallShopScript();
+    const prd = (small["prd"] ?? [])[0] as Record<string, unknown>;
+    const stated = { ...prd, acceptanceCriteria: [{ id: "AC-1", statement: "total with the code SAVE10 says 'ten off'." }] };
+    const findings = [{ severity: "major", file: "src/discount.js", comment: "Say what a code is." }];
+    const again = { taskId: "T-1", summary: "Say what a code is", edits: [{ path: "src/discount.js", find: "const CODES", replace: "// What each code takes off.\nconst CODES" }] };
+    const first = (small["change_set:T-1"] ?? [])[0] as ScriptedReply;
+    const { result } = await runShop({ ...small, prd: [stated], "change_set:T-1": [first, first, again], review: [{ verdict: "request_changes", findings }, { verdict: "approve", findings: [] }] }, undefined, { team: "short" });
+    expect(result.reason).toBeUndefined();
+    expect(ofType(result.events, "rework.requested")).toMatchObject([{ source: "review", round: 1 }]);
+    expect(ofType(result.events, "artifact.rejected").filter((event) => event.kind === "change_set").map((event) => event.errors[0])).toEqual(["AC-1 states 'ten off', and no test has it written out."]);
+  });
+
   it("holds the tests a developer wrote to a value the requirements state, once, as it holds QA's", async () => {
     const small = smallShopScript();
     const prd = (small["prd"] ?? [])[0] as Record<string, unknown>;

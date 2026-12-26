@@ -342,6 +342,21 @@ describe("an agent with repository tools", () => {
     expect(store.read().flatMap((e) => (e.type === "agent.called" ? [e.attempt] : []))).toEqual([1, 1, 2]);
   });
 
+  it("takes the reply a question was put about, where nothing that came after it could be taken", async () => {
+    // As it went with a real model: a good reply was asked about, and each answer to that had a slip in it.
+    const slip = { verdict: "perhaps", findings: [] };
+    const { runner, budget, call, store } = await harness([review, slip, "I am not sure.", slip]);
+    expect(await runner.produce({ ...call, insist: () => ["Say which line."] })).toEqual(review);
+    // The answers had all the attempts there are, and then the first reply was taken without asking again.
+    expect(budget.modelCalls).toBe(4);
+    const log = store.read();
+    expect(log.at(-1)).toMatchObject({ type: "artifact.accepted", artifact: review });
+    expect(log.filter((e) => e.type === "artifact.accepted")).toHaveLength(1);
+    // A turn with no reply that could be taken still ends as it did.
+    const none = await harness([slip]);
+    await expect(none.runner.produce({ ...none.call, insist: () => ["Say which line."] })).rejects.toMatchObject({ why: { kind: "attempts" } });
+  });
+
   it("leaves agents without tools exactly as they were", async () => {
     const { runner, provider, call } = await harness([review]);
     const { tools: _tools, ...plain } = call;

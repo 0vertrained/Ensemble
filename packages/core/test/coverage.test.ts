@@ -33,6 +33,29 @@ describe("the values an acceptance criterion states", () => {
     expect(statedValues("The output of the 'about' command contains the text 'TaskList' and the current Node.js LTS release line (v26).")).toEqual(["about", "TaskList"]);
   });
 
+  it("are not the words between two things that are quoted", () => {
+    // From the requirements and the requests of real runs, where a quotation mark was what the work was about.
+    expect(statedValues("from_str for the input '\\'' returns the char ' with no error.")).toEqual(["\\"]);
+    expect(statedValues("RON reads \'\'\' as the char \' and b\'\'\' as the byte \', though its grammar says otherwise.")).toEqual([]);
+    expect(statedValues('"#![enable(implicit_some)][1]" gives line 2, column 12, and "#![enable(implicit_some)][2]" line 2, column 24.')).toEqual(["#![enable(implicit_some)][1]", "#![enable(implicit_some)][2]"]);
+    // What follows such words is read, though their last mark is its first.
+    expect(statedValues('It is written as \' and shown as "a \'b\' c".')).toEqual(["a 'b' c", "b"]);
+    // A value may have a space at one end, where its quotes stand as quotes do.
+    expect(statedValues("Each late task ends with ' (late)', and the parts are joined with '-- '.")).toEqual(["(late)", "--"]);
+  });
+
+  it("are found in a long text that is full of quotation marks without taking long", () => {
+    const began = process.cpuUsage();
+    for (const text of ["' ".repeat(200_000), "x' y".repeat(100_000), `"${"' ' ".repeat(100_000)}`, "instead of 'a' ".repeat(50_000)]) statedValues(text);
+    const { user, system } = process.cpuUsage(began);
+    expect((user + system) / 1000).toBeLessThan(5_000);
+  });
+
+  it("are not what the result is no longer to have", () => {
+    expect(statedValues('Its message becomes "No such option \'--cat\'." instead of "No such option: --cat".')).toEqual(["No such option '--cat'.", "--cat"]);
+    expect(statedValues("It prints 'one' rather than  'two', and 'three'.")).toEqual(["one", "three"]);
+  });
+
   it("are not opened by an apostrophe inside a word", () => {
     expect(statedValues("The user's list isn't empty after the first add.")).toEqual([]);
     expect(statedValues("The users' list keeps its order, and the 'done' flag is kept.")).toEqual(["done"]);

@@ -22,6 +22,22 @@ const QUOTED = [
   new RegExp(`(?<![A-Za-z0-9])["“]([^"“”\\n]{1,${VALUE_CHARS}})["”](?![A-Za-z0-9])`, "g"),
 ];
 
+/** What the result is no longer to have: "it prints 'a' instead of 'b'" states one value, and not two. */
+const NO_LONGER = /\b(?:instead of|rather than)\s*$/i;
+
+/**
+ * Whether what stands between two quotation marks was quoted, and is not the words between one thing that was and
+ * the next. Where quotation marks are what a text is about, as in "'\'' returns the char ' and no error", every
+ * other pair of them holds such words. Those begin and end with the space that set them apart. A value may have a
+ * space at one end, as ' (late)' has, and then its quotes stand where quotes are put: after a space, before one.
+ */
+function isQuoted(text: string, from: number, to: number): boolean {
+  const said = text.slice(from + 1, to);
+  const [opens, closes] = [/^\s/.test(said), /\s$/.test(said)];
+  if (!opens && !closes) return true;
+  return !(opens && closes) && /[\s([{]/.test(text[from - 1] ?? " ") && /[\s.,;:!?)\]}]/.test(text[to + 1] ?? " ");
+}
+
 /**
  * The exact values an acceptance criterion states: what it puts in single or double quotes. A name, a number, a
  * message: something a test can hold the result to letter for letter. They come back in the order the criterion
@@ -30,9 +46,16 @@ const QUOTED = [
 export function statedValues(statement: string): string[] {
   const found: { at: number; value: string }[] = [];
   for (const quoted of QUOTED) {
-    for (const match of statement.matchAll(quoted)) {
+    quoted.lastIndex = 0;
+    for (let match = quoted.exec(statement); match !== null; match = quoted.exec(statement)) {
+      const at = match.index;
+      if (!isQuoted(statement, at, quoted.lastIndex - 1)) {
+        // The mark at the end of what was not quoted may open what is.
+        quoted.lastIndex = at + 1;
+        continue;
+      }
       const value = (match[1] ?? "").trim();
-      if (value !== "") found.push({ at: match.index ?? 0, value });
+      if (value !== "" && !NO_LONGER.test(statement.slice(Math.max(0, at - 20), at))) found.push({ at, value });
     }
   }
   return [...new Set(found.sort((a, b) => a.at - b.at).map((one) => one.value))];

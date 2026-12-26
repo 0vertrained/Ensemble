@@ -49,10 +49,17 @@ export function resolveChange(change: ChangeSet, base: ReadonlyMap<string, strin
 
     const found = count(current, find);
     if (found === 0) {
+      // The slip behind most of these in code with escapes in it. It is told, and not put right: the text to put in
+      // its place may have the same slip or not, and only its author knows.
+      const halved = find.includes("\\") && count(current, find.replaceAll("\\", "\\\\")) === 1;
       problems.push(
-        `${label}: the find text is not in the file. It has to match the file character for character, including ` +
-          `indentation and line breaks, and must not include the line numbers shown by read_file. Copy it from the ` +
-          `current contents of the file.`,
+        halved
+          ? `${label}: the find text is not in the file, but it is there with twice the backslashes. In a JSON string ` +
+              `each backslash of the file is written as two, so two that stand side by side in the file are four in ` +
+              `your reply. Write find so, and check replace and the contents of files for the same slip.`
+          : `${label}: the find text is not in the file. It has to match the file character for character, including ` +
+              `indentation and line breaks, and must not include the line numbers shown by read_file. Copy it from the ` +
+              `current contents of the file.`,
       );
       continue;
     }
