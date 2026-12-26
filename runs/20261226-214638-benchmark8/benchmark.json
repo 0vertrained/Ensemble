@@ -1,0 +1,540 @@
+{
+  "startedAt": "2026-12-26T21:33:06.635Z",
+  "models": {
+    "strong": "switchyard/ensemble",
+    "fast": "switchyard/ensemble",
+    "roles": {}
+  },
+  "desks": {
+    "trial": true,
+    "commands": true
+  },
+  "crews": [
+    "team"
+  ],
+  "repeats": 1,
+  "tasks": [
+    {
+      "id": "click-command-suggestions",
+      "crew": "team",
+      "kind": "feature",
+      "title": "Suggest commands for a misspelled command name",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3228"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass, as far as the change leaves them",
+          "passed": true
+        },
+        {
+          "name": "A misspelled command gets the closest command names",
+          "passed": true
+        },
+        {
+          "name": "An unknown option is worded the new way, with its suggestions",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 9,
+      "tokens": 163005,
+      "lookups": 12,
+      "rejectedArtifacts": 3,
+      "reworkRounds": 1,
+      "testRuns": 1,
+      "trials": {
+        "made": 2,
+        "failed": 1
+      },
+      "commands": 0,
+      "durationSec": 235,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/click/__init__.py",
+        "src/click/core.py",
+        "src/click/exceptions.py",
+        "src/click/parser.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "click-default-map-nargs",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "A string in default_map is not split for options that take several values",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3364"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A default_map string is split for an option that takes several values",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 4,
+      "tokens": 34865,
+      "lookups": 7,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 54,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/click/core.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "click-func-type-message",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "A parameter type function's error message is thrown away",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3211"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A function's ValueError message is the error shown, and the value when there is none",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 3,
+      "tokens": 19624,
+      "lookups": 3,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 40,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/click/types.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "click-prompt-ansi",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "prompt and confirm keep color codes when color is off",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3653"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "prompt and confirm drop color codes when color is off, and keep them when it is on",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 16,
+      "tokens": 206535,
+      "lookups": 24,
+      "rejectedArtifacts": 3,
+      "reworkRounds": 2,
+      "testRuns": 1,
+      "trials": {
+        "made": 3,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 203,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/click/termui.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "cobra-completion-os-args",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "Shell completion writes into os.Args",
+      "source": {
+        "repo": "spf13/cobra",
+        "link": "https://github.com/spf13/cobra/pull/2356"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "Completion leaves os.Args as it was",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 5,
+      "tokens": 40477,
+      "lookups": 6,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 46,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "completions.go"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "cobra-no-duplicate-args",
+      "crew": "team",
+      "kind": "feature",
+      "title": "A validator that refuses repeated arguments",
+      "source": {
+        "repo": "spf13/cobra",
+        "link": "https://github.com/spf13/cobra/pull/2397"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "NoDuplicateArgs refuses a repeated argument and allows the rest",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 7,
+      "tokens": 57092,
+      "lookups": 4,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 1,
+      "testRuns": 1,
+      "trials": {
+        "made": 2,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 65,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "args.go"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "commander-help-group-conflict",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "The help option leaves its group when one of its flags is taken",
+      "source": {
+        "repo": "tj/commander.js",
+        "link": "https://github.com/tj/commander.js/pull/2637"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "The help option keeps its group when a flag of it is taken",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 6,
+      "tokens": 72450,
+      "lookups": 9,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 83,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "lib/help.js"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "commander-inspect-ipv6",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "The inspector port is not moved on for an IPv6 host",
+      "source": {
+        "repo": "tj/commander.js",
+        "link": "https://github.com/tj/commander.js/pull/2636"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "An IPv6 host keeps its brackets and gets the next port",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 5,
+      "tokens": 51942,
+      "lookups": 5,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 83,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "lib/command.js"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "commander-unicode-variadic",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "Option placeholders in other scripts are not recognised as variadic",
+      "source": {
+        "repo": "tj/commander.js",
+        "link": "https://github.com/tj/commander.js/pull/2615"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A placeholder in any script before the dots is variadic",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 4,
+      "tokens": 36696,
+      "lookups": 2,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 76,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "lib/option.js"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "ron-char-apostrophe",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "An unescaped apostrophe is accepted as a char and a byte literal",
+      "source": {
+        "repo": "ron-rs/ron",
+        "link": "https://github.com/ron-rs/ron/pull/656"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "An apostrophe must be escaped in a char and a byte literal",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 20,
+      "tokens": 390726,
+      "lookups": 29,
+      "rejectedArtifacts": 6,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 368,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/parse.rs"
+      ],
+      "size": "small",
+      "round": 1
+    },
+    {
+      "id": "ron-implicit-some",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "implicit_some drops a Some that has no parentheses",
+      "source": {
+        "repo": "ron-rs/ron",
+        "link": "https://github.com/ron-rs/ron/pull/655"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A Some with no parenthesis is refused with implicit_some",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 10,
+      "tokens": 207353,
+      "lookups": 19,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 205,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/de/mod.rs"
+      ],
+      "size": "one",
+      "round": 1
+    }
+  ],
+  "summary": {
+    "trials": 15,
+    "trialsFailed": 1,
+    "commands": 0,
+    "scored": 11,
+    "solved": 11,
+    "tasks": 11,
+    "rate": 1,
+    "margin": 0,
+    "always": 11,
+    "never": 0,
+    "sometimes": 0,
+    "reportedSuccess": 11,
+    "overclaimed": 0,
+    "checksPassed": 23,
+    "checksTotal": 23,
+    "modelCalls": 89,
+    "tokens": 1280765,
+    "durationSec": 1458
+  },
+  "by": {
+    "team": {
+      "trials": 15,
+      "trialsFailed": 1,
+      "commands": 0,
+      "scored": 11,
+      "solved": 11,
+      "tasks": 11,
+      "rate": 1,
+      "margin": 0,
+      "always": 11,
+      "never": 0,
+      "sometimes": 0,
+      "reportedSuccess": 11,
+      "overclaimed": 0,
+      "checksPassed": 23,
+      "checksTotal": 23,
+      "modelCalls": 89,
+      "tokens": 1280765,
+      "durationSec": 1458
+    }
+  }
+}

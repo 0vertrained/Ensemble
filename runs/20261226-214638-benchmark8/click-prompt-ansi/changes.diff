@@ -1,0 +1,19 @@
+### src/click/termui.py
+@@ -11,6 +11,7 @@
+ from contextlib import redirect_stdout
+ from gettext import gettext as _
+ 
++from . import _compat
+ from ._compat import isatty
+ from ._compat import strip_ansi
+ from .exceptions import Abort
+@@ -84,6 +85,9 @@
+     """Call a prompt function, passing the full prompt on non-Windows so
+     readline can handle line editing and cursor positioning correctly.
+     """
++    stream = sys.stderr if err else sys.stdout
++    if _compat.should_strip_ansi(stream, resolve_color_default(None)):
++        text = strip_ansi(text)
+     if err:
+         with redirect_stdout(sys.stderr):
+             return func(text)

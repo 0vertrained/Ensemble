@@ -1,0 +1,20 @@
+Models    strong=switchyard/ensemble fast=switchyard/ensemble
+Answered  by switchyard/anthropic/claude-haiku-5-5
+Solved    11 of 11 tasks (every hidden check passed)
+Checks    23 of 23 passed
+Reported  the team called 11 of 11 runs a success; 0 of those failed a hidden check
+Cost      89 model calls, 1280765 tokens
+Jobs      10 done by one agent and a reviewer, 1 by one developer of the team and a reviewer
+Desks     15 change(s) tried before review, 1 of them failing the project's tests; 0 command(s) run by developers
+
+  SOLVED  click-command-suggestions: 3/3 checks, run succeeded, 9 calls, 163005 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  click-default-map-nargs: 2/2 checks, run succeeded, 4 calls, 34865 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  click-func-type-message: 2/2 checks, run succeeded, 3 calls, 19624 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  click-prompt-ansi: 2/2 checks, run succeeded, 16 calls, 206535 tokens, 2 rework round(s), by one agent and a reviewer
+  SOLVED  cobra-completion-os-args: 2/2 checks, run succeeded, 5 calls, 40477 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  cobra-no-duplicate-args: 2/2 checks, run succeeded, 7 calls, 57092 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  commander-help-group-conflict: 2/2 checks, run succeeded, 6 calls, 72450 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  commander-inspect-ipv6: 2/2 checks, run succeeded, 5 calls, 51942 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  commander-unicode-variadic: 2/2 checks, run succeeded, 4 calls, 36696 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  ron-char-apostrophe: 2/2 checks, run succeeded, 20 calls, 390726 tokens, 0 rework round(s), by one developer of the team and a reviewer
+  SOLVED  ron-implicit-some: 2/2 checks, run succeeded, 10 calls, 207353 tokens, 0 rework round(s), by one agent and a reviewer

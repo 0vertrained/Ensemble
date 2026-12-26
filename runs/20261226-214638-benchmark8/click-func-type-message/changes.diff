@@ -1,0 +1,24 @@
+### src/click/types.py
+@@ -195,13 +195,16 @@
+     ) -> ParamTypeValue:
+         try:
+             return self.func(value)
+-        except ValueError:
+-            try:
+-                value = str(value)
+-            except UnicodeError:
+-                value = value.decode("utf-8", "replace")
++        except ValueError as e:
++            message = str(e)
+ 
+-            self.fail(value, param, ctx)
++            if not message:
++                try:
++                    message = str(value)
++                except UnicodeError:
++                    message = value.decode("utf-8", "replace")
++
++            self.fail(message, param, ctx)
+ 
+ 
+ class UnprocessedParamType(ParamType[t.Any]):
