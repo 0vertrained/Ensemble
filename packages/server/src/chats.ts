@@ -19,6 +19,7 @@ import { randomBytes } from "node:crypto";
 import { appendFile, mkdir, readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import {
+  ONE_AGENT_TASK,
   PROJECT_TESTS,
   RepoTools,
   SKILL_AFTER_USES,
@@ -265,8 +266,12 @@ export function runDigest(events: readonly RunEvent[]): string {
     // Which roles, not what they were told: that is the owner's to read on the run's page.
     lines.push(`\n## Standing instructions\nThe owner's standing instructions went to: ${Object.keys(instructed.roles).join(", ")}.`);
   }
+  const handed = events.findLast((event) => event.type === "handed.over");
+  if (handed?.type === "handed.over") lines.push(`\n## Before the team\nOne agent had the job first, and ${handed.by === "agent" ? "gave it to the team" : "the harness gave it to the team"}: ${handed.why}. Nothing it wrote was kept.`);
   const sized = events.findLast((event) => event.type === "team.sized");
-  if (sized?.type === "team.sized") {
+  if (sized?.type === "team.sized" && sized.size === "one") {
+    lines.push(`\n## Who did it\nOne agent did the job, and a reviewer read its change. There were no requirements, no plan, and no tester who had not seen the code. The harness counted: ${sized.why}.`);
+  } else if (sized?.type === "team.sized") {
     // The tech lead and QA are called in after all where a test the project had fails and is not the developer's to change.
     const calledIn = events.some((event) => event.type === "agent.called" && (event.role === "tech_lead" || event.role === "qa"));
     const small = `A small job: one developer wrote the change and its tests, and a reviewer read both. ${calledIn ? "The tech lead, and QA if it was needed, were called in once tests the project already had failed." : "No tech lead, designer or QA was asked."}`;
@@ -277,9 +282,12 @@ export function runDigest(events: readonly RunEvent[]): string {
   const plan = (made?.type === "plan.made" ? made.plan : latest.get("task_plan")) as { tasks?: { id: string; title: string; files: string[] }[] } | undefined;
   if (plan !== undefined) lines.push(`\n## Plan\n${(plan.tasks ?? []).map((t) => `- ${t.id} ${t.title} (${t.files.join(", ")})`).join("\n")}`);
   const rework = events.filter((e) => e.type === "rework.requested");
-  if (rework.length > 0) lines.push(`\n## What was sent back\n${rework.map((e) => (e.type === "rework.requested" ? `- ${e.taskId === PROJECT_TESTS ? "The change to the project's own tests" : e.taskId}, by the ${e.source === "tests" ? "tests" : e.source === "trial" ? "harness, which tried it" : "reviewer"}: ${e.reasons.join(" ")}` : "")).join("\n")}`);
+  if (rework.length > 0) lines.push(`\n## What was sent back\n${rework.map((e) => (e.type === "rework.requested" ? `- ${e.taskId === PROJECT_TESTS ? "The change to the project's own tests" : e.taskId === ONE_AGENT_TASK ? "The one agent's change" : e.taskId}, by the ${e.source === "tests" ? "tests" : e.source === "trial" ? "harness, which tried it" : "reviewer"}: ${e.reasons.join(" ")}` : "")).join("\n")}`);
   if (view.testRuns.length > 0) lines.push(`\n## Test runs\n${view.testRuns.map((t, i) => `- run ${i + 1}: ${t.passed ? "passed" : "failed"}`).join("\n")}`);
   if (view.filesWritten.length > 0) lines.push(`\n## Files written\n${view.filesWritten.map((f) => `- ${f}`).join("\n")}`);
+  // Nobody writes a release note for the job of one agent, so its own account of the change is what there is to tell.
+  const own = sized?.type === "team.sized" && sized.size === "one" ? (latest.get(`change_set ${ONE_AGENT_TASK}`) as { summary?: string } | undefined) : undefined;
+  if (own?.summary !== undefined) lines.push(`\n## What its author said of it\n${own.summary}`);
   const release = latest.get("release_note") as { summary?: string; risks?: string[] } | undefined;
   if (release !== undefined) lines.push(`\n## Release note\n${release.summary ?? ""}${(release.risks ?? []).length > 0 ? `\nRisks: ${(release.risks ?? []).join("; ")}` : ""}`);
   return lines.join("\n").slice(0, 9_000);

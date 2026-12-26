@@ -790,7 +790,7 @@ export class DiscordBot {
             "",
             clip(discordText(event.request), 1200),
             "",
-            "Nothing starts until you press. Its plan will wait for you before any code is written.",
+            "Nothing starts until you press. If it makes a plan, that waits for you before any code is written. A small job may need none, and comes back finished.",
           ].join("\n"),
           [{ label: "Start this run", id: `start:${chat}:${event.id}`, kind: "go" }],
         );
@@ -898,7 +898,7 @@ export class DiscordBot {
       );
     } else if (kind === "start" && this.options.chats !== undefined) {
       outcome = await this.options.chats.start(first, second, "discord").then(
-        (run) => `You started it. Its plan will wait for you.${this.toRun(run.id).length > 0 ? ` ${this.saved.link}/#run-${run.id}` : ""}`,
+        (run) => `You started it. It comes back finished, or waits for you with its plan first.${this.toRun(run.id).length > 0 ? ` ${this.saved.link}/#run-${run.id}` : ""}`,
         (error: unknown) => (error instanceof RunError ? error.message : "That did not go through."),
       );
     } else outcome = "That key does nothing any more.";

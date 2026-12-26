@@ -62,6 +62,25 @@ export interface AgentCall<K extends ArtifactKind> {
    * its say, the agent gets to answer it, and it never ends a run.
    */
   insist?: (artifact: ArtifactOf<K>) => string[];
+  /**
+   * When the agent may give the work to others instead of doing it, in words for the agent. A reply that does so
+   * says why, and the turn ends with that: `produce` throws `HandedOver`.
+   */
+  handOver?: string;
+  /** Who the role is told it is for this call, in place of its title and charter. What it may produce and do is still its own, held in code. */
+  framing?: string;
+  /** Most lookups this turn may make, where that is not the usual number. */
+  lookups?: number;
+}
+
+/** Work that was asked of an agent and goes to others instead: because it said so, or the harness did. The message says why. */
+export class HandedOver extends Error {
+  constructor(
+    why: string,
+    readonly by: "agent" | "harness",
+  ) {
+    super(why);
+  }
 }
 
 /** Something the harness looked up for an agent that did not ask. */
@@ -244,6 +263,9 @@ export function buildPrompt<K extends ArtifactKind>(
     `## Your job\n${call.instructions}`,
     `## Output schema (${call.kind})\n${JSON.stringify(z.toJSONSchema(ArtifactSchemas[call.kind]), null, 2)}`,
   ];
+  if (call.handOver !== undefined) {
+    parts.push(`## Handing the job over\n${call.handOver} To do that, reply with only this JSON object in place of the artifact:\n{"hand_over": "why, in one sentence"}`);
+  }
   if (call.tools !== undefined) parts.push(...lookupSections(call.tools, lookups ?? { observations: [], left: 0 }));
   if (notes.length > 0) {
     // This comes from the person the team works for, so it is an instruction and is not fenced off. It cannot
@@ -474,7 +496,7 @@ export class AgentRunner {
     const who = { role: call.role, agent: call.agent };
     const attempts = this.deps.schemaRetries + 1;
     const observations: Observation[] = [];
-    let lookupsLeft = call.tools === undefined ? 0 : this.deps.lookups;
+    let lookupsLeft = call.tools === undefined ? 0 : (call.lookups ?? this.deps.lookups);
     let charsLeft = LOOKUP_CHAR_BUDGET;
     let rejection: Rejection | undefined;
     /** Files this turn has been shown, whether the agent asked or the harness read them for it. */
@@ -494,7 +516,7 @@ export class AgentRunner {
         calls += 1;
         this.doing.set(call.agent, { kind: call.kind, ...subject, attempt, calls, since: Date.now(), asking: true });
 
-        const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft }, this.notes.get(call.agent), this.deps.instructions?.[role.id], this.deps.framing?.[role.id]);
+        const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft }, this.notes.get(call.agent), this.deps.instructions?.[role.id], call.framing ?? this.deps.framing?.[role.id]);
         let response;
         try {
           const { onText, onRestart, onThinking } = this.deps;
@@ -536,6 +558,8 @@ export class AgentRunner {
           costUsd,
         });
 
+        const handed = call.handOver === undefined ? undefined : handOverIn(response.text);
+        if (handed !== undefined) throw new HandedOver(handed, "agent");
         let errors: string[];
         const requested = call.tools === undefined ? undefined : lookupIn(response.text);
         if (call.tools !== undefined && requested !== undefined) {
@@ -710,6 +734,19 @@ export class AgentRunner {
     this.deps.recorder.emit({ type: "tool.answered", ask, allowed: decision.allowed, by: decision.by, ...(decision.via === undefined ? {} : { via: decision.via }) });
     return decision.allowed ? undefined : `${question.tool} was not run: the owner said no. Do not ask for it again in this turn. Go on without it, and say in your answer what you could not do.`;
   }
+}
+
+/** Most that is kept of why a job was handed over. */
+const HANDED_CHARS = 300;
+
+/** Why a reply hands the work over, when that is what it does, fit to be said in the middle of a sentence. One that has work in it is taken for its work. */
+function handOverIn(text: string): string | undefined {
+  const json = extractJson(text);
+  if (!json.ok || typeof json.value !== "object" || json.value === null) return undefined;
+  const { hand_over: why, files, edits, deletes } = json.value as Record<string, unknown>;
+  if (typeof why !== "string" || why.trim() === "") return undefined;
+  if ([files, edits, deletes].some((list) => Array.isArray(list) && list.length > 0)) return undefined;
+  return why.replace(/\s+/g, " ").trim().slice(0, HANDED_CHARS).replace(/\.$/, "");
 }
 
 /** Where a reply sets out to ask for the tools. */

@@ -420,7 +420,7 @@ function Offer({ chat, proposal }: { chat: string; proposal: ProposalView }): Re
             </a>
           </div>
           <p className="hint" id={`${id}-hint`}>
-            The team works on a copy, and the run counts toward today's limits like any other. You approve its plan before it builds.
+            It works on a copy, and counts toward today's limits like any other. If it makes a plan, you approve that before it builds. A small job may need none, and comes back finished.
           </p>
         </>
       )}

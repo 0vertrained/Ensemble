@@ -59,8 +59,13 @@ export async function shop(): Promise<Workspace> {
   return workspace;
 }
 
+/** What the one agent that has a job first says when the job is for the team. */
+export const FOR_THE_TEAM = { hand_over: "it leaves open which codes there are, and its owner has to say" };
+
 export function shopScript(): Record<string, ScriptedReply[]> {
   return {
+    // Only asked for where the team is sized to the job, and then one agent has it first.
+    "change_set:T-0": [FOR_THE_TEAM],
     prd: [
       {
         title: "Discount codes",
@@ -128,6 +133,7 @@ export function smallShopScript(): Record<string, ScriptedReply[]> {
   const whole = shopScript();
   const design = (whole["architecture"] ?? []).at(-1) as Record<string, unknown>;
   return {
+    "change_set:T-0": [FOR_THE_TEAM],
     prd: whole["prd"] ?? [],
     architecture: [{ use_tools: [{ tool: "read_file", path: "src/cart.js" }] }, { ...design, tests: ["test/discount.test.js"] }],
     "change_set:T-1": [{ taskId: "T-1", summary: "total takes a discount code, with its tests", files: [{ path: "src/discount.js", content: DISCOUNT }, { path: "test/discount.test.js", content: DISCOUNT_TEST }], edits: CART_EDITS }],
@@ -135,6 +141,45 @@ export function smallShopScript(): Record<string, ScriptedReply[]> {
     security_review: whole["security_review"] ?? [],
     release_note: whole["release_note"] ?? [],
   };
+}
+
+/** The change of one agent that has the job to itself: the code and its tests, sent as one. */
+export const ONE_CHANGE = {
+  taskId: "T-0",
+  summary: "total takes a discount code. SAVE10 takes ten percent off, and any other code changes nothing.",
+  files: [{ path: "src/discount.js", content: DISCOUNT }, { path: "test/discount.test.js", content: DISCOUNT_TEST }],
+  edits: CART_EDITS,
+};
+
+/**
+ * The same request done by one agent and read by a reviewer. There is no reply for anybody else: nobody writes
+ * requirements, a design or a plan, and a call to anyone who does would fail the run.
+ */
+export function oneAgentScript(): Record<string, ScriptedReply[]> {
+  return {
+    "change_set:T-0": [{ use_tools: [{ tool: "read_file", path: "src/cart.js" }, { tool: "read_file", path: "test/cart.test.js" }] }, ONE_CHANGE],
+    "review:T-0": [{ verdict: "approve", findings: [] }],
+  };
+}
+
+/** Run a script and nothing else: a call it has no reply for fails the run. */
+export async function runOnly(
+  script: Record<string, ScriptedReply[]>,
+  given?: Workspace,
+  config: TeamConfigInput = {},
+  more: Partial<RunOptions> = {},
+): Promise<{ result: RunResult; provider: ScriptedProvider; workspace: Workspace }> {
+  const workspace = given ?? (await shop());
+  const provider = new ScriptedProvider(script);
+  const result = await runTeam({
+    request: { title: "Add discount codes", body: "total should accept a discount code. SAVE10 takes 10% off." },
+    workspace,
+    provider,
+    config: { developers: 2, testCommand: "node --test", models: { fast: "f", strong: "s" }, team: "sized", ...config },
+    approve: approveAll,
+    ...more,
+  });
+  return { result, provider, workspace };
 }
 
 export async function runShop(

@@ -90,7 +90,7 @@ const spent = (log) => log.filter((event) => event.type === "model.responded").r
 const same = (account, log) => account !== undefined && ["calls", "inputTokens", "outputTokens"].every((what) => account[what] === log[what]);
 const KEYS = { PRIMARY_API_KEY: "a-key-of-the-first-service" };
 
-/** A benchmark, as the Benchmark workflow runs one: the team, then one agent alone, each task twice. */
+/** A benchmark, as the Benchmark workflow runs one: the team, then one agent alone, each task twice. The team plans first, so that every role has calls to its name. */
 async function benchmark() {
   const one = await job({ seats: { prd: answersAtOnce }, keys: KEYS });
   const started = await one.start(["--model", "switchyard/team", "--dollars", "2"]);
@@ -100,7 +100,7 @@ async function benchmark() {
     "its key and its admin token are masked in the job's log, and neither the services' key nor anything else is said",
     [state?.key, state?.admin].every((secret) => secret !== undefined && started.said.split(secret).length === 2 && started.said.includes(`::add-mask::${secret}\n`)) && !started.said.includes(KEYS.PRIMARY_API_KEY) && !(await read(one.at("switchyard/switchyard.json"))).includes(KEYS.PRIMARY_API_KEY),
   );
-  const bench = await one.ensemble(["bench", "--who", "both", "--only", "rename", "--repeats", "2", "--parallel", "2", "--out", one.at("bench"), "--max-calls", "60"]);
+  const bench = await one.ensemble(["bench", "--who", "both", "--team", "planned", "--only", "rename", "--repeats", "2", "--parallel", "2", "--out", one.at("bench"), "--max-calls", "60"]);
   check("the benchmark runs to its end through it", bench.code === 0 && bench.said.includes(`Switchyard at ${state?.url}`), bench.said.slice(-1500));
   const report = await json(one.at("bench/benchmark.json"));
   check(
@@ -153,11 +153,11 @@ async function withoutTheFirstKey() {
   await one.end();
 }
 
-/** A run that is given less than it takes. */
+/** A run that is given less than it takes, which a team's plan alone is enough for. */
 async function outOfMoney() {
   const one = await job({ seats: { prd: answersAtOnce }, keys: KEYS });
   await one.start(["--model", "switchyard/team", "--dollars", "0.01"]);
-  const bench = await one.ensemble(["bench", "--only", "rename", "--out", one.at("bench"), "--max-calls", "60"]);
+  const bench = await one.ensemble(["bench", "--only", "rename", "--team", "planned", "--out", one.at("bench"), "--max-calls", "60"]);
   const { made } = await one.account();
   check("a run stops at the dollars it was given", made !== null && made.total.costUsd >= 0.01 && made.total.costUsd < 0.02 && made.total.calls === one.model.asked.length, JSON.stringify(made?.total));
   check("and is not scored for it, as after any limit", bench.code === 1 && bench.said.includes("[rename] NOT SCORED: cut_off") && bench.said.includes("Switchyard says this key has spent its daily budget"), bench.said.slice(-1200));

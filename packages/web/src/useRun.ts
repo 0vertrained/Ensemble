@@ -1,7 +1,7 @@
 import type { RunEvent } from "@ensemble/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isStatic, openStream } from "./data.js";
-import { PROJECT_TESTS, buildDocument, inkOf, kindWords, workWords, type RunDocument } from "./model/document.js";
+import { ONE_TASK, PROJECT_TESTS, buildDocument, inkOf, kindWords, workWords, type RunDocument } from "./model/document.js";
 import { withChunk, without, type LiveText } from "./model/live.js";
 import { Meter } from "./monitor/meter.js";
 import { seatOf } from "./monitor/model.js";
@@ -86,9 +86,9 @@ function describe(event: RunEvent | undefined): string {
     case "run.started":
       return "The request arrives";
     case "stage.started":
-      return `${event.stage.charAt(0).toUpperCase()}${event.stage.slice(1)} begins`;
+      return event.stage === "one_agent" ? "One agent has the job first" : `${event.stage.charAt(0).toUpperCase()}${event.stage.slice(1)} begins`;
     case "stage.completed":
-      return `${event.stage.charAt(0).toUpperCase()}${event.stage.slice(1)} is done`;
+      return event.stage === "one_agent" ? "The one agent's turn is over" : `${event.stage.charAt(0).toUpperCase()}${event.stage.slice(1)} is done`;
     case "stage.skipped":
       return `${event.stage.charAt(0).toUpperCase()}${event.stage.slice(1)} is skipped`;
     case "agent.called":
@@ -112,19 +112,19 @@ function describe(event: RunEvent | undefined): string {
     case "tool.answered":
       return event.allowed ? "You let the tool be used" : event.by === "you" ? "You say no to the tool" : "Nobody is there to ask, so the tool is not used";
     case "task.assigned":
-      return `${event.taskId} goes to ${who("developer", event.agent)}`;
+      return `${event.taskId === ONE_TASK ? "The job" : event.taskId} goes to ${who("developer", event.agent)}`;
     case "task.completed":
-      return `${event.taskId} is in place`;
+      return `${event.taskId === ONE_TASK ? "The change" : event.taskId} is in place`;
     case "rework.requested": {
       const work = workWords(event.taskId);
       return `${work.charAt(0).toUpperCase()}${work.slice(1)} is sent back by the ${event.source === "trial" ? "harness, which tried it" : event.source === "tests" ? "tests" : "reviewer"}`;
     }
     case "trial.ran":
-      return `The harness tries ${event.taskId} at a desk: the tests ${event.exitCode === 0 && !event.timedOut ? "pass" : "fail"}`;
+      return `The harness tries ${workWords(event.taskId)} at a desk: the tests ${event.exitCode === 0 && !event.timedOut ? "pass" : "fail"}`;
     case "update.tried":
       return `The harness runs ${event.file} as QA changed it on the project as it was: ${event.timedOut || event.exitCode === null ? "it comes to no answer" : event.exitCode === 0 ? "it passes there, so it shows nothing new" : "it fails there, as it should"}`;
     case "commit.made":
-      return `The harness records ${event.taskId ?? "the tests"} as a commit`;
+      return `The harness records ${event.taskId === undefined ? "the tests" : workWords(event.taskId)} as a commit`;
     case "branch.added":
       return "You put this run's work on a branch in your folder";
     case "pull_request.opened":
@@ -145,7 +145,10 @@ function describe(event: RunEvent | undefined): string {
       return `Your standing instructions go to ${roleList(event.roles)}`;
     case "team.sized":
       if (event.by === "you") return "The short path, as it was asked for: one developer and a reviewer";
+      if (event.size === "one") return "The harness counts what the change came to: a job for one agent and a reviewer";
       return event.size === "small" ? "The harness sizes the job: small, for one developer and a reviewer" : "The harness sizes the job: one for the whole team";
+    case "handed.over":
+      return `${event.by === "agent" ? "The one agent" : "The harness"} gives the job to the team: ${event.why}`;
     case "plan.made":
       return `The harness makes the plan from the design: ${event.plan.tasks.length === 1 ? "one task" : `${event.plan.tasks.length} tasks`}`;
     case "code.mapped":
@@ -196,6 +199,8 @@ export function anchorOf(event: RunEvent | undefined): string | undefined {
     case "update.tried":
     case "command.ran":
       return "sec-tests";
+    case "handed.over":
+      return "sec-one";
     case "approval.requested":
     case "approval.resolved":
       return "sec-plan";

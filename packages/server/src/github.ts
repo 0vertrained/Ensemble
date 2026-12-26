@@ -169,7 +169,7 @@ const workflowsSay = (files: readonly string[]): string =>
  */
 const FOOTER = [
   "---",
-  "Written by a team of AI agents run by Ensemble, and opened as a draft when the owner of the run pressed for it. No person has reviewed it.",
+  "Written by AI agents run by Ensemble, and opened as a draft when the owner of the run pressed for it. No person has reviewed it.",
   "",
   "So that GitHub reads no mention of a person and no link to an issue in the team's words, an invisible character follows each @ and # here and in the commit messages. Copy a command from the files, not from this text.",
 ].join("\n");

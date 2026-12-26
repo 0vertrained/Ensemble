@@ -5,6 +5,10 @@ name: Benchmark
 # the team never sees. Use it to compare models on the same work before
 # trusting one with a real project.
 #
+# "The team" goes as a run in the app does: one agent has each task first, with
+# a reviewer, and the team has what is too much for one. The report says how
+# many each did.
+#
 # "Who does the work" can give each task to one agent working alone instead,
 # with the same model, tools and budget, or to both, each on a copy of its
 # own: that is the comparison that says whether the team is worth its cost.

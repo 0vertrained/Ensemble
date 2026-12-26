@@ -180,7 +180,7 @@ To have issues start the work instead, choose **When an issue is labelled**, nam
 
 What to know:
 
-- **A run it starts is an ordinary run.** The day's limits apply, the team works on a copy, and the plan waits for you. Nothing is built until you approve it, however the run was started.
+- **A run it starts is an ordinary run.** The day's limits apply, and it works on a copy. A small job is done by one agent and read by a reviewer, and is there for you when you look. A larger one waits for you with its plan, and nothing of it is built until you approve that.
 - **It writes nothing to GitHub.** No comment, no label, no pull request. A repository of yours is only ever read, the way anyone can read a public one. A private repository cannot be watched.
 - **Name whose issues count.** Left empty, only the repository owner's issues are taken. An issue's words become the team's request, so add an account only if you would let that person type into **Start a run**.
 - **One at a time.** An order starts nothing while a run it started is still going or waiting for you, so unanswered plans do not pile up. Its card says when that is why it is waiting.
@@ -278,7 +278,7 @@ Once reviews or checks have come back on the draft:
 
 1. Open the run's page. Under **What came back**, press **Read what came back**. The app asks GitHub for the draft's reviews, its comments and its checks, and writes nothing there.
 2. Tick what the team should answer. The failing checks, and what you and anyone you let write to the repository said, are ticked to begin with. Add anything in your own words in the box under them.
-3. Press **Answer these in a new run**, then **Yes, start it**. The new run starts from the draft's branch as it was read, and its plan waits for you like any other.
+3. Press **Answer these in a new run**, then **Yes, start it**. The new run starts from the draft's branch as it was read. If it is too much for one agent, its plan waits for you.
 4. When it finishes with every check passed, press **Push to the draft**, then yes. Its commits go onto the same branch, and the draft on GitHub shows them.
 
 From the terminal, `/draft` reads what came back and `/answer` starts the run, with what the app ticks to begin with.
@@ -330,14 +330,16 @@ systemctl restart ensemble
 
 No change is then tried before review and developers run no commands: runs work as they did before there were desks. A run that was going when the app restarts is picked up again.
 
-## If every job should go to the whole team
+## If every job should have a plan first
 
-A run's team is sized to its job: the harness counts the architect's design, and a small job goes to one developer, who writes the change and its tests, and a reviewer. The start form can ask for the whole team on any one run. To have the whole team on every run that does not say otherwise, in the droplet's **Recovery Console**, signed in as `root`:
+One agent has each job first, and does a small one without a plan. The start form can ask for a plan first on any one run. To have one on every run that does not say otherwise, in the droplet's **Recovery Console**, signed in as `root`:
 
 ```
-printf 'ENSEMBLE_TEAM=whole\n' >> /etc/ensemble/env
+printf 'ENSEMBLE_TEAM=planned\n' >> /etc/ensemble/env
 systemctl restart ensemble
 ```
+
+The team then plans each job, and is sized to it: the harness counts the architect's design, and a small job goes to one developer, who writes the change and its tests, and a reviewer. `ENSEMBLE_TEAM=whole` puts the whole team on every job instead.
 
 A run that was going when the app restarts is picked up again, and keeps the size it was given.
 

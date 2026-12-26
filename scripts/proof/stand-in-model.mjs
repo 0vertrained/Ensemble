@@ -113,6 +113,21 @@ const change = (printed) => (prompt) =>
         json({ taskId: "T-1", summary: "Print the line the requirements state", files: [], edits: [{ path: "src/cli.js", find: /case "about":\n\s+return "([^"]*)";/.exec(prompt)?.[0] ?? "", replace: `case "about":\n      return "${printed}";` }] })
       : json({ taskId: "T-1", summary: "Add the about command", files: [], edits: [{ path: "src/cli.js", find: '    case "list":\n      return formatList(store.all());', replace: `    case "list":\n      return formatList(store.all());\n    case "about":\n      return "${printed}";` }] });
 
+/** What the prompt of one agent that has a job to itself says, and that of a team's developer does not. */
+const ONE_AGENT = "Use T-0 as the taskId.";
+
+/**
+ * One agent that has the job to itself: the command and its test in one change, once it has read the file. It is a
+ * seat of its own here, `one`, since the artifact it is asked for is the one a developer is asked for too.
+ */
+const one = (prompt) => {
+  if (!prompt.includes("return formatList(store.all());")) return json({ use_tools: [{ tool: "read_file", path: "src/cli.js" }] });
+  return json({ ...JSON.parse(SEATS.change_set(prompt)), taskId: "T-0", summary: "`about` prints one line that names the app.", files: JSON.parse(SEATS.test_suite()).files });
+};
+
+/** One agent that gives whatever it is asked to the team. */
+export const givesItAway = () => json({ hand_over: "It leaves open what the line should say, and the owner has to decide that." });
+
 /** A test file for `about`, which holds the line to what `holds` says of it. */
 const tests = (name, holds) => ({
   files: [
@@ -314,7 +329,9 @@ export function startStandIn({ port = 0, seats = {}, fails = () => false } = {})
   const asked = [];
   const served = [];
   const calls = new Map();
-  const says = { ...SEATS, ...seats };
+  const says = { ...SEATS, one, ...seats };
+  /** Whose lines a prompt is answered with. */
+  const seatOf = (kind, prompt) => (kind === "change_set" && prompt.includes(ONE_AGENT) ? says.one : says[kind]);
   const server = createServer((req, res) => {
     let body = "";
     req.on("data", (chunk) => (body += chunk));
@@ -338,7 +355,7 @@ export function startStandIn({ port = 0, seats = {}, fails = () => false } = {})
           res.writeHead(down === true ? 503 : down, { "content-type": "application/json" }).end(json({ error: { message: `the stand-in's ${name || "service"} is down for this rehearsal` } }));
           return;
         }
-        const seat = says[openAiKind];
+        const seat = seatOf(openAiKind, openAiPrompt);
         asked.push(openAiKind);
         served.push({ name, kind: openAiKind });
         if (seat === undefined) {
@@ -370,7 +387,7 @@ export function startStandIn({ port = 0, seats = {}, fails = () => false } = {})
       const request = JSON.parse(body);
       const prompt = request.messages.map((message) => message.content).join("\n\n");
       const kind = /## Output schema \((\w+)\)/.exec(prompt)?.[1] ?? "";
-      const seat = says[kind];
+      const seat = seatOf(kind, prompt);
       asked.push(kind);
       if (seat === undefined) {
         // A seat nobody wrote lines for. Said as the service would say an error, so the run says why it stopped.

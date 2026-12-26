@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ScriptedProvider, Skills, Wiki, type ModelProvider, type RunEvent, type ScriptedReply } from "@ensemble/core";
 import { COUNT, OUTDATED, TOTAL, UPDATE, eurosScript, runEuros } from "../../core/test/euros.js";
+import { FOR_THE_TEAM, ONE_CHANGE, oneAgentScript, runOnly, runShop, smallShopScript } from "../../core/test/shop.js";
 import { ChatManager, RunManager, runDigest, startUiServer, type ChatEvent, type ChatSummary, type RunSummary, type UiServer } from "../src/index.js";
 
 let server: UiServer | undefined;
@@ -232,6 +233,18 @@ describe("talking with the aide", () => {
     expect(runDigest(small)).toContain("- T-1, by the harness, which tried it: the tests fail with it");
     const judged = { ...at, seq: 4, type: "agent.called", role: "tech_lead", agent: "tech-lead", kind: "defect_report", attempt: 1 } as unknown as RunEvent;
     expect(runDigest([...small, judged])).toContain("The tech lead, and QA if it was needed, were called in once tests the project already had failed.");
+  });
+
+  it("is told of a job that one agent did, and of one that went from it to the team", async () => {
+    const { result } = await runOnly(oneAgentScript());
+    const digest = runDigest(result.events);
+    expect(digest).toContain("## Who did it\nOne agent did the job, and a reviewer read its change. There were no requirements, no plan, and no tester who had not seen the code. The harness counted: its change had 13 lines in 2 files when it landed, tests not counted.");
+    expect(digest).toContain(`## What its author said of it\n${ONE_CHANGE.summary}`);
+    expect(digest).not.toContain("## Plan");
+    const went = runDigest((await runShop(smallShopScript(), undefined, { team: "sized" })).result.events);
+    expect(went).toContain(`## Before the team\nOne agent had the job first, and gave it to the team: ${FOR_THE_TEAM.hand_over}`);
+    expect(went).toContain("## Plan\n- T-1 Discount codes");
+    expect(went).not.toContain("What its author said of it");
   });
 
   it("spends from the same day as the runs, and stops when the day is used up", async () => {

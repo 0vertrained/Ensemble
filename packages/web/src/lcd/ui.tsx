@@ -61,14 +61,17 @@ export interface PanelProps {
   open?: boolean;
   /** The body runs to the panel's edges, for a list whose rows are lit across their whole width. */
   flush?: boolean;
+  /** The page has no use for this part just now, and leaves it out. */
+  gone?: boolean;
   /** Given, the title can take the focus: for when the thing that had it is gone from the page. */
   titleRef?: Ref<HTMLHeadingElement>;
   children?: ReactNode;
 }
 
 /** A bordered part of a screen, with whoever wrote it standing on the rule under its title. */
-export function Panel({ id, title, level = 2, seat, stance = "wait", by, side, unlit = false, fold = false, open = true, flush = false, titleRef, children }: PanelProps): ReactNode {
+export function Panel({ id, title, level = 2, seat, stance = "wait", by, side, unlit = false, fold = false, open = true, flush = false, gone = false, titleRef, children }: PanelProps): ReactNode {
   const own = useId();
+  if (gone) return null;
   const titleId = `${id ?? own}-title`;
   const Heading = `h${level}` as "h1" | "h2" | "h3";
   const head = (

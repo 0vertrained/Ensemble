@@ -40,8 +40,20 @@ describe("a run's first line on the command line", () => {
   it("says who did the work: the team, one agent alone, Aider, or the team without some of its roles", () => {
     expect(line(started())).toBe('RUN    "Add codes" with 2 developers');
     expect(line(started({ alone: true }))).toBe('RUN    "Add codes" with one agent alone');
+    expect(line(started({ first: true }))).toBe('RUN    "Add codes" with one agent first');
     expect(line(started({ developers: 1, harness: "aider" }))).toBe('RUN    "Add codes" with Aider');
     expect(line(started({ without: ["reviewer"] }))).toBe('RUN    "Add codes" with 2 developers, without its code reviewer');
     expect(line(started({ without: ["tech_lead", "qa", "release"] }))).toBe('RUN    "Add codes" with 2 developers, without its tech lead, QA engineer and release engineer');
+  });
+});
+
+describe("who has the job, on the command line", () => {
+  it("says that one agent has it, that it did it, and that it went to the team and why", () => {
+    expect(line(event({ type: "stage.started", stage: "one_agent" }))).toBe("STAGE  one agent");
+    expect(line(event({ type: "team.sized", size: "one", by: "harness", why: "its change had 13 lines in 2 files when it landed, tests not counted" }))).toBe(
+      "TEAM   a job for one agent and a reviewer: its change had 13 lines in 2 files when it landed, tests not counted (counted by the harness)",
+    );
+    expect(line(event({ type: "handed.over", by: "agent", why: "It needs a screen." }))).toBe("TEAM   takes over from the one agent, which says: It needs a screen.");
+    expect(line(event({ type: "handed.over", by: "harness", why: "its reviewer still asked for changes after 3 rounds" }))).toBe("TEAM   takes over from the one agent: its reviewer still asked for changes after 3 rounds");
   });
 });

@@ -251,8 +251,9 @@ function NewRun() {
   const [state, setState] = useState<ServerState | null>(null);
   const [models, setModels] = useState<string[]>([]);
   const [source, setSource] = useState<StartRequest["source"]>("sample");
-  // Who works on the job. Nothing chosen leaves it to the server's own setting, which is a team sized to the job.
-  const [team, setTeam] = useState<NonNullable<StartRequest["team"]>>("sized");
+  // Who works on the job. Until something is chosen, it is what the server does with a run that does not say.
+  const [chosenTeam, setTeam] = useState<StartRequest["team"]>(undefined);
+  const team = chosenTeam ?? state?.team ?? "sized";
   const [values, setValues] = useState({ title: "", body: "", folder: "", repo: "", setup: "", testCommand: "", testDir: "", strong: "", fast: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [failure, setFailure] = useState("");
@@ -332,7 +333,7 @@ function NewRun() {
             ...(values.testCommand.trim() ? { testCommand: values.testCommand.trim() } : source === "sample" ? { testCommand: "node --test" } : {}),
             ...(values.testDir.trim() ? { testDir: values.testDir.trim() } : {}),
             models: { strong: values.strong.trim(), fast: values.fast.trim() },
-            ...(team === "sized" ? {} : { team }),
+            team,
           };
     try {
       // A run that began as one the aide put up is told to its conversation, so that it reads as started there.
@@ -383,6 +384,7 @@ function NewRun() {
     </label>
   );
 
+  const oneFirst = real && team === "sized";
   const teamChoice = (value: NonNullable<StartRequest["team"]>, name: string, hint: string): ReactNode => (
     <label className="choice">
       <input type="radio" name="team" checked={team === value} onChange={() => setTeam(value)} />
@@ -395,9 +397,15 @@ function NewRun() {
 
   return (
     <Shell skip="Skip to the form" form>
-      <Panel level={1} title="Start a run" seat="product-owner" stance="wait" by="The product owner reads your request first.">
+      <Panel
+        level={1}
+        title="Start a run"
+        seat={oneFirst ? "developer-1" : "product-owner"}
+        stance="wait"
+        by={oneFirst ? "One agent has it first. What is too much for one goes to the team." : "The product owner reads your request first."}
+      >
         <p className="prose">
-          The team works on a copy, and the folder you point it at stays as it is while it does. When the run is over you read what it did and decide
+          A run works on a copy, and the folder you point it at stays as it is while it does. When the run is over you read what it did and decide
           what to do with it: a press puts it on a branch of its own in that folder.
         </p>
 
@@ -438,9 +446,10 @@ function NewRun() {
                 <div className="more-in">
                   <fieldset className="fld">
                     <legend>Who works on it?</legend>
-                    {teamChoice("sized", "A team sized to the job", "The harness counts the design. A small job goes to one developer, who writes the change and its tests, and a reviewer who reads both. Anything else goes to the whole team.")}
-                    {teamChoice("whole", "The whole team", "Whatever the size. The tech lead splits the work, and QA writes the tests without seeing the code.")}
-                    {teamChoice("short", "The short path", "One developer and a reviewer, whatever the size. Nobody who has not seen the code writes tests for it.")}
+                    {teamChoice("sized", "One agent first", "A small job is done by one agent, which writes the change and its tests, and a reviewer who reads both. It comes back finished, with no plan to approve. What is too much for one goes to the team, which makes a plan for you to read before any code is written.")}
+                    {teamChoice("planned", "A plan first", "The team writes requirements and a plan, and no code until you approve them. The harness counts the design: a small job then goes to one developer and a reviewer, and any other to the whole team.")}
+                    {teamChoice("whole", "The whole team", "Whatever the size, after a plan. The tech lead splits the work, and QA writes the tests without seeing the code.")}
+                    {teamChoice("short", "The short path", "One developer and a reviewer, whatever the size, after a plan. Nobody who has not seen the code writes tests for it.")}
                   </fieldset>
                   {(source === "folder" || source === "github") && (
                     <>

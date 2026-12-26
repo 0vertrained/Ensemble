@@ -6,7 +6,7 @@ import path from "node:path";
 import { pickRun, wiresOf, wrap } from "../src/monitor/layout.js";
 import { Meter } from "../src/monitor/meter.js";
 import { LOG_CHARS, SEAT_IDS, buildMonitor, firstSeat, headline, logLine, seatOf, wrapLog, type MonitorView } from "../src/monitor/model.js";
-import { smallEvents } from "./small.js";
+import { handedOverEvents, oneAgentEvents, smallEvents } from "./small.js";
 
 async function demoEvents(): Promise<RunEvent[]> {
   const workspace = await Workspace.open(await mkdtemp(path.join(tmpdir(), "ensemble-monitor-")));
@@ -386,11 +386,47 @@ describe("an agent that waits to use a tool, on the monitor", () => {
     // The plan is the design, so it waits where the design came from.
     const waiting = buildMonitor(small.slice(0, small.findIndex((event) => event.type === "approval.requested") + 1));
     expect(seat(waiting, "architect")).toMatchObject({ state: "gate", task: "The plan is ready. Waiting for you to approve it." });
+    // That seat is the one the screen opens on, and not one that nobody sits in.
+    expect(waiting.gate).toBe("architect");
+    expect(firstSeat(waiting)).toBe("architect");
     expect(seat(waiting, "tech-lead").present).toBe(false);
     expect(headline(waiting).text).toBe(headline(buildMonitor(upTo((event) => event.type === "approval.requested"))).text);
     // While its one task is being written, the developer's seat names it.
     const writing = buildMonitor(small.slice(0, small.findIndex((event) => event.type === "agent.called" && event.kind === "change_set") + 1));
     expect(seat(writing, "developer-1")).toMatchObject({ state: "work", task: "Writing T-1: A slug helper.", next: "Harness tries it, then the reviewer reads it" });
+  });
+
+  it("lights two seats for the job of one agent, and every one of the team's once it is theirs", async () => {
+    const lit = (view: MonitorView): string[] => view.seats.filter((one) => one.present).map((one) => one.id);
+    const log = await oneAgentEvents();
+    const until = (which: (event: RunEvent) => boolean) => buildMonitor(log.slice(0, log.findIndex(which) + 1));
+    const writing = until((event) => event.type === "agent.called");
+    expect(lit(writing)).toEqual(["reviewer", "developer-1"]);
+    expect(seat(writing, "developer-1")).toMatchObject({ state: "work", task: "Writing Add a slug helper.", next: "Harness tries it, then the reviewer reads it" });
+    expect(seat(writing, "reviewer")).toMatchObject({ state: "wait", task: "Waiting for the first change." });
+    expect(seat(writing, "product-owner")).toMatchObject({ present: false, task: "Not part of this run." });
+    // The light over it is the one for building.
+    expect(writing.stages).toEqual(["ghost", "ghost", "lit", "ghost"]);
+    const done = buildMonitor(log);
+    expect(lit(done)).toEqual(["reviewer", "developer-1"]);
+    expect(seat(done, "developer-1").task).toBe("Did the job.");
+    expect(seat(done, "reviewer").task).toBe("Passed 1 change.");
+    // Its log names no task: there is one job, and it is all of it.
+    const said = seat(done, "developer-1").log.map((line) => line.t);
+    expect(said).toContain("[fail] change back from review");
+    expect(said).toContain("[ok] change landed");
+    expect(said.join("\n")).not.toContain("T-0");
+
+    const went = await handedOverEvents();
+    const over = buildMonitor(went.slice(0, went.findIndex((event) => event.type === "handed.over") + 1));
+    expect(lit(over)).toEqual(SEAT_IDS);
+    // The two who had it wait for the team's work like everyone else.
+    expect(seat(over, "developer-1")).toMatchObject({ state: "wait", task: "Waiting for a task from the plan.", now: 0 });
+    expect(seat(over, "reviewer")).toMatchObject({ state: "wait", task: "Waiting for the first change.", now: 0 });
+    expect(seat(over, "developer-1").log.at(-1)?.t).toBe("[task] the job goes to the team");
+    const end = buildMonitor(went);
+    expect(seat(end, "developer-1").task).toBe("Landed 1 task.");
+    expect(seat(end, "reviewer").task).toBe("Passed 1 change.");
   });
 
   it("writes what was asked of the map of the code in the agent's log, in the display's short words", () => {

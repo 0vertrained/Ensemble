@@ -4,6 +4,7 @@
  * same function over a live event stream.
  */
 import type { RunEvent, RunStatus, StageName } from "./events.js";
+import { ONE_AGENT_TASK } from "./one-agent.js";
 import type { RoleId } from "./roles.js";
 
 export interface RunView {
@@ -14,7 +15,8 @@ export interface RunView {
   status: RunStatus | "running" | "awaiting_approval";
   reason?: string;
   stages: { stage: StageName; status: "running" | "completed" | "skipped" }[];
-  tasks: Record<string, { agent: string; status: "in_progress" | "done"; reworkRounds: number }>;
+  /** "handed_over" is the job of one agent that went to the team, whose tasks are beside it. */
+  tasks: Record<string, { agent: string; status: "in_progress" | "done" | "handed_over"; reworkRounds: number }>;
   modelCalls: number;
   tokens: number;
   costUsd: number;
@@ -125,6 +127,11 @@ export function projectRun(events: readonly RunEvent[]): RunView {
       case "task.completed": {
         const task = view.tasks[event.taskId];
         if (task) task.status = "done";
+        break;
+      }
+      case "handed.over": {
+        const task = view.tasks[ONE_AGENT_TASK];
+        if (task) task.status = "handed_over";
         break;
       }
       case "rework.requested": {

@@ -389,7 +389,7 @@ describe.skipIf(!hasGitHost)("a pull request from a finished run", () => {
     expect(sent.body).toContain("`node --test` passed");
     expect(sent.body).toContain(`Run id \`${run.id}\``);
     // And whoever reads it on GitHub is told who wrote it.
-    expect(sent.body).toContain("Written by a team of AI agents run by Ensemble, and opened as a draft when the owner of the run pressed for it. No person has reviewed it.");
+    expect(sent.body).toContain("Written by AI agents run by Ensemble, and opened as a draft when the owner of the run pressed for it. No person has reviewed it.");
 
     // It is the last line of the run's log, after the run's end, and says who had it done.
     expect(events.at(-1)).toMatchObject({ type: "pull_request.opened", repo: "rami/app", branch, number: 7, url: "https://github.com/rami/app/pull/7", draft: true, by: "you" });

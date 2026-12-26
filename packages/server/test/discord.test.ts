@@ -370,7 +370,7 @@ describe("the bot on Discord", () => {
     const card = await app.told("**The aide put up a run**");
     expect(card.content).toContain("**Add slugify**\nIt would work on the sample project.");
     expect(card.content).toContain(REQUEST);
-    expect(card.content).toContain("Nothing starts until you press. Its plan will wait for you before any code is written.");
+    expect(card.content).toContain("Nothing starts until you press. If it makes a plan, that waits for you before any code is written. A small job may need none, and comes back finished.");
     expect(card.keys.map((key) => key.label)).toEqual(["Start this run"]);
     await app.told("I put up a run for it.");
     expect(await app.manager.list()).toEqual([]);
@@ -389,7 +389,7 @@ describe("the bot on Discord", () => {
     const run = await until(async () => (await app.manager.list())[0], "the run to start");
     expect(run).toMatchObject({ title: "Add slugify", source: "sample: notes" });
     expect(app.discord.answers.find((answer) => answer.interaction === mine)).toEqual({ interaction: mine, type: 6 });
-    await until(() => card.content.includes("You started it. Its plan will wait for you."), "the card to say it was started");
+    await until(() => card.content.includes("You started it. It comes back finished, or waits for you with its plan first."), "the card to say it was started");
     expect(card.keys).toEqual([]);
     const [chat] = await app.chats.list();
     expect((await app.chats.events(chat?.id ?? "")).find((event) => event.type === "proposal.started")).toMatchObject({ run: run.id, via: "discord" });

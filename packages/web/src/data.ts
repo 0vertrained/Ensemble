@@ -3,7 +3,7 @@
  * the static build there is no server: the runs are recorded ones that were
  * written into the page, and nothing can be started.
  */
-import type { EndCause, RunEvent } from "@ensemble/core";
+import type { EndCause, RunEvent, TeamChoice } from "@ensemble/core";
 
 export type { EndCause };
 
@@ -110,6 +110,8 @@ export interface ServerState {
   samples: string[];
   canRunModels: boolean;
   defaultModel: string;
+  /** Who works on a job of a run that does not say. Absent from a server older than the choice. */
+  team?: TeamChoice;
   /** Where the model key comes from. The key itself never reaches a page, only its last characters. */
   key: { source: "environment" | "saved" | "none"; hint: string; canChange: boolean };
   /** How the commands of a run are kept apart from the machine. */
@@ -395,8 +397,11 @@ export interface StartRequest {
   testCommand?: string;
   testDir?: string;
   models?: { strong?: string; fast?: string };
-  /** Who works on the job: sized to it by the harness, the whole team, or the short path. Left out, the server's own setting holds. */
-  team?: "sized" | "whole" | "short";
+  /**
+   * Who works on the job: one agent first and the team where that is too much for one, the team with a plan first,
+   * the whole team, or the short path. Left out, the server's own setting holds.
+   */
+  team?: TeamChoice;
 }
 
 export interface FileChange {

@@ -437,9 +437,13 @@ const KINDS: Record<string, string> = {
 const kindOf = (kind: unknown): string => KINDS[String(kind)] ?? oneLine(kind).replaceAll("_", " ");
 /** What the log calls QA's change to tests the project had, where a task has its id. */
 const PROJECT_TESTS = "tests";
+/** And the job of one agent that has it to itself. */
+const ONE_AGENT_TASK = "T-0";
 /** A piece of work by the name the log has for it: a task keeps its id, and that change is said in words. */
-const workOf = (id: string): string => (id === PROJECT_TESTS ? "the change to the project's own tests" : oneLine(id));
-const of = (subject: unknown): string => (typeof subject !== "string" || subject === "" ? "" : `${subject === PROJECT_TESTS ? " of" : " for"} ${workOf(subject)}`);
+const workOf = (id: string): string => (id === PROJECT_TESTS ? "the change to the project's own tests" : id === ONE_AGENT_TASK ? "the change" : oneLine(id));
+const of = (subject: unknown): string => (typeof subject !== "string" || subject === "" ? "" : `${subject === PROJECT_TESTS || subject === ONE_AGENT_TASK ? " of" : " for"} ${workOf(subject)}`);
+/** What an agent is writing, or has handed in. The change of one agent that has the job to itself is all there is of it. */
+const pieceOf = (event: { kind: string; subject?: string }): string => (event.kind === "change_set" && event.subject === ONE_AGENT_TASK ? "the change" : `${kindOf(event.kind)}${of(event.subject)}`);
 /** What a plan or a finished run did to tests the project had, for the line that says so. */
 const testFiles = (n: number): string => plural(n, "test file");
 
@@ -496,15 +500,15 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     case "run.resumed":
       return { text: `Picked up again${event.by === "restart" ? ", after the app restarted" : ""}.` };
     case "stage.started":
-      return { text: `Stage: ${event.stage}`, loud: true };
+      return { text: event.stage === "one_agent" ? "One agent has the job first, and a reviewer reads what it does" : `Stage: ${event.stage}`, loud: true };
     case "stage.skipped":
       return { text: `Stage: ${event.stage}, skipped. ${oneLine(event.reason)}` };
     case "agent.called":
-      return { text: `  ${event.agent} is writing ${kindOf(event.kind)}${of(event.subject)}${event.attempt > 1 ? ` (attempt ${event.attempt})` : ""}` };
+      return { text: `  ${event.agent} is writing ${pieceOf(event)}${event.attempt > 1 ? ` (attempt ${event.attempt})` : ""}` };
     case "artifact.rejected":
       return { text: `  ${event.agent}'s reply was turned down: ${clip(oneLine(event.errors[0] ?? "it did not fit"), 160)}` };
     case "artifact.accepted":
-      return { text: `  ${event.agent} handed in ${kindOf(event.kind)}${of(event.subject)}` };
+      return { text: `  ${event.agent} handed in ${pieceOf(event)}` };
     case "model.switched":
       return { text: `  ${event.agent}'s call moved from ${oneLine(event.from)} to ${oneLine(event.to)}` };
     case "tool.used":
@@ -514,9 +518,9 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     case "tool.answered":
       return { text: `  ${event.allowed ? "Allowed" : "Not allowed"} by ${oneLine(event.by)}${fromWhere(event.via)}.` };
     case "task.assigned":
-      return { text: `  ${event.taskId} goes to ${event.agent}` };
+      return { text: `  ${event.taskId === ONE_AGENT_TASK ? "the job" : event.taskId} goes to ${event.agent}` };
     case "task.completed":
-      return { text: `  ${event.taskId} is done` };
+      return { text: `  ${workOf(event.taskId)} is done` };
     case "gate.evaluated":
       return { text: `  ${event.gate.replaceAll("_", " ")}${of(event.subject)}: ${event.passed ? "passed" : "did not pass"}${event.passed ? "" : `. ${clip(oneLine(event.detail), 200)}`}` };
     case "rework.requested":
@@ -529,7 +533,7 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     }
     case "trial.ran":
       return {
-        text: `  the harness tried ${event.taskId} at a desk: ${clip(oneLine(event.command), 60)} ${event.exitCode === 0 && !event.timedOut ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}${event.before === "failed" ? ", and was failing before it" : ""}, ${(event.durationMs / 1000).toFixed(1)} s${(event.asBefore ?? []).length > 0 ? `, with ${clip((event.asBefore ?? []).map(oneLine).join(", "), 100)} as before the run` : ""}${(event.leftOut ?? []).length > 0 ? `, without ${clip((event.leftOut ?? []).map(oneLine).join(", "), 100)}, which waits for another task` : ""}${(event.unfinished ?? []).length > 0 ? `, and ${clip((event.unfinished ?? []).map(oneLine).join(", "), 100)} waits for another task` : ""}`,
+        text: `  the harness tried ${workOf(event.taskId)} at a desk: ${clip(oneLine(event.command), 60)} ${event.exitCode === 0 && !event.timedOut ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}${event.before === "failed" ? ", and was failing before it" : ""}, ${(event.durationMs / 1000).toFixed(1)} s${(event.asBefore ?? []).length > 0 ? `, with ${clip((event.asBefore ?? []).map(oneLine).join(", "), 100)} as before the run` : ""}${(event.leftOut ?? []).length > 0 ? `, without ${clip((event.leftOut ?? []).map(oneLine).join(", "), 100)}, which waits for another task` : ""}${(event.unfinished ?? []).length > 0 ? `, and ${clip((event.unfinished ?? []).map(oneLine).join(", "), 100)} waits for another task` : ""}`,
       };
     case "update.tried":
       // Nothing else has been changed there, so a test that holds the change fails. That is what is hoped for.
@@ -569,10 +573,14 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
       };
     case "roles.instructed":
       return { text: `  your standing instructions went to ${roleNames(Object.keys(event.roles))}` };
+    case "handed.over":
+      return { text: `The job goes to the team: ${event.by === "agent" ? "the one agent says " : ""}${clip(oneLine(event.why), 200)}`, loud: true };
     case "team.sized":
       return {
         text:
-          event.size === "small"
+          event.size === "one"
+            ? `  a job for one agent and a reviewer: ${clip(oneLine(event.why), 160)}`
+            : event.size === "small"
             ? `  a small job, for one developer and a reviewer: ${event.by === "you" ? "the short path was asked for" : clip(oneLine(event.why), 160)}`
             : `  a job for the whole team: ${clip(oneLine(event.why), 160)}`,
       };
@@ -619,8 +627,12 @@ export function readRun(events: readonly RunEvent[]): {
   title: string;
   body: string;
   plan?: PlanTask[];
-  /** Who works on the job, where the team is sized to it. */
-  team?: { size: "small" | "whole"; by: "harness" | "you"; why: string };
+  /** One agent has the job first, or has done it. Absent once the job is the team's. */
+  one?: "working" | "done";
+  /** Why the one agent's job went to the team, where it did. */
+  wentToTheTeam?: string;
+  /** Who worked on the job, or works on it. */
+  team?: { size: "one" | "small" | "whole"; by: "harness" | "you"; why: string };
   planWaits: boolean;
   asks: { id: string; agent: string; server: string; tool: string; arguments: string }[];
   /** What the request asks for that the team said it has no way to do, each with the reason. */
@@ -634,7 +646,9 @@ export function readRun(events: readonly RunEvent[]): {
   let title = "";
   let body = "";
   let plan: PlanTask[] | undefined;
-  let team: { size: "small" | "whole"; by: "harness" | "you"; why: string } | undefined;
+  let one: "working" | "done" | undefined;
+  let wentToTheTeam: string | undefined;
+  let team: { size: "one" | "small" | "whole"; by: "harness" | "you"; why: string } | undefined;
   let planWaits = false;
   let cannotDo: { asked: string; why: string }[] = [];
   let outdated: { file: string; tests: string[]; criterion: string; why: string }[] = [];
@@ -645,6 +659,10 @@ export function readRun(events: readonly RunEvent[]): {
       title = event.request.title;
       body = event.request.body;
       without = event.without ?? [];
+      if (event.first === true) one = "working";
+    } else if (event.type === "handed.over") {
+      one = undefined;
+      wentToTheTeam = event.why;
     } else if (event.type === "artifact.accepted" && event.kind === "prd") {
       // A model wrote these, and a log can hold anything: only what has the shape is kept.
       const said = (event.artifact as { cannotDo?: unknown } | null)?.cannotDo;
@@ -661,8 +679,10 @@ export function readRun(events: readonly RunEvent[]): {
       const tasks = (event.artifact as { tasks?: unknown }).tasks;
       if (Array.isArray(tasks)) plan = tasks as PlanTask[];
     } else if (event.type === "plan.made") plan = event.plan.tasks;
-    else if (event.type === "team.sized") team = { size: event.size, by: event.by, why: event.why };
-    else if (event.type === "approval.requested") planWaits = true;
+    else if (event.type === "team.sized") {
+      team = { size: event.size, by: event.by, why: event.why };
+      if (event.size === "one") one = "done";
+    } else if (event.type === "approval.requested") planWaits = true;
     else if (event.type === "approval.resolved" || event.type === "run.finished") planWaits = false;
     else if (event.type === "tool.asked") asks.set(event.ask, { id: event.ask, agent: event.agent, server: event.server, tool: event.tool, arguments: event.arguments });
     else if (event.type === "tool.answered") asks.delete(event.ask);
@@ -671,7 +691,7 @@ export function readRun(events: readonly RunEvent[]): {
   const last = events.at(-1);
   // On a team without QA nobody changes them, unless the job is small and its developer does.
   if (without.includes("qa") && team?.size !== "small") outdated = [];
-  return { title, body, ...(plan === undefined ? {} : { plan }), ...(team === undefined ? {} : { team }), planWaits, asks: [...asks.values()], cannotDo, outdated, without, ...(last === undefined ? {} : { last }) };
+  return { title, body, ...(plan === undefined ? {} : { plan }), ...(one === undefined ? {} : { one }), ...(wentToTheTeam === undefined ? {} : { wentToTheTeam }), ...(team === undefined ? {} : { team }), planWaits, asks: [...asks.values()], cannotDo, outdated, without, ...(last === undefined ? {} : { last }) };
 }
 
 /** Where a person gave an answer, when that was not the app itself. */
@@ -1021,7 +1041,9 @@ export class Terminal {
     this.say(`${state === "NEEDS YOU" ? this.paint.invert(state) : this.paint.bold(state)}  ${this.paint.dim(`${oneLine(run.source)}, started ${ago(run.startedAt, (this.options.now ?? (() => new Date()))())}${run.by === undefined ? "" : `, by the standing order "${oneLine(run.by)}"`}`)}`);
     this.note(`${plural(run.modelCalls, "model call")}, ${run.tokens.toLocaleString("en-US")} tokens.`);
     const stages = events.flatMap((event) => (event.type === "stage.started" ? [event.stage as string] : []));
-    if (stages.length > 0) this.note(`Stages so far: ${[...new Set(stages)].join(", ")}.`);
+    if (stages.length > 0) this.note(`Stages so far: ${[...new Set(stages)].map((stage) => stage.replaceAll("_", " ")).join(", ")}.`);
+    if (read.team?.size === "one") this.note(`One agent did it and a reviewer read it: ${clip(oneLine(read.team.why), 200)}.`);
+    if (read.wentToTheTeam !== undefined) this.note(`One agent had it first, and it went to the team: ${clip(oneLine(read.wentToTheTeam), 300)}`);
     if (run.reason !== undefined && !run.live) this.say(wrap(`It stopped: ${oneLine(run.reason)}`, this.width));
     if (run.live && read.planWaits) this.loud("Its plan waits for you. /plan reads it.");
     for (const ask of run.live ? read.asks : []) this.loud(`${ask.agent} asks to use ${oneLine(ask.tool)} on ${oneLine(ask.server)}. /asks shows what would be sent.`);
@@ -1051,7 +1073,17 @@ export class Terminal {
   private async plan(given: string | undefined): Promise<void> {
     const run = await this.pick(given);
     const read = readRun(await this.eventsOf(run.id));
-    if (read.plan === undefined) return this.note(`"${clip(oneLine(run.title), 60)}" has no plan yet.`);
+    if (read.plan === undefined) {
+      const why =
+        read.one === "done"
+          ? "was done by one agent, with no plan. /run says what came of it."
+          : read.one === undefined
+            ? "has no plan yet."
+            : run.live
+              ? "is with one agent, and has no plan. It gets one if the job goes to the team."
+              : "was with one agent when it stopped, and has no plan.";
+      return this.note(`"${clip(oneLine(run.title), 60)}" ${why}`);
+    }
     if (this.options.json === true) {
       const beside = { ...(read.cannotDo.length > 0 ? { cannotDo: read.cannotDo } : {}), ...(read.outdated.length > 0 ? { outdated: read.outdated } : {}) };
       return this.say(JSON.stringify(Object.keys(beside).length > 0 ? { ...beside, tasks: read.plan } : read.plan, null, 2));
@@ -1161,7 +1193,7 @@ export class Terminal {
     const run = await this.post<RunSummary>(`/api/chats/${proposal.chat}/proposals/${proposal.id}/start`);
     this.proposal = undefined;
     this.told.set(run.id, standing(run));
-    this.say(`Started "${clip(oneLine(run.title), 60)}". Its plan will wait for you. /watch follows it.`);
+    this.say(`Started "${clip(oneLine(run.title), 60)}". It comes back finished, or waits for you with its plan first. /watch follows it.`);
   }
 
   private async stop(given: string | undefined): Promise<void> {
@@ -1347,11 +1379,11 @@ export class Terminal {
     const picked = view.picks.said.length + view.picks.failing.length;
     if (picked === 0 && note === "") throw new ApiError(400, "Nothing is marked picked. Give a note that says what should change, or pick on the run's page.");
     const what = picked === 0 ? "your note alone" : `the ${plural(picked, "thing")} /draft marks picked${note === "" ? "" : ", with your note"}`;
-    const question = `Start a run on github.com/${oneLine(view.reading.repo)} that answers ${what}, from the branch of pull request ${view.reading.number} as it was read? Its plan waits for your approval like any other, and nothing goes to GitHub until you push its work.`;
+    const question = `Start a run on github.com/${oneLine(view.reading.repo)} that answers ${what}, from the branch of pull request ${view.reading.number} as it was read? It comes back finished, or waits for you with its plan first, and nothing goes to GitHub until you push its work.`;
     if (!(await this.confirm(question))) return this.note("No run was started.");
     const next = await this.post<RunSummary>(`/api/runs/${run.id}/pull-request/answer`, { ...view.picks, note });
     this.told.set(next.id, standing(next));
-    this.say(wrap(`Started "${clip(oneLine(next.title), 60)}". /watch follows it, and /plan reads its plan when it waits for you.`, this.width));
+    this.say(wrap(`Started "${clip(oneLine(next.title), 60)}". /watch follows it, and /plan reads its plan if one waits for you.`, this.width));
   }
 
   /**

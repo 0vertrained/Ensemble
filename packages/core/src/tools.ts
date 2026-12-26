@@ -8,11 +8,11 @@
  */
 import { z } from "zod";
 import { isSafeRelativePath } from "./artifacts.js";
-import { isMapped, symbolLine, type CodeMap } from "./codemap.js";
+import { isMapped, outlineOf, symbolLine, type CodeMap } from "./codemap.js";
 import type { Capability } from "./roles.js";
 import { webAddress, type Web } from "./web.js";
 import type { Wiki } from "./wiki.js";
-import { isSensitivePath, type Workspace } from "./workspace.js";
+import { isSensitivePath, type TextRead, type Workspace } from "./workspace.js";
 
 /** Most requests one reply may carry. */
 export const MAX_REQUESTS_PER_LOOKUP = 4;
@@ -143,6 +143,11 @@ export interface RepoToolsOptions {
    * and which passages answer a question. Whatever it is told comes only from files it may read.
    */
   map?: CodeMap | undefined;
+  /**
+   * What this agent has changed and has not landed: each such file as it left it, or null for one it took away. It
+   * is shown these as they are, or it would change its own work without seeing it.
+   */
+  own?: ReadonlyMap<string, string | null>;
 }
 
 const fail = (output: string): ToolResult => ({ ok: false, output });
@@ -224,8 +229,16 @@ export class RepoTools implements ToolBox {
     return this.options.hidden?.(path);
   }
 
+  /** A file as this agent has it. */
+  private async text(path: string): Promise<TextRead> {
+    const own = this.options.own?.get(path);
+    return own === undefined ? this.workspace.readText(path) : own === null ? { skipped: "missing" } : { text: own };
+  }
+
   private async under(dir: string | undefined): Promise<string[]> {
-    const all = await this.workspace.list(20_000);
+    const { own } = this.options;
+    const there = await this.workspace.list(20_000);
+    const all = own === undefined || own.size === 0 ? there : [...new Set([...there, ...own.keys()])].filter((path) => own.get(path) !== null).sort();
     return dir === undefined ? all : all.filter((p) => p.startsWith(`${dir}/`));
   }
 
@@ -262,7 +275,7 @@ export class RepoTools implements ToolBox {
     if (path === undefined || path === null) return fail(`${rawPath} is not a path inside the repository`);
     const blocked = this.blocked(path);
     if (blocked !== undefined) return fail(blocked);
-    const read = await this.workspace.readText(path);
+    const read = await this.text(path);
     if ("skipped" in read) {
       if (read.skipped === "missing") return fail(`${path} does not exist. Use list_files to see what does.`);
       return fail(read.skipped === "binary" ? `${path} is a binary file` : `${path} is too large to show`);
@@ -305,7 +318,7 @@ export class RepoTools implements ToolBox {
 
     for (const path of await this.under(dir)) {
       if (this.blocked(path) !== undefined) continue;
-      const read = await this.workspace.readText(path);
+      const read = await this.text(path);
       if ("skipped" in read) continue;
       if (!(caseSensitive ? read.text : read.text.toLowerCase()).includes(needle)) continue;
       filesWithMatches += 1;
@@ -339,7 +352,9 @@ export class RepoTools implements ToolBox {
     if (path === undefined || path === null) return fail(`${rawPath} is not a path inside the repository`);
     const blocked = this.blocked(path);
     if (blocked !== undefined) return fail(blocked);
-    const found = await map.outline(path);
+    const own = this.options.own?.get(path);
+    if (own === null) return fail(`${path} does not exist. Use list_files to see what does.`);
+    const found = own === undefined ? await map.outline(path) : { symbols: outlineOf(path, own), lines: own.split("\n").length };
     if (found === undefined) {
       const there = await this.workspace.stat(path);
       if (there === undefined) return fail(`${path} does not exist. Use list_files to see what does.`);

@@ -9,6 +9,8 @@ import type { ArtifactKind } from "./artifacts.js";
 import type { RoleId } from "./roles.js";
 
 export type StageName =
+  /** One agent has the job to itself, before anything of a team's is asked for. */
+  | "one_agent"
   | "requirements"
   | "architecture"
   | "design"
@@ -67,6 +69,8 @@ export type EventBody =
       trial?: boolean;
       /** One agent did the work alone, as the baseline the team is measured against. Absent from a team's run. */
       alone?: true;
+      /** One agent has the job first, and the team takes over what is too much for one. Absent where the team has it from the start. */
+      first?: true;
       /** Roles left off the team, to measure what each is worth. Absent from a run with the whole team. */
       without?: RoleId[];
       /** Another harness did the work, with the team's model and budget, to measure the team against it. Absent from a run of the app's own. */
@@ -299,12 +303,18 @@ export type EventBody =
    */
   | { type: "roles.instructed"; roles: Partial<Record<RoleId, string>> }
   /**
-   * Who works on this job, decided once the design is in. A small job goes to one developer, who writes the
-   * change and its tests, and a reviewer who reads both: the tech lead, the designer and QA sit it out. Any
-   * other goes to the whole team. `by` is the harness when it counted the design to decide, and "you" when
-   * whoever started the run chose. No model decides it.
+   * Who worked on this job, or works on it. "one" is one agent and a reviewer, with no requirements, design or
+   * plan: said once, when its change has landed, with how much that came to then. The other two are decided once a design is
+   * in. A small job goes to one developer, who writes the change and its tests, and a reviewer who reads both:
+   * the tech lead, the designer and QA sit it out. Any other goes to the whole team. `by` is the harness when it
+   * counted to decide, and "you" when whoever started the run chose. No model decides it.
    */
-  | { type: "team.sized"; size: "small" | "whole"; by: "harness" | "you"; why: string }
+  | { type: "team.sized"; size: "one" | "small" | "whole"; by: "harness" | "you"; why: string }
+  /**
+   * The one agent that had the job first gave it to the team, or the harness did because its change came to more
+   * than a small job or did not get through. Nothing of it had landed, so the team starts from the project as it was.
+   */
+  | { type: "handed.over"; by: "agent" | "harness"; why: string }
   /**
    * The plan of a small job, which no role wrote: one task, made by the harness from the design. A job this
    * small is not split, so there is nothing for a tech lead to decide.

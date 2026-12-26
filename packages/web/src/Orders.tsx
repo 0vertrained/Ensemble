@@ -229,8 +229,8 @@ export function OrdersHome(): ReactNode {
         Standing orders
       </h1>
       <p className="lead">
-        Requests that start by themselves: at set times, or when an issue is given a label. Each one starts a run the way your own press does. The team works on a
-        copy, today's limits hold, and its plan waits for you before any code is written.
+        Requests that start by themselves: at set times, or when an issue is given a label. Each one starts a run the way your own press does. It works on a copy, and
+        today's limits hold. What has a plan waits for you with it before any code is written. A small job may have none, and is there finished when you look.
       </p>
       <div className="keys end">
         {full ? (

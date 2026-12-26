@@ -291,6 +291,8 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
       samples: manager.samples,
       canRunModels: options.access?.canRun ?? false,
       defaultModel: options.defaultModel ?? "",
+      // Who works on a job where whoever starts it does not say. The start form begins with it.
+      team: manager.team,
       key: { source: options.access?.keySource ?? "none", hint: options.access?.keyHint ?? "", canChange: options.access !== undefined && options.access.keySource !== "environment" },
       sandbox: { isolated: sandbox.kind !== "none", refuses: sandbox.kind === "none" && sandbox.refuses, detail: describeSandbox(sandbox) },
       usage: await manager.usage(),

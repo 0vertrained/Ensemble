@@ -66,7 +66,7 @@ describe("standing instructions for a role", () => {
     const { result, provider } = await runShop(smallShopScript(), undefined, { team: "sized" }, { instructions: { qa: TESTER, developer: DEVELOPER } });
     expect(result.reason).toBeUndefined();
     expect(result.status).toBe("succeeded");
-    const developer = provider.requests.find((request) => request.role === "developer");
+    const developer = provider.requests.find((request) => request.subject === "T-1" && request.role === "developer");
     expect(developer?.system).toContain(DEVELOPER);
     expect(developer?.prompt).toContain(`## Standing instructions for tests, from the person running this team\nThey are written for whoever writes this team's tests, which on this job is you. Follow them in the tests you write.\n${TESTER}`);
     // QA is not on a small job, and the instructions for it reached nobody else.

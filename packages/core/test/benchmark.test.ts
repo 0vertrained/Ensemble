@@ -17,7 +17,7 @@ import {
   type ScriptedReply,
   type TeamConfigInput,
 } from "../src/index.js";
-import { CART, CART_TEST, shopScript, smallShopScript } from "./shop.js";
+import { CART, CART_TEST, oneAgentScript, shopScript, smallShopScript } from "./shop.js";
 
 /** The whole change in one change set, its tests included, as one agent alone sends it. */
 const alone = (): ScriptedReply => structuredClone(smallShopScript()["change_set:T-1"]?.[0]) as ScriptedReply;
@@ -327,6 +327,39 @@ describe("the benchmark", () => {
     expect(said).toContain("Who       the team, then the team without its reviewer, each on a fresh copy of each task");
     expect(said).toContain(`(0 points of runs solved, \u2212${-fewer}% tokens, against the team)`);
     expect(said).toContain("    the team without its reviewer  SOLVED  2/2 checks, run succeeded");
+  });
+
+  it("goes as a run does in the app, one agent first, and says who did how many of the jobs", async () => {
+    const { report } = await run(oneAgentScript(), { team: "sized" });
+    expect(report.tasks[0]).toMatchObject({ solved: true, status: "succeeded", modelCalls: 3, size: "one" });
+    expect(summarizeBenchmark(report)).toContain("Jobs      1 done by one agent and a reviewer\n");
+    expect(summarizeBenchmark(report)).toContain("SOLVED  discount: 2/2 checks, run succeeded, 3 calls, ");
+    expect(summarizeBenchmark(report)).toMatch(/ 0 rework round\(s\), by one agent and a reviewer$/m);
+    // One that goes to the team is counted by who of the team did it. Where nobody sized the job, nothing is said.
+    const { tasks } = await fixture();
+    const went = await runBenchmark({
+      tasks,
+      provider: new ScriptedProvider({ ...smallShopScript(), change_set: [alone()] }),
+      config: { models: { fast: "small", strong: "large" }, team: "sized" },
+      crews: ["team", "alone"],
+    });
+    expect(went.tasks.map((task) => task.size)).toEqual(["small", undefined]);
+    expect(summarizeBenchmark(went)).toMatch(/^ +1 done by one developer of the team and a reviewer$/m);
+    expect(summarizeBenchmark((await run()).report)).not.toContain("Jobs");
+  });
+
+  it("gives no job to one agent first where it is to say what a role is worth", async () => {
+    const { tasks } = await fixture();
+    const logs: MemoryEventStore[] = [];
+    const report = await runBenchmark({
+      tasks,
+      provider: new ScriptedProvider(shopScript()),
+      config: { models: { fast: "small", strong: "large" }, team: "sized", trial: false, commands: false },
+      crews: ["team", "without-reviewer"],
+      storeFor: () => logs[logs.push(new MemoryEventStore()) - 1] as MemoryEventStore,
+    });
+    expect(report.tasks.map((task) => task.solved)).toEqual([true, true]);
+    for (const log of logs) expect(log.read().some((event) => event.type === "agent.called" && event.subject === "T-0")).toBe(false);
   });
 
   it("does each task as many times as it is asked, each on a fresh copy, and says how often each was solved", async () => {

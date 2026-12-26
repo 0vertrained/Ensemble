@@ -4,7 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildDocument, cannotDo, inkOf, statusLine } from "../src/model/document.js";
-import { smallEvents } from "./small.js";
+import { handedOverEvents, oneAgentEvents, smallEvents } from "./small.js";
 
 async function demoEvents(): Promise<RunEvent[]> {
   const workspace = await Workspace.open(await mkdtemp(path.join(tmpdir(), "ensemble-doc-")));
@@ -208,6 +208,48 @@ describe("the case file built from a run's events", () => {
     const waiting = buildDocument(small.slice(0, small.findIndex((event) => event.type === "approval.requested") + 1));
     expect(waiting).toMatchObject({ status: "awaiting_approval", planBy: "harness", team: { size: "small" } });
     expect(waiting.tasks).toHaveLength(1);
+  });
+
+  it("keeps the work of one agent that has the job to itself, and says whose it was", async () => {
+    // A team that has the job from the start says nothing of one agent.
+    expect(buildDocument(events)).not.toHaveProperty("one");
+    const log = await oneAgentEvents();
+    const until = (which: (event: RunEvent) => boolean) => buildDocument(log.slice(0, log.findIndex(which) + 1));
+    const done = buildDocument(log);
+    expect(done.team).toEqual({ size: "one", by: "harness", why: "its change had 2 lines in one file when it landed, tests not counted" });
+    expect(done.one).toMatchObject({ state: "done", task: { title: "Add a slug helper", description: "slugify turns a title into a URL slug.", state: "landed", ink: "d1", files: ["src/slug.mjs", "test/slug.test.mjs"] } });
+    // Both drafts are there, the first with what its reviewer said, and each with what the harness found when it tried it.
+    expect(done.one?.task.drafts.map((draft) => [draft.n, draft.verdict, draft.sentBackBy, draft.trial?.passed])).toEqual([[1, "sent_back", "reviewer", true], [2, "approved", undefined, true]]);
+    expect(done.one?.task.drafts[0]?.findings.map((finding) => finding.comment)).toEqual(["Say what a slug is."]);
+    // There is nothing of a team's: no requirements, no plan, no tasks, and no stage of theirs that ran.
+    expect(done.prd).toBeUndefined();
+    expect(done.tasks).toEqual([]);
+    expect(done.approval).toEqual({ state: "none" });
+    expect(done.stages).toMatchObject({ requirements: "pending", planning: "pending", implementation: "pending", verification: "done", release: "pending" });
+    expect(Object.keys(done.stages)).not.toContain("one_agent");
+    expect(done.members.map((member) => member.ink)).toEqual(["d1", "rv"]);
+    expect(statusLine(done)).toBe("Finished. Every check passed.");
+
+    // While it goes, the page says who is at what.
+    expect(until((event) => event.type === "agent.called").one).toMatchObject({ state: "working", task: { state: "writing" } });
+    expect(statusLine(until((event) => event.type === "agent.called"))).toBe("Dev A is writing the change.");
+    const trying = until((event) => event.type === "artifact.accepted" && event.kind === "change_set");
+    expect(trying.one?.task.state).toBe("in_trial");
+    expect(statusLine(trying)).toBe("The harness is trying the change on a copy of the project.");
+    expect(statusLine(until((event) => event.type === "agent.called" && event.kind === "review"))).toBe("Reviewer is writing a review of the change.");
+    expect(until((event) => event.type === "rework.requested").one?.task.state).toBe("reworking");
+  });
+
+  it("says why the job of one agent went to the team, and keeps what it wrote apart from the team's work", async () => {
+    const log = await handedOverEvents();
+    const doc = buildDocument(log);
+    expect(doc.one).toMatchObject({ state: "team", by: "harness", why: "its reviewer still asked for changes after 2 rounds" });
+    expect(doc.one?.task.drafts).toHaveLength(2);
+    // None of it landed: the files that did are the team's, and so is the task they belong to.
+    expect(doc.one?.task.state).not.toBe("landed");
+    expect(doc.tasks.map((task) => [task.id, task.state, task.drafts.length])).toEqual([["T-1", "landed", 1]]);
+    expect(doc.team).toMatchObject({ size: "small", by: "harness" });
+    expect(doc.approval).toMatchObject({ state: "signed" });
   });
 
   it("keeps each time a model gave way to a backup, with whose call it was and what the service said", () => {

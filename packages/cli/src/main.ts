@@ -12,6 +12,7 @@ import {
   ROLES,
   ScriptedProvider,
   Skills,
+  TEAM_CHOICES,
   TOOL_ENV,
   Wiki,
   Workspace,
@@ -28,11 +29,13 @@ import {
   crewsFrom,
   fetchSource,
   inSession,
+  isTeamChoice,
   loadBenchmark,
   machineOf,
   projectRun,
   readJsonl,
   readWorkspace,
+  resolveConfig,
   runBenchmark,
   runReviewerCheck,
   runTeam,
@@ -71,10 +74,16 @@ const USAGE = `ensemble <command>
           --no-install                         Do not install the project first
           --test-timeout <seconds>             Time limit for one test run (default: 120)
           --developers <n>                     Parallel developers (default: 2)
-          --team <sized|whole|short>           Who works on it (default: sized to the job)
+          --team <planned|sized|whole|short>   Who works on it. planned: the team, with a plan you read
+                                               first. sized: one agent and a reviewer, who write to the
+                                               folder without asking, and the team where that is too much
+                                               for one. whole: all of the team, always. short: one
+                                               developer and a reviewer, always, after a plan
+                                               (default: planned, and with --yes sized)
           --data <path>                        The app's folder, for what you tell each role (default: the app's)
           --max-calls <n>, --max-tokens <n>    Budget for the run
-          --yes                                Approve the plan without asking
+          --yes                                Do not ask before writing to the folder: a small job is
+                                               one agent's, and a plan is approved as it is
           --verbose                            Print each rejected reply
         Models (each flag also has an environment variable):
           --model <name>           Every role                ENSEMBLE_MODEL (default: ${DEFAULT_MODEL})
@@ -108,7 +117,8 @@ const USAGE = `ensemble <command>
         gives it to the team and then to the team without each role in turn
         (without-tech_lead, without-reviewer, without-qa, without-security,
         without-release, which can also be named one by one), to see what
-        each role is worth; it is clearest with --team whole. --who aider
+        each role is worth: no job goes to one agent first then, and it is
+        clearest with --team whole. --who aider
         gives each task to Aider, the open-source pair programmer, with the
         model that writes the team's code and the same budget: Aider must
         be installed, or named by ENSEMBLE_AIDER, and its test command runs
@@ -350,7 +360,7 @@ async function sandboxCommand(): Promise<number> {
 /** Who works on a job, as it is written on the command line. */
 function teamFlag(value: string | undefined): TeamConfigInput["team"] {
   if (value === undefined) return undefined;
-  if (value !== "sized" && value !== "whole" && value !== "short") throw new Error('--team is "sized", "whole" or "short"');
+  if (!isTeamChoice(value)) throw new Error(`--team is ${TEAM_CHOICES.map((one) => `"${one}"`).join(" or ")}`);
   return value;
 }
 
@@ -399,7 +409,10 @@ async function run(argv: string[]): Promise<number> {
   if (maxCalls !== undefined) config.budget = { ...config.budget, maxModelCalls: maxCalls };
   const maxTokens = positiveInt(values["max-tokens"], "--max-tokens");
   if (maxTokens !== undefined) config.budget = { ...config.budget, maxTokens };
-  const team = teamFlag(values.team);
+  // This command works in the folder itself, and not on a copy. Whoever does not say --yes is asked before anything
+  // is written there, and one agent that has a job first has no plan to ask about. So it goes first here only on a
+  // word of whoever types the command, --yes or --team sized, and not because the machine is set to it.
+  const team = teamFlag(values.team) ?? (!values.yes && resolveConfig().team === "sized" ? "planned" : undefined);
   if (team !== undefined) config.team = team;
 
   const body = values["body-file"] ? await readFile(path.resolve(values["body-file"]), "utf8") : (values.body ?? "");

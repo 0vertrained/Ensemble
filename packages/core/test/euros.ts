@@ -1,5 +1,6 @@
 import { ScriptedProvider, runTeam, type RunEvent, type RunOptions, type RunResult, type ScriptedReply, type TeamConfigInput, type Workspace } from "../src/index.js";
 import { approveAll, tempWorkspace } from "./helpers.js";
+import { FOR_THE_TEAM } from "./shop.js";
 
 /**
  * A shop whose cart adds up cents, with tests that say so. The request wants the total in euros, as text, so
@@ -137,11 +138,15 @@ export function eurosScript(outdated: unknown[] = [OUTDATED]): Record<string, Sc
   };
 }
 
-/** The same as a small job: one developer writes the change and its tests, the one that is out of date among them. */
+/**
+ * The same as a small job: one developer writes the change and its tests, the one that is out of date among them.
+ * Where the team is sized to the job one agent has it first, and gives this one to the team.
+ */
 export function smallEurosScript(more: Record<string, unknown> = {}): Record<string, ScriptedReply[]> {
   const whole = eurosScript();
   const design = (whole["architecture"] ?? []).at(-1) as Record<string, unknown>;
   return {
+    "change_set:T-0": [FOR_THE_TEAM],
     prd: whole["prd"] ?? [],
     architecture: [(whole["architecture"] ?? [])[0] as ScriptedReply, { ...design, ...more }],
     "change_set:T-1": [

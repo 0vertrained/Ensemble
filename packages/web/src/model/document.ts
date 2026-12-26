@@ -229,8 +229,13 @@ export interface RunDocument {
   codeMap?: { files: number; symbols: number; partial: boolean };
   /** What the person running the team told each role for every job, as this run was given it. */
   instructed?: Partial<Record<string, string>>;
-  /** Who works on this job, where the team is sized to it: a small job goes to one developer and a reviewer. */
-  team?: { size: "small" | "whole"; by: "harness" | "you"; why: string };
+  /**
+   * One agent has this job, or had it first: its work, kept as a task's is. It is at it, or has done it, or the job
+   * went to the team, because the agent said so or the harness did, and why.
+   */
+  one?: { state: "working" | "done" | "team"; by?: "agent" | "harness"; why?: string; task: TaskView };
+  /** Who worked on this job, or works on it: one agent and a reviewer, one developer of a team and a reviewer, or the whole team. */
+  team?: { size: "one" | "small" | "whole"; by: "harness" | "you"; why: string };
   /** Who made the plan: the tech lead, or on a small job the harness, from the design. */
   planBy?: "harness";
   /** Each time the run was picked up after it had stopped. */
@@ -330,10 +335,16 @@ const KIND_WORDS: Record<string, string> = {
 };
 /** What the log calls QA's change to the tests the project already had, where a task has its id. */
 export const PROJECT_TESTS = "tests";
+/** What the log calls the job of one agent that has it to itself, where a task has its id. The tasks of a plan are numbered from one. */
+export const ONE_TASK = "T-0";
 /** A piece of work by the name the log has for it, in words: a task keeps its id. */
-export const workWords = (id: string): string => (id === PROJECT_TESTS ? "the change to the project's own tests" : id);
+export const workWords = (id: string): string => (id === PROJECT_TESTS ? "the change to the project's own tests" : id === ONE_TASK ? "the change" : id);
 export const kindWords = (kind: string, subject?: string): string =>
-  subject === PROJECT_TESTS ? `${KIND_WORDS[kind] ?? kind} of ${workWords(subject)}` : `${KIND_WORDS[kind] ?? kind}${subject === undefined ? "" : ` for ${subject}`}`;
+  subject === ONE_TASK && kind === "change_set"
+    ? workWords(subject)
+    : subject === PROJECT_TESTS || subject === ONE_TASK
+      ? `${KIND_WORDS[kind] ?? kind} of ${workWords(subject)}`
+      : `${KIND_WORDS[kind] ?? kind}${subject === undefined ? "" : ` for ${subject}`}`;
 
 export function buildDocument(events: readonly RunEvent[]): RunDocument {
   const doc: RunDocument = {
@@ -361,7 +372,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
   };
   const seen = new Set<Ink>();
   const inFlight = new Map<string, { agent: string; ink: Ink; kind: string; subject?: string }>();
-  const task = (id: string | undefined): TaskView | undefined => doc.tasks.find((t) => t.id === id);
+  const task = (id: string | undefined): TaskView | undefined => (id === ONE_TASK ? doc.one?.task : doc.tasks.find((t) => t.id === id));
   /** The change to the project's own tests that is being worked on, or a new one where the last is over. */
   const update = (seq: number): TestUpdate => {
     const last = doc.updates.at(-1);
@@ -382,17 +393,24 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         doc.startedAt = event.at;
         if (typeof event.by === "string" && event.by !== "") doc.by = event.by;
         if (event.alone === true) doc.alone = true;
+        if (event.first === true) {
+          doc.one = {
+            state: "working",
+            task: { id: ONE_TASK, title: event.request.title, description: event.request.body, files: [], dependsOn: [], criteria: [], ink: "d1", state: "waiting", drafts: [], reopened: [] },
+          };
+        }
         if (event.without !== undefined && event.without.length > 0) doc.without = [...event.without];
         if (event.harness === "aider") doc.harness = "aider";
         if (event.limits) doc.limits = event.limits;
         if (event.models) doc.models = event.models;
         if (event.trial === true) doc.trials = true;
         break;
+      // The turn of one agent is no stage of a team's, and is shown by its work.
       case "stage.started":
-        doc.stages[event.stage as StageKey] = "running";
+        if (event.stage !== "one_agent") doc.stages[event.stage] = "running";
         break;
       case "stage.completed":
-        doc.stages[event.stage as StageKey] = "done";
+        if (event.stage !== "one_agent") doc.stages[event.stage] = "done";
         break;
       case "stage.skipped":
         doc.stages[event.stage as StageKey] = "skipped";
@@ -463,6 +481,9 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
               deletes: (a["deletes"] ?? []) as string[],
               findings: [],
             });
+            // No plan says which files are one agent's to change: they are the ones it has changed.
+            const latest = t.drafts.at(-1);
+            if (t.id === ONE_TASK && latest !== undefined) t.files = [...new Set([...t.files, ...latest.files.map((file) => file.path), ...latest.edits.map((edit) => edit.path), ...latest.deletes])];
             // The harness tries a draft before a reviewer reads it, where the run tries drafts at all.
             t.state = doc.trials === true ? "in_trial" : "in_review";
           }
@@ -569,7 +590,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
       }
       case "files.written": {
         const touched = [...event.paths, ...(event.removed ?? [])];
-        for (const t of doc.tasks) {
+        for (const t of [...doc.tasks, ...(doc.one?.state === "working" || doc.one?.state === "done" ? [doc.one.task] : [])]) {
           if (t.agent === event.agent && (t.state === "in_review" || t.state === "in_trial") && touched.some((p) => t.files.includes(p))) t.state = "landed";
         }
         const one = doc.updates.at(-1);
@@ -630,6 +651,10 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         break;
       case "team.sized":
         doc.team = { size: event.size, by: event.by, why: event.why };
+        if (event.size === "one" && doc.one !== undefined) doc.one.state = "done";
+        break;
+      case "handed.over":
+        if (doc.one !== undefined) doc.one = { ...doc.one, state: "team", by: event.by, why: event.why };
         break;
       case "roles.instructed":
         doc.instructed = { ...event.roles };
@@ -751,6 +776,7 @@ export function statusLine(doc: RunDocument): string {
     return `${who} is writing ${kindWords(busy.kind, busy.subject)}${others > 0 ? `, and ${others} more ${others === 1 ? "is" : "are"} at work` : ""}.`;
   }
   if (doc.updates.at(-1)?.state === "in_trial") return "The harness is trying the changed tests on the project as it was.";
+  if (doc.one?.state === "working" && doc.one.task.state === "in_trial") return "The harness is trying the change on a copy of the project.";
   if (doc.stages.verification === "running") return "The harness is running the tests.";
   return "Working.";
 }

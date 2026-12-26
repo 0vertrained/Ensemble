@@ -256,6 +256,9 @@ function identity(body: EventBody): string | undefined {
     case "plan.made":
       // Once a run. A run that is continued keeps the size it was given, and makes the same plan from the same design.
       return body.type;
+    case "handed.over":
+      // Once a run. A job that went to the team is the team's for as long as the run goes on.
+      return body.type;
     case "code.mapped":
       // Once a run: what the map held when the team began. The map itself follows the files as they change.
       return body.type;
@@ -285,7 +288,11 @@ export class Replay {
   /** Every path the run has written, or was about to. */
   readonly touched = new Set<string>();
   /** The size the team was given for this job, when the log says. */
-  sized: "small" | "whole" | undefined;
+  sized: "one" | "small" | "whole" | undefined;
+  /** Whether one agent had the job first when the run began. */
+  first = false;
+  /** Whether that agent's turn ended with the job going to the team. */
+  handedOver = false;
   /** What the person running the team told each role, as the run was given it when it began. */
   instructed: Partial<Record<RoleId, string>> = {};
   /** True when the design was finished: a job is sized before that, so one the log does not size went to the whole team. */
@@ -347,8 +354,14 @@ export class Replay {
         case "task.assigned":
           this.assigned.set(event.taskId, event.agent);
           break;
+        case "run.started":
+          this.first = event.first === true;
+          break;
         case "team.sized":
           this.sized = event.size;
+          break;
+        case "handed.over":
+          this.handedOver = true;
           break;
         case "roles.instructed":
           this.instructed = event.roles;

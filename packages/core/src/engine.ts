@@ -11,7 +11,7 @@
  * instead of spinning.
  */
 import { randomUUID } from "node:crypto";
-import { AgentRunner, cleanNote, type ContextSection, type Found, type PermitHandler } from "./agent.js";
+import { AgentRunner, cleanNote, HandedOver, type ContextSection, type Found, type PermitHandler } from "./agent.js";
 import type {
   Architecture,
   ArtifactKind,
@@ -38,6 +38,7 @@ import {
   lined,
   listed,
   named,
+  oneAgentReviewCall,
   PROJECT_TESTS,
   renderFiles,
   requirementSections,
@@ -59,6 +60,7 @@ import { MemoryEventStore, Recorder, type EndCause, type EventBody, type EventSt
 import { CodeMap } from "./codemap.js";
 import { filesNamedIn, isCode, missingTests, nameInFile, onlyTakesAway, renderTestFile, switchedOff, testsIn, testsTouched } from "./outdated.js";
 import { calledAfter, nearestTests, sentencesOf, showNearest, testsMeant, type ShownTests } from "./nearest.js";
+import { HAND_OVER, ONE_AGENT_FRAMING, ONE_AGENT_LOOKS, ONE_AGENT_TASK, oneAgentInstructions, sizeOf, SMALL_LINES } from "./one-agent.js";
 import { computeWaves, planProblems } from "./plan.js";
 import type { Embedder } from "./retrieval.js";
 import { isTestPath, whereTestsGo, type Origin, type PassedOver } from "./project.js";
@@ -71,6 +73,11 @@ import { can, cleanInstructions, ROLES, teamOf, type Capability, type ModelTier,
 import { CommandTools, readAtOnce, RepoTools, Toolkit, WikiLookup, type ToolBox } from "./tools.js";
 import type { Wiki } from "./wiki.js";
 import { TEXT_BYTES, isSensitivePath, type CommandResult, type Workspace } from "./workspace.js";
+
+/** Who works on a job. What each stands for is said at the setting itself. */
+export const TEAM_CHOICES = ["sized", "planned", "whole", "short"] as const;
+export type TeamChoice = (typeof TEAM_CHOICES)[number];
+export const isTeamChoice = (said: unknown): said is TeamChoice => (TEAM_CHOICES as readonly unknown[]).includes(said);
 
 export interface TeamConfig {
   /** How many developer agents work in parallel. */
@@ -125,11 +132,13 @@ export interface TeamConfig {
    */
   codeMap: boolean;
   /**
-   * Who works on a job. "sized" lets the harness decide from the design: a small job goes to one developer,
-   * who writes the change and its tests, and a reviewer, and any other to the whole team. "whole" is the whole
-   * team whatever the job, and "short" the short path whatever the job.
+   * Who works on a job. "sized" gives it to one agent first, whose change a reviewer reads, with no requirements
+   * or plan before it. What is too much for one goes to the team, and the harness decides from its design who of
+   * them works on it: one developer, who writes the change and its tests, and a reviewer, or everybody. "planned"
+   * is the same without the one agent, so that every job has a plan its owner reads before any code is written.
+   * So have the other two: "whole" is the whole team whatever the job, and "short" one developer and a reviewer.
    */
-  team: "sized" | "whole" | "short";
+  team: TeamChoice;
   /**
    * Roles left off the team, to measure what each is worth: a benchmark runs the same tasks with and without
    * one. Without the tech lead the design is one task, and a failing test goes back to its developer with
@@ -193,12 +202,12 @@ const desksByDefault = (): boolean => (process.env["ENSEMBLE_DESKS"] ?? "").trim
 const mapByDefault = (): boolean => (process.env["ENSEMBLE_MAP"] ?? "").trim().toLowerCase() !== "off";
 
 /**
- * Who works on a job when a run's own configuration does not say: the team is sized to the job, unless the
- * machine is set to ENSEMBLE_TEAM=whole, which sends every job to the whole team, or to short.
+ * Who works on a job when a run's own configuration does not say: whoever its size calls for, one agent first,
+ * unless the machine is set to something else, as with ENSEMBLE_TEAM=whole, which sends every job to the whole team.
  */
-const teamByDefault = (): TeamConfig["team"] => {
+const teamByDefault = (): TeamChoice => {
   const set = (process.env["ENSEMBLE_TEAM"] ?? "").trim().toLowerCase();
-  return set === "whole" || set === "short" ? set : "sized";
+  return isTeamChoice(set) ? set : "sized";
 };
 
 /** The files a design changes, each once: what its components hold and what its contracts are for. Its tests are apart. */
@@ -443,6 +452,20 @@ interface ChangedTests {
   off: string[];
 }
 
+/** What one agent has done on a job it has to itself. */
+interface OwnWork {
+  /** Each file it has changed, as it left it, or null for one it took away. */
+  now: Map<string, string | null>;
+  /** What those of them held that were there before. */
+  before: Map<string, string>;
+  /** What it said of its latest change. */
+  summary?: string;
+  /** What it has been asked about once. */
+  asked: Set<string>;
+  /** The files it has put into the project. Absent until something of it has landed. */
+  landed?: ReadonlySet<string>;
+}
+
 /** How far the work is that the test files a run brought up to date were changed for. */
 interface Stand {
   /** Files that nothing has been done about yet. */
@@ -640,6 +663,8 @@ class TeamRun {
   private wikiTools: ToolBox | undefined;
   /** What each role is handed from outside the project, asked for once a run. */
   private readonly outside = new Map<RoleId, readonly ToolBox[]>();
+  /** Whether one agent did this job, with no requirements, design or plan of a team's. */
+  private one = false;
   /** What the person running the team tells each role for every job. */
   private readonly instructions: RoleInstructions;
 
@@ -720,6 +745,7 @@ class TeamRun {
         models: { ...this.config.models, roles: this.config.roleModels },
         ...(this.options.startedBy === undefined ? {} : { by: this.options.startedBy }),
         ...(this.config.trial ? { trial: true } : {}),
+        ...(this.oneFirst ? { first: true } : {}),
         ...(this.config.without.length === 0 ? {} : { without: [...this.config.without] }),
       });
       if (Object.keys(this.instructions).length > 0) this.recorder.emit({ type: "roles.instructed", roles: this.instructions });
@@ -796,10 +822,10 @@ class TeamRun {
     if (this.prd) result.prd = this.prd;
     if (this.architecture) result.architecture = this.architecture;
     if (this.design) result.design = this.design;
-    if (this.plan) result.plan = this.plan;
+    if (this.plan && !this.one) result.plan = this.plan;
     if (this.testReport) result.testReport = this.testReport;
     if (this.releaseNote) {
-      result.releaseNote = this.releaseNote;
+      if (!this.one) result.releaseNote = this.releaseNote;
       if (status === "succeeded") result.pullRequest = this.pullRequest(this.releaseNote, await this.changedTests());
     }
     return result;
@@ -887,6 +913,9 @@ class TeamRun {
     await this.firstBuild();
     await this.mapCode();
     await this.consult();
+    // A run that stopped between the two still says that the one agent's turn is over.
+    if (this.replay?.handedOver === true) this.emit({ type: "stage.completed", stage: "one_agent" });
+    if (this.oneFirst && (await this.oneAgent())) return;
     await this.stage("requirements", () => this.requirements());
     await this.stage("architecture", async () => {
       await this.architect();
@@ -907,6 +936,16 @@ class TeamRun {
     else await this.stage("security", () => this.securityReview());
     if (this.lacks("release")) this.emit({ type: "stage.skipped", stage: "release", reason: "this team has no release engineer" });
     else await this.stage("release", () => this.release());
+  }
+
+  /**
+   * Whether one agent has this job first. A run that is continued goes as it began: one that began with a team has
+   * no turn for one agent, and one whose agent handed the job over does not give it back. A team that was put
+   * together by hand, to see what a role is worth, has the job from the start.
+   */
+  private get oneFirst(): boolean {
+    if (this.replay !== undefined) return this.replay.first && !this.replay.handedOver;
+    return this.config.team === "sized" && this.config.without.length === 0;
   }
 
   /** Whether a role was left off this team. */
@@ -1097,6 +1136,273 @@ class TeamRun {
     const counted = `its design changes ${files === 1 ? "one file" : `${files} files`} and names ${tests === 1 ? "one test file" : `${tests} test files`} to prove it`;
     const why = choice === "short" ? "the short path was asked for" : small ? counted : against.join(", and ");
     this.emit({ type: "team.sized", size: small ? "small" : "whole", by: choice === "short" ? "you" : "harness", why });
+  }
+
+  /**
+   * One agent has the job to itself. Its change is tried and reviewed like any other, and lands when both are
+   * content with it. Gives back true when the job is done, and false when it goes to the team: because the agent
+   * said so, or its change came to more than a small job does, or it did not get through. Nothing of it has landed
+   * then, so the team starts from the project as it was, and is told nothing of what was tried.
+   */
+  private async oneAgent(): Promise<boolean> {
+    const { title, body } = this.options.request;
+    const agent = "developer-1";
+    const task: Task = { id: ONE_AGENT_TASK, title, description: body.trim() === "" ? title : body, files: [], dependsOn: [], criteria: [] };
+    this.plan = { tasks: [task] };
+    this.developerOf.set(task.id, agent);
+    const own: OwnWork = { now: new Map(), before: new Map(), asked: new Set() };
+    let handedOver = false;
+    await this.stage("one_agent", async () => {
+      this.emit({ type: "task.assigned", taskId: task.id, agent });
+      try {
+        await this.oneAgentWork(task, agent, own);
+      } catch (error) {
+        // An agent that has used up its attempts has not come to a change. Another may. Whatever else ended its
+        // turn, such as a budget that is spent, would end the team's as well.
+        const stuck = error instanceof RunStopped && error.why?.kind === "attempts" && error.why.agent === agent;
+        if (own.landed !== undefined || !(error instanceof HandedOver || stuck)) throw error;
+        handedOver = true;
+        this.emit({ type: "handed.over", by: error instanceof HandedOver ? error.by : "harness", why: error instanceof HandedOver ? error.message : "it did not come to a change the harness could take" });
+        return;
+      }
+      this.emit({ type: "task.completed", taskId: task.id, agent });
+      const { lines, files } = sizeOf(this.must(this.approved.get(task.id)), own.before, (path) => isTestPath(this.tests, path));
+      this.emit({ type: "team.sized", size: "one", by: "harness", why: `its change had ${lines === 1 ? "one line" : `${lines} lines`} in ${files === 1 ? "one file" : `${files} files`} when it landed, tests not counted` });
+    });
+    if (handedOver) {
+      this.plan = undefined;
+      this.developerOf.delete(task.id);
+      return false;
+    }
+    this.one = true;
+    await this.stage("verification", () => this.oneAgentVerify(task, agent, own));
+    const change = this.must(this.approved.get(task.id));
+    // Nobody wrote a note for it, so what is said of it is the request's own title, its author's account, and the files.
+    this.releaseNote = {
+      title,
+      summary: change.summary,
+      changes: [
+        ...change.files.map((file) => `${file.path}${own.before.has(file.path) ? "" : " (new)"}`),
+        ...(change.deletes ?? []).filter((path) => own.before.has(path)).map((path) => `${path} (removed)`),
+      ],
+      risks: [],
+    };
+    return true;
+  }
+
+  /**
+   * One agent's work on a job it has to itself, up to a change that has landed. `failed` is what the project's
+   * tests printed, where a change of its own has landed and they do not pass with it.
+   */
+  private async oneAgentWork(task: Task, agent: string, own: OwnWork, failed?: string): Promise<void> {
+    const { title, body } = this.options.request;
+    const isTest = (path: string): boolean => isTestPath(this.tests, path);
+    const soFar = (): Change => {
+      const deletes = [...own.now].flatMap(([path, content]) => (content === null ? [path] : []));
+      return { taskId: task.id, summary: own.summary ?? "", files: [...own.now].flatMap(([path, content]) => (content === null ? [] : [{ path, content }])), ...(deletes.length === 0 ? {} : { deletes }) };
+    };
+    const commands = this.commandsFor(task, soFar);
+    // What the person running the team tells the roles that this job has nobody for is for whoever does their work.
+    const theirs = teamOf(1).flatMap(({ role }) => (role === "developer" || role === "reviewer" || this.instructions[role] === undefined ? [] : [{ role, said: this.instructions[role] as string }]));
+    const forSecurity = theirs.find((one) => one.role === "security");
+    let fromReview: string[] = [];
+    const earlierFindings: string[][] = [];
+    let fromTrial: Trial | undefined;
+    let tried: Change | undefined;
+    let reviewRound = 0;
+    let trialRound = 0;
+    try {
+      for (;;) {
+        const context: ContextSection[] = [this.requestSection(), ...this.projectRules, ...this.wikiPages, await this.repoSection(), ...(await this.mapSection(`${title}\n${body}`))];
+        if (theirs.length > 0) {
+          context.push({
+            title: "Standing instructions for others on the team, from the person running it",
+            body: `Nobody else works on this job, so follow them in the part of it that they are about.\n\n${theirs.map((one) => `For the ${ROLES[one.role].title}:\n${one.said}`).join("\n\n")}`,
+          });
+        }
+        if (own.now.size > 0) context.push({ title: "Your change so far", body: renderChange(soFar().files, own.before, soFar().deletes ?? []), untrusted: true });
+        if (failed !== undefined) context.push({ title: "What happened when the harness ran the tests on your change", body: failed, untrusted: true });
+        if (fromReview.length > 0) context.push({ title: "What the reviewer asked for", body: fromReview.map((r) => `- ${r}`).join("\n"), untrusted: true });
+        if (fromTrial !== undefined) {
+          context.push({
+            title: "What happened when the harness tried your change",
+            body:
+              `${trialSaid(fromTrial, this.config.testCommand)}\nChange your work so that they pass.` +
+              `${commands === undefined ? "" : " You can run the command yourself at your desk, which holds your change, to see more."} ` +
+              `If what fails is not your change's doing, send it again as it is and say so in its summary.\n\n` +
+              `What the tests printed, from the end:\n${fromTrial.outputTail.trimEnd().slice(-TRIAL_OUTPUT_CHARS)}`,
+            untrusted: true,
+          });
+        }
+        // What the files a change names hold now, as its author left them: what its edits are held against.
+        let base = new Map<string, string>();
+        const namedIn = (c: ChangeSet): string[] => [...new Set([...[...c.files, ...c.edits].map((one) => one.path), ...c.deletes])];
+        const readBase = async (paths: readonly string[]): Promise<void> => {
+          base = new Map();
+          for (const path of paths) {
+            const mine = own.now.get(path);
+            const is = mine === undefined ? await this.workspace.read(path) : mine;
+            if (is !== null) base.set(path, is);
+          }
+        };
+        const looks = this.startFiles.length === 0 && own.now.size === 0 ? undefined : new RepoTools(this.workspace, { own: own.now, map: this.codeMap });
+        const submitted = await this.agents.produce({
+          role: "developer",
+          agent,
+          kind: "change_set",
+          subject: task.id,
+          framing: ONE_AGENT_FRAMING,
+          lookups: this.config.limits.lookups * ONE_AGENT_LOOKS,
+          ...(own.landed === undefined ? { handOver: HAND_OVER } : {}),
+          instructions:
+            oneAgentInstructions({
+              again: own.now.size > 0,
+              tests: whereTestsGo(this.tests),
+              testStyle: this.projectTests().length > 0 ? "" : this.config.testStyle,
+              testCommand: this.config.testCommand,
+              commands: commands !== undefined,
+              trial: this.config.trial,
+            }) + this.wikiNote(),
+          context,
+          validate: async (c) => {
+            const twice = c.files.map((file) => file.path).filter((path, at, all) => all.indexOf(path) !== at);
+            const problems = [
+              ...(c.taskId === task.id ? [] : [`taskId must be ${task.id}`]),
+              ...[...new Set(twice)].map((path) => `${path} appears twice in files`),
+              ...this.pathProblems(namedIn(c), "both"),
+            ];
+            if (problems.length > 0) return problems;
+            await readBase(namedIn(c));
+            const resolved = resolveChange(c, base);
+            return resolved.ok ? [] : resolved.problems;
+          },
+          // Put to it once: these checks read text, and can be wrong about it.
+          insist: (c) => {
+            const resolved = resolveChange(c, base);
+            if (!resolved.ok) return [];
+            const files = new Map([...own.now].flatMap(([path, content]) => (content === null ? [] : [[path, content] as const])));
+            for (const file of resolved.change.files) files.set(file.path, file.content);
+            for (const path of resolved.change.deletes ?? []) files.delete(path);
+            const tests = [...files].filter(([path]) => isTest(path)).map(([, content]) => ({ content }));
+            const once = (what: string, said: readonly string[]): readonly string[] => (said.length === 0 || own.asked.has(what) ? [] : (own.asked.add(what), said));
+            // A test file that its own change made says nothing about what was there before.
+            const wasThere = new Map([...[...base].filter(([path]) => !own.now.has(path)), ...own.before]);
+            return [
+              ...(tests.length > 0 || ![...files.keys(), ...(resolved.change.deletes ?? [])].some(isCode)
+                ? []
+                : once("tests", [
+                    `Nothing in your change is a test. Add tests ${whereTestsGo(this.tests)} that prove what the request asks for and fail without your change. If there is nothing in it a test could hold, send the same change again and say so in its summary.`,
+                  ])),
+              ...(tests.length === 0 ? [] : once("values", unprovenValues([{ id: "The request", statement: `${title}\n${body}` }], tests))),
+              ...this.testsAltered([...wasThere.keys()].filter(isTest), wasThere, files, own.asked),
+            ];
+          },
+          ...this.kit("developer", looks, commands),
+        });
+        await readBase(namedIn(submitted));
+        const resolved = resolveChange(submitted, base);
+        if (!resolved.ok) throw new Error(`a change passed validation but could not be applied: ${resolved.problems.join("; ")}`);
+        for (const path of namedIn(submitted)) {
+          if (own.now.has(path)) continue;
+          const was = await this.workspace.read(path);
+          if (was !== null) own.before.set(path, was);
+        }
+        for (const file of resolved.change.files) own.now.set(file.path, file.content);
+        for (const path of resolved.change.deletes ?? []) {
+          // A file it made and took away again is no part of its change, unless it is in the project by now.
+          if (own.before.has(path) || own.landed?.has(path) === true) own.now.set(path, null);
+          else own.now.delete(path);
+        }
+        own.summary = resolved.change.summary;
+        const change = soFar();
+        const { lines, files } = sizeOf(change, own.before, isTest);
+        if (own.landed === undefined && lines > SMALL_LINES) throw new HandedOver(`its change came to ${lines} lines in ${files === 1 ? "one file" : `${files} files`}, tests not counted, and a job for one agent has ${SMALL_LINES} at most`, "harness");
+
+        const trial = await this.tryChange(task, agent, change);
+        // The desk holds what was tried last. Where nothing was, the next one is to hold this.
+        if (trial === undefined) await this.clearDesk(task.id);
+        const failedIt = trial !== undefined && !trial.passed && (trial.before === "passed" || failed !== undefined);
+        // One who has seen what the tests said and sends the same change again stands by it, and its reviewer judges.
+        const standsBy = fromTrial !== undefined && tried !== undefined && sameWork(tried, change);
+        if (trial !== undefined && failedIt && (!standsBy || trial.sentBack === true)) {
+          if (trialRound < this.config.limits.trialRounds) {
+            trialRound += 1;
+            fromTrial = trial;
+            fromReview = [];
+            tried = change;
+            this.emit({
+              type: "rework.requested",
+              taskId: task.id,
+              source: "trial",
+              round: trialRound,
+              reasons: [trial.before === "passed" ? "the project's tests passed before the change and fail with it" : "the project's tests still fail with the change"],
+            });
+            continue;
+          }
+          if (own.landed === undefined) throw new HandedOver(`the project's tests still failed with its change after ${trialRound + 1} tries`, "harness");
+        }
+        fromTrial = undefined;
+
+        const lookedUp = this.lookedUpOutside();
+        const review = await this.agents.produce({
+          ...oneAgentReviewCall({ title, body }, task.id, change, change.files.map((file) => file.path).filter(isTest), {
+            inRepository: this.tools !== undefined,
+            before: own.before,
+            ...(failed === undefined ? {} : { reopenedFor: [failed] }),
+            earlierFindings,
+            ...(trial === undefined
+              ? {}
+              : {
+                  trial: {
+                    said: `${trialSaid(trial, this.config.testCommand)}${failedIt && standsBy ? " Its author was shown this and sent the same change again, which says that what fails is not its doing. Judge whether that is so." : ""}`,
+                    ...(trial.passed ? {} : { output: trial.outputTail.trimEnd().slice(-TRIAL_OUTPUT_CHARS) }),
+                  },
+                }),
+            ...(this.projectRules[0] === undefined ? {} : { rules: this.projectRules[0] }),
+            ...(forSecurity === undefined ? {} : { security: forSecurity.said }),
+            lookedUp: [...lookedUp.searches.map((search) => `searched for "${search.query}"`), ...lookedUp.pages.map((page) => `read ${page}`)],
+          }),
+          ...this.withTools(),
+        });
+        const blocking = this.heed(review, task.id);
+        if (blocking.length === 0) {
+          for (const path of own.now.keys()) if (!this.beforeRun.has(path)) this.beforeRun.set(path, own.before.get(path) ?? null);
+          await this.land("developer", agent, "workspace.write", change.files, {
+            removed: change.deletes ?? [],
+            commit: { message: `${title}\n\n${change.summary}`, taskId: task.id },
+            landed: () => void this.approved.set(task.id, change),
+          });
+          own.landed = new Set([...(own.landed ?? []), ...change.files.map((file) => file.path)]);
+          return;
+        }
+        if (reviewRound >= this.config.limits.reviewRounds) {
+          if (own.landed === undefined) throw new HandedOver(`its reviewer still asked for changes after ${reviewRound + 1} rounds`, "harness");
+          throw new RunStopped("escalated", `the change was still not approved after ${reviewRound} rework round(s)`, { kind: "review", taskId: task.id });
+        }
+        reviewRound += 1;
+        fromReview = blocking;
+        earlierFindings.push(blocking);
+        this.emit({ type: "rework.requested", taskId: task.id, source: "review", round: reviewRound, reasons: blocking });
+      }
+    } finally {
+      await this.clearDesk(task.id);
+    }
+  }
+
+  /** The project's tests, run on what one agent landed. A failure is its own, whether the code is wrong or a test it wrote. */
+  private async oneAgentVerify(task: Task, agent: string, own: OwnWork): Promise<void> {
+    for (let round = 0; ; round++) {
+      const report = await this.runTests();
+      this.emit({ type: "gate.evaluated", gate: "tests", passed: report.passed, detail: report.timedOut ? "timed out" : `exit code ${report.exitCode}` });
+      if (report.passed) break;
+      if (round >= this.config.limits.testRounds) {
+        throw new RunStopped("escalated", `tests were still failing after ${this.config.limits.testRounds} fix round(s)`, { kind: "tests" });
+      }
+      const said = `\`${this.config.testCommand}\` ${report.timedOut ? "ran out of time" : "failed"} on the change as it landed`;
+      this.emit({ type: "rework.requested", taskId: task.id, source: "tests", round: round + 1, reasons: [said] });
+      await this.oneAgentWork(task, agent, own, `${said}. What the tests printed, from the end:\n${report.outputTail.trimEnd().slice(-TRIAL_OUTPUT_CHARS)}`);
+    }
+    this.ownTests = await this.existingFiles([...own.now.keys()].filter((path) => isTestPath(this.tests, path)));
   }
 
   private async stage(stage: StageName, work: () => Promise<void>): Promise<void> {
@@ -2247,17 +2553,19 @@ class TeamRun {
   }
 
   /**
-   * What a small job's developer does to the tests that were there before the run, in the files that are its own,
-   * and that nobody has said are out of date: those it alters or takes away, those it keeps from being run, and
-   * what they share. Each is put to the developer once: it may have had to change, and the reviewer is shown it.
+   * What the author of a small job does to the tests that were there before the run, and that nobody has said are
+   * out of date: those it alters or takes away, those it keeps from being run, and what they share. Each is put to
+   * it once: it may have had to change, and the reviewer is shown it.
    */
   private testsAltered(paths: readonly string[], before: ReadonlyMap<string, string>, now: ReadonlyMap<string, string>, asked: Set<string>): string[] {
+    // One agent with the job to itself has the request to go by, and no criteria.
+    const [unless, says, it] = this.prd === undefined ? ["the request does not contradict. Where it does", "the request says", ""] : ["no acceptance criterion contradicts. Where one does", "the criterion says", " and the criterion"];
     return paths.flatMap((path) => {
       const was = before.get(path);
       if (was === undefined) return [];
       const is = now.get(path);
       const code = isCode(path);
-      const foreseen = (this.must(this.architecture).outdated ?? []).filter((one) => one.file === path).flatMap((one) => one.tests.map((test) => nameInFile(was, test)));
+      const foreseen = (this.architecture?.outdated ?? []).filter((one) => one.file === path).flatMap((one) => one.tests.map((test) => nameInFile(was, test)));
       const once = (found: readonly string[]): string[] => found.filter((one) => !asked.has(`${path}\n${one}`) && asked.add(`${path}\n${one}`) !== undefined);
       const touched = testsTouched(was, is ?? "", code);
       const altered = once(touched.tests.filter((name) => !foreseen.includes(name)));
@@ -2269,14 +2577,14 @@ class TeamRun {
           ? []
           : [
               `your change alters or removes ${listed(altered, 20)} in ${path}. ${altered.length === 1 ? "It was" : "They were"} there before this work, and ${altered.length === 1 ? "says" : "say"} what has to keep working. ` +
-                `Put back as ${altered.length === 1 ? "it was" : "they were"} whatever no acceptance criterion contradicts. Where one does, keep your change, make the test expect what the criterion says, and name the test and the criterion in your summary.`,
+                `Put back as ${altered.length === 1 ? "it was" : "they were"} whatever ${unless}, keep your change, make the test expect what ${says}, and name the test${it} in your summary.`,
             ]),
         ...(off.length === 0 ? [] : [`${path} now has ${lined(off)}, which keeps tests from being run. They were there before this work, and say what has to keep working, which they do only when they are run. Take it out again.`]),
         ...(shared.length === 0
           ? []
           : [
               `your change alters ${code ? `what the tests in ${path} share` : `what ${path} holds, which the project's tests go by`}: ${lined(shared)}. What was there before this work says what has to keep working, as much as the tests do. ` +
-                `Put back whatever no acceptance criterion contradicts. Where one does, keep your change, and name what you changed and the criterion in your summary.`,
+                `Put back whatever ${unless}, keep your change, and name what you changed${it} in your summary.`,
             ]),
       ];
     });
@@ -2354,7 +2662,7 @@ class TeamRun {
    * QA said of its change comes first. What the harness finds changed besides is said whether anyone named it or not.
    */
   private changedTestLines(changed: readonly ChangedTests[]): string[] {
-    const { outdated = [] } = this.must(this.architecture);
+    const { outdated = [] } = this.architecture ?? {};
     return changed.flatMap(({ file, was, removed, tests, shared, off }) => {
       const byQa = this.updated.has(file);
       const said = this.testChanges.filter((one) => one.file === file);
@@ -2769,7 +3077,13 @@ class TeamRun {
       "",
       "## Verification",
       `- \`${this.config.testCommand}\` passed in ${report.durationMs} ms (run by the harness, not reported by an agent)`,
-      ...(this.suite === undefined
+      ...(this.one
+        ? [
+            this.ownTests.length === 0
+              ? "- One agent wrote the change and a reviewer read it. No tests were written for it, and no requirements or plan."
+              : `- One agent wrote the change and its tests (${this.ownTests.map((file) => file.path).join(", ")}), and a reviewer read both. No tester who had not seen the code wrote tests for it, and no requirements or plan were written.`,
+          ]
+        : this.suite === undefined
         ? [
             // Said plainly, since it is what a small job gives up: nobody who had not seen the code wrote its tests.
             this.ownTests.length === 0
@@ -2795,7 +3109,7 @@ class TeamRun {
     }
     // What the tests' author was asked for once and left as it was. It is said here because the tests passing
     // says nothing about it: a test without the value passes whether or not the result has it.
-    const unheld = unheldValues(this.must(this.prd).acceptanceCriteria, this.suite?.files ?? this.ownTests);
+    const unheld = unheldValues(this.prd?.acceptanceCriteria ?? [], this.suite?.files ?? this.ownTests);
     if (unheld.length > 0) {
       lines.push(
         "",
@@ -2807,7 +3121,7 @@ class TeamRun {
     if (note.risks.length > 0) lines.push("", "## Risks", ...note.risks.map((r) => `- ${r}`));
     // What the team said it could not do, in its own words from before the plan was approved. It stands here
     // whatever the release note says, so that no reader takes work that passed its checks for all that was asked.
-    const cannotDo = this.must(this.prd).cannotDo;
+    const cannotDo = this.prd?.cannotDo ?? [];
     if (cannotDo.length > 0) lines.push("", "## Asked for and not done", ...cannotDo.map((one) => `- ${one.asked} (${one.why})`));
     const { searches, pages } = this.lookedUpOutside();
     if (searches.length > 0 || pages.length > 0) {

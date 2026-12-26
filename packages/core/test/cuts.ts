@@ -133,6 +133,8 @@ export const steps = (events: readonly RunEvent[]): string[] =>
           return [`${e.type} ${e.files} ${e.symbols}`];
         case "team.sized":
           return [`${e.type} ${e.size} ${e.by}`];
+        case "handed.over":
+          return [`${e.type} ${e.by} ${e.why}`];
         case "plan.made":
           return [`${e.type} ${e.plan.tasks.map((task) => task.id).join(",")}`];
         case "trial.ran":
@@ -156,6 +158,8 @@ export function lostCalls(events: readonly RunEvent[]): number {
   for (const e of events) {
     if (e.type === "agent.called") open.set(`${e.kind} ${e.subject ?? ""}`, (open.get(`${e.kind} ${e.subject ?? ""}`) ?? 0) + 1);
     if (e.type === "artifact.accepted") open.set(`${e.kind} ${e.subject ?? ""}`, 0);
+    // One agent's turn at a job is over when the job goes to the team, and it is not asked again.
+    if (e.type === "handed.over") open.set("change_set T-0", 0);
   }
   return [...open.values()].reduce((sum, n) => sum + n, 0);
 }

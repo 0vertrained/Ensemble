@@ -196,6 +196,21 @@ describe("what the terminal prints", () => {
     // So does a run Aider did, and a team that a benchmark ran without some of its roles.
     expect(eventLine(event({ type: "run.started", request: { title: "Add codes", body: "" }, developers: 1, harness: "aider" }))?.text).toBe("Started, by Aider: Add codes");
     expect(eventLine(event({ type: "run.started", request: { title: "Add codes", body: "" }, developers: 2, without: ["tech_lead", "qa"] }))?.text).toBe("Started, without the tech lead and the QA engineer: Add codes");
+    // The job of one agent goes by no number: there is one, and it is all of it.
+    expect(eventLine(event({ type: "stage.started", stage: "one_agent" }))).toEqual({ text: "One agent has the job first, and a reviewer reads what it does", loud: true });
+    expect(eventLine(event({ type: "task.assigned", taskId: "T-0", agent: "developer-1" }))?.text).toBe("  the job goes to developer-1");
+    expect(eventLine(event({ type: "agent.called", role: "developer", agent: "developer-1", kind: "change_set", subject: "T-0", attempt: 1 }))?.text).toBe("  developer-1 is writing the change");
+    expect(eventLine(event({ type: "artifact.accepted", role: "reviewer", agent: "reviewer", kind: "review", subject: "T-0", artifact: {} }))?.text).toBe("  reviewer handed in a review of the change");
+    expect(eventLine(event({ type: "trial.ran", taskId: "T-0", agent: "developer-1", round: 1, command: "node --test", exitCode: 0, timedOut: false, durationMs: 900, outputTail: "", before: "passed" }))?.text).toMatch(/^  the harness tried the change at a desk: node --test passed/);
+    expect(eventLine(event({ type: "team.sized", size: "one", by: "harness", why: "its change had 13 lines in 2 files when it landed, tests not counted" }))?.text).toBe("  a job for one agent and a reviewer: its change had 13 lines in 2 files when it landed, tests not counted");
+    // Read off its log, it is with that agent until its change has landed, or until the job goes to the team.
+    const began = event({ type: "run.started", request: { title: "Add codes", body: "" }, developers: 2, first: true });
+    expect(readRun([began])).toMatchObject({ one: "working" });
+    expect(readRun([began, event({ type: "team.sized", size: "one", by: "harness", why: "its change had 13 lines" })])).toMatchObject({ one: "done", team: { size: "one" } });
+    const went = readRun([began, event({ type: "handed.over", by: "agent", why: "it needs a screen" })]);
+    expect(went.one).toBeUndefined();
+    expect(went.wentToTheTeam).toBe("it needs a screen");
+    expect(eventLine(event({ type: "handed.over", by: "agent", why: "It needs\na screen.\u001b[2J" }))).toEqual({ text: "The job goes to the team: the one agent says It needs a screen.", loud: true });
     expect(eventLine(event({ type: "stage.started", stage: "planning" }))).toEqual({ text: "Stage: planning", loud: true });
     expect(eventLine(event({ type: "agent.called", role: "tech_lead", agent: "tech-lead", kind: "task_plan", attempt: 2 }))?.text).toBe("  tech-lead is writing the plan (attempt 2)");
     expect(eventLine(event({ type: "tool.used", role: "developer", agent: "developer-1", tool: "read_file", target: "src/a.js\r\nFAKE LINE", ok: true, chars: 10 }))?.text).toBe("  developer-1 read src/a.js FAKE LINE");
@@ -523,7 +538,7 @@ describe("the terminal app against a running app", () => {
     // Nothing has started. It starts when the person says so, as a run of their own.
     expect(await app.manager.list()).toEqual([]);
     await terminal.line("/start");
-    expect(me.take()).toBe('Started "Add slugify". Its plan will wait for you. /watch follows it.\n');
+    expect(me.take()).toBe('Started "Add slugify". It comes back finished, or waits for you with its plan first. /watch follows it.\n');
     const [run] = await app.manager.list();
     expect(run).toMatchObject({ title: "Add slugify", source: "sample: notes" });
     expect(run).not.toHaveProperty("by");

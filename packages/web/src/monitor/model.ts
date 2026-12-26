@@ -9,7 +9,7 @@
  * seats. A role this run has no use for keeps its seat, unlit.
  */
 import type { RunEvent } from "@ensemble/core";
-import { PROJECT_TESTS } from "../model/document.js";
+import { ONE_TASK, PROJECT_TESTS } from "../model/document.js";
 
 export type AgentState = "work" | "wait" | "gate" | "done" | "paused";
 export type StageLight = "ghost" | "lit" | "alarm";
@@ -104,7 +104,7 @@ export const SEAT_IDS: readonly string[] = SEATS.map((seat) => seat.id);
 const PER_ROW = 5;
 
 const STAGE_OF: Record<string, number> = {
-  requirements: 0, architecture: 0, planning: 0, design: 1, implementation: 2, verification: 3, security: 3, release: 3,
+  one_agent: 2, requirements: 0, architecture: 0, planning: 0, design: 1, implementation: 2, verification: 3, security: 3, release: 3,
 };
 
 const KIND: Record<string, { short: string; doing: string }> = {
@@ -212,6 +212,8 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
   let criteria = 0;
   /** Whether the job was sized as small, for one developer and a reviewer. */
   let small = false;
+  /** Whether one agent has the job to itself, or has done it: nobody but it and the reviewer is on it then. */
+  let one = false;
   /** What QA has handed in: tests of its own, and tests the project had, brought up to date. */
   let suite = false;
   let updated = false;
@@ -221,7 +223,25 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
       case "run.started":
         title = event.request.title;
         limits = event.limits;
+        if (event.first === true) {
+          one = true;
+          titles.set(ONE_TASK, title);
+        }
         break;
+      case "handed.over": {
+        // The team starts from nothing: neither of the two has done anything of its work yet.
+        one = false;
+        titles.delete(ONE_TASK);
+        reviewed.delete(ONE_TASK);
+        for (const seat of ["developer-1", "reviewer"]) {
+          const track = at(seat);
+          Object.assign(track, { asked: false, inTurn: false, calling: false, kind: undefined, subject: undefined, accepted: 0 });
+          track.assigned.clear();
+          track.landed.clear();
+        }
+        say("developer-1", `[task] the job goes to the team`);
+        break;
+      }
       case "stage.started":
         stages.set(event.stage, "running");
         break;
@@ -240,7 +260,7 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
         track.subject = event.subject;
         track.attempt = event.attempt;
         started.set(event.agent, Date.parse(event.at));
-        say(event.agent, `$ write ${KIND[event.kind]?.short ?? event.kind}${event.subject === undefined ? "" : ` ${event.subject}`} #${event.attempt}`);
+        say(event.agent, `$ write ${KIND[event.kind]?.short ?? event.kind}${event.subject === undefined || event.subject === ONE_TASK ? "" : ` ${event.subject}`} #${event.attempt}`);
         if (track.noteWaiting) {
           track.noteWaiting = false;
           say(event.agent, "[ack] your note is in its prompt");
@@ -307,11 +327,11 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
       case "task.assigned":
         owner.set(event.taskId, event.agent);
         at(event.agent).assigned.add(event.taskId);
-        say(event.agent, `[task] ${event.taskId} is yours`);
+        say(event.agent, `[task] ${event.taskId === ONE_TASK ? "the job" : event.taskId} is yours`);
         break;
       case "task.completed":
         at(event.agent).landed.add(event.taskId);
-        say(event.agent, `[ok] ${event.taskId} landed`);
+        say(event.agent, `[ok] ${event.taskId === ONE_TASK ? "change" : event.taskId} landed`);
         break;
       case "rework.requested": {
         if (event.taskId === PROJECT_TESTS) {
@@ -320,7 +340,7 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
         }
         const dev = owner.get(event.taskId);
         // The task stays counted as landed: it is in the copy, and it is being put right there.
-        if (dev !== undefined) say(dev, `[fail] ${event.taskId} back from ${event.source}`);
+        if (dev !== undefined) say(dev, `[fail] ${event.taskId === ONE_TASK ? "change" : event.taskId} back from ${event.source}`);
         break;
       }
       case "files.written":
@@ -331,7 +351,7 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
         // The change to the project's own tests is no task, and the count beside the reviewer is of tasks.
         if (event.gate === "review" && event.passed && event.subject !== undefined && event.subject !== PROJECT_TESTS) reviewed.add(event.subject);
         if (event.gate !== "plan_approval") {
-          say(where, `[gate] ${event.gate}${event.subject === undefined ? "" : ` ${event.subject}`} ${event.passed ? "pass" : "fail"}`);
+          say(where, `[gate] ${event.gate}${event.subject === undefined || event.subject === ONE_TASK ? "" : ` ${event.subject}`} ${event.passed ? "pass" : "fail"}`);
         }
         break;
       }
@@ -417,15 +437,18 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
     if (state === "running" && index !== undefined && !over) lights[index] = "lit";
   }
 
+  // The plan waits at the seat of whoever it came from: the tech lead, or on a small job the architect, whose design it is.
+  const planner = small ? "architect" : "tech-lead";
   const seats = SEATS.map((plan, index): Seat => {
     const track = tracks.get(plan.id) ?? fresh();
     // A small job is one developer's and a reviewer's: the tech lead, the designer and QA are not on it. The
     // first and the last are called in after all when a test the project had fails and is not its developer's.
-    const offThisJob = small && !track.asked && (plan.id === "tech-lead" || plan.id === "designer" || plan.id === "qa");
+    // And while one agent has the job, nobody is on it but that agent and the reviewer.
+    const offThisJob =
+      (one && plan.id !== "developer-1" && plan.id !== "reviewer") || (small && !track.asked && (plan.id === "tech-lead" || plan.id === "designer" || plan.id === "qa"));
     const present = status !== "idle" && !(plan.id === "designer" && designSkipped) && !offThisJob;
     const finished = over || stages.get(plan.until) === "done" || stages.get(plan.until) === "skipped";
-    // The plan waits at the seat of whoever it came from: the tech lead, or on a small job the architect, whose design it is.
-    const atGate = gateOpen && plan.id === (small ? "architect" : "tech-lead");
+    const atGate = gateOpen && plan.id === planner;
     // An agent that waits for a yes or a no about a tool needs a person as much as the plan does.
     const wants = over ? undefined : track.wants;
     const working = track.inTurn && !over;
@@ -435,7 +458,7 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
     if (present && state === "work" && lights[plan.stage] === "ghost") lights[plan.stage] = "lit";
 
     const subject = track.subject;
-    const what = subject !== undefined && titles.has(subject) ? `${subject}: ${titles.get(subject)}` : subject;
+    const what = subject !== undefined && titles.has(subject) ? `${subject === ONE_TASK ? "" : `${subject}: `}${titles.get(subject)}` : subject;
     let task = plan.waiting;
     let next = "Starts when its turn comes";
     let now = track.accepted > 0 ? 1 : 0;
@@ -471,14 +494,14 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
       if (track.attempt > 1) task = `${task} Try ${track.attempt}.`;
       next = NEXT[track.kind ?? ""] ?? "Hands it on";
       if (track.kind === "architecture" && designSkipped) next = "Tech lead plans the work";
-      if (small && track.kind === "change_set") next = "Harness tries it, then the reviewer reads it";
+      if ((small || one) && track.kind === "change_set") next = "Harness tries it, then the reviewer reads it";
     } else if (state === "done") {
       task = plan.done;
       if (plan.id === "product-owner" && criteria > 0) task = `Wrote ${criteria} acceptance ${criteria === 1 ? "criterion" : "criteria"}.`;
       // On a small job the harness makes the plan, and a tech lead was called in for the tests alone.
       if (plan.id === "tech-lead" && titles.size > 0) task = small ? "Judged why the tests failed." : `Planned ${titles.size} task${titles.size === 1 ? "" : "s"}.`;
       if (plan.id === "qa" && updated && !suite) task = "Brought tests you had up to date.";
-      if (plan.id.startsWith("developer")) task = track.landed.size === 0 ? "Had no task this run." : `Landed ${track.landed.size} task${track.landed.size === 1 ? "" : "s"}.`;
+      if (plan.id.startsWith("developer")) task = track.landed.size === 0 ? "Had no task this run." : one ? "Did the job." : `Landed ${track.landed.size} task${track.landed.size === 1 ? "" : "s"}.`;
       if (plan.id === "reviewer" && reviewed.size > 0) task = `Passed ${reviewed.size} change${reviewed.size === 1 ? "" : "s"}.`;
       if (!track.asked && !plan.id.startsWith("developer")) task = "Was not needed this run.";
       next = "Nothing more to do";
@@ -518,7 +541,7 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
     stages: lights,
     count,
     budgetPercent: Math.max(0, Math.min(100, Math.round(spent * 100))),
-    gate: gateOpen ? "tech-lead" : undefined,
+    gate: gateOpen ? planner : undefined,
     asks: over ? [] : SEATS.flatMap((plan) => {
       const wants = tracks.get(plan.id)?.wants;
       return wants === undefined ? [] : [{ seat: plan.id, ...wants }];

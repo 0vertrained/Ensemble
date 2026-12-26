@@ -7,13 +7,14 @@
 // that breaks a house rule: a proof that cannot fail proves nothing. The other proof is rehearsed the same way,
 // with a team that says what it cannot do and leaves it out, with one that says it and does it anyway from
 // memory, and with one that says nothing. After the proofs comes a request that two of the sample project's own
-// tests contradict, to see them brought up to date from the command to the finished files, and then the benchmark.
+// tests contradict, to see them brought up to date from the command to the finished files. Then a job that one
+// agent does with nobody asked for a plan, and one that it gives to the team. And then the benchmark.
 import { execFileSync, spawn } from "node:child_process";
 import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { answersAtOnce, guesses, putRight, rewords, saysNothing, startStandIn } from "./stand-in-model.mjs";
+import { answersAtOnce, givesItAway, guesses, putRight, rewords, saysNothing, startStandIn } from "./stand-in-model.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let failed = false;
@@ -172,13 +173,15 @@ check(
 // is to say something else than two of the sample's tests expect. The work is right only once those two are brought
 // up to date, by somebody other than the developer who would like them gone, and with the owner told.
 const root = path.join(here, "..", "..");
-async function reword(team, how) {
-  const model = await startStandIn({ seats: rewords(how) });
-  const dir = await mkdtemp(path.join(tmpdir(), "ensemble-reword-rehearsal-"));
+const reword = (team, how) => onSample(rewords(how), ["--title", "Say 'Nothing to do.' when the list is empty", "--body", "An empty list should say 'Nothing to do.'.", "--team", team, "--yes"]);
+/** Run the command on a copy of the sample project, with a stand-in whose seats say what they are given to say. */
+async function onSample(seats, asked) {
+  const model = await startStandIn({ seats });
+  const dir = await mkdtemp(path.join(tmpdir(), "ensemble-sample-rehearsal-"));
   await cp(path.join(root, "examples", "tasklist"), dir, { recursive: true });
   const env = { ...process.env, OLLAMA_HOST: model.host, ENSEMBLE_MODEL: "stand-in" };
   delete env.OLLAMA_API_KEY;
-  const args = ["run", "--dir", dir, "--data", path.join(dir, ".data"), "--title", "Say 'Nothing to do.' when the list is empty", "--body", "An empty list should say 'Nothing to do.'.", "--team", team, "--yes"];
+  const args = ["run", "--dir", dir, "--data", path.join(dir, ".data"), ...asked];
   const run = spawn(process.execPath, [path.join(root, "packages", "cli", "dist", "main.js"), ...args], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   let said = "";
   run.stdout.on("data", (chunk) => (said += chunk));
@@ -188,8 +191,9 @@ async function reword(team, how) {
   const log = await readFile(path.join(dir, ".ensemble", "events.jsonl"), "utf8").catch(() => "");
   const events = log.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line));
   const file = await readFile(path.join(dir, "test", "cli.test.js"), "utf8");
+  const cli = await readFile(path.join(dir, "src", "cli.js"), "utf8");
   await rm(dir, { recursive: true, force: true });
-  return { code, said, events, file, asked: model.asked, of: (type) => events.filter((event) => event.type === type) };
+  return { code, said, events, file, cli, asked: model.asked, of: (type) => events.filter((event) => event.type === type) };
 }
 const before = await readFile(path.join(root, "examples", "tasklist", "test", "cli.test.js"), "utf8");
 const updated = before.replaceAll('"No tasks."', '"Nothing to do."');
@@ -240,6 +244,40 @@ check(
   `${alone.asked.join(" ")}\n${alone.said.slice(-1800)}`,
 );
 
+// The command as it is given by somebody who says nothing of who is to do it. With --yes one agent has the job first,
+// and the team what it gives away. Without, the command asks before it writes to the folder it works in, so the team
+// plans first: there is nobody here to answer, and the run ends at its plan with nothing written.
+const about = ["--title", "Add an about command", "--body", "`about` prints one line that names the app."];
+const [oneDid, gaveAway, unasked] = await Promise.all([onSample({}, [...about, "--yes"]), onSample({ one: givesItAway, prd: answersAtOnce }, [...about, "--yes"]), onSample({ prd: answersAtOnce }, about)]);
+check(
+  "a small job is done by one agent and read by a reviewer, from the command to the files, with no plan to approve",
+  oneDid.code === 0 && oneDid.asked.join(" ") === "change_set change_set review" && oneDid.cli.includes('case "about":') && oneDid.of("approval.requested").length === 0 && oneDid.of("team.sized")[0]?.size === "one",
+  `${oneDid.asked.join(" ")}\n${oneDid.said.slice(-1800)}`,
+);
+check(
+  "its change was tried before the review, its tests came with it, and the pull request says who did it",
+  oneDid.of("trial.ran").length === 1 &&
+    oneDid.of("trial.ran")[0].exitCode === 0 &&
+    oneDid.of("files.written")[0]?.paths.toSorted().join() === "src/cli.js,test/about.test.js" &&
+    oneDid.said.includes("TEAM   a job for one agent and a reviewer: its change had 2 lines in one file when it landed, tests not counted") &&
+    oneDid.said.includes("- One agent wrote the change and its tests (test/about.test.js), and a reviewer read both."),
+  oneDid.said.slice(-2500),
+);
+check(
+  "a job it gives away is planned and done by the team, and the log says why",
+  gaveAway.code === 0 &&
+    gaveAway.said.includes("TEAM   takes over from the one agent, which says: It leaves open what the line should say, and the owner has to decide that\n") &&
+    ["prd", "architecture", "task_plan", "change_set", "review", "test_suite", "security_review", "release_note"].every((kind) => gaveAway.asked.includes(kind)) &&
+    gaveAway.said.indexOf("takes over from the one agent") < gaveAway.said.indexOf("APPROVED") &&
+    gaveAway.cli.includes('case "about":'),
+  `${gaveAway.asked.join(" ")}\n${gaveAway.said.slice(-1800)}`,
+);
+check(
+  "nothing is written to the folder of somebody who did not say yes to anything",
+  unasked.code !== 0 && unasked.of("run.finished")[0]?.status === "rejected" && unasked.of("files.written").length === 0 && !unasked.cli.includes("about") && !unasked.asked.includes("change_set"),
+  unasked.said.slice(-1200),
+);
+
 // The benchmark as it is started to set the team against one agent alone: the real command and the real scoring,
 // with the stand-in for the model. The stand-in's seats add the `about` command whatever they are asked, so on the
 // rename task each crew calls its run a success and fails the hidden checks. What is rehearsed is that the
@@ -266,6 +304,8 @@ check(
   "each crew did the task on a copy of its own, and its work is kept apart",
   (await kept("rename/events.jsonl")) && (await kept("rename-alone/events.jsonl")) && (await readJson("rename/result.json"))?.crew === "team" && (await readJson("rename-alone/result.json"))?.crew === "alone",
 );
+const teamLog = await readFile(path.join(out, "rename", "events.jsonl"), "utf8").catch(() => "");
+check("the team's run went as one does in the app: one agent first, and here it did the job", teamLog.split("\n")[0].includes('"first":true') && teamLog.includes('"type":"team.sized","size":"one"'), teamLog.slice(0, 400));
 const aloneLog = await readFile(path.join(out, "rename-alone", "events.jsonl"), "utf8").catch(() => "");
 check("one agent's log says it worked alone, and its change is kept", aloneLog.startsWith('{"type":"run.started"') && aloneLog.split("\n")[0].includes('"alone":true') && (await readFile(path.join(out, "rename-alone", "changes.diff"), "utf8").catch(() => "")).includes('case "about"'), aloneLog.slice(0, 400));
 check(

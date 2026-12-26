@@ -1,6 +1,7 @@
 /**
- * A team sized to the job. The harness counts the design and decides: a small job goes to one developer, who
- * writes the change and its tests, and a reviewer who reads both. Anything else goes to the whole team. The
+ * A team sized to the job. One agent has every job first, and the ones here are not for one: it gives them to
+ * the team at its first reply. The harness then counts the design and decides: a small job goes to one developer,
+ * who writes the change and its tests, and a reviewer who reads both. Anything else goes to the whole team. The
  * replies are scripted, and a script for a small job has no reply for a tech lead or for QA, so a call to
  * either would fail the run. The files, the tests and the log are real.
  */
@@ -32,10 +33,11 @@ describe("a team sized to the job", () => {
     expect(order.indexOf("plan.made")).toBeLessThan(order.indexOf("approval.requested"));
     expect(order.indexOf("approval.resolved")).toBeLessThan(order.indexOf("files.written"));
 
-    // Six roles were asked, and the tech lead, the designer and QA were not.
-    expect([...new Set(provider.requests.map((request) => request.role))]).toEqual(["product_owner", "architect", "developer", "reviewer", "security", "release"]);
+    // Six roles were asked once the job was the team's, and the tech lead, the designer and QA were not.
+    const team = provider.requests.filter((request) => request.subject !== "T-0");
+    expect([...new Set(team.map((request) => request.role))]).toEqual(["product_owner", "architect", "developer", "reviewer", "security", "release"]);
     // The architect was asked for the tests, the developer told they are its own, and the reviewer told nobody else reads them.
-    const asked = (role: string): string => provider.requests.find((request) => request.role === role)?.prompt ?? "";
+    const asked = (role: string): string => team.find((request) => request.role === role)?.prompt ?? "";
     expect(asked("architect")).toContain("In tests, name the test files that would prove this change");
     expect(asked("developer")).toContain("This is a small job, and it is all yours, its tests included: nobody else writes them. In test/discount.test.js, add or change tests");
     expect(asked("developer")).not.toContain("Do not write tests");
@@ -203,7 +205,7 @@ describe("a team sized to the job", () => {
     const { result, provider } = await runShop({ ...small, prd: [stated], "change_set:T-1": [vague, first] }, undefined, sized);
     expect(result.reason).toBeUndefined();
     expect(result.status).toBe("succeeded");
-    const developer = provider.requests.filter((request) => request.role === "developer").map((request) => request.prompt);
+    const developer = provider.requests.filter((request) => request.role === "developer" && request.subject === "T-1").map((request) => request.prompt);
     expect(developer).toHaveLength(2);
     expect(developer[1]).toContain("AC-1 states '900', and no test has it written out.");
   });

@@ -21,6 +21,7 @@ import {
   JsonlEventStore,
   Recorder,
   ScriptedProvider,
+  TEAM_CHOICES,
   inSession,
   Workspace,
   bringHome,
@@ -33,6 +34,7 @@ import {
   detectSandbox,
   homeStanding,
   isIgnoredBy,
+  isTeamChoice,
   machineOf,
   parseSandboxMode,
   patchCommand,
@@ -66,6 +68,7 @@ import {
   type RunStatus,
   type Sandbox,
   type Standing,
+  type TeamChoice,
   type TeamConfigInput,
   type ToolBox,
   type Wiki,
@@ -89,10 +92,12 @@ export interface StartRequest {
   models?: { strong?: string; fast?: string; roles?: Partial<Record<RoleId, string>> };
   maxModelCalls?: number;
   /**
-   * Who works on the job: "sized" lets the harness decide from the design, "whole" is the whole team whatever
-   * the job, "short" one developer and a reviewer whatever the job. Left out, the machine's own setting holds.
+   * Who works on the job: "sized" gives it to one agent first, and to the team what is too much for one.
+   * "planned" gives it to the team, which plans first: a small job goes to one developer and a reviewer, any
+   * other to everybody. "whole" and "short" are one of those two whatever the job. Left out, the machine's own
+   * setting holds.
    */
-  team?: "sized" | "whole" | "short";
+  team?: TeamChoice;
   /**
    * The draft pull request this run answers, when it is a follow-up. Set by the app from what was read on the
    * draft and picked by the owner: the run starts from the draft's branch as it was read, and its commits go on
@@ -1019,8 +1024,8 @@ export class RunManager {
     const demo = request.source === "demo";
     const title = (demo ? demoRequest.title : request.title)?.trim() ?? "";
     if (title === "") throw new RunError(400, "A run needs a title: what should the team do?");
-    if (request.team !== undefined && !["sized", "whole", "short"].includes(request.team)) {
-      throw new RunError(400, 'Say who works on the job as "sized", "whole" or "short", or leave it out.');
+    if (request.team !== undefined && !isTeamChoice(request.team)) {
+      throw new RunError(400, `Say who works on the job as ${TEAM_CHOICES.map((one) => `"${one}"`).join(", ")}, or leave it out.`);
     }
 
     let from: string | undefined;
@@ -1070,6 +1075,11 @@ export class RunManager {
     } finally {
       if (follow !== undefined) this.answering.delete(follow.of);
     }
+  }
+
+  /** Who works on a job of a run that does not say. */
+  get team(): TeamChoice {
+    return resolveConfig().team;
   }
 
   /** The settings a run's team works under, from what the run was started with. */

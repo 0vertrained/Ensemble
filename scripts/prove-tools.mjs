@@ -163,7 +163,8 @@ const deadline = Date.now() + Number(values.minutes) * 60_000;
  */
 async function once(n) {
   if (times > 1) await summary(`\n## Time ${n} of ${times}\n`);
-  const started = await post("/api/runs", { source: "sample", sample: "tasklist", title: values.title, body, testCommand: "node --test", maxModelCalls: Number(values["max-calls"]) });
+  // The team has the job from the start: the proof is of what it says it can do in a plan, and of whose tools are used.
+  const started = await post("/api/runs", { source: "sample", sample: "tasklist", title: values.title, body, testCommand: "node --test", maxModelCalls: Number(values["max-calls"]), team: "planned" });
   if (!started.ok) {
     // Not the end of the proof: the times already made are still counted, and this one counts as not passed.
     const why = line(started.answer.error ?? `HTTP ${started.status}`);

@@ -223,11 +223,11 @@ describe.skipIf(!hasGitHost)("a pull request from the terminal", () => {
 
     await terminal.command("answer", [app.run.id, "Keep", "the", "names."]);
     expect(me.asked[0]).toBe(
-      "Start a run on github.com/rami/app that answers the 1 thing /draft marks picked, with your note, from the branch of pull request 7 as it was read? Its plan waits for your approval like any other, and nothing goes to GitHub until you push its work. [y/N] ",
+      "Start a run on github.com/rami/app that answers the 1 thing /draft marks picked, with your note, from the branch of pull request 7 as it was read? It comes back finished, or waits for you with its plan first, and nothing goes to GitHub until you push its work. [y/N] ",
     );
     const started = (await app.manager.list()).find((one) => one.followUp !== undefined);
     expect(started?.followUp).toEqual({ of: app.run.id, number: 7, url: "https://github.com/rami/app/pull/7" });
-    expect(me.take().replace(/\s+/g, " ")).toContain(`Started "${started?.title ?? ""}". /watch follows it, and /plan reads its plan when it waits for you.`);
+    expect(me.take().replace(/\s+/g, " ")).toContain(`Started "${started?.title ?? ""}". /watch follows it, and /plan reads its plan if one waits for you.`);
     const done = await app.settle(started?.id ?? "");
     expect(done.status).toBe("succeeded");
     // The terminal clips a title it names to 60 characters.

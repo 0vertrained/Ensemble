@@ -40,6 +40,26 @@ describe("a run on a folder", () => {
     expect(ran.out).toContain(`Install    ${setup}\n`);
     expect(await readFile(path.join(dir, "installed.txt"), "utf8")).toBe("key=none\n");
   }, 60_000);
+
+  it("has a plan read before anything is written to the folder, unless it is told not to ask", async () => {
+    // No model answers, so each run stops at its first call. Who it would have asked is in its log by then.
+    const began = async (team: string, ...more: string[]): Promise<string[]> => {
+      const dir = await mkdtemp(path.join(tmpdir(), "ensemble-run-cli-"));
+      await put(path.join(dir, "package.json"), '{ "name": "sums", "type": "module", "scripts": { "test": "node --test" } }\n');
+      await ensemble(["run", "--dir", dir, "--title", "Add a sum", "--no-install", ...more], { OLLAMA_HOST: "http://127.0.0.1:9", OLLAMA_API_KEY: "a-key", ENSEMBLE_TEAM: team });
+      const log = (await readFile(path.join(dir, ".ensemble", "events.jsonl"), "utf8")).trimEnd().split("\n").map((line) => JSON.parse(line) as { type: string; first?: true; agent?: string });
+      return [log[0]?.first === true ? "one agent first" : "a plan first", log.find((event) => event.type === "agent.called")?.agent ?? "nobody"];
+    };
+    expect(await Promise.all([began(""), began("", "--yes"), began("", "--team", "sized"), began("", "--yes", "--team", "planned"), began("sized"), began("planed")])).toEqual([
+      ["a plan first", "product-owner"],
+      ["one agent first", "developer-1"],
+      ["one agent first", "developer-1"],
+      ["a plan first", "product-owner"],
+      // What the machine is set to, well or badly spelled, is no word of whoever types the command.
+      ["a plan first", "product-owner"],
+      ["a plan first", "product-owner"],
+    ]);
+  }, 60_000);
 });
 
 describe("a run through Switchyard", () => {

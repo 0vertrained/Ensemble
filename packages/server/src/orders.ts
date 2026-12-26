@@ -3,8 +3,8 @@
  *
  * A standing order is a request the owner wrote once. At set times, or whenever an issue of a public repository
  * carries a label, the app starts a run with it. Everything else about such a run is as if the owner had pressed
- * Start: the day's limits let it in or keep it out, the team works on a copy, and its plan waits for the owner
- * before any code is written. An order gives nothing more power over a project. It only saves the press.
+ * Start: the day's limits let it in or keep it out, it works on a copy, and what is too much for one agent waits
+ * for the owner with its plan. An order gives nothing more power over a project. It only saves the press.
  *
  * What keeps it in hand:
  * - An order starts nothing while a run it started is still going, or waiting for the owner. Work does not pile up.

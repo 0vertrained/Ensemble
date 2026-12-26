@@ -192,6 +192,8 @@ export interface BenchmarkTaskResult {
   durationSec: number;
   models: string[];
   filesChanged: string[];
+  /** Who of the team did it, where the harness sized the job: one agent, one of its developers, or all of it. */
+  size?: "one" | "small" | "whole";
 }
 
 export interface BenchmarkSummary {
@@ -572,6 +574,8 @@ async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: Be
     ...(options.now === undefined ? {} : { now: options.now }),
   };
   const without = leftOff(crew);
+  // What a role is worth shows only on a team, so beside a team that lacks one, the team has the job from the start too.
+  if ((options.crews ?? []).some((one) => leftOff(one) !== undefined) && resolveConfig(given.config).team === "sized") given.config.team = "planned";
   const harness = options.outside;
   let run: RunResult;
   if (crew === "alone") run = await runSolo(given);
@@ -615,6 +619,7 @@ async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: Be
   const checks = cut ? [] : await scoreTask(loaded, workspace, tests);
   const view = projectRun(run.events);
   const solved = !cut && checks.every((c) => c.passed);
+  const sized = run.events.findLast((e) => e.type === "team.sized");
   const result: BenchmarkTaskResult = {
     id: task.id,
     crew,
@@ -639,6 +644,7 @@ async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: Be
     durationSec: Math.round((Date.now() - started) / 1000),
     models: [...new Set(run.events.flatMap((e) => (e.type === "model.responded" ? [e.model] : [])))].sort(),
     filesChanged: changed,
+    ...(sized?.type === "team.sized" ? { size: sized.size } : {}),
   };
   return { result, diff };
 }
@@ -749,6 +755,18 @@ export const CREW_WORDS: Record<Crew, string> = {
 const minutes = (seconds: number): string => (seconds < 120 ? `${seconds} s` : `${Math.round(seconds / 60)} min`);
 const percent = (share: number): string => `${Math.round(share * 100)}%`;
 
+const DID_IT = { one: "one agent and a reviewer", small: "one developer of the team and a reviewer", whole: "the whole team" } as const;
+
+/** Who of the team did how many of the jobs that were scored. Empty where no job was sized. */
+function doneBy(runs: readonly BenchmarkTaskResult[]): string {
+  const scored = runs.filter((run) => run.checks.length > 0);
+  return (["one", "small", "whole"] as const)
+    .map((size) => ({ size, n: scored.filter((run) => run.size === size).length }))
+    .filter(({ n }) => n > 0)
+    .map(({ size, n }, at) => `${n} ${at === 0 ? "done " : ""}by ${DID_IT[size]}`)
+    .join(", ");
+}
+
 /** How one crew did on one task, in one run or over several: a word for it, the rest of its line, and the checks it failed. */
 function taskLine(runs: readonly BenchmarkTaskResult[]): { verdict: string; rest: string; failed: string[] } {
   const scored = runs.filter((run) => run.checks.length > 0);
@@ -764,7 +782,7 @@ function taskLine(runs: readonly BenchmarkTaskResult[]): { verdict: string; rest
     const passed = first.checks.filter((c) => c.passed).length;
     return {
       verdict: first.solved ? "SOLVED" : first.overclaimed ? "WRONG " : "FAILED",
-      rest: `${passed}/${first.checks.length} checks, run ${first.status}, ${first.modelCalls} calls, ${first.tokens} tokens, ${rework(first)} ${reworkWords}`,
+      rest: `${passed}/${first.checks.length} checks, run ${first.status}, ${first.modelCalls} calls, ${first.tokens} tokens, ${rework(first)} ${reworkWords}${first.size === undefined ? "" : `, by ${DID_IT[first.size]}`}`,
       failed: first.checks.filter((c) => !c.passed).map((c) => c.name),
     };
   }
@@ -821,6 +839,8 @@ export function summarizeBenchmark(report: BenchmarkReport): string {
   const ids = [...new Set(report.tasks.map((task) => task.id))];
   const runsOf = (id: string, crew: Crew): BenchmarkTaskResult[] => report.tasks.filter((one) => one.id === id && one.crew === crew);
 
+  const jobs = doneBy(report.tasks.filter((run) => run.crew === "team"));
+
   if (crews.length === 1) {
     const crew = crews[0] ?? "team";
     const who = CREW_WORDS[crew];
@@ -835,6 +855,7 @@ export function summarizeBenchmark(report: BenchmarkReport): string {
         ? `Reported  Aider makes no claim that its work is right: it answers the request and stops`
         : `Reported  ${who} called ${summary.reportedSuccess} of ${summary.scored} runs a success; ${summary.overclaimed} of those failed a hidden check`,
       `Cost      ${summary.modelCalls} model calls, ${summary.tokens} tokens`,
+      ...(jobs === "" ? [] : [`Jobs      ${jobs}`]),
       ...(crew === "alone" ? [] : [desks]),
       ...cutOffLines(report, (word) => word.padEnd(10)),
       "",
@@ -867,6 +888,7 @@ export function summarizeBenchmark(report: BenchmarkReport): string {
         `${crew === "aider" ? "no claim of success" : `${of.overclaimed} called a success and wrong`}, ${of.modelCalls} model calls, ${of.tokens} tokens, ${minutes(of.durationSec)}${against}`,
     );
     if (repeats > 1 && shareLine(of) !== "") lines.push(`${" ".repeat(width)}  ${shareLine(of)}`);
+    if (crew === "team" && jobs !== "") lines.push(`${" ".repeat(width)}  ${jobs}`);
   }
   if (crews.some((crew) => crew !== "alone")) lines.push(desks.replace(/^Desks     /, `${"desks".padEnd(width)}  `));
   lines.push(...cutOffLines(report, (word) => word.toLowerCase().padEnd(width + 2)), "");

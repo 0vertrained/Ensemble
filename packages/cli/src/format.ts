@@ -15,9 +15,9 @@ const TOOL_VERBS: Record<string, string> = {
 export function describe(event: RunEvent): string | null {
   switch (event.type) {
     case "run.started":
-      return `RUN    "${event.request.title}" with ${event.harness === "aider" ? "Aider" : event.alone === true ? "one agent alone" : `${event.developers} developer${event.developers === 1 ? "" : "s"}`}${event.without === undefined || event.without.length === 0 ? "" : `, without its ${listed(event.without.map((role) => ROLES[role].title.replace(/^[A-Z][a-z]/, (first) => first.toLowerCase())))}`}${event.by === undefined ? "" : `, started by the standing order "${event.by}"`}`;
+      return `RUN    "${event.request.title}" with ${event.harness === "aider" ? "Aider" : event.alone === true ? "one agent alone" : event.first === true ? "one agent first" : `${event.developers} developer${event.developers === 1 ? "" : "s"}`}${event.without === undefined || event.without.length === 0 ? "" : `, without its ${listed(event.without.map((role) => ROLES[role].title.replace(/^[A-Z][a-z]/, (first) => first.toLowerCase())))}`}${event.by === undefined ? "" : `, started by the standing order "${event.by}"`}`;
     case "stage.started":
-      return `STAGE  ${event.stage}`;
+      return `STAGE  ${event.stage.replaceAll("_", " ")}`;
     case "stage.skipped":
       return `STAGE  ${event.stage} skipped: ${event.reason}`;
     case "agent.called":
@@ -63,7 +63,9 @@ export function describe(event: RunEvent): string | null {
     case "roles.instructed":
       return `ROLES  your standing instructions: ${Object.keys(event.roles).join(", ")}`;
     case "team.sized":
-      return `TEAM   ${event.size === "small" ? "a small job, for one developer and a reviewer" : "the whole team"}: ${event.why}${event.by === "you" ? " (asked for)" : " (counted by the harness)"}`;
+      return `TEAM   ${event.size === "one" ? "a job for one agent and a reviewer" : event.size === "small" ? "a small job, for one developer and a reviewer" : "the whole team"}: ${event.why}${event.by === "you" ? " (asked for)" : " (counted by the harness)"}`;
+    case "handed.over":
+      return `TEAM   takes over from the one agent${event.by === "agent" ? ", which says" : ""}: ${event.why}`;
     case "plan.made":
       return `PLAN   made by the harness from the design: ${event.plan.tasks.map((task) => task.id).join(", ")}`;
     case "code.mapped":
@@ -95,7 +97,7 @@ export function summarize(view: RunView): string {
   }
   lines.push(`Test runs     ${view.testRuns.map((t) => (t.passed ? "pass" : "fail")).join(" -> ") || "none"}`);
   for (const [id, task] of Object.entries(view.tasks)) {
-    lines.push(`Task ${id}      ${task.status}, ${task.agent}, ${task.reworkRounds} rework round(s)`);
+    lines.push(`Task ${id}      ${task.status.replaceAll("_", " ")}, ${task.agent}, ${task.reworkRounds} rework round(s)`);
   }
   lines.push(`Files         ${view.filesWritten.join(", ") || "none"}`);
   return lines.join("\n");

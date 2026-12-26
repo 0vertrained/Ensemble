@@ -38,6 +38,7 @@ export * from "./providers/anthropic.js";
 export * from "./providers/services.js";
 export * from "./providers/backup.js";
 export * from "./calls.js";
+export * from "./one-agent.js";
 export * from "./evals/reviewer-cases.js";
 export * from "./evals/reviewer-check.js";
 export * from "./evals/benchmark.js";

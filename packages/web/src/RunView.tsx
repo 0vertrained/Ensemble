@@ -31,6 +31,7 @@ import {
 import { stopChoices } from "./model/stopped.js";
 import { AskFirst, Key, Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
 import {
+  ONE_TASK,
   PROJECT_TESTS,
   cannotDo,
   kindWords,
@@ -239,9 +240,10 @@ const clock = (iso: string | undefined): string =>
 /** Where an answer was given, when that was not the app itself. */
 const fromWhere = (via: string | undefined): string => (via === "discord" ? ", from Discord" : via === undefined ? "" : `, from ${via}`);
 const approvedBy = (by: string | undefined, via?: string): string => (by === undefined || by === "you" ? `Approved by you${fromWhere(via)}` : `Approved automatically (${by})`);
+const ended = (text: string): string => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`);
 const sentence = (text: string): string => {
-  const trimmed = text.trim();
-  return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}${/[.!?]$/.test(trimmed) ? "" : "."}`;
+  const whole = ended(text);
+  return `${whole.charAt(0).toUpperCase()}${whole.slice(1)}`;
 };
 
 /** A model's reply while it is still being written: the last lines of it, unescaped enough to read. */
@@ -442,18 +444,20 @@ function Task({ task, liveText, writing, over }: { task: TaskView; liveText: Map
         <Robot seat={SEAT[task.ink]} stance={stance} />
         <div className="pnl-names">
           <h3 className="task-title" id={`task-${task.id}-title`}>
-            <span className="tag id">{task.id}</span>
+            {task.id !== ONE_TASK && <span className="tag id">{task.id}</span>}
             {task.title}
           </h3>
           <p className="pnl-by">
             <span className="lbl">{task.agent ? WHO[task.ink] : "Not assigned yet"}</span>
             {TASK_STATE[task.state]}
           </p>
-          <p className="pnl-by">
-            <Labelled name="Files">
-              <span className="path">{task.files.join(", ")}</span>
-            </Labelled>
-          </p>
+          {task.files.length > 0 && (
+            <p className="pnl-by">
+              <Labelled name="Files">
+                <span className="path">{task.files.join(", ")}</span>
+              </Labelled>
+            </p>
+          )}
         </div>
       </div>
 
@@ -1138,8 +1142,8 @@ function CameBack({ runId, pull, github, onAnswered }: CameBackProps): ReactNode
               </div>
               {asking && (
                 <p className="hint">
-                  This starts a run on github.com/{came.repo} from the draft&apos;s branch as it was read, with what you picked as its request. Its plan waits for your approval like any
-                  other, and nothing goes to GitHub until you press to push its work.
+                  This starts a run on github.com/{came.repo} from the draft&apos;s branch as it was read, with what you picked as its request. If it is too much for one agent, its plan waits for
+                  your approval. Nothing goes to GitHub until you press to push its work.
                 </p>
               )}
             </>
@@ -1792,12 +1796,22 @@ export function RunView({ id }: { id: string }) {
   const landed = doc.tasks.filter((t) => t.state === "landed").length;
   const waiting = doc.approval.state === "waiting" && !over;
   const lastRun = doc.testRuns.at(-1);
+  // While one agent has the job, and where it did it, there are no requirements, design, plan or tasks to show.
+  const one = doc.one?.state === "team" ? undefined : doc.one;
   // On a small job the tests came with the change, so the harness runs them with no suite of QA's to wait for.
-  const ownTests = doc.team?.size === "small";
+  const ownTests = doc.team?.size === "small" || one !== undefined;
   const testing = doc.stages.verification === "running" && doc.writing.length === 0 && (doc.suite !== undefined || ownTests) && !over;
   const taskState = (t: TaskView): StageState => (t.state === "landed" ? "done" : t.state === "waiting" ? "pending" : "running");
-  const chips: Chip[] = [
-    { href: "#sec-request", name: "Request", state: "done", says: "From you" },
+  const asked: Chip = { href: "#sec-request", name: "Request", state: "done", says: "From you" };
+  const tested: Chip = { href: "#sec-tests", name: "Tests", state: doc.stages.verification, says: lastRun ? (lastRun.passed ? "Passing" : "Failing") : STAGE_WORDS[doc.stages.verification] };
+  const ofOne: Chip[] = one === undefined ? [] : [
+    asked,
+    { href: "#sec-one", name: "Change", state: taskState(one.task), says: TASK_STATE[one.task.state] },
+    tested,
+    { href: "#sec-release", name: "Result", state: doc.status === "succeeded" ? "done" : "pending", says: doc.status === "succeeded" ? "Ready for you" : STAGE_WORDS.pending },
+  ];
+  const chips: Chip[] = one !== undefined ? ofOne : [
+    asked,
     { href: "#sec-requirements", name: "Requirements", state: doc.stages.requirements, says: STAGE_WORDS[doc.stages.requirements] },
     { href: "#sec-architecture", name: "Architecture", state: doc.stages.architecture, says: STAGE_WORDS[doc.stages.architecture] },
     { href: "#sec-design", name: "Design", state: doc.stages.design, says: STAGE_WORDS[doc.stages.design] },
@@ -1813,7 +1827,7 @@ export function RunView({ id }: { id: string }) {
       state: doc.stages.implementation,
       says: doc.tasks.length > 0 ? `${landed} of ${doc.tasks.length} in place` : STAGE_WORDS[doc.stages.implementation],
     },
-    { href: "#sec-tests", name: "Tests", state: doc.stages.verification, says: lastRun ? (lastRun.passed ? "Passing" : "Failing") : STAGE_WORDS[doc.stages.verification] },
+    tested,
     { href: "#sec-security", name: "Security", state: doc.stages.security, says: STAGE_WORDS[doc.stages.security] },
     { href: "#sec-release", name: "Release", state: doc.stages.release, says: STAGE_WORDS[doc.stages.release] },
   ];
@@ -1913,7 +1927,7 @@ export function RunView({ id }: { id: string }) {
         {doc.by !== undefined && (
           <p className="facts-note">
             <Labelled name="Started by">
-              {isStatic ? `the standing order "${doc.by}"` : <>the <a href="#orders">standing order</a> "{doc.by}"</>}, and not by a press. Its plan waits for you like any other.
+              {isStatic ? `the standing order "${doc.by}"` : <>the <a href="#orders">standing order</a> "{doc.by}"</>}, and not by a press. {one === undefined ? "Its plan waits for you like any other." : "What it does stays in its own copy until you take it, like any other."}
             </Labelled>
           </p>
         )}
@@ -1921,15 +1935,30 @@ export function RunView({ id }: { id: string }) {
         {doc.codeMap && (
           <p className="facts-note">
             <Labelled name="Code">
-              {doc.alone === true ? "It had" : "The team has"} a map of the code: what each of {plural(doc.codeMap.files, "file")} defines and on which line, {plural(doc.codeMap.symbols, "definition")} in all.{" "}
+              {doc.alone === true ? "It had" : one !== undefined ? "The agent has" : "The team has"} a map of the code: what each of {plural(doc.codeMap.files, "file")} defines and on which line, {plural(doc.codeMap.symbols, "definition")} in all.{" "}
               {doc.alone === true
                 ? "It was shown the part nearest to the request, and could ask it where a name is defined and used."
-                : "The roles that design, build and test are shown the part nearest to their work, and can ask it where a name is defined and used."}
-              {doc.codeMap.partial && " The project is larger than the map holds, so a name it does not know may still be in the code. The team's search for an exact text reads every file."}
+                : one !== undefined
+                  ? "It is shown the part nearest to the request, and can ask it where a name is defined and used."
+                  : "The roles that design, build and test are shown the part nearest to their work, and can ask it where a name is defined and used."}
+              {doc.codeMap.partial && " The project is larger than the map holds, so a name it does not know may still be in the code. A search for an exact text reads every file."}
             </Labelled>
           </p>
         )}
-        {doc.team && (
+        {doc.one && (
+          <p className="facts-note">
+            <Labelled name="One agent">
+              {doc.one.state === "working"
+                ? over
+                  ? "One agent had this job when the run stopped, before its change was done. There was no plan to approve."
+                  : "One agent has this job first: it writes the change with its tests, and a reviewer reads it. There is no plan to approve. If it is too much for one, it goes to the team, which makes a plan for you to read before any code is written."
+                : doc.one.state === "done"
+                  ? `One agent did this job, and a reviewer read its change. Nobody wrote requirements or a plan, and nobody who had not seen the code wrote tests for it. The harness counted: ${doc.team?.why ?? "a small change"}.`
+                  : `One agent had this job first, and ${doc.one.by === "agent" ? "gave it to the team" : "the harness gave it to the team"}: ${ended(doc.one.why ?? "it was too much for one")} Nothing of its work was kept, and the team started from the project as it was.`}
+            </Labelled>
+          </p>
+        )}
+        {doc.team && doc.team.size !== "one" && (
           <p className="facts-note">
             <Labelled name="Team">
               {doc.team.size === "small"
@@ -1966,8 +1995,28 @@ export function RunView({ id }: { id: string }) {
         <p className="prose">{doc.body || "No details were given beyond the title."}</p>
       </Panel>
 
+      {doc.one && (one !== undefined || doc.one.task.drafts.length > 0) && (
+        <Panel
+          // Made anew when the job goes to the team: what was read while it was written is shut then, and can be opened.
+          key={one === undefined ? "went" : "has"}
+          id="sec-one"
+          title={one === undefined ? "One agent first" : "Change"}
+          by={
+            one === undefined
+              ? "What one agent wrote before the job went to the team. None of it is in the project"
+              : "One agent writes it, and a reviewer reads it"
+          }
+          side={one === undefined ? <Tag dim>Not kept</Tag> : stageTag(over && one.task.state !== "landed" ? "pending" : taskState(one.task), one.task.state === "in_trial" ? "Being tried" : one.task.state === "in_review" ? "In review" : "Writing")}
+          fold={one === undefined}
+          open={one !== undefined}
+        >
+          <Task task={doc.one.task} liveText={run.liveText} writing={over || one === undefined ? [] : doc.writing} over={over || one === undefined} />
+        </Panel>
+      )}
+
       <Panel
         id="sec-requirements"
+        gone={one !== undefined}
         title="Requirements"
         seat={SEAT.po}
         stance={stanceOf(doc.stages.requirements, "prd")}
@@ -2008,6 +2057,7 @@ export function RunView({ id }: { id: string }) {
 
       <Panel
         id="sec-architecture"
+        gone={one !== undefined}
         title="Architecture"
         seat={SEAT.ar}
         stance={stanceOf(doc.stages.architecture, "architecture")}
@@ -2055,6 +2105,7 @@ export function RunView({ id }: { id: string }) {
       {doc.stages.design === "skipped" ? (
         <Panel
           id="sec-design"
+          gone={one !== undefined}
           title="Design"
           seat={SEAT.de}
           stance="off"
@@ -2065,6 +2116,7 @@ export function RunView({ id }: { id: string }) {
       ) : (
         <Panel
           id="sec-design"
+          gone={one !== undefined}
           title="Design"
           seat={SEAT.de}
           stance={stanceOf(doc.stages.design, "design_spec")}
@@ -2100,6 +2152,7 @@ export function RunView({ id }: { id: string }) {
 
       <Panel
         id="sec-plan"
+        gone={one !== undefined}
         title="Plan"
         // A small job's plan is no role's work, so no robot stands at its head.
         {...(doc.planBy === "harness" ? {} : { seat: SEAT.tl })}
@@ -2152,6 +2205,7 @@ export function RunView({ id }: { id: string }) {
 
       <Panel
         id="sec-changes"
+        gone={one !== undefined}
         title="Changes"
         by={doc.stages.implementation === "pending" ? "Starts when the plan is approved" : `${landed} of ${doc.tasks.length} reviewed and in place`}
         side={stageTag(over && doc.stages.implementation === "running" ? "pending" : doc.stages.implementation, "Building")}
@@ -2194,7 +2248,9 @@ export function RunView({ id }: { id: string }) {
           doc.suite
             ? `${plural(doc.suite.files.length, "test file")}, written by QA without seeing the code`
             : ownTests
-              ? "Written with the change, by its developer. They are in the task above"
+              ? one === undefined
+                ? "Written with the change, by its developer. They are in the task above"
+                : "The project's tests, with any that came with the change above"
               : doc.updates.length > 0
                 ? "QA writes tests for this work once the code is in place"
                 : undefined
@@ -2291,6 +2347,7 @@ export function RunView({ id }: { id: string }) {
 
       <Panel
         id="sec-security"
+        gone={one !== undefined}
         title="Security"
         seat={SEAT.se}
         stance={stanceOf(doc.stages.security, "security_review")}
@@ -2313,8 +2370,8 @@ export function RunView({ id }: { id: string }) {
 
       <Panel
         id="sec-release"
-        title="Release"
-        seat={SEAT.re}
+        title={one === undefined ? "Release" : "Result"}
+        {...(one === undefined ? { seat: SEAT.re } : {})}
         stance={stanceOf(doc.stages.release, "release_note")}
         by={doc.release ? "Draft pull request, written by release" : undefined}
         side={stageTag(wRelease ? "running" : over && doc.stages.release === "running" ? "pending" : doc.stages.release)}
@@ -2360,7 +2417,7 @@ export function RunView({ id }: { id: string }) {
               <p className="notice">
                 <span>
                   This work changed {plural(doc.testsChanged, "test file")} you already had. What was changed in {doc.testsChanged === 1 ? "it" : "them"}, and why, is{" "}
-                  <a href={doc.updates.some((one) => one.state === "landed") ? "#sec-tests" : "#sec-changes"} onClick={jumpTo}>
+                  <a href={doc.updates.some((one) => one.state === "landed") ? "#sec-tests" : one !== undefined ? "#sec-one" : "#sec-changes"} onClick={jumpTo}>
                     {doc.updates.some((one) => one.state === "landed") ? "under Tests" : "in the change above"}
                   </a>
                   .
