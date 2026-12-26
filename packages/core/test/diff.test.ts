@@ -73,6 +73,52 @@ describe("unified diff", () => {
     }
   });
 
+  it("shows a long file by what was changed in it, however far apart the changes are", () => {
+    // An import at the top and a function near the end, in a file of three thousand lines.
+    const lines = Array.from({ length: 3000 }, (_, i) => `line ${i}`);
+    const before = `${lines.join("\n")}\n`;
+    const after = `${lines.flatMap((line, i) => (i === 10 ? ["line ten"] : i === 2900 ? [line, "one more"] : [line])).join("\n")}\n`;
+    expect(unifiedDiff(before, after, 1)).toBe(
+      ["@@ -10,3 +10,3 @@", " line 9", "-line 10", "+line ten", " line 11", "@@ -2901,2 +2901,3 @@", " line 2900", "+one more", " line 2901"].join("\n"),
+    );
+
+    // Whatever is changed in such a file, the diff makes the one of the other, and names no more lines than were changed.
+    let seed = 7;
+    const pick = (n: number): number => (seed = (seed * 48_271) % 2_147_483_647) % n;
+    for (const edits of [1, 7, 60, 400]) {
+      // Many lines are alike, as blank lines and closing brackets are.
+      const old = Array.from({ length: 2600 + pick(900) }, () => ["", "}", `  call(${pick(40)});`, `const n${pick(5_000)} = 1;`][pick(4)] as string);
+      const now = [...old];
+      let touched = 0;
+      for (let n = 0; n < edits; n++) {
+        const at = pick(now.length);
+        const kind = pick(3);
+        if (kind === 0) now.splice(at, 1);
+        else if (kind === 1) now.splice(at, 0, `added ${n}`);
+        else now[at] = `changed ${n}`;
+        touched += kind === 2 ? 2 : 1;
+      }
+      const [was, is] = [`${old.join("\n")}\n`, `${now.join("\n")}\n`];
+      const diff = unifiedDiff(was, is);
+      expect(patch(was, diff)).toBe(is);
+      expect(diff.split("\n").filter((line) => /^[+-]/.test(line)).length).toBeLessThanOrEqual(touched);
+    }
+  });
+
+  it("does not take long over long files that were written to make it", () => {
+    const alike = "x\n".repeat(200_000);
+    const pairs: [string, string][] = [
+      [`a\n${alike}b\n`, `c\n${alike}d\n`],
+      [`a\n${alike}b\n`, `c\n${"x\n".repeat(199_000)}d\n`],
+      [`a\n${"x\ny\n".repeat(100_000)}b\n`, `c\n${"y\nx\n".repeat(100_000)}d\n`],
+      [`${"x\n".repeat(100_000)}${"y\n".repeat(100_000)}`, `${"y\n".repeat(100_000)}${"x\n".repeat(100_000)}`],
+    ];
+    const began = process.cpuUsage();
+    for (const [before, after] of pairs) unifiedDiff(before, after);
+    const { user, system } = process.cpuUsage(began);
+    expect((user + system) / 1000).toBeLessThan(10_000);
+  });
+
   it("handles a file too large to align without failing", () => {
     const before = Array.from({ length: 2500 }, (_, i) => `a${i}`).join("\n");
     const after = Array.from({ length: 2500 }, (_, i) => `b${i}`).join("\n");
