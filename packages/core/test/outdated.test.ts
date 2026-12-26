@@ -83,7 +83,8 @@ describe("finding the tests in a file", () => {
       `{ skip: true }${" ,".repeat(290)}x\n`.repeat(1_500),
       `@Test(${"a.disabled".repeat(55)}\n`.repeat(1_500),
     ];
-    const began = performance.now();
+    // The time this process computes for, and not the clock on the wall, which runs on while a busy machine does other work.
+    const began = process.cpuUsage();
     for (const content of hostile) {
       testsTouched(content, "");
       testsTouched("", content);
@@ -94,7 +95,8 @@ describe("finding the tests in a file", () => {
       filesNamedIn(content, ["test/a.test.js", "a_test.go"]);
       renderTestFile({ path: "a.js", content }, { tests: ["a"], lines: [5, 1_000] });
     }
-    expect(performance.now() - began).toBeLessThan(10_000);
+    const { user, system } = process.cpuUsage(began);
+    expect((user + system) / 1000).toBeLessThan(10_000);
   });
 });
 
