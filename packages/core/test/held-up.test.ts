@@ -121,6 +121,27 @@ describe("a change that fails its trial", () => {
     expect(seen).toContain('cart.test.js\ndiscount.test.js\ntest("total multiplies price by quantity", () => {\ntest("nothing costs nothing", () => {\ntest("SAVE10 takes ten percent off", () => {\ntest("an unknown code changes nothing", () => {\n[exit code 0]');
   });
 
+  it("is said to have no code in it where only test files are left of it, and its author is sent to the code", async () => {
+    // The tests alone, and then the code.
+    const alone = { taskId: "T-0", summary: "The tests first.", files: [{ path: OWN, content: DISCOUNT_TESTS }] };
+    const back = { taskId: "T-0", summary: "It was not needed.", edits: [{ path: "src/cart.js", find: "  return applyDiscount(sum, code);", replace: "  return sum;" }] };
+    const undone = { taskId: "T-0", summary: "As it was.", files: [{ path: "src/cart.js", content: "export function total(items) {\n  return items.reduce((sum, item) => sum + item.price * item.quantity, 0);\n}\n" }], deletes: ["src/discount.js"] };
+    const { result, provider } = await runOnly({ "change_set:T-0": [alone, ONE_CHANGE] as ScriptedReply[], "review:T-0": [approve] }, undefined, { trial: true });
+    expect(result.reason).toBeUndefined();
+    expect(ofType(result.events, "trial.ran").map((event) => event.onlyOwn)).toEqual([[OWN], undefined]);
+    const again = prompts(provider, "developer")[1] ?? "";
+    expect(again).toContain(`They fail with it. The change does nothing outside its own test files (${OWN}): the code is as the project had it.\nChange the code so that they pass, and your tests only where they expect something that nobody asked for.`);
+    expect(again).not.toContain("look at your tests before your code");
+    expect(ofType(result.events, "rework.requested")[0]?.reasons).toEqual([`the tests fail with it, and it changes nothing but its own test files (${OWN})`]);
+
+    // The code taken back, as an agent of a real run did: a file of the project's put back as it was, and one it had made taken away again.
+    const taken = await runOnly({ "change_set:T-0": [ONE_CHANGE, undone, ONE_CHANGE] as ScriptedReply[], "review:T-0": [no(letters), approve] }, undefined, { trial: true });
+    expect(prompts(taken.provider, "developer")[2]).toContain("the code is as the project had it.");
+    // Where some of its code is left, it is told as before.
+    const part = await runOnly({ "change_set:T-0": [ONE_CHANGE, back, { ...back, edits: [{ path: "src/cart.js", find: "  return sum;", replace: "  return applyDiscount(sum, code);" }] }] as ScriptedReply[], "review:T-0": [no(letters), approve] }, undefined, { trial: true });
+    expect(prompts(part.provider, "developer")[2]).toContain("So look at your tests before your code.");
+  });
+
   it("is not run once more when it ran out of time", async () => {
     const hangs = { ...ONE_CHANGE, files: [ONE_CHANGE.files[0], { path: OWN, content: `${DISCOUNT_TESTS}\ntest("waits", () => new Promise((done) => setTimeout(done, 60_000)));\n` }] };
     const { result } = await runOnly({ "change_set:T-0": [hangs, mended], "review:T-0": [approve] }, undefined, { trial: true, testTimeoutMs: 4_000 });

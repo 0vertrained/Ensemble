@@ -290,6 +290,8 @@ export interface Trial {
   outputTail: string;
   /** The change's own test files, where the tests fail for nothing but them: with them left out, or as the project has them, every test passes. */
   onlyOwn?: readonly string[];
+  /** Set beside that where the change does nothing else: the code is as the project had it. */
+  codeless?: true;
   /** Set when this run has brought some of the project's own tests up to date: how the change stands to them. */
   updated?: {
     /** Files this change has to make pass, by the plan: no other task that serves what changed in them is left to do. */
@@ -310,12 +312,12 @@ export interface Trial {
 }
 
 /** What a trial that sends a change back found, in a phrase for the log. */
-const whatFailed = (trial: Trial): string =>
-  trial.onlyOwn !== undefined
-    ? `the tests fail only for what the change does in its own test files (${trial.onlyOwn.join(", ")}): without that, every test passes`
-    : trial.before === "passed"
-      ? "the project's tests passed before the change and fail with it"
-      : "the project's tests still fail with the change";
+const whatFailed = (trial: Trial): string => {
+  const own = (trial.onlyOwn ?? []).join(", ");
+  if (trial.codeless === true) return `the tests fail with it, and it changes nothing but its own test files (${own})`;
+  if (trial.onlyOwn !== undefined) return `the tests fail only for what the change does in its own test files (${own}): without that, every test passes`;
+  return trial.before === "passed" ? "the project's tests passed before the change and fail with it" : "the project's tests still fail with the change";
+};
 
 /** The heading of a pull request's part on what its reviewer still had against the work. */
 export const REMARKS = "What the reviewer would still change";
@@ -364,6 +366,8 @@ export function trialSaid(trial: Trial, command: string, bare = false): string {
   if (trial.passed) return `${ran} ${trial.before === "passed" ? "The tests pass with it, as they did before it." : "The tests were failing before the change, and pass with it."}${more.join("")}`;
   if (trial.onlyOwn !== undefined) {
     const files = trial.onlyOwn.join(", ");
+    // An agent of a real run took its code back in the end and left its tests. That nothing else fails says nothing then.
+    if (trial.codeless === true) return `${ran} They fail with it. The change does nothing outside its own test files (${files}): the code is as the project had it.`;
     const rest = bare
       ? "nothing fails then. The project has no test files besides, so that says nothing of the code"
       : "every test passes: whatever the project's own tests hold still works with the code of this change, and what fails comes from those files";
@@ -1808,7 +1812,7 @@ class TeamRun {
       passed: passes(found),
       before: found.before,
       outputTail: found.outputTail,
-      ...(found.onlyOwn === undefined ? {} : { onlyOwn: found.onlyOwn }),
+      ...(found.onlyOwn === undefined ? {} : { onlyOwn: found.onlyOwn, ...((await this.leavesTheCode(change)) ? { codeless: true as const } : {}) }),
       ...(this.updated.size > 0 ? { updated: { owed: mine(stand.due), asBefore, leftOut, unfinished, open: stand.open } } : {}),
     };
   }
@@ -1834,6 +1838,14 @@ class TeamRun {
     return passes(rest) && own;
   }
 
+  /** Whether a change leaves everything but test files as the project has it. */
+  private async leavesTheCode(change: Change): Promise<boolean> {
+    const others = change.files.filter((file) => !isTestPath(this.tests, file.path));
+    if ((change.deletes ?? []).some((path) => !isTestPath(this.tests, path))) return false;
+    const there = new Map((await this.existingFiles(others.map((file) => file.path))).map((file) => [file.path, file.content]));
+    return others.every((file) => there.get(file.path) === file.content);
+  }
+
   /** A trial that a change failed, as it is put to the change's author. `others` is what to do where the failure is not its doing. */
   private failedTrial(trial: Trial, desk: boolean, others: string): ContextSection {
     const own = trial.onlyOwn !== undefined;
@@ -1843,7 +1855,7 @@ class TeamRun {
       trial.judged === "review"
         ? // Its reviewer has read what fails, and whose doing it is has been judged. What it said is not said over again.
           `Your reviewer was shown this, and what it asks for is above.${landing}`
-        : `${own ? lookAtYourTests(bare) : "Change your work so that they pass."}${trial.judged === "trial" ? ` Your reviewer found nothing else that is in the way.${landing}` : ""}`;
+        : `${trial.codeless === true ? "Change the code so that they pass, and your tests only where they expect something that nobody asked for." : own ? lookAtYourTests(bare) : "Change your work so that they pass."}${trial.judged === "trial" ? ` Your reviewer found nothing else that is in the way.${landing}` : ""}`;
     return {
       title: "What happened when the harness tried your change",
       body:
