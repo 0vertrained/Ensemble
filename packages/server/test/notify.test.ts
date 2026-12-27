@@ -251,7 +251,7 @@ describe("a message when something needs the owner", () => {
     expect(ended({ kind: "budget", limit: "calls" })).toContain("its limit on model calls");
     expect(ended({ kind: "attempts", agent: "developer-1" })).toContain("an agent ran out of attempts");
     expect(ended({ kind: "review", taskId: "T-1" })).toContain("a task was still not approved when its rounds ran out");
-    expect(ended({ kind: "review", taskId: "T-1", failing: true })).toContain("the tests that came with a change still failed when its rounds ran out");
+    expect(ended({ kind: "review", taskId: "T-1", failing: true })).toContain("the tests still failed for a change's own test files when its rounds ran out");
     expect(ended({ kind: "review", taskId: "tests" })).toContain("the change to tests you already had was still not approved when its rounds ran out");
     expect(ended({ kind: "tests" })).toContain("the tests still failed");
     expect(ended({ kind: "security" })).toContain("the security review blocked the change");

@@ -15,7 +15,7 @@ describe("tests the project had, on the command line", () => {
     expect(line(event({ ...trial, asBefore: ["test/cart.test.js"] }))).toMatch(/\(passed before the change, with test\/cart\.test\.js as before the run\)$/);
     expect(line(event({ ...trial, leftOut: ["test/cart.test.js"] }))).toMatch(/\(passed before the change, without test\/cart\.test\.js, which waits for another task\)$/);
     expect(line(event({ ...trial, exitCode: 1, before: "failed", unfinished: ["test/cart.test.js"] }))).toMatch(/exit 1 in 90 ms \(failed before the change, and test\/cart\.test\.js waits for another task\)$/);
-    expect(line(event({ ...trial, exitCode: 1, onlyOwn: ["test/codes.test.js"] }))).toMatch(/exit 1 in 90 ms \(passed before the change, and only its own tests fail: test\/codes\.test\.js\)$/);
+    expect(line(event({ ...trial, exitCode: 1, onlyOwn: ["test/codes.test.js"] }))).toMatch(/exit 1 in 90 ms \(passed before the change, and fails only for its own test files: test\/codes\.test\.js\)$/);
   });
 
   it("says so where the plan waits and where the run ends", () => {

@@ -34,7 +34,7 @@ export interface DraftTrial {
   asBefore?: string[];
   /** Test files that were not run with it, because they cannot pass before another task has done its part. */
   leftOut?: string[];
-  /** The test files the draft brings, where they alone are what fails: every other test passes without them. */
+  /** The draft's own test files, where the tests fail for nothing but them: with them left out, or as the project has them, every test passes. */
   onlyOwn?: string[];
   /** The same, where no other test was there to run without them. A failure is then nobody's yet. */
   unfinished?: string[];
@@ -52,7 +52,7 @@ export interface Draft {
   verdict?: "approved" | "sent_back";
   /**
    * Who sent the draft back, when it was: the reviewer, or the harness after trying it. "tests" is the harness as
-   * well, after a review that found nothing to hold the draft up: the tests that came with it fail.
+   * well, after a review that found nothing to hold the draft up: the tests fail for its own test files.
    */
   sentBackBy?: "reviewer" | "harness" | "tests";
   /** How many of its reviewer's findings are above minor in a draft that was let through: remarks, for the owner to judge. */
@@ -556,7 +556,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
           draft.verdict = event.passed ? "approved" : "sent_back";
           const serious = draft.findings.filter((finding) => finding.severity !== "minor").length;
           if (event.passed && shown && serious > 0) draft.remarks = serious;
-          // One that its reviewer had nothing against is held up by the tests that came with it, which fail.
+          // One that its reviewer had nothing against is held up by the tests, which fail for its own test files.
           if (!event.passed) draft.sentBackBy = approved.has(event.subject) && serious === 0 ? "tests" : "reviewer";
         }
         break;

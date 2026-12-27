@@ -358,7 +358,7 @@ function Trial({ trial, n }: { trial: DraftTrial; n: number }) {
     : trial.timedOut
       ? "the tests ran out of time"
       : trial.onlyOwn !== undefined
-        ? "only the tests that came with it fail"
+        ? "the tests fail only for its own test files"
         : trial.before === "passed"
           ? "the tests passed before it, and fail with it"
           : "the tests were failing before it, and still fail";
@@ -450,7 +450,7 @@ function Review({ draft, resolved, author = "its developer" }: { draft: Pick<Dra
         {draft.sentBackBy === "harness"
           ? `The harness sent draft ${draft.n} back to ${author} before any review`
           : draft.sentBackBy === "tests"
-            ? `The reviewer had nothing that holds draft ${draft.n} up, and the harness sent it back: the tests that came with it fail`
+            ? `The reviewer had nothing that holds draft ${draft.n} up, and the harness sent it back: the tests fail for its own test files`
             : `The reviewer sent draft ${draft.n} back`}{" "}
         {resolved && (
           <Tag dim>Put right by a later draft</Tag>

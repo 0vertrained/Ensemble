@@ -120,7 +120,7 @@ function describe(event: RunEvent | undefined): string {
       return `${work.charAt(0).toUpperCase()}${work.slice(1)} is sent back by the ${event.source === "trial" ? "harness, which tried it" : event.source === "tests" ? "tests" : "reviewer"}`;
     }
     case "trial.ran":
-      return `The harness tries ${workWords(event.taskId)} at a desk: ${(event.onlyOwn ?? []).length > 0 ? "only the tests that came with it fail" : `the tests ${event.exitCode === 0 && !event.timedOut ? "pass" : "fail"}`}`;
+      return `The harness tries ${workWords(event.taskId)} at a desk: ${(event.onlyOwn ?? []).length > 0 ? "the tests fail, and only for its own test files" : `the tests ${event.exitCode === 0 && !event.timedOut ? "pass" : "fail"}`}`;
     case "update.tried":
       return `The harness runs ${event.file} as QA changed it on the project as it was: ${event.timedOut || event.exitCode === null ? "it comes to no answer" : event.exitCode === 0 ? "it passes there, so it shows nothing new" : "it fails there, as it should"}`;
     case "commit.made":

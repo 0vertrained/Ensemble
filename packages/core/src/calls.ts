@@ -130,9 +130,9 @@ function readingOf(change: Pick<Change, "files" | "deletes">, options: UnderRevi
   );
 }
 
-/** What a reviewer is asked for where a change fails nothing but the tests that came with it. */
+/** What a reviewer is asked for where the tests fail for nothing but the change's own test files. */
 const OWN_TESTS_FAIL =
-  ` Here only the tests that came with the change fail, and it cannot land while they do. Find out which is wrong, ` +
+  ` Here they fail only for what the change does in its own test files, and it cannot land while they do. Find out which is wrong, ` +
   `the test or the code, and say what to change: read what the tests use of the project, and how the tests beside ` +
   `them do the same.`;
 

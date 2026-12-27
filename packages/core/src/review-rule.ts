@@ -9,11 +9,16 @@ import { isCode, switchedOff, testsTouched } from "./outdated.js";
 
 /** What a change does to tests, by the files. */
 export interface ItsTests {
-  /** Test files it writes, or that are not as they were. */
+  /** Test files it writes, or that are not as they were. One with nothing in it but comments is none. */
   brought: string[];
   /** Test files that were there before the work, of which it alters, takes away or switches off what they held. */
   altered: string[];
+  /** Whether it changes code that a test could hold. */
+  code: boolean;
 }
+
+/** Whether a file of code says nothing: it is empty, or all comments. */
+const saysNothing = (content: string): boolean => content.split("\n").every((line) => /^\s*(?:$|\/\/|\/?\*|#|--|;)/.test(line));
 
 export function itsTests(change: Pick<Change, "files" | "deletes">, before: ReadonlyMap<string, string>, isTest: (path: string) => boolean): ItsTests {
   const brought: string[] = [];
@@ -21,14 +26,15 @@ export function itsTests(change: Pick<Change, "files" | "deletes">, before: Read
   for (const { path, content } of change.files) {
     const was = before.get(path);
     if (!isTest(path) || content === was) continue;
-    brought.push(path);
-    if (was === undefined) continue;
     const code = isCode(path);
+    if (!code || !saysNothing(content)) brought.push(path);
+    if (was === undefined) continue;
     const { tests, shared } = testsTouched(was, content, code);
     if (tests.length + shared.length > 0 || (code && switchedOff(was, content).length > 0)) altered.push(path);
   }
-  for (const path of change.deletes ?? []) if (isTest(path) && before.has(path)) altered.push(path);
-  return { brought, altered };
+  const deletes = change.deletes ?? [];
+  for (const path of deletes) if (isTest(path) && before.has(path)) altered.push(path);
+  return { brought, altered, code: [...change.files.map((file) => file.path), ...deletes].some((path) => !isTest(path) && isCode(path)) };
 }
 
 /** How a review of a change is taken. */
@@ -63,8 +69,8 @@ export function holding(review: Review, rule: ReviewRule, isTest: (path: string)
   return serious.filter((finding) => {
     if (aboutOf(finding, rule, isTest) !== "tests") return finding.shows !== undefined;
     if (rule.tests === undefined) return false;
-    // That there is no test at all is plain to see, and work without one is not let through at the end either.
-    return rule.tests.brought.length === 0 || (finding.shows !== undefined && rule.last !== true);
+    // That code comes with no test at all is plain to see, and it is not let through at the end either.
+    return (rule.tests.brought.length === 0 && rule.tests.code) || (finding.shows !== undefined && rule.last !== true);
   });
 }
 
@@ -76,21 +82,24 @@ const count = (n: number, one: string, many: string): string => (n === 1 ? one :
 
 /**
  * What a reviewer is asked about its review, once, before it is taken. Asked only where the answer decides whether the
- * change is held up: what shows a finding, whether it has been found out, and at the end, whether it is only about the
- * tests that came with the change.
+ * change is held up: what shows a finding, whether it has been found out, and whether it is about tests, where that is
+ * what lets the change through or holds it up.
  */
 export function questionsFor(review: Review, rule: ReviewRule, isTest: (path: string) => boolean): string[] {
+  const about = (finding: ReviewFinding): string => aboutOf(finding, rule, isTest);
+  // What is said of tests to somebody who writes none holds nothing up, whatever it is called.
   const serious = aboveMinor(review);
+  const counts = rule.tests === undefined && rule.broken !== true ? serious.filter((finding) => about(finding) !== "tests") : serious;
   if (!rule.shown || serious.length === 0) return [];
   if (review.verdict === "approve") {
+    if (counts.length === 0) return [];
     return [
-      `You approve this change with ${count(serious.length, "a finding", "findings")} above minor, and what is above minor holds a change up. If you can show it, ask for changes and say in \`shows\` what shows it. If you cannot, make it minor.`,
+      `You approve this change with ${count(counts.length, "a finding", "findings")} above minor, and what is above minor holds a change up. If you can show it, ask for changes and say in \`shows\` what shows it. If you cannot, make it minor.`,
     ];
   }
   if (rule.broken === true) return [];
   const holds = holding(review, rule, isTest);
-  const ofTests = serious.filter((finding) => aboutOf(finding, rule, isTest) === "tests");
-  const unshown = serious.filter((finding) => finding.shows === undefined && !holds.includes(finding) && !(rule.tests === undefined && ofTests.includes(finding)));
+  const unshown = counts.filter((finding) => finding.shows === undefined && !holds.includes(finding));
   const asks: string[] = [];
   if (holds.length === 0 && unshown.length > 0) {
     asks.push(
@@ -107,12 +116,16 @@ export function questionsFor(review: Review, rule: ReviewRule, isTest: (path: st
       `What you give in \`shows\` reads as if you had not found it out: "${near}". If so, it is a doubt: make it minor, and approve where nothing else is left. If you have found it out, send it again as it is. A fact that nobody looked up is found out by that alone.`,
     );
   }
-  if (rule.last === true && holds.length === 0 && ofTests.some((finding) => finding.shows !== undefined)) {
-    const altered = rule.tests?.altered ?? [];
+  // Where no round is left, or whoever made the change writes no tests, its reviewer's word for what a finding is about
+  // decides. So it is asked for in so many words: a defect of the code would go by for one, and the work for another.
+  const { altered = [] } = rule.tests ?? {};
+  const byItsWord = serious.filter((finding) => finding.shows !== undefined && (about(finding) === "tests" ? !holds.includes(finding) : about(finding) === "old_tests" && altered.length === 0));
+  if ((rule.last === true || rule.tests === undefined) && byItsWord.length > 0 && holds.every((finding) => byItsWord.includes(finding))) {
     asks.push(
-      `No round is left for this change, and what you show is about the tests that came with it. If the code does what was asked, leave it at that: the work lands, and its owner reads your findings. ` +
-        `A finding about what the code does has to say \`code\` in \`about\`, and one about a test that was there before the work \`old_tests\`. Either holds the work up.` +
-        (altered.length === 0 ? "" : ` The change alters or takes away tests that were there before in ${altered.join(", ")}.`),
+      `${rule.tests === undefined ? "What you show is about tests, and whoever made this change writes none, so nothing would be put right by sending it back." : "No round is left for this change, and what you show is about tests."} ` +
+        `If the code does what was asked, say \`tests\` in \`about\`: the work lands, and its owner reads your findings. ` +
+        `A finding about what the code does has to say \`code\`, and one about what the change does to a test that was there before the work \`old_tests\`. Either holds the work up. ` +
+        (altered.length === 0 ? "The change touches nothing that the test files held before." : `The change alters or takes away tests that were there before in ${altered.join(", ")}.`),
     );
   }
   return asks;

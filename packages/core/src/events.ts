@@ -33,7 +33,7 @@ export type EndCause =
   | { kind: "attempts"; agent: string }
   /**
    * A task was still not approved when its rework rounds ran out. `failing` is there when nothing its reviewer found
-   * stood in the way any more, and the tests that came with it still failed.
+   * stood in the way any more, and the tests still failed for the change's own test files.
    */
   | { kind: "review"; taskId: string; failing?: true }
   /** The tests still failed when the fix rounds ran out. */
@@ -181,8 +181,8 @@ export type EventBody =
       /** The same, where there was no other test to run without them. What failed here is held against nobody. */
       unfinished?: string[];
       /**
-       * The test files the change brings, where they alone are what fails: without them, or with them as the project
-       * has them, every test passes. The harness finds out by running the rest once more.
+       * The change's own test files, where the tests fail for nothing but them: with them left out, or as the project
+       * has them, every test passes. The harness finds out by running the tests once more.
        */
       onlyOwn?: string[];
     }

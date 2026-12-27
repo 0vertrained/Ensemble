@@ -289,7 +289,7 @@ describe("what the terminal prints", () => {
       "Finished. Every check passed. 1 test file you already had was changed for it. The reviewer left 2 remarks for you to judge: /run reads them.",
     );
     const own = { type: "trial.ran", taskId: "T-0", agent: "developer-1", round: 1, command: "node --test", exitCode: 1, timedOut: false, durationMs: 900, outputTail: "", before: "passed", onlyOwn: ["test/a.test.js\u001b[2J"] };
-    expect(eventLine(event(own))?.text).toBe("  the harness tried the change at a desk: node --test failed (exit 1), 0.9 s. Only the tests that came with it fail: test/a.test.js");
+    expect(eventLine(event(own))?.text).toBe("  the harness tried the change at a desk: node --test failed (exit 1), 0.9 s. It fails only for its own test files: test/a.test.js");
     // QA's change to them, which the log keeps under a name that is no task's.
     expect(eventLine(event({ type: "agent.called", role: "qa", agent: "qa", kind: "test_update", attempt: 1 }))?.text).toBe("  qa is writing the change to the project's own tests");
     expect(eventLine(event({ type: "agent.called", role: "reviewer", agent: "reviewer", kind: "review", subject: "tests", attempt: 1 }))?.text).toBe("  reviewer is writing a review of the change to the project's own tests");

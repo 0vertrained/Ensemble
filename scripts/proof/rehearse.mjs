@@ -282,7 +282,7 @@ check(
   "an agent whose own test is wrong is told that nothing else fails, and puts the test right",
   doubted.code === 0 &&
     doubted.of("trial.ran").map((trial) => `${trial.exitCode} ${trial.onlyOwn ?? ""}`).join() === "1 test/about.test.js,0 " &&
-    doubted.said.includes("and only its own tests fail: test/about.test.js)") &&
+    doubted.said.includes("and fails only for its own test files: test/about.test.js)") &&
     doubted.of("handed.over").length === 0 &&
     doubted.of("files.written").length === 1,
   `${doubted.asked.join(" ")}\n${doubted.said.slice(-2500)}`,

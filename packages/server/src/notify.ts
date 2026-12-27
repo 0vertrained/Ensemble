@@ -282,7 +282,7 @@ export function messageFor(heard: Heard, names: boolean): Outgoing | undefined {
               ? "an agent ran out of attempts"
               : cause.kind === "review"
                 ? cause.failing === true
-                  ? "the tests that came with a change still failed when its rounds ran out"
+                  ? "the tests still failed for a change's own test files when its rounds ran out"
                   : `${cause.taskId === PROJECT_TESTS ? "the change to tests you already had" : "a task"} was still not approved when its rounds ran out`
                 : cause.kind === "tests"
                   ? "the tests still failed when the rounds for fixing them ran out"

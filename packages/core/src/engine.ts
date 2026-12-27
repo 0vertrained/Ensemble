@@ -288,7 +288,7 @@ export interface Trial {
   passed: boolean;
   before: "passed" | "failed";
   outputTail: string;
-  /** The test files the change brings, where they alone are what fails: every test the project had passes without them. */
+  /** The change's own test files, where the tests fail for nothing but them: with them left out, or as the project has them, every test passes. */
   onlyOwn?: readonly string[];
   /** Set when this run has brought some of the project's own tests up to date: how the change stands to them. */
   updated?: {
@@ -312,7 +312,7 @@ export interface Trial {
 /** What a trial that sends a change back found, in a phrase for the log. */
 const whatFailed = (trial: Trial): string =>
   trial.onlyOwn !== undefined
-    ? `only the tests that came with the change fail (${trial.onlyOwn.join(", ")}): every other test passes`
+    ? `the tests fail only for what the change does in its own test files (${trial.onlyOwn.join(", ")}): without that, every test passes`
     : trial.before === "passed"
       ? "the project's tests passed before the change and fail with it"
       : "the project's tests still fail with the change";
@@ -324,7 +324,7 @@ export const REMARKS = "What the reviewer would still change";
 interface Heeded {
   /** The change is let through. */
   lands: boolean;
-  /** What sends it back where it is not: what its reviewer found, or only the tests that came with it, which fail. */
+  /** What sends it back where it is not: what its reviewer found, or only the tests, which fail for its own test files. */
   by: "review" | "trial";
   /** What its author is told of the review. */
   said: string[];
@@ -364,8 +364,10 @@ export function trialSaid(trial: Trial, command: string, bare = false): string {
   if (trial.passed) return `${ran} ${trial.before === "passed" ? "The tests pass with it, as they did before it." : "The tests were failing before the change, and pass with it."}${more.join("")}`;
   if (trial.onlyOwn !== undefined) {
     const files = trial.onlyOwn.join(", ");
-    const rest = bare ? "nothing fails then. The project has no test files besides, so that says nothing of the code" : "every test passes: whatever the project's own tests hold still works with this change, and what fails is only in " + files;
-    return `${ran} They fail with it. The harness then ran them again without the tests that came with the change, ${files}, and ${rest}.`;
+    const rest = bare
+      ? "nothing fails then. The project has no test files besides, so that says nothing of the code"
+      : "every test passes: whatever the project's own tests hold still works with the code of this change, and what fails comes from those files";
+    return `${ran} They fail with it. The harness then ran them again with the change's own test files left out, or as the project has them (${files}), and ${rest}.`;
   }
   return `${ran} ${trial.before === "passed" ? "The tests passed before the change, and fail with it." : "The tests were failing before the change, and still fail with it."}${more.join("")}`;
 }
@@ -1377,10 +1379,10 @@ class TeamRun {
             });
             continue;
           }
-          // Where only its own tests fail, all the project had works with its change. A reviewer can say which of
+          // Where the tests fail for its own test files alone, all the project had works with its code. A reviewer can say which of
           // the two is wrong, and a team that begins again from nothing cannot.
           if (own.landed === undefined && trial.onlyOwn === undefined) {
-            throw new HandedOver(broke === trialRound + 1 ? `the project's tests still failed with its change after ${broke} tries` : "the project's tests failed with its change, and its tries had run out", "harness");
+            throw new HandedOver(broke === trialRound + 1 || !this.onlyShown ? `the project's tests still failed with its change after ${trialRound + 1} tries` : "the project's tests failed with its change, and its tries had run out", "harness");
           }
         }
         fromTrial = undefined;
@@ -1423,8 +1425,8 @@ class TeamRun {
           return;
         }
         if (last) {
-          if (own.landed === undefined) throw new HandedOver(by === "review" ? `its reviewer still asked for changes after ${reviewRound + 1} rounds` : "the tests it wrote still failed when its rounds had run out", "harness");
-          throw new RunStopped("escalated", by === "review" ? `the change was still not approved after ${reviewRound} rework round(s)` : `the tests that came with the change still failed after ${reviewRound} rework round(s)`, {
+          if (own.landed === undefined) throw new HandedOver(by === "review" ? `its reviewer still asked for changes after ${reviewRound + 1} rounds` : "the tests still failed for its own test files when its rounds had run out", "harness");
+          throw new RunStopped("escalated", by === "review" ? `the change was still not approved after ${reviewRound} rework round(s)` : `the tests still failed for the change's own test files after ${reviewRound} rework round(s)`, {
             kind: "review",
             taskId: task.id,
             ...(by === "review" ? {} : { failing: true as const }),
@@ -1812,11 +1814,10 @@ class TeamRun {
   }
 
   /**
-   * Whether a change that failed its trial fails nothing but the tests it brought. They are put back as the project
-   * has them, or taken off the desk where it has none, and the rest is run once more. Gives back the files where all
-   * of it passes then, and false where that is not so or would say nothing: where the change alters what the project's
-   * own tests held or share, and while tests are being brought up to date, when what each of them may be held to is
-   * worked out in another way. The desk is left as the change has it.
+   * Whether the tests fail for nothing but what a change does in its own test files. Those are put back as the project
+   * has them, or taken off the desk where it has none, and the tests are run once more. Gives back the files where all
+   * of them pass then, and false where they do not, or while tests are being brought up to date, when what each of
+   * them may be held to is worked out in another way. The desk is left as the change has it.
    */
   private async onlyItsOwnTests(desk: Desk, change: Change): Promise<string[] | false> {
     const isTest = (path: string): boolean => isTestPath(this.tests, path);
@@ -1824,12 +1825,13 @@ class TeamRun {
     const removed = (change.deletes ?? []).filter(isTest);
     if (files.length === 0 || this.updated.size > 0) return false;
     const there = await this.existingFiles([...files.map((file) => file.path), ...removed]);
-    const { brought, altered } = itsTests({ files }, new Map(there.map((file) => [file.path, file.content])), isTest);
-    if (brought.length === 0 || altered.length > 0) return false;
-    await desk.put({ files: there, deletes: brought.filter((path) => !there.some((file) => file.path === path)) });
+    const had = new Map(there.map((file) => [file.path, file.content]));
+    const own = files.filter((file) => file.content !== had.get(file.path)).map((file) => file.path);
+    if (own.length === 0) return false;
+    await desk.put({ files: there, deletes: own.filter((path) => !had.has(path)) });
     const rest = await desk.run(this.config.testCommand, this.config.testTimeoutMs);
     await desk.put({ files, deletes: removed });
-    return passes(rest) && brought;
+    return passes(rest) && own;
   }
 
   /** A trial that a change failed, as it is put to the change's author. `others` is what to do where the failure is not its doing. */
@@ -2362,7 +2364,7 @@ class TeamRun {
         const { lands, by, said } = this.heed(review, task.id, rule, trial?.onlyOwn);
         if (lands) return await landIt();
         if (last) {
-          throw new RunStopped("escalated", by === "review" ? `${task.id} was still not approved after ${reviewRound} rework round(s)` : `the tests that came with ${task.id} still failed after ${reviewRound} rework round(s)`, {
+          throw new RunStopped("escalated", by === "review" ? `${task.id} was still not approved after ${reviewRound} rework round(s)` : `the tests still failed for the test files of ${task.id} after ${reviewRound} rework round(s)`, {
             kind: "review",
             taskId: task.id,
             ...(by === "review" ? {} : { failing: true as const }),
@@ -2388,7 +2390,7 @@ class TeamRun {
 
   /**
    * Take a review: say in the log whether the change is let through, and give back what becomes of it. `failing` are the
-   * tests that came with the change, where they alone fail. It does not land while they do, whatever its reviewer says.
+   * change's own test files, where the tests fail for them alone. It does not land while they do, whatever its reviewer says.
    */
   private heed(review: Review, subject: string, rule: ReviewRule, failing: readonly string[] = []): Heeded {
     const isTest = (path: string): boolean => isTestPath(this.tests, path);
@@ -2407,7 +2409,7 @@ class TeamRun {
       passed: lands,
       detail: !lands
         ? by === "trial"
-          ? `nothing was found that holds it up, and the tests that came with it fail: ${failing.join(", ")}`
+          ? `nothing was found that holds it up, and the tests fail for its own test files: ${failing.join(", ")}`
           : `${Math.max(holds.length, 1)} finding(s)`
         : left.length > 0
           ? `let through, with ${left.length} remark(s) for the owner to judge`

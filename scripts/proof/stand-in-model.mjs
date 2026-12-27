@@ -130,12 +130,12 @@ export const givesItAway = () => json({ hand_over: "It leaves open what the line
 
 /**
  * One agent whose code is right and whose own test is not: it wants a name the command never prints. Told that only
- * the test that came with its change fails, it puts the test right and leaves the code. Its reviewer would hold the
+ * its own test file makes the tests fail, it puts the test right and leaves the code. Its reviewer would hold the
  * work up for something it has not looked at, and has no more to say when it is asked what shows it.
  */
 export const wrongTest = {
   one: (prompt) => {
-    if (prompt.includes("without the tests that came with the change")) return json({ taskId: "T-0", summary: "`about` prints one line that names the app, and its test wants that name.", files: JSON.parse(SEATS.test_suite()).files });
+    if (prompt.includes("with the change's own test files left out")) return json({ taskId: "T-0", summary: "`about` prints one line that names the app, and its test wants that name.", files: JSON.parse(SEATS.test_suite()).files });
     const reply = JSON.parse(one(prompt));
     return json({ ...reply, ...(reply.files === undefined ? {} : { files: reply.files.map((file) => ({ ...file, content: file.content.replaceAll("TaskList", "Listed Tasks") })) }) });
   },
