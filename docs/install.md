@@ -3,7 +3,7 @@
 Needs Node 22 or newer and git, on Linux or macOS. On Windows, use WSL.
 
 ```sh
-gh repo clone 0vertrained/Ensemble
+git clone https://github.com/0vertrained/Ensemble
 cd Ensemble
 ./install.sh
 ```

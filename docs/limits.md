@@ -74,7 +74,7 @@ What has not been tried, what has only met a stand-in, and what it cannot do. Wh
 - The app learns how many tokens a reply took only when the reply is complete. One that is cut short or asked for again was still charged for by the model service, so today's token count can run under what the account was billed. The dollar limit reads the account itself and is not affected.
 - A backup is tried when a model's service fails or refuses, not when a model answers badly. A reply that does not fit its schema is sent back to the same model, as before.
 - Which models are resting is kept by each run for itself and is not saved. A run that is continued asks its first model again.
-- The `run` command on the command line still talks to Ollama only. Other services and backups are in the app.
+- A command asks the services its environment sets up, each model at the one its name says. A backup model is in the app only.
 
 ## The app
 

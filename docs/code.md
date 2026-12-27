@@ -6,7 +6,7 @@ Where things are. The pipeline itself is in [`engine.ts`](../packages/core/src/e
 packages/core   the orchestrator: artifacts, roles, engine, event log, workspace
 packages/server the local server behind the app: runs, live stream, approvals
 packages/web    the app: the team's room and everything a run wrote, live or replayed
-packages/cli    the ui, setup, doctor, term, run, bench, fetch-tasks, check-tasks, check-reviewer, models, sandbox, demo and replay commands
+packages/cli    the ui, setup, doctor, term, run, bench, fetch-tasks, check-tasks, check-reviewer, results, models, sandbox, demo, replay and reset-password commands
 install.sh      builds the app on a computer, adds the ensemble command, and runs the setup
 examples        a small existing project for the team to work on
 benchmarks      tasks with hidden checks and reference solutions
