@@ -151,8 +151,36 @@ const Finding = z.object({
   comment: Text,
 });
 
+/** What a model puts in a field that it has nothing for, such as null, an empty text or "N/A", is read as the field left out. */
+const given = (value: unknown): unknown => (value === null || (typeof value === "string" && /^[^\p{L}\p{N}]*(?:n\/?a|none|nothing|null|undefined|not applicable)?[^\p{L}\p{N}]*$/iu.test(value)) ? undefined : value);
+/** A text that a model gives in parts, as a list or with a name for each, is read as the parts in a row. */
+const inWords = (value: unknown): unknown => {
+  if (typeof value !== "object" || value === null) return value;
+  return Object.entries(value)
+    .map(([name, part]) => `${Array.isArray(value) ? "" : `${name}: `}${typeof part === "string" ? part : JSON.stringify(part)}`)
+    .join(", ");
+};
+/** "Tests" and "an existing test" are read as what they mean. What is about code and tests both is about the code. */
+const aboutWhat = (value: unknown): unknown =>
+  typeof value !== "string" ? undefined : /\bcode\b/i.test(value) ? "code" : !/tests?(?![a-z])/i.test(value) ? undefined : /old|existing|before|project/i.test(value) ? "old_tests" : "tests";
+
+/**
+ * What a reviewer finds in a change. What shows it decides whether it holds the change up: see review-rule.ts. A review
+ * is not refused for a field that was filled in with nothing, since models fill in every field there is.
+ */
+const ReviewFinding = Finding.extend({
+  file: z.preprocess(given, RepoPath.optional()),
+  about: z
+    .preprocess(aboutWhat, z.enum(["code", "tests", "old_tests"]).optional())
+    .describe("code: what the change does. tests: what the tests that came with it hold. old_tests: a test that was there before, which the change alters, removes or keeps from being run"),
+  shows: z
+    .preprocess((value) => given(inWords(value)), Text.optional())
+    .describe("For a blocker or a major finding: an input or an action, what the change gives for it, and what it should give. About tests: what could break with every test still passing"),
+});
+export type ReviewFinding = z.infer<typeof ReviewFinding>;
+
 export const Review = z
-  .object({ verdict: z.enum(["approve", "request_changes"]), findings: z.array(Finding) })
+  .object({ verdict: z.enum(["approve", "request_changes"]), findings: z.array(ReviewFinding) })
   .refine((r) => r.verdict === "approve" || r.findings.length > 0, {
     message: "request_changes needs at least one finding the developer can act on",
   });

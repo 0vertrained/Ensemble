@@ -194,6 +194,8 @@ export interface BenchmarkTaskResult {
   filesChanged: string[];
   /** Who of the team did it, where the harness sized the job: one agent, one of its developers, or all of it. */
   size?: "one" | "small" | "whole";
+  /** How many things the reviewer made more of than a minor point and did not hold the work up for. Absent where there were none. */
+  remarks?: number;
 }
 
 export interface BenchmarkSummary {
@@ -620,6 +622,7 @@ async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: Be
   const view = projectRun(run.events);
   const solved = !cut && checks.every((c) => c.passed);
   const sized = run.events.findLast((e) => e.type === "team.sized");
+  const finished = run.events.findLast((e) => e.type === "run.finished");
   const result: BenchmarkTaskResult = {
     id: task.id,
     crew,
@@ -645,6 +648,7 @@ async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: Be
     models: [...new Set(run.events.flatMap((e) => (e.type === "model.responded" ? [e.model] : [])))].sort(),
     filesChanged: changed,
     ...(sized?.type === "team.sized" ? { size: sized.size } : {}),
+    ...(finished?.type === "run.finished" && finished.remarks !== undefined ? { remarks: finished.remarks } : {}),
   };
   return { result, diff };
 }
@@ -782,7 +786,7 @@ function taskLine(runs: readonly BenchmarkTaskResult[]): { verdict: string; rest
     const passed = first.checks.filter((c) => c.passed).length;
     return {
       verdict: first.solved ? "SOLVED" : first.overclaimed ? "WRONG " : "FAILED",
-      rest: `${passed}/${first.checks.length} checks, run ${first.status}, ${first.modelCalls} calls, ${first.tokens} tokens, ${rework(first)} ${reworkWords}${first.size === undefined ? "" : `, by ${DID_IT[first.size]}`}`,
+      rest: `${passed}/${first.checks.length} checks, run ${first.status}, ${first.modelCalls} calls, ${first.tokens} tokens, ${rework(first)} ${reworkWords}${first.size === undefined ? "" : `, by ${DID_IT[first.size]}`}${first.remarks === undefined ? "" : `, ${first.remarks} remark(s) of the reviewer's left to judge`}`,
       failed: first.checks.filter((c) => !c.passed).map((c) => c.name),
     };
   }

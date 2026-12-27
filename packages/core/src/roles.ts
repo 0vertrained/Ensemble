@@ -104,9 +104,10 @@ export const ROLES: Record<RoleId, Role> = {
     id: "reviewer",
     title: "Code reviewer",
     charter:
-      "You review one change against the requirements and the architecture. You did not write it and you " +
-      "owe it no benefit of the doubt. Approve only when it meets its acceptance criteria and contracts. " +
-      "When you request changes, each finding must say what is wrong and what would make it right.",
+      "You review one change against the requirements and the architecture. You did not write it, so take " +
+      "nothing it says of itself on trust: read the code. Approve only when it meets its acceptance criteria " +
+      "and contracts. When you request changes, each finding must say what is wrong, what shows it, and what " +
+      "would make it right.",
     produces: ["review"],
     capabilities: ["repo.read"],
     tier: "strong",

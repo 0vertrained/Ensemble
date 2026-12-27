@@ -533,7 +533,7 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     }
     case "trial.ran":
       return {
-        text: `  the harness tried ${workOf(event.taskId)} at a desk: ${clip(oneLine(event.command), 60)} ${event.exitCode === 0 && !event.timedOut ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}${event.before === "failed" ? ", and was failing before it" : ""}, ${(event.durationMs / 1000).toFixed(1)} s${(event.asBefore ?? []).length > 0 ? `, with ${clip((event.asBefore ?? []).map(oneLine).join(", "), 100)} as before the run` : ""}${(event.leftOut ?? []).length > 0 ? `, without ${clip((event.leftOut ?? []).map(oneLine).join(", "), 100)}, which waits for another task` : ""}${(event.unfinished ?? []).length > 0 ? `, and ${clip((event.unfinished ?? []).map(oneLine).join(", "), 100)} waits for another task` : ""}`,
+        text: `  the harness tried ${workOf(event.taskId)} at a desk: ${clip(oneLine(event.command), 60)} ${event.exitCode === 0 && !event.timedOut ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}${event.before === "failed" ? ", and was failing before it" : ""}, ${(event.durationMs / 1000).toFixed(1)} s${(event.asBefore ?? []).length > 0 ? `, with ${clip((event.asBefore ?? []).map(oneLine).join(", "), 100)} as before the run` : ""}${(event.leftOut ?? []).length > 0 ? `, without ${clip((event.leftOut ?? []).map(oneLine).join(", "), 100)}, which waits for another task` : ""}${(event.unfinished ?? []).length > 0 ? `, and ${clip((event.unfinished ?? []).map(oneLine).join(", "), 100)} waits for another task` : ""}${(event.onlyOwn ?? []).length > 0 ? `. Only the tests that came with it fail: ${clip((event.onlyOwn ?? []).map(oneLine).join(", "), 100)}` : ""}`,
       };
     case "update.tried":
       // Nothing else has been changed there, so a test that holds the change fails. That is what is hoped for.
@@ -605,13 +605,19 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
       return {
         text:
           event.status === "succeeded"
-            ? `Finished. Every check passed.${(event.cannotDo ?? 0) > 0 ? " Part of what was asked was not done: /plan says which." : ""}${(event.testsChanged ?? 0) > 0 ? ` ${testFiles(event.testsChanged ?? 0)} you already had ${event.testsChanged === 1 ? "was" : "were"} changed for it.` : ""}`
+            ? `Finished. Every check passed.${(event.cannotDo ?? 0) > 0 ? " Part of what was asked was not done: /plan says which." : ""}${(event.testsChanged ?? 0) > 0 ? ` ${testFiles(event.testsChanged ?? 0)} you already had ${event.testsChanged === 1 ? "was" : "were"} changed for it.` : ""}${(event.remarks ?? 0) > 0 ? ` The reviewer left ${plural(event.remarks ?? 0, "remark")} for you to judge: /run reads ${event.remarks === 1 ? "it" : "them"}.` : ""}`
             : `Stopped: ${clip(oneLine(event.reason ?? "it could not go on"), 300)}`,
         loud: true,
       };
     default:
       return undefined;
   }
+}
+
+interface Remark {
+  file?: string;
+  comment: string;
+  shows?: string;
 }
 
 interface PlanTask {
@@ -639,6 +645,8 @@ export function readRun(events: readonly RunEvent[]): {
   cannotDo: { asked: string; why: string }[];
   /** Tests the project has that the plan changes, each with the criterion that contradicts it and why. */
   outdated: { file: string; tests: string[]; criterion: string; why: string }[];
+  /** What a reviewer made more of than a minor point in work that it let through, for the owner to judge. */
+  remarks: Remark[];
   /** Roles left off the team, which only a benchmark does. */
   without: readonly string[];
   last?: RunEvent;
@@ -653,12 +661,18 @@ export function readRun(events: readonly RunEvent[]): {
   let cannotDo: { asked: string; why: string }[] = [];
   let outdated: { file: string; tests: string[]; criterion: string; why: string }[] = [];
   let without: readonly string[] = [];
+  // The last review of each piece of work, and what was left of it where the work was let through. In runs that began
+  // before a finding had to show something, anything held the work up. QA's change to the project's own tests still is.
+  let shown = false;
+  const said = new Map<string | undefined, Remark[]>();
+  const left = new Map<string | undefined, Remark[]>();
   const asks = new Map<string, { id: string; agent: string; server: string; tool: string; arguments: string }>();
   for (const event of events) {
     if (event.type === "run.started") {
       title = event.request.title;
       body = event.request.body;
       without = event.without ?? [];
+      shown = event.shown === true;
       if (event.first === true) one = "working";
     } else if (event.type === "handed.over") {
       one = undefined;
@@ -682,7 +696,17 @@ export function readRun(events: readonly RunEvent[]): {
     else if (event.type === "team.sized") {
       team = { size: event.size, by: event.by, why: event.why };
       if (event.size === "one") one = "done";
-    } else if (event.type === "approval.requested") planWaits = true;
+    } else if (event.type === "artifact.accepted" && event.kind === "review") {
+      const found: unknown = (event.artifact as { findings?: unknown } | null)?.findings;
+      said.set(
+        event.subject,
+        (Array.isArray(found) ? found : []).flatMap((one: unknown) => {
+          const { severity, file, comment, shows } = (one ?? {}) as Record<string, unknown>;
+          return typeof comment === "string" && severity !== "minor" ? [{ comment, ...(typeof file === "string" ? { file } : {}), ...(typeof shows === "string" ? { shows } : {}) }] : [];
+        }),
+      );
+    } else if (event.type === "gate.evaluated" && event.gate === "review") left.set(event.subject, shown && event.passed && event.subject !== "tests" ? (said.get(event.subject) ?? []) : []);
+    else if (event.type === "approval.requested") planWaits = true;
     else if (event.type === "approval.resolved" || event.type === "run.finished") planWaits = false;
     else if (event.type === "tool.asked") asks.set(event.ask, { id: event.ask, agent: event.agent, server: event.server, tool: event.tool, arguments: event.arguments });
     else if (event.type === "tool.answered") asks.delete(event.ask);
@@ -691,7 +715,7 @@ export function readRun(events: readonly RunEvent[]): {
   const last = events.at(-1);
   // On a team without QA nobody changes them, unless the job is small and its developer does.
   if (without.includes("qa") && team?.size !== "small") outdated = [];
-  return { title, body, ...(plan === undefined ? {} : { plan }), ...(one === undefined ? {} : { one }), ...(wentToTheTeam === undefined ? {} : { wentToTheTeam }), ...(team === undefined ? {} : { team }), planWaits, asks: [...asks.values()], cannotDo, outdated, without, ...(last === undefined ? {} : { last }) };
+  return { title, body, ...(plan === undefined ? {} : { plan }), ...(one === undefined ? {} : { one }), ...(wentToTheTeam === undefined ? {} : { wentToTheTeam }), ...(team === undefined ? {} : { team }), planWaits, asks: [...asks.values()], cannotDo, outdated, remarks: [...left.values()].flat(), without, ...(last === undefined ? {} : { last }) };
 }
 
 /** Where a person gave an answer, when that was not the app itself. */
@@ -1045,6 +1069,15 @@ export class Terminal {
     if (read.team?.size === "one") this.note(`One agent did it and a reviewer read it: ${clip(oneLine(read.team.why), 200)}.`);
     if (read.wentToTheTeam !== undefined) this.note(`One agent had it first, and it went to the team: ${clip(oneLine(read.wentToTheTeam), 300)}`);
     if (run.reason !== undefined && !run.live) this.say(wrap(`It stopped: ${oneLine(run.reason)}`, this.width));
+    if (run.status === "succeeded" && read.remarks.length > 0) {
+      // The work passed every test, and whoever takes it is to know what its reviewer still had against it.
+      this.say(this.paint.bold(wrap(`The reviewer left ${plural(read.remarks.length, "remark")} for you to judge.`, this.width)));
+      this.note(`${read.remarks.length === 1 ? "It" : "They"} did not hold the work up. ${read.remarks.length === 1 ? "It is" : "They are"} what the reviewer suspects and did not show, or would like the tests to hold as well.`);
+      for (const one of read.remarks) {
+        this.say(wrap(`- ${one.file === undefined ? "" : `${oneLine(one.file)}: `}${clip(oneLine(one.comment), 600)}`, this.width, "  ").trimStart());
+        if (one.shows !== undefined) this.say(this.paint.dim(wrap(clip(oneLine(one.shows), 400), this.width, "  ")));
+      }
+    }
     if (run.live && read.planWaits) this.loud("Its plan waits for you. /plan reads it.");
     for (const ask of run.live ? read.asks : []) this.loud(`${ask.agent} asks to use ${oneLine(ask.tool)} on ${oneLine(ask.server)}. /asks shows what would be sent.`);
     if (!run.live && run.canContinue) this.note("It can be picked up where it stopped: /continue.");

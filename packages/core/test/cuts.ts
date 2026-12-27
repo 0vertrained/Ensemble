@@ -138,7 +138,7 @@ export const steps = (events: readonly RunEvent[]): string[] =>
         case "plan.made":
           return [`${e.type} ${e.plan.tasks.map((task) => task.id).join(",")}`];
         case "trial.ran":
-          return [`${e.type} ${e.taskId} ${e.round} ${e.exitCode} ${e.before} ${(e.asBefore ?? []).join(",")} ${(e.leftOut ?? []).join(",")} ${(e.unfinished ?? []).join(",")}`];
+          return [`${e.type} ${e.taskId} ${e.round} ${e.exitCode} ${e.before} ${(e.asBefore ?? []).join(",")} ${(e.leftOut ?? []).join(",")} ${(e.unfinished ?? []).join(",")} ${(e.onlyOwn ?? []).join(",")}`];
         case "update.tried":
           return [`${e.type} ${e.file} ${e.round} ${e.exitCode}`];
         default:
@@ -151,6 +151,9 @@ export const answers = (events: readonly RunEvent[]): string[] =>
   ofType(events, "artifact.accepted")
     .map((e) => `${e.kind} ${e.subject ?? ""} ${JSON.stringify(e.artifact)}`)
     .sort();
+
+/** How a run ended, with all that its end says for the owner to read. */
+const ending = (events: readonly RunEvent[]): object[] => ofType(events, "run.finished").map(({ status, reason, cause, cannotDo, testsChanged, remarks }) => ({ status, reason, cause, cannotDo, testsChanged, remarks }));
 
 /** Calls that were made for work the log does not show finished: they are the ones a cut loses. */
 export function lostCalls(events: readonly RunEvent[]): number {
@@ -194,6 +197,7 @@ export async function endsAsItWouldHave(scenario: Scenario): Promise<RunEvent[]>
     expect(ofType(log, "run.started"), where).toHaveLength(1);
     expect(ofType(log, "run.resumed"), where).toHaveLength(1);
     expect(ofType(log, "run.finished"), where).toHaveLength(1);
+    expect(ending(log), where).toEqual(ending(whole.log));
     expect(log.at(-1)?.type, where).toBe("run.finished");
     expect(log[cut]?.type, where).toBe("run.resumed");
     // Nothing the pipeline did is in the log twice, and no finished answer was asked for again.

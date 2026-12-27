@@ -8,6 +8,7 @@ import type { AgentCall, ContextSection } from "./agent.js";
 import type { Architecture, Change, DesignSpec, FileWrite, OutdatedTests, Prd, Task, TestUpdate } from "./artifacts.js";
 import { renderChange } from "./diff.js";
 import { renderTestFile } from "./outdated.js";
+import type { ItsTests } from "./review-rule.js";
 
 export interface Spec {
   prd: Prd;
@@ -73,7 +74,7 @@ interface UnderReview {
    * What the harness found when it tried the change before this review: in a sentence, and what the tests
    * printed when they did not pass.
    */
-  trial?: { said: string; output?: string };
+  trial?: { said: string; output?: string; onlyOwn?: readonly string[] };
   /** The project's own instructions for agents, when it has them: the reviewer holds the change to them. */
   rules?: ContextSection;
 }
@@ -129,6 +130,39 @@ function readingOf(change: Pick<Change, "files" | "deletes">, options: UnderRevi
   );
 }
 
+/** What a reviewer is asked for where a change fails nothing but the tests that came with it. */
+const OWN_TESTS_FAIL =
+  ` Here only the tests that came with the change fail, and it cannot land while they do. Find out which is wrong, ` +
+  `the test or the code, and say what to change: read what the tests use of the project, and how the tests beside ` +
+  `them do the same.`;
+
+/** What a reviewer may hold a change up for. The harness keeps to it as well: see review-rule.ts. */
+const whatHoldsUp = (lookedUp: boolean): string =>
+  ` Mark a finding blocker or major only where you can show it, and say in \`shows\` what shows it: an input or an ` +
+  `action, what the change gives for it as it is written, and what it should give. What was asked for and is not there ` +
+  `is shown by naming it, ${lookedUp ? "a fact that nobody looked up by naming the fact, " : ""}and a broken rule of the project's by naming the rule and the ` +
+  `place. A change is held up for nothing else. What you have not found out, would like to see proven, or think might go ` +
+  `wrong in some case you cannot name is a doubt: read the code until you know, or write it down as minor. The harness ` +
+  `runs the tests and says what came of it, so never ask for a run, a log, a recorded output or any other proof that ` +
+  `something was done.`;
+
+/** What a finding is about decides what becomes of it, and only its reviewer can say. */
+const ABOUT =
+  ` Say in \`about\` what a finding is about: \`code\`, what the change does; \`tests\`, what the tests that came with ` +
+  `it hold; or \`old_tests\`, a test that was there before and that the change alters, removes or keeps from being run.`;
+
+/** What is asked of a reviewer about the tests that came with a change. */
+const ITS_TESTS =
+  ` Name everything its tests do not hold the first time, and show each: what could break with every test still passing. ` +
+  `What the project's own tests hold already needs no new test.`;
+
+/** What a reviewer is told of tests that were there before, where the change touches files that hold them. */
+const oldTests = ({ brought, altered }: ItsTests, before: ReadonlyMap<string, string>, unless: string): string =>
+  altered.length === 0 && !brought.some((path) => before.has(path))
+    ? ""
+    : ` Some of the tests it touches were there before this work, and say what has to keep working. One that was changed, ` +
+      `loosened, removed or kept from being run is a major finding too, unless ${unless} what it expected.`;
+
 /** Where a reviewer may look, and what the project's own instructions are to it. */
 function aroundIt(options: UnderReview): string {
   return (
@@ -153,10 +187,11 @@ export function reviewCall(
   otherTasks: readonly Task[] = [],
   options: UnderReview & {
     /**
-     * Set on a small job, where the developer wrote the tests for its own change: the test files among the
-     * task's files. Nobody else reads those tests, so the reviewer holds them to the criteria.
+     * Who writes the tests for this change. On a small job its developer does, and this is what the change does to
+     * them: nobody else reads those tests, so the reviewer holds them to the criteria. "nobody" is a small job whose
+     * design names no test file, and "qa" a job for the whole team, where QA writes them once the work has landed.
      */
-    ownTests?: readonly string[];
+    tests?: ItsTests | "nobody" | "qa";
   } = {},
 ): AgentCall<"review"> {
   const before = options.before ?? new Map<string, string>();
@@ -181,27 +216,32 @@ export function reviewCall(
       `breaks an acceptance criterion, breaks a contract, or breaks something that worked before. Where a ` +
       `criterion gives a value in quotes, the change has to produce exactly that value where the criterion ` +
       `says so: code that gives another, or that takes the value from somewhere it could come out different, ` +
-      `such as the machine it runs on, breaks the criterion whatever the architecture says. Mark a defect ` +
-      `blocker or major and name an input that shows it. A different way of writing the same computation is not ` +
-      `a defect, and neither is a preference about style or wording: record those as minor, and approve.` +
+      `such as the machine it runs on, breaks the criterion whatever the architecture says. A different way of ` +
+      `writing the same computation is not a defect, and neither is a preference about style or wording: record ` +
+      `those as minor, and approve.` +
+      whatHoldsUp(false) +
       readingOf(change, options) +
       (options.trial !== undefined
         ? ` The harness has run the project's tests with this change applied, and what it found is shown. Tests ` +
           `the change turned from passing to failing are a defect of the change, unless they test what this task ` +
-          `is meant to change or something another task owns.`
+          `is meant to change or something another task owns.` +
+          (options.trial.onlyOwn === undefined ? "" : OWN_TESTS_FAIL)
         : "") +
-      (options.ownTests === undefined
+      (options.tests === undefined
         ? ""
-        : options.ownTests.length === 0
-          ? ` This is a small job, and this one change is all of it. It comes with no tests, and nobody else will write any.`
-          : ` This is a small job, and this one change is all of it: the developer wrote its tests as well, in ` +
-            `${options.ownTests.join(", ")}, and nobody else will read them. Hold the tests to the criteria as you ` +
-            `hold the code. A criterion that no test here would catch being broken is a major finding, and so is a ` +
-            `test that works its expectation out the way the code does: it passes whatever the code does.` +
-            (options.ownTests.some((path) => before.has(path))
-              ? ` Some of these tests were there before this work, and say what has to keep working. One that was ` +
-                `changed, loosened, removed or kept from being run is a major finding too, unless a criterion contradicts what it expected.`
-              : "")) +
+        : options.tests === "qa"
+          ? ` QA writes the tests for this work once it has landed, so a test that is missing is no finding here.`
+          : options.tests === "nobody"
+            ? ` This is a small job, and this one change is all of it. Its developer was told to write no tests, and nobody else will write any, so a test that is missing is no finding here.`
+            : ` This is a small job, and this one change is all of it` +
+              (options.tests.brought.length === 0
+                ? `. It comes with no tests, and nobody else will write any. That is a major finding, unless there is nothing in it a test could hold.`
+                : `: the developer wrote its tests as well, in ${options.tests.brought.join(", ")}, and nobody else will read them. Hold ` +
+                  `the tests to the criteria as you hold the code. A criterion that no test here would catch being broken ` +
+                  `is a major finding, and so is a test that works its expectation out the way the code does: it passes ` +
+                  `whatever the code does.${ITS_TESTS}`) +
+              oldTests(options.tests, before, "a criterion contradicts") +
+              ABOUT) +
       aroundIt(options),
     context,
   };
@@ -216,8 +256,8 @@ export function oneAgentReviewCall(
   request: { title: string; body: string },
   subject: string,
   change: Pick<Change, "files" | "deletes">,
-  /** The test files the change writes or edits. */
-  tests: readonly string[],
+  /** What the change does to tests. */
+  tests: ItsTests,
   options: UnderReview & {
     /** What the person running the team tells its security reviewer, who has no turn on such a job. */
     security?: string;
@@ -239,9 +279,9 @@ export function oneAgentReviewCall(
       `someone do harm, as with input that is run as a command, a check that is gone, or a secret written out. ` +
       `Where the request gives an exact value, the change has to produce exactly that value: code that gives ` +
       `another, or that takes it from somewhere it could come out different, such as the machine it runs on, ` +
-      `is a defect. Mark a defect blocker or major and name an input that shows it. A different way of writing ` +
-      `the same computation is not a defect, and neither is a preference about style or wording: record those ` +
-      `as minor, and approve.` +
+      `is a defect. A different way of writing the same computation is not a defect, and neither is a preference ` +
+      `about style or wording: record those as minor, and approve.` +
+      whatHoldsUp(options.lookedUp !== undefined) +
       (options.lookedUp === undefined
         ? ""
         : ` Where the request asks for something to be looked up outside the project, hold what the change says of ` +
@@ -250,17 +290,16 @@ export function oneAgentReviewCall(
       readingOf(change, options) +
       (options.trial !== undefined
         ? ` The harness has run the project's tests with this change applied, and what it found is shown. Tests ` +
-          `the change turned from passing to failing are a defect of the change.`
+          `the change turned from passing to failing are a defect of the change.` +
+          (options.trial.onlyOwn === undefined ? "" : OWN_TESTS_FAIL)
         : "") +
-      (tests.length === 0
+      (tests.brought.length === 0
         ? ` It comes with no tests, and nobody else will write any. That is a major finding, unless there is nothing in it a test could hold.`
-        : ` Its author wrote its tests as well, in ${tests.join(", ")}. Hold them to the request as you hold the ` +
+        : ` Its author wrote its tests as well, in ${tests.brought.join(", ")}. Hold them to the request as you hold the ` +
           `code. Something the request asks for that no test here would catch being broken is a major finding, and ` +
-          `so is a test that works its expectation out the way the code does: it passes whatever the code does.` +
-          (tests.some((path) => before.has(path))
-            ? ` Some of these tests were there before this work, and say what has to keep working. One that was ` +
-              `changed, loosened, removed or kept from being run is a major finding too, unless the request contradicts what it expected.`
-            : "")) +
+          `so is a test that works its expectation out the way the code does: it passes whatever the code does.${ITS_TESTS}`) +
+      oldTests(tests, before, "the request contradicts") +
+      ABOUT +
       aroundIt(options),
     context: [
       { title: "The request", body: `${request.title}\n\n${request.body}`, untrusted: true },

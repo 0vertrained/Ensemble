@@ -25,7 +25,7 @@ const TEAM: Record<string, ScriptedReply[]> = {
 /** One agent's change: the first draft has no words in it about what a slug is, and its reviewer asks for them. */
 const ONE = { taskId: "T-0", summary: "Add slugify, with its test.", files: [{ path: "src/slug.mjs", content: SLUG }, { path: "test/slug.test.mjs", content: SLUG_TEST }] };
 const SAID = { taskId: "T-0", summary: "Add slugify, with its test and a line on what a slug is.", edits: [{ path: "src/slug.mjs", find: "export const slugify", replace: "// A slug: lower case, and words joined by dashes.\nexport const slugify" }] };
-const ASKS = { verdict: "request_changes", findings: [{ severity: "major", file: "src/slug.mjs", comment: "Say what a slug is." }] };
+const ASKS = { verdict: "request_changes", findings: [{ severity: "major", file: "src/slug.mjs", comment: "Say what a slug is.", shows: "whoever reads the file finds no word on it" }] };
 
 async function events(script: Record<string, ScriptedReply[]>, config: TeamConfigInput): Promise<RunEvent[]> {
   const workspace = await Workspace.open(await mkdtemp(path.join(tmpdir(), "ensemble-small-")));
@@ -44,5 +44,15 @@ async function events(script: Record<string, ScriptedReply[]>, config: TeamConfi
 export const smallEvents = (): Promise<RunEvent[]> => events(TEAM, { team: "planned" });
 /** A job one agent did, in two drafts, each tried by the harness before the reviewer read it. */
 export const oneAgentEvents = (): Promise<RunEvent[]> => events({ "change_set:T-0": [ONE, SAID], "review:T-0": [ASKS, approve] }, { team: "sized", trial: true });
+/**
+ * A job one agent did whose first draft came with a test that is wrong, and that its reviewer let through all the
+ * same. The second was let through as well, with a remark: the reviewer did not say what shows it when it was asked.
+ */
+export const remarkEvents = (): Promise<RunEvent[]> => {
+  const wrong = { ...ONE, files: ONE.files.map((file) => (file.path === "test/slug.test.mjs" ? { ...file, content: SLUG_TEST.replace('"hello-world"', '"hello_world"') } : file)) };
+  const right = { taskId: "T-0", summary: "Joined with dashes, as its test says now.", files: ONE.files.slice(1) };
+  const doubt = { verdict: "request_changes", findings: [{ severity: "major", file: "src/slug.mjs", comment: "Nobody has checked a title with accents." }, { severity: "minor", comment: "I would call it toSlug." }] };
+  return events({ "change_set:T-0": [wrong, right], "review:T-0": [approve, doubt] }, { team: "sized", trial: true, limits: { trialRounds: 0 } });
+};
 /** A job whose one agent sent a change that its reviewer turned down for as many rounds as there are, so that it went to the team. */
 export const handedOverEvents = (): Promise<RunEvent[]> => events({ ...TEAM, "change_set:T-0": [ONE, SAID], "review:T-0": [ASKS] }, { team: "sized", limits: { reviewRounds: 1 } });

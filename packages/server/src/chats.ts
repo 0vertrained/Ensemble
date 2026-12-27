@@ -33,6 +33,7 @@ import {
   sumUpEarlier,
   projectRun,
   reflectOnTurn,
+  remarksIn,
   skillTools,
   wikiTools,
   type ChatMessage,
@@ -283,6 +284,14 @@ export function runDigest(events: readonly RunEvent[]): string {
   if (plan !== undefined) lines.push(`\n## Plan\n${(plan.tasks ?? []).map((t) => `- ${t.id} ${t.title} (${t.files.join(", ")})`).join("\n")}`);
   const rework = events.filter((e) => e.type === "rework.requested");
   if (rework.length > 0) lines.push(`\n## What was sent back\n${rework.map((e) => (e.type === "rework.requested" ? `- ${e.taskId === PROJECT_TESTS ? "The change to the project's own tests" : e.taskId === ONE_AGENT_TASK ? "The one agent's change" : e.taskId}, by the ${e.source === "tests" ? "tests" : e.source === "trial" ? "harness, which tried it" : "reviewer"}: ${e.reasons.join(" ")}` : "")).join("\n")}`);
+  // Work that finished passed every test. What its reviewer still had against it is for the owner to judge, so the aide has it to tell.
+  const remarks = view.status === "succeeded" ? remarksIn(events) : [];
+  if (remarks.length > 0) {
+    lines.push(
+      `\n## What the reviewer would still change\nNone of it held the work up. It is what the reviewer suspects and did not show, or would like the tests to hold as well. The owner is to judge it.\n` +
+        remarks.map((one) => `- ${one.file === undefined ? "" : `${one.file}: `}${one.comment}${one.shows === undefined ? "" : ` (${one.shows})`}`).join("\n"),
+    );
+  }
   if (view.testRuns.length > 0) lines.push(`\n## Test runs\n${view.testRuns.map((t, i) => `- run ${i + 1}: ${t.passed ? "passed" : "failed"}`).join("\n")}`);
   if (view.filesWritten.length > 0) lines.push(`\n## Files written\n${view.filesWritten.map((f) => `- ${f}`).join("\n")}`);
   // Nobody writes a release note for the job of one agent, so its own account of the change is what there is to tell.

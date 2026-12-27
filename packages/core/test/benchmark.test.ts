@@ -335,6 +335,12 @@ describe("the benchmark", () => {
     expect(summarizeBenchmark(report)).toContain("Jobs      1 done by one agent and a reviewer\n");
     expect(summarizeBenchmark(report)).toContain("SOLVED  discount: 2/2 checks, run succeeded, 3 calls, ");
     expect(summarizeBenchmark(report)).toMatch(/ 0 rework round\(s\), by one agent and a reviewer$/m);
+    expect(report.tasks[0]).not.toHaveProperty("remarks");
+    // What its reviewer left to the owner is counted, so that a job that is solved with something said against it can be told from one without.
+    const doubt = { verdict: "request_changes", findings: [{ severity: "major", comment: "Nobody has checked a negative total." }] };
+    const { report: left } = await run({ ...oneAgentScript(), "review:T-0": [doubt] }, { team: "sized" });
+    expect(left.tasks[0]).toMatchObject({ solved: true, remarks: 1 });
+    expect(summarizeBenchmark(left)).toMatch(/, by one agent and a reviewer, 1 remark\(s\) of the reviewer's left to judge$/m);
     // One that goes to the team is counted by who of the team did it. Where nobody sized the job, nothing is said.
     const { tasks } = await fixture();
     const went = await runBenchmark({

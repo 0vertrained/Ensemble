@@ -12,7 +12,7 @@ import {
 } from "../src/index.js";
 
 const approve = { verdict: "approve", findings: [] };
-const reject = (comment: string) => ({ verdict: "request_changes", findings: [{ severity: "blocker", comment }] });
+const reject = (comment: string) => ({ verdict: "request_changes", findings: [{ severity: "blocker", comment, shows: "one input gives the wrong thing" }] });
 
 /** A reviewer that answers from the case id, so each kind of reviewer can be simulated. */
 function reviewer(answer: (caseId: string) => object | string): ModelProvider & { requests: ModelRequest[] } {
@@ -70,6 +70,17 @@ describe("the reviewer check", () => {
     expect(REVIEWER_CASES.filter((c) => c.expected === "request_changes")).toHaveLength(5);
     expect(REVIEWER_CASES.filter((c) => c.expected === "approve")).toHaveLength(3);
     expect(new Set(REVIEWER_CASES.map((c) => c.id)).size).toBe(REVIEWER_CASES.length);
+  });
+
+  it("takes a review as a run does: asked what shows a defect, one that shows nothing lets it through", async () => {
+    const doubts = { verdict: "request_changes", findings: [{ severity: "major", comment: "Nobody has checked this." }] };
+    const judge = reviewer(() => doubts);
+    const report = await runReviewerCheck({ provider: judge, model: "m" });
+    expect(report.defects.caught).toBe(0);
+    expect(report.cases.flatMap((one) => one.trials.map((trial) => trial.outcome))).toEqual(REVIEWER_CASES.map(() => "approve"));
+    // Each was asked about it once, and answered the same.
+    expect(judge.requests).toHaveLength(2 * REVIEWER_CASES.length);
+    expect(judge.requests[1]?.prompt).toContain("You ask for changes and show nothing.");
   });
 
   it("scores a rubber stamp as catching nothing", async () => {

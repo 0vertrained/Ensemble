@@ -200,7 +200,7 @@ describe("a run in a repository that already has code", () => {
     const { result, provider, workspace } = await runShop({
       "change_set:T-2": [half, rest],
       "review:T-2": [
-        { verdict: "request_changes", findings: [{ severity: "major", file: "src/cart.js", comment: "total never returns the sum" }] },
+        { verdict: "request_changes", findings: [{ severity: "major", file: "src/cart.js", comment: "total never returns the sum", shows: "total([]) gives undefined and should give 0" }] },
         { verdict: "approve", findings: [] },
       ],
     });

@@ -14,7 +14,7 @@ import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { answersAtOnce, givesItAway, guesses, putRight, rewords, saysNothing, startStandIn } from "./stand-in-model.mjs";
+import { answersAtOnce, givesItAway, guesses, putRight, rewords, saysNothing, startStandIn, wrongTest } from "./stand-in-model.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let failed = false;
@@ -248,7 +248,12 @@ check(
 // and the team what it gives away. Without, the command asks before it writes to the folder it works in, so the team
 // plans first: there is nobody here to answer, and the run ends at its plan with nothing written.
 const about = ["--title", "Add an about command", "--body", "`about` prints one line that names the app."];
-const [oneDid, gaveAway, unasked] = await Promise.all([onSample({}, [...about, "--yes"]), onSample({ one: givesItAway, prd: answersAtOnce }, [...about, "--yes"]), onSample({ prd: answersAtOnce }, about)]);
+const [oneDid, gaveAway, unasked, doubted] = await Promise.all([
+  onSample({}, [...about, "--yes"]),
+  onSample({ one: givesItAway, prd: answersAtOnce }, [...about, "--yes"]),
+  onSample({ prd: answersAtOnce }, about),
+  onSample(wrongTest, [...about, "--yes"]),
+]);
 check(
   "a small job is done by one agent and read by a reviewer, from the command to the files, with no plan to approve",
   oneDid.code === 0 && oneDid.asked.join(" ") === "change_set change_set review" && oneDid.cli.includes('case "about":') && oneDid.of("approval.requested").length === 0 && oneDid.of("team.sized")[0]?.size === "one",
@@ -271,6 +276,26 @@ check(
     gaveAway.said.indexOf("takes over from the one agent") < gaveAway.said.indexOf("APPROVED") &&
     gaveAway.cli.includes('case "about":'),
   `${gaveAway.asked.join(" ")}\n${gaveAway.said.slice(-1800)}`,
+);
+// Its test was wrong and its code was not, which the harness finds out by running the project's tests without it.
+check(
+  "an agent whose own test is wrong is told that nothing else fails, and puts the test right",
+  doubted.code === 0 &&
+    doubted.of("trial.ran").map((trial) => `${trial.exitCode} ${trial.onlyOwn ?? ""}`).join() === "1 test/about.test.js,0 " &&
+    doubted.said.includes("and only its own tests fail: test/about.test.js)") &&
+    doubted.of("handed.over").length === 0 &&
+    doubted.of("files.written").length === 1,
+  `${doubted.asked.join(" ")}\n${doubted.said.slice(-2500)}`,
+);
+check(
+  "a reviewer that shows nothing is asked once and holds nothing up, and the owner is told what it said",
+  doubted.asked.filter((kind) => kind === "review").length === 2 &&
+    doubted.of("rework.requested").every((sent) => sent.source === "trial") &&
+    doubted.of("run.finished")[0]?.remarks === 1 &&
+    doubted.said.includes("DONE   succeeded, with one remark of the reviewer's to judge") &&
+    doubted.said.includes("## What the reviewer would still change") &&
+    doubted.said.includes("- src/cli.js: Whether the help text names the command as well was not looked at."),
+  `${doubted.asked.join(" ")}\n${doubted.said.slice(-2500)}`,
 );
 check(
   "nothing is written to the folder of somebody who did not say yes to anything",

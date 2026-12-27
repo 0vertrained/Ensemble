@@ -241,10 +241,23 @@ describe("talking with the aide", () => {
     expect(digest).toContain("## Who did it\nOne agent did the job, and a reviewer read its change. There were no requirements, no plan, and no tester who had not seen the code. The harness counted: its change had 13 lines in 2 files when it landed, tests not counted.");
     expect(digest).toContain(`## What its author said of it\n${ONE_CHANGE.summary}`);
     expect(digest).not.toContain("## Plan");
+    expect(digest).not.toContain("What the reviewer would still change");
     const went = runDigest((await runShop(smallShopScript(), undefined, { team: "sized" })).result.events);
     expect(went).toContain(`## Before the team\nOne agent had the job first, and gave it to the team: ${FOR_THE_TEAM.hand_over}`);
     expect(went).toContain("## Plan\n- T-1 Discount codes");
     expect(went).not.toContain("What its author said of it");
+  });
+
+  it("is told what the reviewer of finished work still had against it, and that it is the owner's to judge", async () => {
+    const doubt = { verdict: "request_changes", findings: [{ severity: "major", file: "src/discount.js", comment: "Nobody has checked a negative total." }, { severity: "minor", comment: "A name." }] };
+    const { result } = await runOnly({ ...oneAgentScript(), "review:T-0": [doubt] });
+    expect(result.status).toBe("succeeded");
+    const digest = runDigest(result.events);
+    expect(digest).toContain("## What the reviewer would still change\nNone of it held the work up. It is what the reviewer suspects and did not show, or would like the tests to hold as well.");
+    expect(digest).toContain("- src/discount.js: Nobody has checked a negative total.");
+    expect(digest).not.toContain("A name.");
+    // While a run goes, a review may still send the work back, and nothing is left to anybody yet.
+    expect(runDigest(result.events.slice(0, -1))).not.toContain("would still change");
   });
 
   it("spends from the same day as the runs, and stops when the day is used up", async () => {

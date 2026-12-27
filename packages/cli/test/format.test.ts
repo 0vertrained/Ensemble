@@ -15,6 +15,7 @@ describe("tests the project had, on the command line", () => {
     expect(line(event({ ...trial, asBefore: ["test/cart.test.js"] }))).toMatch(/\(passed before the change, with test\/cart\.test\.js as before the run\)$/);
     expect(line(event({ ...trial, leftOut: ["test/cart.test.js"] }))).toMatch(/\(passed before the change, without test\/cart\.test\.js, which waits for another task\)$/);
     expect(line(event({ ...trial, exitCode: 1, before: "failed", unfinished: ["test/cart.test.js"] }))).toMatch(/exit 1 in 90 ms \(failed before the change, and test\/cart\.test\.js waits for another task\)$/);
+    expect(line(event({ ...trial, exitCode: 1, onlyOwn: ["test/codes.test.js"] }))).toMatch(/exit 1 in 90 ms \(passed before the change, and only its own tests fail: test\/codes\.test\.js\)$/);
   });
 
   it("says so where the plan waits and where the run ends", () => {
@@ -22,6 +23,8 @@ describe("tests the project had, on the command line", () => {
     expect(line(event({ type: "approval.requested", gate: "plan", cannotDo: 1, outdated: 2 }))).toBe("  WAITING for your approval of the plan. The team says it cannot do one thing that was asked for. It changes tests the project has, in 2 files");
     expect(line(event({ type: "run.finished", status: "succeeded", testsChanged: 1 }))).toBe("DONE   succeeded, with one test file the project had changed for it");
     expect(line(event({ type: "run.finished", status: "succeeded" }))).toBe("DONE   succeeded");
+    expect(line(event({ type: "run.finished", status: "succeeded", remarks: 1 }))).toBe("DONE   succeeded, with one remark of the reviewer's to judge");
+    expect(line(event({ type: "run.finished", status: "succeeded", testsChanged: 1, remarks: 3 }))).toBe("DONE   succeeded, with one test file the project had changed for it, with 3 remarks of the reviewer's to judge");
   });
 });
 

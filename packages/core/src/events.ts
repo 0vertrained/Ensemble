@@ -31,8 +31,11 @@ export type EndCause =
   | { kind: "budget"; limit: "calls" | "cost" | "tokens" }
   /** An agent used up its attempts without an answer the harness could accept. */
   | { kind: "attempts"; agent: string }
-  /** A task was still not approved when its rework rounds ran out. */
-  | { kind: "review"; taskId: string }
+  /**
+   * A task was still not approved when its rework rounds ran out. `failing` is there when nothing its reviewer found
+   * stood in the way any more, and the tests that came with it still failed.
+   */
+  | { kind: "review"; taskId: string; failing?: true }
   /** The tests still failed when the fix rounds ran out. */
   | { kind: "tests" }
   /** The security review blocked the change. */
@@ -71,6 +74,8 @@ export type EventBody =
       alone?: true;
       /** One agent has the job first, and the team takes over what is too much for one. Absent where the team has it from the start. */
       first?: true;
+      /** A review holds a change up for what it shows: see review-rule.ts. Absent from runs begun when any finding above minor did. */
+      shown?: true;
       /** Roles left off the team, to measure what each is worth. Absent from a run with the whole team. */
       without?: RoleId[];
       /** Another harness did the work, with the team's model and budget, to measure the team against it. Absent from a run of the app's own. */
@@ -175,6 +180,11 @@ export type EventBody =
       leftOut?: string[];
       /** The same, where there was no other test to run without them. What failed here is held against nobody. */
       unfinished?: string[];
+      /**
+       * The test files the change brings, where they alone are what fails: without them, or with them as the project
+       * has them, every test passes. The harness finds out by running the rest once more.
+       */
+      onlyOwn?: string[];
     }
   /**
    * QA changed a test file the project already had, and the harness ran it on a copy of the project as it was
@@ -358,9 +368,11 @@ export type EventBody =
   /**
    * `cannotDo` is there when the run finished its work and the team had said it could not do that many things the
    * request asked for. `testsChanged` is there when it finished and that many of the project's own test files are
-   * not as they were: every check passed, and some of the checks were changed for it.
+   * not as they were: every check passed, and some of the checks were changed for it. `remarks` is there when it
+   * finished and that many things a reviewer made more of than a minor point were left standing: it did not show
+   * them, or they are about what the tests might hold besides. They are for the owner to judge.
    */
-  | { type: "run.finished"; status: RunStatus; reason?: string; cause?: EndCause; cannotDo?: number; testsChanged?: number };
+  | { type: "run.finished"; status: RunStatus; reason?: string; cause?: EndCause; cannotDo?: number; testsChanged?: number; remarks?: number };
 
 export type RunEvent = EventBody & { seq: number; runId: string; at: string };
 

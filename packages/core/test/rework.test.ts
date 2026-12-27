@@ -17,7 +17,7 @@ describe("a task reopened after a failed test run", () => {
   const ignoresCode = { taskId: "T-2", summary: "accept a code", edits: [signature] };
   const fix = { taskId: "T-2", summary: "apply the code", edits: [sum, apply] };
   const restyle = { taskId: "T-2", summary: "add a comment", edits: [{ path: "src/cart.js", find: "  const sum", replace: "  // Add up, then discount.\n  const sum" }] };
-  const objection = { verdict: "request_changes", findings: [{ severity: "major", file: "src/cart.js", comment: "Explain the two steps in a comment." }] };
+  const objection = { verdict: "request_changes", findings: [{ severity: "major", file: "src/cart.js", comment: "Explain the two steps in a comment.", shows: "whoever reads total finds no word on its two steps" }] };
 
   const run = () =>
     runShop({
@@ -77,13 +77,13 @@ describe("what stops a change at review", () => {
     const mixed = {
       verdict: "request_changes",
       findings: [
-        { severity: "blocker", file: "src/cart.js", comment: "total returns undefined." },
+        { severity: "blocker", file: "src/cart.js", comment: "total returns undefined.", shows: "total([]) gives undefined and should give 0" },
         { severity: "minor", comment: "I would name this subtotal." },
       ],
     };
     const { result } = await runShop({ "review:T-2": [mixed, approve] });
     const rework = result.events.find((e) => e.type === "rework.requested");
-    expect(rework?.type === "rework.requested" && rework.reasons).toEqual(["[blocker] src/cart.js: total returns undefined."]);
+    expect(rework?.type === "rework.requested" && rework.reasons).toEqual(["[blocker] src/cart.js: total returns undefined. What shows it: total([]) gives undefined and should give 0"]);
   });
 
   it("tells the reviewer what counts as a defect", async () => {

@@ -1,0 +1,165 @@
+/**
+ * What a review holds a change up for, and what its reviewer is asked before it is taken: the rule by itself. How a
+ * run goes by it is in held-up.test.ts.
+ */
+import { describe, expect, it } from "vitest";
+import { Review, holding, itsTests, questionsFor, toAuthor, type ReviewRule } from "../src/index.js";
+import { CART_TEST, DISCOUNT_TESTS } from "./shop.js";
+
+const isTest = (path: string): boolean => path.startsWith("test/");
+const review = (verdict: "approve" | "request_changes", ...findings: object[]): Review => Review.parse({ verdict, findings });
+const no = (...findings: object[]): Review => review("request_changes", ...findings);
+const held = (one: Review, rule: ReviewRule): string[] => holding(one, rule, isTest).map((finding) => finding.comment);
+const asks = (one: Review, rule: ReviewRule): string[] => questionsFor(one, rule, isTest);
+
+const code = { severity: "major", file: "src/a.js", comment: "code", about: "code", shows: "f('') gives undefined and should give ''" };
+const doubt = { severity: "major", file: "src/a.js", comment: "doubt", about: "code" };
+const cover = { severity: "major", file: "test/a.test.js", comment: "cover", about: "tests", shows: "an empty name could be let through with every test still passing" };
+const old = { severity: "blocker", file: "test/old.test.js", comment: "old", about: "old_tests", shows: "f could give anything with every test still passing" };
+const small = { severity: "minor", comment: "small" };
+const tests = { brought: ["test/a.test.js"], altered: [] };
+const none = { brought: [], altered: [] };
+
+describe("what a review holds a change up for", () => {
+  it("is what it shows, and what its reviewer calls it makes no difference to that", () => {
+    const rule: ReviewRule = { shown: true, tests };
+    expect(held(no(code, doubt, cover, old, small), rule)).toEqual(["code", "cover", "old"]);
+    expect(held(no(doubt, small), rule)).toEqual([]);
+    // One that approves what it shows to be wrong has shown it all the same.
+    expect(held(review("approve", code, doubt), rule)).toEqual(["code"]);
+    expect(held(review("approve", small), rule)).toEqual([]);
+  });
+
+  it("is, when no round is left, what the code does and what became of a test that was there, and not what else its tests might hold", () => {
+    const rule: ReviewRule = { shown: true, last: true, tests };
+    expect(held(no(code, cover, old), rule)).toEqual(["code", "old"]);
+    expect(held(no(cover), rule)).toEqual([]);
+    // A change without a test is not let through at the end either, and that there is none needs nobody to show it.
+    const { shows: _, ...bare } = cover;
+    expect(held(no(bare), { shown: true, last: true, tests: none })).toEqual(["cover"]);
+    expect(held(no(bare), { shown: true, tests })).toEqual([]);
+  });
+
+  it("is nothing about tests where its author may not write any, and could put none of it right", () => {
+    expect(held(no(cover, code), { shown: true })).toEqual(["code"]);
+    expect(asks(no({ ...cover, shows: undefined }), { shown: true })).toEqual([]);
+  });
+
+  it("is all that a reviewer finds in a change that breaks tests, and all above minor in a run that began before", () => {
+    expect(held(no(doubt, small), { shown: true, broken: true, tests })).toEqual(["doubt", "small"]);
+    expect(held(review("approve", doubt, small), { shown: true, broken: true, tests })).toEqual(["doubt"]);
+    expect(held(review("approve", small), { shown: true, broken: true, tests })).toEqual([]);
+    expect(held(no(doubt, cover, small), { shown: false, last: true, tests })).toEqual(["doubt", "cover"]);
+    expect(held(review("approve", code), { shown: false })).toEqual([]);
+  });
+
+  it("goes by the files a finding names where it does not say what it is about", () => {
+    const about = (file: string | undefined, altered: string[]) => held(no({ severity: "major", ...(file === undefined ? {} : { file }), comment: "c", shows: "s" }), { shown: true, last: true, tests: { brought: ["test/a.test.js", ...altered], altered } });
+    expect(about("test/a.test.js", [])).toEqual([]);
+    expect(about("test/a.test.js, test/b.test.js", [])).toEqual([]);
+    expect(about("src/a.js", [])).toEqual(["c"]);
+    expect(about("test/a.test.js, src/a.js", [])).toEqual(["c"]);
+    expect(about(undefined, [])).toEqual(["c"]);
+    // As reviewers name a test that was there, with its line or beside another file.
+    expect(about("test/old.test.js:6", ["test/old.test.js"])).toEqual(["c"]);
+    expect(about("test/a.test.js, test/old.test.js", ["test/old.test.js"])).toEqual(["c"]);
+  });
+});
+
+describe("what a reviewer is asked before its review is taken", () => {
+  const rule: ReviewRule = { shown: true, tests };
+
+  it("is what shows a finding, where the answer decides", () => {
+    expect(asks(no(doubt), rule)).toEqual([expect.stringContaining("You ask for changes and show nothing. For each finding above minor, say in `shows`")]);
+    expect(asks(no(doubt, code), rule)).toEqual([]);
+    expect(asks(no(small), rule)).toEqual([]);
+    expect(asks(review("approve", small), rule)).toEqual([]);
+    expect(asks(no(doubt), { shown: false })).toEqual([]);
+    expect(asks(no(doubt), { ...rule, broken: true })).toEqual([]);
+  });
+
+  it("is whether it means what it approves, on a change that breaks tests as well", () => {
+    for (const one of [rule, { ...rule, broken: true }]) {
+      expect(asks(review("approve", code), one)).toEqual([expect.stringContaining("You approve this change with a finding above minor")]);
+      expect(asks(review("approve", code, doubt), one)).toEqual([expect.stringContaining("You approve this change with 2 findings above minor")]);
+    }
+  });
+
+  it("is, when no round is left, whether what it has is only about the tests that came with the change", () => {
+    const last: ReviewRule = { ...rule, last: true };
+    expect(asks(no(cover), rule)).toEqual([]);
+    expect(asks(no(cover), last)).toEqual([expect.stringContaining("No round is left for this change, and what you show is about the tests that came with it.")]);
+    expect(asks(no(cover), last)[0]).not.toContain("alters or takes away");
+    expect(asks(no(cover), { ...last, tests: { brought: ["test/a.test.js"], altered: ["test/old.test.js"] } })[0]).toContain("The change alters or takes away tests that were there before in test/old.test.js.");
+    // What holds the change up anyway needs no answer, and neither does a change without a test.
+    expect(asks(no(cover, code), last)).toEqual([]);
+    expect(asks(no(cover), { ...last, tests: none })).toEqual([]);
+    // A doubt beside it is asked about too: nothing else would hold the change up for it.
+    expect(asks(no(cover, { ...doubt, severity: "blocker" }), last)).toEqual([
+      expect.stringContaining("You ask for changes, and do not say what shows one of your findings."),
+      expect.stringContaining("No round is left for this change"),
+    ]);
+  });
+
+  it("is whether it has found it out, where its own words say that it has not", () => {
+    // Words of real reviewers for what they had not found out, and some that only sound like them.
+    for (const shows of ["so this is unverified", "stringify.ts was not read, so the newline may double", "this is still not confirmed", "I cannot tell which of the two it gives", "could not be checked", "This has not been tested", "I did not check the empty case"]) {
+      expect(asks(no({ ...code, shows }), rule), shows).toEqual([expect.stringContaining("What you give in `shows` reads as if you had not found it out")]);
+    }
+    for (const shows of ["prints 'unknown option' and exits 0, and should exit 2", "an unknown code could take everything off with every test still passing", "with err=True the codes are not stripped", "the empty key is never read, and [3] is lost"]) {
+      expect(asks(no({ ...code, shows }), rule), shows).toEqual([]);
+    }
+    expect(asks(no({ ...code, shows: `${"x".repeat(200)} is\nunverified ${"y".repeat(200)}` }), rule)[0]).toMatch(/not found it out: "x{50,60} is unverified y{35,40}"\. If so/);
+    // What nobody looked up on the web is a blocker, and its reviewer is not to be talked out of it.
+    expect(asks(no({ ...code, shows: "nothing its author looked up says so: it is unverified" }), rule)[0]).toContain("A fact that nobody looked up is found out by that alone.");
+    // One that is found out holds the change up by itself.
+    expect(asks(no({ ...code, shows: "so this is unverified" }, code), rule)).toEqual([]);
+  });
+});
+
+describe("what a change does to tests", () => {
+  const before = new Map([["src/a.js", "a\n"], ["test/cart.test.js", CART_TEST], ["test/data.txt", "600\n"]]);
+  const of = (files: Record<string, string>, deletes: string[] = []) => itsTests({ files: Object.entries(files).map(([path, content]) => ({ path, content })), deletes }, before, isTest);
+
+  it("is the files it writes tests in, and those where it touches what was there", () => {
+    const more = `${CART_TEST}\ntest("nothing costs nothing", () => {\n  assert.equal(total([]), 0);\n});\n`;
+    expect(of({ "src/a.js": "b\n", "test/new.test.js": DISCOUNT_TESTS })).toEqual({ brought: ["test/new.test.js"], altered: [] });
+    expect(of({ "test/cart.test.js": more })).toEqual({ brought: ["test/cart.test.js"], altered: [] });
+    expect(of({ "test/cart.test.js": CART_TEST.replace("600", "700") })).toEqual({ brought: ["test/cart.test.js"], altered: ["test/cart.test.js"] });
+    // One added that runs alone keeps the others from being run.
+    expect(of({ "test/cart.test.js": more.replace('test("nothing', 'test.only("nothing') })).toEqual({ brought: ["test/cart.test.js"], altered: ["test/cart.test.js"] });
+    expect(of({ "test/data.txt": "700\n" })).toEqual({ brought: ["test/data.txt"], altered: ["test/data.txt"] });
+    expect(of({ "test/total.test.js": CART_TEST }, ["test/cart.test.js", "src/a.js", "test/never.test.js"])).toEqual({ brought: ["test/total.test.js"], altered: ["test/cart.test.js"] });
+    // A file that was changed and put back is none it brings.
+    expect(of({ "src/a.js": "b\n", "test/cart.test.js": CART_TEST })).toEqual({ brought: [], altered: [] });
+  });
+});
+
+describe("a review as a model sends it", () => {
+  const read = (more: object) => no({ severity: "major", comment: "c", ...more }).findings[0];
+
+  it("is not refused for a field that was filled in with nothing", () => {
+    for (const nothing of [{ shows: "" }, { shows: null }, { shows: "  " }, { shows: "N/A" }, { shows: "none." }, { shows: "-" }, { shows: {} }, { shows: [] }, { about: "" }, { about: null }, { about: "style" }, { about: 7 }, { file: "" }, { file: null }, { file: "n/a" }]) {
+      expect(read(nothing), JSON.stringify(nothing)).toEqual({ severity: "major", comment: "c" });
+    }
+    expect(read({ shows: "none of the codes is taken off" })?.shows).toBe("none of the codes is taken off");
+    expect(read({ shows: "合計が0になる" })?.shows).toBe("合計が0になる");
+  });
+
+  it("is read as what it plainly means", () => {
+    for (const about of ["tests", "Tests", "test", " the tests"]) expect(read({ about })?.about, about).toBe("tests");
+    for (const about of ["old_tests", "old tests", "an existing test", "the project's tests"]) expect(read({ about })?.about, about).toBe("old_tests");
+    for (const about of ["code", "Code", "the code and its tests"]) expect(read({ about })?.about, about).toBe("code");
+    expect(read({ shows: { input: "total([])", gives: null, wants: 0 } })?.shows).toBe("input: total([]), gives: null, wants: 0");
+    expect(read({ shows: ["total([]) gives undefined", "it should give 0"] })?.shows).toBe("total([]) gives undefined, it should give 0");
+  });
+
+  it("is told to the change's author with what shows each finding, or that nobody said", () => {
+    const [shown, unshown] = no(code, doubt).findings as [Review["findings"][number], Review["findings"][number]];
+    expect(toAuthor(shown, false)).toBe("[major] src/a.js: code What shows it: f('') gives undefined and should give ''");
+    expect(toAuthor(unshown, true)).toBe("[major] src/a.js: doubt The reviewer did not say what shows this: find out whether it is so.");
+    // One that holds the change up as it is, as where the change breaks tests or comes without any.
+    expect(toAuthor(unshown, false)).toBe("[major] src/a.js: doubt");
+    expect(toAuthor(no(small).findings[0] as Review["findings"][number], false)).toBe("[minor] small");
+  });
+});

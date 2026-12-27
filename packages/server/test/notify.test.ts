@@ -251,6 +251,7 @@ describe("a message when something needs the owner", () => {
     expect(ended({ kind: "budget", limit: "calls" })).toContain("its limit on model calls");
     expect(ended({ kind: "attempts", agent: "developer-1" })).toContain("an agent ran out of attempts");
     expect(ended({ kind: "review", taskId: "T-1" })).toContain("a task was still not approved when its rounds ran out");
+    expect(ended({ kind: "review", taskId: "T-1", failing: true })).toContain("the tests that came with a change still failed when its rounds ran out");
     expect(ended({ kind: "review", taskId: "tests" })).toContain("the change to tests you already had was still not approved when its rounds ran out");
     expect(ended({ kind: "tests" })).toContain("the tests still failed");
     expect(ended({ kind: "security" })).toContain("the security review blocked the change");
@@ -281,6 +282,9 @@ describe("a message when something needs the owner", () => {
     );
     expect(messageFor(heard({ type: "run.finished", status: "succeeded", testsChanged: 1 }), true)?.text).toBe('"Add discount codes": the work is done and ready for you to read. It changed one test file you already had.');
     expect(messageFor(heard({ type: "run.finished", status: "succeeded", testsChanged: 2 }), true)?.text).toContain("It changed 2 test files you already had.");
+    // What the reviewer left to the owner: how many remarks, and not what they say.
+    expect(messageFor(heard({ type: "run.finished", status: "succeeded", remarks: 1 }), true)?.text).toBe('"Add discount codes": the work is done and ready for you to read. The reviewer left one remark for you to judge.');
+    expect(messageFor(heard({ type: "run.finished", status: "succeeded", testsChanged: 1, remarks: 2 }), true)?.text).toContain("It changed one test file you already had. The reviewer left 2 remarks for you to judge.");
     // A long title is cut, and everything else that happens in a run is let go.
     expect(messageFor(heard({ type: "approval.requested", gate: "plan" }, "x".repeat(200)), true)?.text).toContain(`"${"x".repeat(79)}…"`);
     expect(messageFor(heard({ type: "stage.started", stage: "planning" }), true)).toBeUndefined();

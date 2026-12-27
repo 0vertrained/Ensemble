@@ -259,7 +259,7 @@ describe("what a continued run is given", () => {
   it("gives the team more rounds on a task that was not approved in time", async () => {
     const workspace = await tempWorkspace();
     const log: RunEvent[] = [];
-    const sendBack = { verdict: "request_changes", findings: [{ severity: "blocker", file: "src/slugify.mjs", comment: "Still not lowercase." }] };
+    const sendBack = { verdict: "request_changes", findings: [{ severity: "blocker", file: "src/slugify.mjs", comment: "Still not lowercase.", shows: "slugify('A') gives 'A' and should give 'a'" }] };
     const script = { "review:T-1": [sendBack, sendBack, sendBack, { verdict: "approve", findings: [] }] };
     const run = (resume: boolean) =>
       runTeam({

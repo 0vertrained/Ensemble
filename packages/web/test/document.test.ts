@@ -4,7 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildDocument, cannotDo, inkOf, statusLine } from "../src/model/document.js";
-import { handedOverEvents, oneAgentEvents, smallEvents } from "./small.js";
+import { handedOverEvents, oneAgentEvents, remarkEvents, smallEvents } from "./small.js";
 
 async function demoEvents(): Promise<RunEvent[]> {
   const workspace = await Workspace.open(await mkdtemp(path.join(tmpdir(), "ensemble-doc-")));
@@ -238,6 +238,29 @@ describe("the case file built from a run's events", () => {
     expect(statusLine(trying)).toBe("The harness is trying the change on a copy of the project.");
     expect(statusLine(until((event) => event.type === "agent.called" && event.kind === "review"))).toBe("Reviewer is writing a review of the change.");
     expect(until((event) => event.type === "rework.requested").one?.task.state).toBe("reworking");
+  });
+
+  it("tells a draft that only its own tests fail from one that breaks the project, and says what its reviewer left to the owner", async () => {
+    const log = await remarkEvents();
+    const doc = buildDocument(log);
+    const [first, second] = doc.one?.task.drafts ?? [];
+    // Its reviewer let the first draft through, and it did not land: a test that came with it fails.
+    expect(first).toMatchObject({ verdict: "sent_back", sentBackBy: "tests", findings: [], trial: { passed: false, before: "passed", onlyOwn: ["test/slug.test.mjs"] } });
+    expect(second).toMatchObject({ verdict: "approved", trial: { passed: true } });
+    expect(second?.trial).not.toHaveProperty("onlyOwn");
+    expect(second).toMatchObject({ remarks: 1, findings: [{ comment: "Nobody has checked a title with accents." }, { severity: "minor" }] });
+    expect(doc.remarks).toBe(1);
+    // Why the first went back is known as soon as it does, which may be the last that the run says of it.
+    expect(buildDocument(log.slice(0, log.findIndex((event) => event.type === "gate.evaluated") + 1)).one?.task.drafts[0]).toMatchObject({ verdict: "sent_back", sentBackBy: "tests" });
+    // In a run that began before a finding had to show something, nothing is a remark.
+    const before = log.map((event) => (event.type === "run.started" ? { ...event, shown: undefined } : event)) as RunEvent[];
+    expect(buildDocument(before).one?.task.drafts[1]).not.toHaveProperty("remarks");
+    expect(statusLine(doc)).toBe("Finished. Every check passed. The reviewer left one remark for you to judge.");
+    expect(statusLine({ ...doc, remarks: 2, testsChanged: 1 })).toBe("Finished. Every check passed. One test file you already had was changed for it. The reviewer left 2 remarks for you to judge.");
+    // What a reviewer holds a draft up with is no remark, and the page has what shows it.
+    const held = buildDocument(await oneAgentEvents());
+    expect(held).not.toHaveProperty("remarks");
+    expect(held.one?.task.drafts[0]?.findings[0]?.shows).toBe("whoever reads the file finds no word on it");
   });
 
   it("says why the job of one agent went to the team, and keeps what it wrote apart from the team's work", async () => {

@@ -284,6 +284,12 @@ describe("what the terminal prints", () => {
     );
     expect(eventLine(event({ type: "run.finished", status: "succeeded", testsChanged: 1 }))?.text).toBe("Finished. Every check passed. 1 test file you already had was changed for it.");
     expect(eventLine(event({ type: "run.finished", status: "succeeded", testsChanged: 3 }))?.text).toBe("Finished. Every check passed. 3 test files you already had were changed for it.");
+    expect(eventLine(event({ type: "run.finished", status: "succeeded", remarks: 1 }))?.text).toBe("Finished. Every check passed. The reviewer left 1 remark for you to judge: /run reads it.");
+    expect(eventLine(event({ type: "run.finished", status: "succeeded", testsChanged: 1, remarks: 2 }))?.text).toBe(
+      "Finished. Every check passed. 1 test file you already had was changed for it. The reviewer left 2 remarks for you to judge: /run reads them.",
+    );
+    const own = { type: "trial.ran", taskId: "T-0", agent: "developer-1", round: 1, command: "node --test", exitCode: 1, timedOut: false, durationMs: 900, outputTail: "", before: "passed", onlyOwn: ["test/a.test.js\u001b[2J"] };
+    expect(eventLine(event(own))?.text).toBe("  the harness tried the change at a desk: node --test failed (exit 1), 0.9 s. Only the tests that came with it fail: test/a.test.js");
     // QA's change to them, which the log keeps under a name that is no task's.
     expect(eventLine(event({ type: "agent.called", role: "qa", agent: "qa", kind: "test_update", attempt: 1 }))?.text).toBe("  qa is writing the change to the project's own tests");
     expect(eventLine(event({ type: "agent.called", role: "reviewer", agent: "reviewer", kind: "review", subject: "tests", attempt: 1 }))?.text).toBe("  reviewer is writing a review of the change to the project's own tests");
@@ -344,7 +350,20 @@ describe("what the terminal prints", () => {
     const without = event({ type: "run.started", request: { title: "T", body: "B" }, developers: 1, without: ["qa", "reviewer"] });
     expect(readRun([without, design([out])])).toMatchObject({ outdated: [], without: ["qa", "reviewer"] });
     expect(readRun([without, design([out]), event({ type: "team.sized", size: "small", by: "harness", why: "w" })]).outdated).toEqual([out]);
-    expect(readRun([])).toEqual({ title: "", body: "", planWaits: false, asks: [], cannotDo: [], outdated: [], without: [] });
+    expect(readRun([])).toEqual({ title: "", body: "", planWaits: false, asks: [], cannotDo: [], outdated: [], remarks: [], without: [] });
+    // What a reviewer let work through with and had made more of than a minor point: its last word on each piece of work.
+    const review = (subject: string, findings: unknown) => event({ type: "artifact.accepted", role: "reviewer", agent: "reviewer", kind: "review", subject, artifact: { verdict: "request_changes", findings } });
+    const gate = (subject: string, passed: boolean) => event({ type: "gate.evaluated", gate: "review", subject, passed, detail: "" });
+    const doubt = { severity: "major", file: "src/a.js", comment: "Nobody has checked it." };
+    const once = { severity: "blocker", comment: "No test has two codes.", shows: "two could both count" };
+    const began = event({ type: "run.started", request: { title: "T", body: "" }, developers: 1, shown: true });
+    expect(readRun([began, review("T-1", [once]), gate("T-1", false), review("T-1", [doubt, once, { severity: "minor", comment: "A name." }, null, { severity: "major" }]), gate("T-1", true)]).remarks).toEqual([
+      { file: "src/a.js", comment: "Nobody has checked it." },
+      { comment: "No test has two codes.", shows: "two could both count" },
+    ]);
+    // Nothing of work that was sent back, such as that of an agent whose job went to the team, of QA's change to the project's tests, or of what has another shape.
+    expect(readRun([began, review("T-0", [doubt]), gate("T-0", false), review("T-1", []), gate("T-1", true), review("T-2", "all of it"), gate("T-2", true), review("tests", [doubt]), gate("tests", true)]).remarks).toEqual([]);
+    expect(readRun([review("T-1", [doubt]), gate("T-1", true)]).remarks).toEqual([]);
   });
 
   it("takes an address as it is typed, and keeps a session where only this account can read it", async () => {
@@ -552,6 +571,25 @@ describe("the terminal app against a running app", () => {
     await expect(terminal.command("chat", ["7"])).rejects.toThrow("There is no conversation 7 in the list.");
     await terminal.command("chat", ["1"]);
     expect(me.take()).toBe('Back in "What is in the notes project?". What you say next goes on from there.\n');
+  });
+
+  it("reads out what the reviewer of finished work still had against it", async () => {
+    // Its reviewer is asked what shows it, says it once more without, and in words that try to clear the screen.
+    const doubt = { verdict: "request_changes", findings: [{ severity: "major", file: "src/index.mjs", comment: "Nobody has checked\u001b[2J who else imports this." }] };
+    const app = await boot({ script: { "review:T-3": [doubt] } });
+    const run = await app.manager.start({ source: "sample", sample: "notes", title: "Count the notes", body: "Show how many.", testCommand: "node --test" });
+    await until(async () => (await app.manager.summary(run.id)).status === "awaiting_approval", "the plan to wait");
+    const me = desk(["y"]);
+    const terminal = new Terminal(new Client(app.url), me.io);
+    await terminal.command("approve", []);
+    await app.over(run.id);
+    me.take();
+    await terminal.command("run", []);
+    const said = me.take();
+    expect(said).not.toContain("\u001b");
+    expect(said.replace(/\s+/g, " ")).toContain(
+      "The reviewer left 1 remark for you to judge. It did not hold the work up. It is what the reviewer suspects and did not show, or would like the tests to hold as well. - src/index.mjs: Nobody has checked who else imports this.",
+    );
   });
 
   it("says what the team cannot do before the tasks of a plan, and again when the plan is approved", async () => {

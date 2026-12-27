@@ -266,7 +266,9 @@ export function messageFor(heard: Heard, names: boolean): Outgoing | undefined {
         const short = (event.cannotDo ?? 0) > 0;
         const changed = event.testsChanged ?? 0;
         const tests = changed === 0 ? "" : ` It changed ${changed === 1 ? "one test file" : `${changed} test files`} you already had.`;
-        return { kind: "ended", title: "A run finished", text: `${run}: the work is done and ready for you to read${short ? ". Part of what was asked was not done, as the team said before you approved the plan" : ""}.${tests}`, path };
+        const left = event.remarks ?? 0;
+        const remarks = left === 0 ? "" : ` The reviewer left ${left === 1 ? "one remark" : `${left} remarks`} for you to judge.`;
+        return { kind: "ended", title: "A run finished", text: `${run}: the work is done and ready for you to read${short ? ". Part of what was asked was not done, as the team said before you approved the plan" : ""}.${tests}${remarks}`, path };
       }
       const cause = event.cause;
       // What the owner did themselves is not news to them.
@@ -279,7 +281,9 @@ export function messageFor(heard: Heard, names: boolean): Outgoing | undefined {
             : cause.kind === "attempts"
               ? "an agent ran out of attempts"
               : cause.kind === "review"
-                ? `${cause.taskId === PROJECT_TESTS ? "the change to tests you already had" : "a task"} was still not approved when its rounds ran out`
+                ? cause.failing === true
+                  ? "the tests that came with a change still failed when its rounds ran out"
+                  : `${cause.taskId === PROJECT_TESTS ? "the change to tests you already had" : "a task"} was still not approved when its rounds ran out`
                 : cause.kind === "tests"
                   ? "the tests still failed when the rounds for fixing them ran out"
                   : cause.kind === "security"

@@ -3,6 +3,8 @@
  * folding the event log. The CLI uses this today and the web UI will use the
  * same function over a live event stream.
  */
+import type { ReviewFinding } from "./artifacts.js";
+import { PROJECT_TESTS } from "./calls.js";
 import type { RunEvent, RunStatus, StageName } from "./events.js";
 import { ONE_AGENT_TASK } from "./one-agent.js";
 import type { RoleId } from "./roles.js";
@@ -205,4 +207,26 @@ export function projectRun(events: readonly RunEvent[]): RunView {
   view.filesWritten = [...files].sort();
   view.filesRemoved = [...gone].sort();
   return view;
+}
+
+/**
+ * What a reviewer made more of than a minor point in work that it let through: remarks, for the owner to judge. Only
+ * the last review of a piece of work counts, and none of work that was sent back or went to the team. There are none
+ * in a run that began when anything a reviewer made much of held the work up.
+ */
+export function remarksIn(events: readonly RunEvent[]): ReviewFinding[] {
+  if (!events.some((event) => event.type === "run.started" && event.shown === true)) return [];
+  const said = new Map<string | undefined, ReviewFinding[]>();
+  const left = new Map<string | undefined, ReviewFinding[]>();
+  for (const event of events) {
+    if (event.type === "artifact.accepted" && event.kind === "review") {
+      // A model wrote these, and a log can hold anything: only what has the shape is kept.
+      const findings: unknown = (event.artifact as { findings?: unknown } | null)?.findings;
+      said.set(event.subject, Array.isArray(findings) ? (findings as ReviewFinding[]).filter((one) => typeof one?.comment === "string" && one.severity !== "minor") : []);
+    } else if (event.type === "gate.evaluated" && event.gate === "review") {
+      // QA's change to the project's own tests is held to all of it, and leaves nothing.
+      left.set(event.subject, event.passed && event.subject !== PROJECT_TESTS ? (said.get(event.subject) ?? []) : []);
+    }
+  }
+  return [...left.values()].flat();
 }

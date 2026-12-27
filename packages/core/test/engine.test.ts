@@ -87,7 +87,7 @@ describe("gates", () => {
   });
 
   it("escalates when review never passes, and unapproved code never lands", async () => {
-    const stubborn = { verdict: "request_changes", findings: [{ severity: "major", comment: "still wrong" }] };
+    const stubborn = { verdict: "request_changes", findings: [{ severity: "major", comment: "still wrong", shows: "slugify of anything gives the wrong slug" }] };
     const { result, workspace } = await runDemo({ script: { "review:T-1": [stubborn] } });
     expect(result.status).toBe("escalated");
     expect(result.reason).toMatch(/T-1 was still not approved after 2 rework round/);

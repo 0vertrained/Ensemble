@@ -198,7 +198,7 @@ export interface RecordedDecision {
 }
 
 /** A trial of a change as the log recorded it, and whether the change went back to its developer for it. */
-export type RecordedTrial = CommandResult & Pick<Extract<EventBody, { type: "trial.ran" }>, "before" | "asBefore" | "leftOut" | "unfinished"> & { sentBack?: true };
+export type RecordedTrial = CommandResult & Pick<Extract<EventBody, { type: "trial.ran" }>, "before" | "asBefore" | "leftOut" | "unfinished" | "onlyOwn"> & { sentBack?: true };
 
 /** A try of a changed test file on the project as it was, as the log recorded it. */
 export type RecordedUpdateTrial = CommandResult & Pick<Extract<EventBody, { type: "update.tried" }>, "along">;
@@ -291,6 +291,10 @@ export class Replay {
   sized: "one" | "small" | "whole" | undefined;
   /** Whether one agent had the job first when the run began. */
   first = false;
+  /** Whether a review holds a change up only for what it shows, as this run began. */
+  shown = false;
+  /** Whether each review of a piece of work let it through, in the order they were taken. */
+  private readonly reviews = new Map<string, boolean[]>();
   /** Whether that agent's turn ended with the job going to the team. */
   handedOver = false;
   /** What the person running the team told each role, as the run was given it when it began. */
@@ -338,8 +342,12 @@ export class Replay {
               ...(event.asBefore === undefined ? {} : { asBefore: event.asBefore }),
               ...(event.leftOut === undefined ? {} : { leftOut: event.leftOut }),
               ...(event.unfinished === undefined ? {} : { unfinished: event.unfinished }),
+              ...(event.onlyOwn === undefined ? {} : { onlyOwn: event.onlyOwn }),
             },
           ]);
+          break;
+        case "gate.evaluated":
+          if (event.gate === "review") this.reviews.set(event.subject ?? "", [...(this.reviews.get(event.subject ?? "") ?? []), event.passed]);
           break;
         case "rework.requested": {
           const trial = event.source === "trial" ? this.trials.get(event.taskId)?.at(-1) : undefined;
@@ -356,6 +364,7 @@ export class Replay {
           break;
         case "run.started":
           this.first = event.first === true;
+          this.shown = event.shown === true;
           break;
         case "team.sized":
           this.sized = event.size;
@@ -443,6 +452,11 @@ export class Replay {
   /** The next trial the log holds for a task: a trial that was made is not made again. */
   trial(taskId: string): RecordedTrial | undefined {
     return this.trials.get(taskId)?.shift();
+  }
+
+  /** Whether the log says that the next review of a piece of work let it through. */
+  reviewed(subject: string): boolean | undefined {
+    return this.reviews.get(subject)?.shift();
   }
 
   /** The next try the log holds of a changed test file on the project as it was. */

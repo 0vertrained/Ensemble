@@ -147,7 +147,7 @@ function script(): Record<string, ScriptedReply[]> {
       {
         verdict: "request_changes",
         findings: [
-          { severity: "blocker", file: "src/slugify.mjs", comment: "AC-1 requires lowercase output with punctuation removed; this only replaces whitespace. Lowercase the input and collapse every run of non-alphanumerics into one hyphen." },
+          { severity: "blocker", file: "src/slugify.mjs", comment: "AC-1 requires lowercase output with punctuation removed; this only replaces whitespace. Lowercase the input and collapse every run of non-alphanumerics into one hyphen.", about: "code", shows: "slugify(\"Hello, World!\") gives \"Hello,-World!\", and AC-1 asks for \"hello-world\"." },
         ],
       },
       { verdict: "approve", findings: [] },

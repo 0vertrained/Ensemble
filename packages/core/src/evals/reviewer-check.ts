@@ -4,11 +4,13 @@
  * reviewer prompt and the same validation and retries as a real run.
  */
 import { AgentRunner } from "../agent.js";
+import type { Review } from "../artifacts.js";
 import { BudgetTracker } from "../budget.js";
 import { reviewCall } from "../calls.js";
 import { RunStopped } from "../errors.js";
 import { MemoryEventStore, Recorder } from "../events.js";
 import type { ModelProvider } from "../provider.js";
+import { holding, questionsFor, type ReviewRule } from "../review-rule.js";
 import { REVIEWER_CASES, type ReviewerCase } from "./reviewer-cases.js";
 
 export type ReviewerOutcome = "approve" | "request_changes" | "invalid";
@@ -101,19 +103,25 @@ export async function runReviewerCheck(options: ReviewerCheckOptions): Promise<R
   return report;
 }
 
+/** The rule a run takes a review by. The cases come without tests, as a developer's change does where QA writes them. */
+const AS_IN_A_RUN: ReviewRule = { shown: true };
+const isTest = (): boolean => false;
+
 async function reviewOnce(agents: AgentRunner, testCase: ReviewerCase): Promise<ReviewerTrial> {
   try {
     const review = await agents.produce({
       ...reviewCall(testCase.spec, testCase.task, testCase.change),
       subject: testCase.id,
+      insist: (r: Review) => questionsFor(r, AS_IN_A_RUN, isTest),
     });
-    const findings = review.findings.map((f) => f.comment);
+    // As a run takes a review: what it finds and does not show holds nothing up.
+    const outcome = holding(review, AS_IN_A_RUN, isTest).length > 0 ? "request_changes" : "approve";
+    const findings = review.findings.map((f) => (f.shows === undefined ? f.comment : `${f.comment} (${f.shows})`));
     const signal = testCase.signal;
     return {
-      outcome: review.verdict,
-      correct: review.verdict === testCase.expected,
-      pinpointed:
-        review.verdict === "request_changes" && signal !== undefined && findings.some((f) => signal.test(f)),
+      outcome,
+      correct: outcome === testCase.expected,
+      pinpointed: outcome === "request_changes" && signal !== undefined && findings.some((f) => signal.test(f)),
       findings,
     };
   } catch (error) {

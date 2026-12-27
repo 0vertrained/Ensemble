@@ -357,9 +357,11 @@ function Trial({ trial, n }: { trial: DraftTrial; n: number }) {
       : "the tests pass now, and were failing before it"
     : trial.timedOut
       ? "the tests ran out of time"
-      : trial.before === "passed"
-        ? "the tests passed before it, and fail with it"
-        : "the tests were failing before it, and still fail";
+      : trial.onlyOwn !== undefined
+        ? "only the tests that came with it fail"
+        : trial.before === "passed"
+          ? "the tests passed before it, and fail with it"
+          : "the tests were failing before it, and still fail";
   return (
     <div className="seal arrive">
       <span className="ic ink" aria-hidden="true" style={{ backgroundPosition: trial.passed ? "-144px 0" : "-180px 0" }} />
@@ -372,6 +374,7 @@ function Trial({ trial, n }: { trial: DraftTrial; n: number }) {
         {/* Said plainly, or a reader would take the tests that ran for the ones the project has now. */}
         {trial.asBefore !== undefined && `. ${trial.asBefore.join(", ")} ran as ${trial.asBefore.length === 1 ? "it was" : "they were"} before the run, because what ${trial.asBefore.length === 1 ? "it expects" : "they expect"} now is not all done yet`}
         {trial.leftOut !== undefined && `. ${trial.leftOut.join(", ")} ${trial.leftOut.length === 1 ? "was" : "were"} left out, because ${trial.leftOut.length === 1 ? "it" : "they"} cannot pass before another task has done its part`}
+        {trial.onlyOwn !== undefined && `. Run once more without ${trial.onlyOwn.join(", ")} as the draft has ${trial.onlyOwn.length === 1 ? "it" : "them"}, nothing fails`}
         {trial.unfinished !== undefined && `. Part of what ${trial.unfinished.join(", ")} ${trial.unfinished.length === 1 ? "expects" : "expect"} now is for another task to do, so this is held against nobody yet`}
       </span>
       {!trial.passed && (
@@ -401,10 +404,41 @@ function FindingList({ findings }: { findings: Finding[] }) {
           <span>
             {finding.file ? <span className="lbl">{finding.file}</span> : null}
             {finding.comment}
+            {finding.shows === undefined ? null : (
+              <span className="shows">
+                <span className="lbl">What shows it</span>
+                {finding.shows}
+              </span>
+            )}
           </span>
         </li>
       ))}
     </ul>
+  );
+}
+
+/** What the reviewer said about a draft that landed. What it made more of than a minor point is for the owner to judge, and is said to be. */
+function LetThrough({ findings, remarks: left = 0 }: { findings: Finding[]; remarks?: number | undefined }) {
+  return (
+    <div className="review">
+      <p className="review-head">
+        {left > 0 ? (
+          <>
+            <Tag>Let through by the reviewer</Tag> with {plural(left, "remark")} for you to judge
+          </>
+        ) : (
+          <>
+            <Tag>Approved by the reviewer</Tag> {findings.length > 0 ? `with ${plural(findings.length, "note")}` : ""}
+          </>
+        )}
+      </p>
+      {left > 0 && (
+        <p className="prose sm">
+          {left === 1 ? "It did" : "They did"} not hold the work up. {left === 1 ? "It is" : "They are"} what the reviewer suspects and did not show, or would like the tests to hold as well.
+        </p>
+      )}
+      <FindingList findings={findings} />
+    </div>
   );
 }
 
@@ -413,7 +447,11 @@ function Review({ draft, resolved, author = "its developer" }: { draft: Pick<Dra
   return (
     <div className="review">
       <p className="review-head">
-        {draft.sentBackBy === "harness" ? `The harness sent draft ${draft.n} back to ${author} before any review` : `The reviewer sent draft ${draft.n} back`}{" "}
+        {draft.sentBackBy === "harness"
+          ? `The harness sent draft ${draft.n} back to ${author} before any review`
+          : draft.sentBackBy === "tests"
+            ? `The reviewer had nothing that holds draft ${draft.n} up, and the harness sent it back: the tests that came with it fail`
+            : `The reviewer sent draft ${draft.n} back`}{" "}
         {resolved && (
           <Tag dim>Put right by a later draft</Tag>
         )}
@@ -486,14 +524,7 @@ function Task({ task, liveText, writing, over }: { task: TaskView; liveText: Map
       {reviewing && <Writing ink="rv" live={liveText.get(reviewing.agent)} what="a review of this draft" />}
 
       {latest?.verdict === "sent_back" && <Review draft={latest} resolved={false} />}
-      {latest?.verdict === "approved" && task.state === "landed" && (
-        <div className="review">
-          <p className="review-head">
-            <Tag>Approved by the reviewer</Tag> {latest.findings.length > 0 ? `with ${plural(latest.findings.length, "note")}` : ""}
-          </p>
-          <FindingList findings={latest.findings} />
-        </div>
-      )}
+      {latest?.verdict === "approved" && task.state === "landed" && <LetThrough findings={latest.findings} remarks={latest.remarks} />}
 
       {earlier.length > 0 && (
         <details className="more">
@@ -687,14 +718,7 @@ function OwnTests({ update, doc, liveText, writing }: { update: TestUpdate; doc:
       {busy && <Writing ink="qa" live={liveText.get(busy.agent)} what={latest ? "another draft" : "what they should expect now"} />}
       {reviewing && <Writing ink="rv" live={liveText.get(reviewing.agent)} what="a review of this change" />}
       {latest?.verdict === "sent_back" && <Review draft={latest} resolved={false} author="QA" />}
-      {latest?.verdict === "approved" && update.state === "landed" && (
-        <div className="review">
-          <p className="review-head">
-            <Tag>Approved by the reviewer</Tag> {latest.findings.length > 0 ? `with ${plural(latest.findings.length, "note")}` : ""}
-          </p>
-          <FindingList findings={latest.findings} />
-        </div>
-      )}
+      {latest?.verdict === "approved" && update.state === "landed" && <LetThrough findings={latest.findings} />}
       {earlier.length > 0 && (
         <details className="more">
           <summary>
@@ -2419,6 +2443,18 @@ export function RunView({ id }: { id: string }) {
                   This work changed {plural(doc.testsChanged, "test file")} you already had. What was changed in {doc.testsChanged === 1 ? "it" : "them"}, and why, is{" "}
                   <a href={doc.updates.some((one) => one.state === "landed") ? "#sec-tests" : one !== undefined ? "#sec-one" : "#sec-changes"} onClick={jumpTo}>
                     {doc.updates.some((one) => one.state === "landed") ? "under Tests" : "in the change above"}
+                  </a>
+                  .
+                </span>
+              </p>
+            )}
+            {doc.status === "succeeded" && doc.remarks !== undefined && (
+              // Nor is it all to know that every gate passed where a reviewer still had something against the work.
+              <p className="notice">
+                <span>
+                  The reviewer left {plural(doc.remarks, "remark")} for you to judge. {doc.remarks === 1 ? "It is" : "They are"}{" "}
+                  <a href={one !== undefined ? "#sec-one" : "#sec-changes"} onClick={jumpTo}>
+                    with the change above
                   </a>
                   .
                 </span>

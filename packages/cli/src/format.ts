@@ -41,7 +41,7 @@ export function describe(event: RunEvent): string | null {
     case "files.written":
       return `  ${event.agent} wrote ${event.paths.join(", ") || "nothing"}${(event.removed ?? []).length > 0 ? `, removed ${(event.removed ?? []).join(", ")}` : ""}`;
     case "trial.ran":
-      return `  TRIED  ${event.taskId} at a desk: \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms (${event.before} before the change${(event.asBefore ?? []).length > 0 ? `, with ${(event.asBefore ?? []).join(", ")} as before the run` : ""}${(event.leftOut ?? []).length > 0 ? `, without ${(event.leftOut ?? []).join(", ")}, which waits for another task` : ""}${(event.unfinished ?? []).length > 0 ? `, and ${(event.unfinished ?? []).join(", ")} waits for another task` : ""})`;
+      return `  TRIED  ${event.taskId} at a desk: \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms (${event.before} before the change${(event.asBefore ?? []).length > 0 ? `, with ${(event.asBefore ?? []).join(", ")} as before the run` : ""}${(event.leftOut ?? []).length > 0 ? `, without ${(event.leftOut ?? []).join(", ")}, which waits for another task` : ""}${(event.unfinished ?? []).length > 0 ? `, and ${(event.unfinished ?? []).join(", ")} waits for another task` : ""}${(event.onlyOwn ?? []).length > 0 ? `, and only its own tests fail: ${(event.onlyOwn ?? []).join(", ")}` : ""})`;
     case "update.tried":
       return `  TRIED  ${event.file} as QA changed it, on the project as it was: \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.exitCode === 0 ? " (it shows nothing new)" : event.timedOut || event.exitCode === null ? "" : " (as it should)"}`;
     case "commit.made":
@@ -75,7 +75,7 @@ export function describe(event: RunEvent): string | null {
     case "approval.resolved":
       return `  ${event.approved ? "APPROVED" : "DECLINED"} by ${event.by}${event.via === undefined ? "" : ` (${event.via})`}`;
     case "run.finished":
-      return `DONE   ${event.status}${event.reason === undefined ? "" : `: ${event.reason}`}${(event.cannotDo ?? 0) > 0 ? `, with ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for not done` : ""}${(event.testsChanged ?? 0) > 0 ? `, with ${event.testsChanged === 1 ? "one test file" : `${event.testsChanged} test files`} the project had changed for it` : ""}`;
+      return `DONE   ${event.status}${event.reason === undefined ? "" : `: ${event.reason}`}${(event.cannotDo ?? 0) > 0 ? `, with ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for not done` : ""}${(event.testsChanged ?? 0) > 0 ? `, with ${event.testsChanged === 1 ? "one test file" : `${event.testsChanged} test files`} the project had changed for it` : ""}${(event.remarks ?? 0) > 0 ? `, with ${event.remarks === 1 ? "one remark" : `${event.remarks} remarks`} of the reviewer's to judge` : ""}`;
     default:
       return null;
   }

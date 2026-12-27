@@ -15,6 +15,8 @@ export interface Finding {
   severity: "blocker" | "major" | "minor";
   file?: string;
   comment: string;
+  /** An input or an action that shows it, where a reviewer gave one. */
+  shows?: string;
 }
 
 /** What the harness found when it tried a draft at a desk, before any reviewer read it. */
@@ -32,6 +34,8 @@ export interface DraftTrial {
   asBefore?: string[];
   /** Test files that were not run with it, because they cannot pass before another task has done its part. */
   leftOut?: string[];
+  /** The test files the draft brings, where they alone are what fails: every other test passes without them. */
+  onlyOwn?: string[];
   /** The same, where no other test was there to run without them. A failure is then nobody's yet. */
   unfinished?: string[];
 }
@@ -46,8 +50,13 @@ export interface Draft {
   deletes: string[];
   /** undefined while the reviewer has not answered. */
   verdict?: "approved" | "sent_back";
-  /** Who sent the draft back, when it was: the reviewer, or the harness after trying it. */
-  sentBackBy?: "reviewer" | "harness";
+  /**
+   * Who sent the draft back, when it was: the reviewer, or the harness after trying it. "tests" is the harness as
+   * well, after a review that found nothing to hold the draft up: the tests that came with it fail.
+   */
+  sentBackBy?: "reviewer" | "harness" | "tests";
+  /** How many of its reviewer's findings are above minor in a draft that was let through: remarks, for the owner to judge. */
+  remarks?: number;
   /** Set once the harness has tried the draft. */
   trial?: DraftTrial;
   findings: Finding[];
@@ -271,6 +280,8 @@ export interface RunDocument {
   updates: TestUpdate[];
   /** How many of the project's own test files were not as they had been once the run had ended. Absent when all of them were. */
   testsChanged?: number;
+  /** How many things the reviewer made more of than a minor point were left standing in work that finished, for the owner to judge. */
+  remarks?: number;
   security?: { verdict: "pass" | "block"; findings: Finding[] };
   release?: { title: string; summary: string; changes: string[]; risks: string[] };
   sentBack: SentBack[];
@@ -372,6 +383,10 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
   };
   const seen = new Set<Ink>();
   const inFlight = new Map<string, { agent: string; ink: Ink; kind: string; subject?: string }>();
+  /** Whether a finding has to show something to hold a draft up, as it does in runs that began since then. */
+  let shown = false;
+  /** The pieces of work whose last review approved them. */
+  const approved = new Set<string | undefined>();
   const task = (id: string | undefined): TaskView | undefined => (id === ONE_TASK ? doc.one?.task : doc.tasks.find((t) => t.id === id));
   /** The change to the project's own tests that is being worked on, or a new one where the last is over. */
   const update = (seq: number): TestUpdate => {
@@ -393,6 +408,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         doc.startedAt = event.at;
         if (typeof event.by === "string" && event.by !== "") doc.by = event.by;
         if (event.alone === true) doc.alone = true;
+        if (event.shown === true) shown = true;
         if (event.first === true) {
           doc.one = {
             state: "working",
@@ -504,6 +520,8 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         } else if (event.kind === "review") {
           const draft = event.subject === PROJECT_TESTS ? doc.updates.at(-1)?.drafts.at(-1) : task(event.subject)?.drafts.at(-1);
           if (draft) draft.findings = (a["findings"] ?? []) as Finding[];
+          if (a["verdict"] === "approve") approved.add(event.subject);
+          else approved.delete(event.subject);
         } else if (event.kind === "test_suite") {
           doc.suite = { files: (a["files"] ?? []) as { path: string; content: string }[], covers: (a["covers"] ?? []) as { criterion: string; test: string }[], version: (doc.suite?.version ?? 0) + 1 };
         } else if (event.kind === "defect_report") {
@@ -526,10 +544,20 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
       }
       case "gate.evaluated": {
         if (event.gate !== "review") break;
-        const draft = event.subject === PROJECT_TESTS ? doc.updates.at(-1)?.drafts.at(-1) : task(event.subject)?.drafts.at(-1);
-        if (draft) {
+        if (event.subject === PROJECT_TESTS) {
+          const draft = doc.updates.at(-1)?.drafts.at(-1);
+          if (draft === undefined) break;
           draft.verdict = event.passed ? "approved" : "sent_back";
           if (!event.passed) draft.sentBackBy = "reviewer";
+          break;
+        }
+        const draft = task(event.subject)?.drafts.at(-1);
+        if (draft) {
+          draft.verdict = event.passed ? "approved" : "sent_back";
+          const serious = draft.findings.filter((finding) => finding.severity !== "minor").length;
+          if (event.passed && shown && serious > 0) draft.remarks = serious;
+          // One that its reviewer had nothing against is held up by the tests that came with it, which fail.
+          if (!event.passed) draft.sentBackBy = approved.has(event.subject) && serious === 0 ? "tests" : "reviewer";
         }
         break;
       }
@@ -549,6 +577,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
           ...(event.asBefore === undefined || event.asBefore.length === 0 ? {} : { asBefore: event.asBefore }),
           ...(event.leftOut === undefined || event.leftOut.length === 0 ? {} : { leftOut: event.leftOut }),
           ...(event.unfinished === undefined || event.unfinished.length === 0 ? {} : { unfinished: event.unfinished }),
+          ...(event.onlyOwn === undefined || event.onlyOwn.length === 0 ? {} : { onlyOwn: event.onlyOwn }),
         };
         if (t.state === "in_trial") t.state = "in_review";
         break;
@@ -581,8 +610,8 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         if (event.source === "trial") {
           const draft = t.drafts.at(-1);
           if (draft) {
+            draft.sentBackBy = draft.verdict === undefined ? "harness" : "tests";
             draft.verdict = "sent_back";
-            draft.sentBackBy = "harness";
           }
         }
         t.state = "reworking";
@@ -683,6 +712,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         if (event.reason !== undefined) doc.reason = event.reason;
         if (event.cause !== undefined) doc.cause = event.cause;
         if (event.testsChanged !== undefined && event.testsChanged > 0) doc.testsChanged = event.testsChanged;
+        if (event.remarks !== undefined && event.remarks > 0) doc.remarks = event.remarks;
         inFlight.clear();
         // Whoever was waiting for an answer has gone. If the work is taken up again, it asks again.
         doc.asks = [];
@@ -759,7 +789,8 @@ export function statusLine(doc: RunDocument): string {
   // passing says less where a check was changed for the work, so that is said with it.
   if (doc.status === "succeeded") {
     const changed = doc.testsChanged === undefined ? "" : ` ${doc.testsChanged === 1 ? "One test file" : `${doc.testsChanged} test files`} you already had ${doc.testsChanged === 1 ? "was" : "were"} changed for it.`;
-    return `Finished. Every check passed${short ? ", and part of what you asked was not done" : ""}.${changed}`;
+    const left = doc.remarks === undefined ? "" : ` The reviewer left ${doc.remarks === 1 ? "one remark" : `${doc.remarks} remarks`} for you to judge.`;
+    return `Finished. Every check passed${short ? ", and part of what you asked was not done" : ""}.${changed}${left}`;
   }
   if (doc.status === "rejected") return "Stopped. The plan was sent back.";
   // A reason that already says who stopped the run does not need to be told it stopped.

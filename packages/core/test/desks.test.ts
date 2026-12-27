@@ -364,7 +364,7 @@ describe("a change tried at a desk before review", () => {
         return property === "copyTo" ? async (...args: unknown[]) => ((copies += 1) === 1 ? Promise.reject(new Error("no space left on device")) : bound(...args)) : bound;
       },
     });
-    const finding = { severity: "major", file: "src/discount.js", comment: "Say what it does." };
+    const finding = { severity: "major", file: "src/discount.js", comment: "Say what it does.", shows: "whoever reads it finds no word on it" };
     const { events, provider, status } = await runShop({ "review:T-1": [{ verdict: "request_changes", findings: [finding] }, { verdict: "approve", findings: [] }] }, {}, { workspace });
     expect(status).toBe("succeeded");
     // How the tests stood could not be found out for the first version, and was for the second.

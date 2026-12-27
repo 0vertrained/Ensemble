@@ -130,7 +130,7 @@ describe("one agent with a small job", () => {
     const wrong = { ...ONE_CHANGE, edits: [...CART_EDITS.slice(0, 2), { path: "src/cart.js", find: "quantity, 0);\n", replace: "quantity, 0);\n  return String(applyDiscount(sum, code));\n" }] };
     const same = { taskId: "T-0", summary: "The test is what is wrong.", files: [{ path: "src/discount.js", content: ONE_CHANGE.files[0]?.content ?? "" }] };
     const mended = { taskId: "T-0", summary: "A number again.", edits: [{ path: "src/cart.js", find: "  return String(applyDiscount(sum, code));", replace: "  return applyDiscount(sum, code);" }] };
-    const findings = [{ severity: "major", file: "src/cart.js", comment: "total gives text where it gave a number." }];
+    const findings = [{ severity: "major", file: "src/cart.js", comment: "total gives text where it gave a number.", shows: "total([]) gives '0' and should give 0" }];
     const { result, provider } = await runOnly({ "change_set:T-0": [wrong, same, mended], "review:T-0": [{ verdict: "request_changes", findings }, approve] }, undefined, { trial: true });
     expect(result.reason).toBeUndefined();
     expect(result.status).toBe("succeeded");
@@ -184,7 +184,7 @@ describe("one agent with a small job", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("your change alters or removes");
     expect(errors[0]).toContain("whatever the request does not contradict. Where it does, keep your change, make the test expect what the request says, and name the test in your summary.");
-    expect(prompts(altered.provider, "reviewer")[0]).toContain("Some of these tests were there before this work");
+    expect(prompts(altered.provider, "reviewer")[0]).toContain("Some of the tests it touches were there before this work");
     // And the pull request lays open that a test of the project's own was changed.
     expect(ofType(altered.result.events, "run.finished")[0]).toMatchObject({ testsChanged: 1 });
     expect(altered.result.pullRequest?.body).toContain("its developer changed them with the code");
@@ -192,7 +192,7 @@ describe("one agent with a small job", () => {
 
   it("may change a test it wrote itself, and is asked nothing about it", async () => {
     // What was there before the work says what has to keep working. A test of its own says only what it thought.
-    const findings = [{ severity: "major", file: "test/discount.test.js", comment: "Say what is wrong when it fails." }];
+    const findings = [{ severity: "major", file: "test/discount.test.js", comment: "Say what is wrong when it fails.", about: "tests", shows: "when the discount breaks, the test does not say how much was asked for" }];
     const edit = { path: "test/discount.test.js", find: '"SAVE10"), 900);', replace: '"SAVE10"), 900, "ten percent of 1000 is 100");' };
     const { result, workspace } = await runOnly({ "change_set:T-0": [ONE_CHANGE, { taskId: "T-0", summary: ONE_CHANGE.summary, edits: [edit] }], "review:T-0": [{ verdict: "request_changes", findings }, approve] });
     expect(result.status).toBe("succeeded");
@@ -331,7 +331,7 @@ describe("a job that is too much for one agent", () => {
     expect(await trials.workspace.read("src/n.js")).toBeNull();
 
     // Review: its reviewer asks for changes for as many rounds as there are.
-    const no = { verdict: "request_changes", findings: [{ severity: "major", file: "src/cart.js", comment: "Not yet." }] };
+    const no = { verdict: "request_changes", findings: [{ severity: "major", file: "src/cart.js", comment: "Not yet.", shows: "total([], 'SAVE10') gives nothing" }] };
     const review = await runOnly(thenTheTeam([ONE_CHANGE, { taskId: "T-0", summary: "Again.", files: ONE_CHANGE.files.slice(0, 1) }], { "review:T-0": [no] }), undefined, { limits: { reviewRounds: 1 } });
     wentToTheTeam(review.result.events, "harness", "its reviewer still asked for changes after 2 rounds");
 

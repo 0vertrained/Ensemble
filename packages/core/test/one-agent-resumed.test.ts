@@ -26,7 +26,14 @@ describe("a run that one agent had first, cut off at any point and continued", (
   const config = { developers: 2, testCommand: "node --test", models: { fast: "f", strong: "s" }, team: "sized", trial: true, commands: false } as const;
   const text = { ...ONE_CHANGE, edits: [...CART_EDITS.slice(0, 2), { path: "src/cart.js", find: "quantity, 0);\n", replace: "quantity, 0);\n  return String(applyDiscount(sum, code));\n" }] };
   const number = { taskId: "T-0", summary: "A number again.", edits: [{ path: "src/cart.js", find: "  return String(applyDiscount(sum, code));", replace: "  return applyDiscount(sum, code);" }] };
-  const no = { verdict: "request_changes", findings: [{ severity: "major", file: "src/discount.js", comment: "Say what a code is." }] };
+  const no = { verdict: "request_changes", findings: [{ severity: "major", file: "src/discount.js", comment: "Say what a code is.", shows: "whoever adds a code finds no word on what its number means" }] };
+
+  // Its own test asks for a rate the request does not. What the shop's tests say is read off the files again.
+  const own: Tests = async (workspace: Workspace) => {
+    const mistaken = (await workspace.read("test/discount.test.js"))?.includes("901") === true;
+    return mistaken ? { exitCode: 1, outputTail: "not ok - SAVE10 takes ten percent off" } : tests(workspace);
+  };
+  const wrong = { ...ONE_CHANGE, files: ONE_CHANGE.files.map((file) => (file.path === "test/discount.test.js" ? { ...file, content: file.content.replace("900", "901") } : file)) };
 
   it("ends as it would have: sent back by its trial and by its reviewer", async () => {
     const commented = { taskId: "T-0", summary: "total takes a discount code.", edits: [{ path: "src/discount.js", find: "const CODES", replace: "// What each code takes off.\nconst CODES" }] };
@@ -35,6 +42,55 @@ describe("a run that one agent had first, cut off at any point and continued", (
     expect(ofType(log, "rework.requested").map((event) => event.source)).toEqual(["trial", "review"]);
     expect(ofType(log, "team.sized")).toMatchObject([{ size: "one" }]);
   }, 120_000);
+
+  it("ends as it would have: only its own tests failed, its reviewer sent it back for them once, and the rest is a remark", async () => {
+    const right = { taskId: "T-0", summary: "Nine hundred.", files: ONE_CHANGE.files.slice(1) };
+    const more = { taskId: "T-0", summary: "total takes a discount code.", edits: [{ path: "src/discount.js", find: "const CODES", replace: "// What each code takes off.\nconst CODES" }] };
+    const about = { severity: "major", file: "test/discount.test.js", comment: "No test has a code nobody knows.", about: "tests", shows: "an unknown code could take everything off with every test still passing" };
+    const doubt = { severity: "major", file: "src/discount.js", comment: "Nobody has checked a negative total." };
+    const sends = (...findings: object[]) => ({ verdict: "request_changes", findings });
+    const job: Scenario = {
+      ...scenario,
+      tests: own,
+      config: { ...config, limits: { trialRounds: 0 } },
+      // Let through by its reviewer and not by its tests, sent back for the tests, and then let through with two remarks.
+      script: () => ({ "change_set:T-0": [wrong, right, more], "review:T-0": [approve, sends(about), sends(about, doubt)] }),
+    };
+    const log = await endsAsItWouldHave(job);
+    expect(ofType(log, "trial.ran").map((event) => event.onlyOwn)).toEqual([["test/discount.test.js"], undefined, undefined]);
+    expect(ofType(log, "gate.evaluated").filter((event) => event.gate === "review").map((event) => event.passed)).toEqual([false, false, true]);
+    expect(ofType(log, "run.finished")).toMatchObject([{ status: "succeeded", remarks: 2 }]);
+  }, 120_000);
+
+  it("holds a change up as it did when the run began, where that was before a reviewer had to show what it finds", async () => {
+    const doubt = { verdict: "request_changes", findings: [{ severity: "major", file: "src/discount.js", comment: "Say what a code is." }] };
+    const commented = { taskId: "T-0", summary: "total takes a discount code.", edits: [{ path: "src/discount.js", find: "const CODES", replace: "// What each code takes off.\nconst CODES" }] };
+    const job: Scenario = { ...scenario, config, script: () => ({ "change_set:T-0": [ONE_CHANGE, commented], "review:T-0": [doubt, approve] }) };
+    const at = { workspace: await shop(), log: [] as RunEvent[] };
+    const before = await snapshotWorkspace(at.workspace);
+    // Cut before its review, with a log as it was written then.
+    await live(job, { ...at, before, killAt: 10 });
+    expect(ofType(at.log, "gate.evaluated")).toEqual([]);
+    const [began] = ofType(at.log, "run.started");
+    expect(began).toMatchObject({ shown: true });
+    delete (began as { shown?: true }).shown;
+    const on = await live(job, { ...at, before, resume: true });
+    expect(on.result.reason).toBeUndefined();
+    expect(ofType(at.log, "artifact.rejected")).toEqual([]);
+    expect(ofType(at.log, "rework.requested")).toMatchObject([{ source: "review", round: 1, reasons: ["[major] src/discount.js: Say what a code is."] }]);
+    expect(ofType(at.log, "run.finished")[0]).not.toHaveProperty("remarks");
+
+    // The same for its trial: whose tests fail was not looked into then, and the job went to the team for either.
+    const other = { workspace: await shop(), log: [] as RunEvent[] };
+    const fails: Scenario = { ...scenario, tests: own, config: { ...config, limits: { trialRounds: 0 } }, script: () => thenTheTeam([wrong]) };
+    await live(fails, { ...other, before, killAt: 7 });
+    expect(other.log.at(-1)?.type).toBe("artifact.accepted");
+    delete (other.log[0] as { shown?: true }).shown;
+    const went = await live(fails, { ...other, before, resume: true });
+    expect(went.result.reason).toBeUndefined();
+    expect(ofType(other.log, "trial.ran")[0]).not.toHaveProperty("onlyOwn");
+    expect(ofType(other.log, "handed.over")).toMatchObject([{ why: "the project's tests still failed with its change after 1 tries" }]);
+  });
 
   it("ends as it would have: its work landed, and the tests failed on it", async () => {
     const extra = { path: "src/codes.js", content: "export const CODES = {};\n" };
