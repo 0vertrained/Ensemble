@@ -1,0 +1,1234 @@
+{
+  "startedAt": "2026-12-27T04:43:23.470Z",
+  "models": {
+    "strong": "switchyard/ensemble",
+    "fast": "switchyard/ensemble",
+    "roles": {}
+  },
+  "desks": {
+    "trial": true,
+    "commands": true
+  },
+  "crews": [
+    "team"
+  ],
+  "repeats": 1,
+  "tasks": [
+    {
+      "id": "click-command-suggestions",
+      "crew": "team",
+      "kind": "feature",
+      "title": "Suggest commands for a misspelled command name",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3228"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass, as far as the change leaves them",
+          "passed": true
+        },
+        {
+          "name": "A misspelled command gets the closest command names",
+          "passed": true
+        },
+        {
+          "name": "An unknown option is worded the new way, with its suggestions",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 10,
+      "tokens": 201921,
+      "lookups": 18,
+      "rejectedArtifacts": 2,
+      "reworkRounds": 1,
+      "testRuns": 1,
+      "trials": {
+        "made": 2,
+        "failed": 1
+      },
+      "commands": 3,
+      "durationSec": 280,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/click/__init__.py",
+        "src/click/core.py",
+        "src/click/exceptions.py",
+        "src/click/parser.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "click-default-map-nargs",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "A string in default_map is not split for options that take several values",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3364"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A default_map string is split for an option that takes several values",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 7,
+      "tokens": 57473,
+      "lookups": 7,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 1,
+      "testRuns": 1,
+      "trials": {
+        "made": 2,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 97,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/click/core.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "click-func-type-message",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "A parameter type function's error message is thrown away",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3211"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A function's ValueError message is the error shown, and the value when there is none",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 3,
+      "tokens": 19972,
+      "lookups": 3,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 44,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/click/types.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "click-prompt-ansi",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "prompt and confirm keep color codes when color is off",
+      "source": {
+        "repo": "pallets/click",
+        "link": "https://github.com/pallets/click/pull/3653"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "prompt and confirm drop color codes when color is off, and keep them when it is on",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 5,
+      "tokens": 54373,
+      "lookups": 11,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 70,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/click/termui.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "cobra-completion-os-args",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "Shell completion writes into os.Args",
+      "source": {
+        "repo": "spf13/cobra",
+        "link": "https://github.com/spf13/cobra/pull/2356"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "Completion leaves os.Args as it was",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 7,
+      "tokens": 77810,
+      "lookups": 11,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 92,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "completions.go"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "cobra-no-duplicate-args",
+      "crew": "team",
+      "kind": "feature",
+      "title": "A validator that refuses repeated arguments",
+      "source": {
+        "repo": "spf13/cobra",
+        "link": "https://github.com/spf13/cobra/pull/2397"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "NoDuplicateArgs refuses a repeated argument and allows the rest",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 3,
+      "tokens": 22762,
+      "lookups": 2,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 42,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "args.go"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "commander-help-group-conflict",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "The help option leaves its group when one of its flags is taken",
+      "source": {
+        "repo": "tj/commander.js",
+        "link": "https://github.com/tj/commander.js/pull/2637"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "The help option keeps its group when a flag of it is taken",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 4,
+      "tokens": 34186,
+      "lookups": 4,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 96,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "lib/help.js"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "commander-inspect-ipv6",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "The inspector port is not moved on for an IPv6 host",
+      "source": {
+        "repo": "tj/commander.js",
+        "link": "https://github.com/tj/commander.js/pull/2636"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "An IPv6 host keeps its brackets and gets the next port",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 5,
+      "tokens": 46110,
+      "lookups": 7,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 98,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "lib/command.js"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "commander-unicode-variadic",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "Option placeholders in other scripts are not recognised as variadic",
+      "source": {
+        "repo": "tj/commander.js",
+        "link": "https://github.com/tj/commander.js/pull/2615"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A placeholder in any script before the dots is variadic",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 3,
+      "tokens": 23725,
+      "lookups": 2,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 95,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "lib/option.js"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "expr-aggregate-scope",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "reduce and sortBy evaluate their third argument in the wrong scope",
+      "source": {
+        "repo": "expr-lang/expr",
+        "link": "https://github.com/expr-lang/expr/pull/1002"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "The third argument of reduce and sortBy is evaluated in the enclosing scope, in order",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 12,
+      "tokens": 191221,
+      "lookups": 26,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 1,
+      "testRuns": 1,
+      "trials": {
+        "made": 2,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 203,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "compiler/compiler.go"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "expr-disable-env",
+      "crew": "team",
+      "kind": "feature",
+      "title": "Let DisableBuiltin hide the $env variable",
+      "source": {
+        "repo": "expr-lang/expr",
+        "link": "https://github.com/expr-lang/expr/pull/949"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "DisableBuiltin hides $env, and $env works without it",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 26,
+      "tokens": 424786,
+      "lookups": 58,
+      "rejectedArtifacts": 3,
+      "reworkRounds": 3,
+      "testRuns": 1,
+      "trials": {
+        "made": 4,
+        "failed": 2
+      },
+      "commands": 4,
+      "durationSec": 396,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "checker/checker.go",
+        "compiler/compiler.go",
+        "expr.go"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "expr-groupby-noncomparable",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "groupBy with a key Go cannot compare fails obscurely",
+      "source": {
+        "repo": "expr-lang/expr",
+        "link": "https://github.com/expr-lang/expr/pull/940"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "groupBy says a key is not comparable",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 10,
+      "tokens": 105266,
+      "lookups": 8,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 3,
+      "testRuns": 1,
+      "trials": {
+        "made": 4,
+        "failed": 1
+      },
+      "commands": 0,
+      "durationSec": 200,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "vm/groupby_key.go",
+        "vm/vm.go"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "goyaml-empty-sequence-item",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "An empty sequence item takes the next key of its map",
+      "source": {
+        "repo": "goccy/go-yaml",
+        "link": "https://github.com/goccy/go-yaml/pull/850"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "An empty item is null and leaves the next key to its map",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 8,
+      "tokens": 59730,
+      "lookups": 9,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 1,
+      "testRuns": 1,
+      "trials": {
+        "made": 2,
+        "failed": 0
+      },
+      "commands": 1,
+      "durationSec": 82,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "parser/parser.go"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "goyaml-omitzero-unexported",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "OmitZero panics on an embedded unexported struct",
+      "source": {
+        "repo": "goccy/go-yaml",
+        "link": "https://github.com/goccy/go-yaml/pull/852"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "OmitZero encodes an embedded unexported struct",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 7,
+      "tokens": 52660,
+      "lookups": 11,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 1,
+      "testRuns": 1,
+      "trials": {
+        "made": 2,
+        "failed": 1
+      },
+      "commands": 1,
+      "durationSec": 72,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "encode.go"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "markdown-abbr-empty",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "An abbreviation with an empty definition is marked up after inline elements",
+      "source": {
+        "repo": "Python-Markdown/markdown",
+        "link": "https://github.com/Python-Markdown/markdown/commit/8bfb9aaa49399b3c5104bc85402097f6cd11b67d"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "An abbreviation with no definition is left alone after an inline element",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 4,
+      "tokens": 28578,
+      "lookups": 3,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 37,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "markdown/extensions/abbr.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "markdown-codehilite-escape",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "codehilite writes the language name into HTML unescaped",
+      "source": {
+        "repo": "Python-Markdown/markdown",
+        "link": "https://github.com/Python-Markdown/markdown/commit/3d70cfccdc0b54c0783edd5e7d168c5d8bfc0b1e"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "The language name is escaped in the class attribute",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 6,
+      "tokens": 40183,
+      "lookups": 6,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 1,
+      "testRuns": 1,
+      "trials": {
+        "made": 2,
+        "failed": 1
+      },
+      "commands": 0,
+      "durationSec": 43,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "markdown/extensions/codehilite.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "markdown-toc-bare-label",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "The table of contents fails on a heading with a valueless data-toc-label",
+      "source": {
+        "repo": "Python-Markdown/markdown",
+        "link": "https://github.com/Python-Markdown/markdown/issues/1712"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A valueless data-toc-label is treated like a missing one",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 4,
+      "tokens": 28943,
+      "lookups": 5,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 47,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "markdown/extensions/toc.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "ron-char-apostrophe",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "An unescaped apostrophe is accepted as a char and a byte literal",
+      "source": {
+        "repo": "ron-rs/ron",
+        "link": "https://github.com/ron-rs/ron/pull/656"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "An apostrophe must be escaped in a char and a byte literal",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 9,
+      "tokens": 133712,
+      "lookups": 23,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 195,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/parse.rs"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "ron-implicit-some",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "implicit_some drops a Some that has no parentheses",
+      "source": {
+        "repo": "ron-rs/ron",
+        "link": "https://github.com/ron-rs/ron/pull/655"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A Some with no parenthesis is refused with implicit_some",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 11,
+      "tokens": 148102,
+      "lookups": 22,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 201,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/de/mod.rs"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "sqlparse-begin-transaction",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "BEGIN TRANSACTION is split as if it began a block",
+      "source": {
+        "repo": "andialbrecht/sqlparse",
+        "link": "https://github.com/andialbrecht/sqlparse/issues/826"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A transaction splits into its statements, on one line or several",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 7,
+      "tokens": 127840,
+      "lookups": 6,
+      "rejectedArtifacts": 2,
+      "reworkRounds": 1,
+      "testRuns": 1,
+      "trials": {
+        "made": 2,
+        "failed": 1
+      },
+      "commands": 0,
+      "durationSec": 184,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "sqlparse/engine/statement_splitter.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "sqlparse-compact",
+      "crew": "team",
+      "kind": "feature",
+      "title": "An option for more compact reindented output",
+      "source": {
+        "repo": "andialbrecht/sqlparse",
+        "link": "https://github.com/andialbrecht/sqlparse/issues/783"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "compact keeps a CASE expression on one line, and leaves other output alone",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 3,
+      "tokens": 33286,
+      "lookups": 4,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 40,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "sqlparse/cli.py",
+        "sqlparse/filters/reindent.py",
+        "sqlparse/formatter.py",
+        "x"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "sqlparse-dotted-names",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "The real name of a name with more than two dotted parts is wrong",
+      "source": {
+        "repo": "andialbrecht/sqlparse",
+        "link": "https://github.com/andialbrecht/sqlparse/issues/332"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "The real name of a long dotted name is its last part",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 6,
+      "tokens": 62832,
+      "lookups": 11,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 54,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "sqlparse/sql.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "sqlparse-escape-backslashes",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "Python and PHP output can be broken out of with a backslash",
+      "source": {
+        "repo": "andialbrecht/sqlparse",
+        "link": "https://github.com/andialbrecht/sqlparse/commit/53ff44b53e27cff78259acc1af015506fea60f63"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "Backslashes are escaped in Python and PHP output",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 4,
+      "tokens": 43836,
+      "lookups": 4,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 56,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "sqlparse/filters/output.py"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "ufo-base-prefix",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "withBase and withoutBase take a path for its base by its first letters",
+      "source": {
+        "repo": "unjs/ufo",
+        "link": "https://github.com/unjs/ufo/pull/313"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A path is under a base only up to a slash, a question mark or its end",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 4,
+      "tokens": 29811,
+      "lookups": 2,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 62,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/utils.ts"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "ufo-leading-slashes",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "withoutBase can leave a protocol-relative URL",
+      "source": {
+        "repo": "unjs/ufo",
+        "link": "https://github.com/unjs/ufo/pull/335"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "What is left after the base starts with one slash",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 3,
+      "tokens": 17974,
+      "lookups": 3,
+      "rejectedArtifacts": 0,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 0,
+      "durationSec": 35,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/utils.ts"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "yaml-empty-value-newlines",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "A blank line after an empty map value is doubled",
+      "source": {
+        "repo": "eemeli/yaml",
+        "link": "https://github.com/eemeli/yaml/pull/642"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A key with an empty value keeps a single blank line after it",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 14,
+      "tokens": 230480,
+      "lookups": 21,
+      "rejectedArtifacts": 2,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 10,
+      "durationSec": 218,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/stringify/stringifyPair.ts"
+      ],
+      "size": "one",
+      "round": 1
+    },
+    {
+      "id": "yaml-flow-key-blank-line",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "A flow collection key after a blank line or a comment is not read",
+      "source": {
+        "repo": "eemeli/yaml",
+        "link": "https://github.com/eemeli/yaml/pull/700"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A flow collection key is read after a blank line, a comment or an empty explicit key",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 55,
+      "tokens": 1331493,
+      "lookups": 79,
+      "rejectedArtifacts": 8,
+      "reworkRounds": 5,
+      "testRuns": 1,
+      "trials": {
+        "made": 7,
+        "failed": 4
+      },
+      "commands": 21,
+      "durationSec": 1073,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/parse/parser.ts"
+      ],
+      "size": "small",
+      "round": 1
+    }
+  ],
+  "summary": {
+    "trials": 46,
+    "trialsFailed": 11,
+    "commands": 40,
+    "scored": 27,
+    "solved": 27,
+    "tasks": 27,
+    "rate": 1,
+    "margin": 0,
+    "always": 27,
+    "never": 0,
+    "sometimes": 0,
+    "reportedSuccess": 27,
+    "overclaimed": 0,
+    "checksPassed": 55,
+    "checksTotal": 55,
+    "modelCalls": 240,
+    "tokens": 3629065,
+    "durationSec": 4112
+  },
+  "by": {
+    "team": {
+      "trials": 46,
+      "trialsFailed": 11,
+      "commands": 40,
+      "scored": 27,
+      "solved": 27,
+      "tasks": 27,
+      "rate": 1,
+      "margin": 0,
+      "always": 27,
+      "never": 0,
+      "sometimes": 0,
+      "reportedSuccess": 27,
+      "overclaimed": 0,
+      "checksPassed": 55,
+      "checksTotal": 55,
+      "modelCalls": 240,
+      "tokens": 3629065,
+      "durationSec": 4112
+    }
+  }
+}

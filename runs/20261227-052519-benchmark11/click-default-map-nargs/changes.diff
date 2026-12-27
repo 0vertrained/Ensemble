@@ -1,0 +1,16 @@
+### src/click/core.py
+@@ -2354,6 +2354,14 @@
+             default_map_value = ctx.lookup_default(self.name)  # type: ignore[arg-type]
+             if default_map_value is not None or ctx._default_map_has(self.name):
+                 value = default_map_value
++                if (
++                    isinstance(value, str)
++                    and self.nargs != 1
++                    and not getattr(self, "is_flag", False)
++                ):
++                    value = self.type.split_envvar_value(value)
++                    if self.multiple and self.nargs > 1:
++                        value = batch(value, self.nargs)
+                 source = ParameterSource.DEFAULT_MAP
+ 
+         if value is UNSET:

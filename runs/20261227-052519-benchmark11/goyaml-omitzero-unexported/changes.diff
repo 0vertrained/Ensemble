@@ -1,0 +1,32 @@
+### encode.go
+@@ -735,9 +735,20 @@
+ 	IsZero() bool
+ }
+ 
++// zeroerOf returns v as an IsZeroer. It reports false when v cannot be
++// interfaced (for example, a value reached through an unexported embedded
++// field), because calling Interface on such a value panics.
++func zeroerOf(v reflect.Value) (IsZeroer, bool) {
++	if !v.CanInterface() {
++		return nil, false
++	}
++	z, ok := v.Interface().(IsZeroer)
++	return z, ok
++}
++
+ func (e *Encoder) isOmittedByOmitZero(v reflect.Value) bool {
+ 	kind := v.Kind()
+-	if z, ok := v.Interface().(IsZeroer); ok {
++	if z, ok := zeroerOf(v); ok {
+ 		if (kind == reflect.Ptr || kind == reflect.Interface) && v.IsNil() {
+ 			return true
+ 		}
+@@ -800,7 +811,7 @@
+ // the struct itself will also be excluded. These behaviors are originally the functionality of omitzero.
+ func (e *Encoder) isOmittedByOmitEmptyTag(v reflect.Value) bool {
+ 	kind := v.Kind()
+-	if z, ok := v.Interface().(IsZeroer); ok {
++	if z, ok := zeroerOf(v); ok {
+ 		if (kind == reflect.Ptr || kind == reflect.Interface) && v.IsNil() {
+ 			return true
+ 		}

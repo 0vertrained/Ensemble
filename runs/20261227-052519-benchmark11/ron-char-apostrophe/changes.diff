@@ -1,0 +1,22 @@
+### src/parse.rs
+@@ -364,6 +364,8 @@
+                             ))
+                         }
+                     },
++                    // An apostrophe in a byte literal must be escaped as `b'\''`
++                    '\'' => return Err(Error::ExpectedByteLiteral),
+                     b if b.is_ascii() => b as u8,
+                     _ => return Err(Error::ExpectedByteLiteral),
+                 };
+@@ -589,6 +591,11 @@
+         self.expect_char('\'', Error::ExpectedChar)?;
+ 
+         let c = self.next_char()?;
++
++        // An apostrophe in a char literal must be escaped as `'\''`
++        if c == '\'' {
++            return Err(Error::ExpectedChar);
++        }
+ 
+         let c = if c == '\\' {
+             match self.parse_escape(EscapeEncoding::Utf8, true)? {

@@ -1,0 +1,64 @@
+### checker/checker.go
+@@ -252,7 +252,7 @@
+ 			return v.varScopes[i].nature
+ 		}
+ 	}
+-	if node.Value == "$env" {
++	if node.Value == "$env" && !v.config.Disabled["$env"] {
+ 		return Nature{}
+ 	}
+ 
+@@ -514,7 +514,7 @@
+ 
+ func (v *Checker) memberNode(node *ast.MemberNode) Nature {
+ 	// $env variable
+-	if an, ok := node.Node.(*ast.IdentifierNode); ok && an.Value == "$env" {
++	if an, ok := node.Node.(*ast.IdentifierNode); ok && an.Value == "$env" && !v.config.Disabled["$env"] {
+ 		if name, ok := node.Property.(*ast.StringNode); ok {
+ 			strict := v.config.Strict
+ 			if node.Optional {
+@@ -666,7 +666,7 @@
+ 	}
+ 
+ 	// $env is not callable.
+-	if id, ok := node.Callee.(*ast.IdentifierNode); ok && id.Value == "$env" {
++	if id, ok := node.Callee.(*ast.IdentifierNode); ok && id.Value == "$env" && !v.config.Disabled["$env"] {
+ 		return v.error(node, "%s is not callable", v.config.Env.String())
+ 	}
+ 
+@@ -979,7 +979,7 @@
+ 	prop := v.visit(node.Arguments[1])
+ 	prop = prop.Deref(&v.config.NtCache)
+ 
+-	if id, ok := node.Arguments[0].(*ast.IdentifierNode); ok && id.Value == "$env" {
++	if id, ok := node.Arguments[0].(*ast.IdentifierNode); ok && id.Value == "$env" && !v.config.Disabled["$env"] {
+ 		if s, ok := node.Arguments[1].(*ast.StringNode); ok {
+ 			if nt, ok := v.config.Env.Get(&v.config.NtCache, s.Value); ok {
+ 				return nt
+
+### compiler/compiler.go
+@@ -302,7 +302,11 @@
+ 		c.emit(OpLoadVar, index)
+ 		return
+ 	}
+-	if node.Value == "$env" {
++	if node.Value == "$env" && c.config != nil && c.config.Disabled["$env"] && c.config.Env.Kind == reflect.Invalid {
++		c.emit(OpNil)
++		return
++	}
++	if node.Value == "$env" && (c.config == nil || !c.config.Disabled["$env"]) {
+ 		c.emit(OpLoadEnv)
+ 		return
+ 	}
+
+### expr.go
+@@ -179,7 +179,8 @@
+ 	}
+ }
+ 
+-// DisableBuiltin disables builtin function.
++// DisableBuiltin disables builtin function. DisableBuiltin("$env") hides the $env variable:
++// with an environment, any use of $env fails to compile as an unknown name.
+ func DisableBuiltin(name string) Option {
+ 	return func(c *conf.Config) {
+ 		c.Disabled[name] = true

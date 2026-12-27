@@ -1,0 +1,43 @@
+{
+  "id": "goyaml-empty-sequence-item",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "An empty sequence item takes the next key of its map",
+  "source": {
+    "repo": "goccy/go-yaml",
+    "link": "https://github.com/goccy/go-yaml/pull/850"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "An empty item is null and leaves the next key to its map",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 8,
+  "tokens": 59730,
+  "lookups": 9,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 1,
+  "testRuns": 1,
+  "trials": {
+    "made": 2,
+    "failed": 0
+  },
+  "commands": 1,
+  "durationSec": 82,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "parser/parser.go"
+  ],
+  "size": "one",
+  "round": 1
+}

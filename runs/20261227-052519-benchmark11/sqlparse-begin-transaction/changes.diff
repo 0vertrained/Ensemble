@@ -1,0 +1,86 @@
+### sqlparse/engine/statement_splitter.py
+@@ -7,7 +7,27 @@
+ 
+ from sqlparse import sql, tokens as T
+ 
++# Words that, right after BEGIN or END, make it a transaction statement
++# rather than the start or end of a BEGIN ... END block.
++TRANSACTION_WORDS = frozenset((
++    'TRANSACTION', 'WORK', 'TRAN', 'DISTRIBUTED', 'DEFERRED', 'IMMEDIATE',
++    'EXCLUSIVE'))
+ 
++# Token types that may sit between BEGIN/END and the transaction word
++_BLANK_TTYPES = (T.Whitespace, T.Newline, T.Comment.Single,
++                 T.Comment.Multiline)
++
++
++def _followed_by_transaction_word(tokens, idx):
++    """Tell whether the token at idx is followed by a transaction word"""
++    for pos in range(idx + 1, len(tokens)):
++        ttype, value = tokens[pos]
++        if ttype in _BLANK_TTYPES:
++            continue
++        return value.upper() in TRANSACTION_WORDS
++    return False
++
++
+ class StatementSplitter:
+     """Filter that split stream at individual statements"""
+ 
+@@ -26,7 +46,7 @@
+         self.tokens = []
+         self.level = 0
+ 
+-    def _change_splitlevel(self, ttype, value):
++    def _change_splitlevel(self, ttype, value, transaction=False):
+         """Get the new split level (increase, decrease or remain equal)"""
+ 
+         # parenthesis increase/decrease a level
+@@ -54,6 +74,9 @@
+             return 1
+ 
+         if unified == 'BEGIN':
++            if transaction:
++                # BEGIN TRANSACTION (and kin) starts a transaction, not a block
++                return 0
+             self._begin_depth += 1
+             self._seen_begin = True
+             if self._is_create:
+@@ -63,6 +86,9 @@
+ 
+         # BEGIN and CASE/WHEN both end with END
+         if unified == 'END':
++            if transaction and not self._in_case:
++                # END TRANSACTION (and kin) closes a transaction, not a block
++                return 0
+             if not self._in_case:
+                 self._begin_depth = max(0, self._begin_depth - 1)
+             else:
+@@ -85,8 +111,11 @@
+         """Process the stream"""
+         EOS_TTYPE = T.Whitespace, T.Comment.Single
+ 
++        # The lookahead for transaction words needs the whole stream
++        stream = list(stream)
++
+         # Run over all stream tokens
+-        for ttype, value in stream:
++        for idx, (ttype, value) in enumerate(stream):
+             # Yield token if we finished a statement and there's no whitespaces
+             # It will count newline token as a non whitespace. In this context
+             # whitespace ignores newlines.
+@@ -97,8 +126,13 @@
+                 # Reset filter and prepare to process next statement
+                 self._reset()
+ 
++            # Is this BEGIN or END followed by a transaction word?
++            transaction = (ttype is T.Keyword
++                           and value.upper() in ('BEGIN', 'END')
++                           and _followed_by_transaction_word(stream, idx))
++
+             # Change current split level (increase, decrease or remain equal)
+-            self.level += self._change_splitlevel(ttype, value)
++            self.level += self._change_splitlevel(ttype, value, transaction)
+ 
+             # Append the token to the current statement
+             self.tokens.append(sql.Token(ttype, value))

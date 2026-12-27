@@ -1,0 +1,23 @@
+### sqlparse/filters/output.py
+@@ -63,7 +63,9 @@
+                 continue
+ 
+             # Token has escape chars
+-            elif "'" in token.value:
++            # Escape backslashes first, so the quote escapes are not doubled
++            token.value = token.value.replace('\\', '\\\\')
++            if "'" in token.value:
+                 token.value = token.value.replace("'", "\\'")
+ 
+             # Put the token
+@@ -112,7 +114,9 @@
+                 continue
+ 
+             # Token has escape chars
+-            elif '"' in token.value:
++            # Escape backslashes first, so the quote escapes are not doubled
++            token.value = token.value.replace('\\', '\\\\')
++            if '"' in token.value:
+                 token.value = token.value.replace('"', '\\"')
+ 
+             # Put the token

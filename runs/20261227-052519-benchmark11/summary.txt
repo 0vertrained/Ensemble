@@ -1,0 +1,36 @@
+Models    strong=switchyard/ensemble fast=switchyard/ensemble
+Answered  by switchyard/anthropic/claude-haiku-5-5
+Solved    27 of 27 tasks (every hidden check passed)
+Checks    55 of 55 passed
+Reported  the team called 27 of 27 runs a success; 0 of those failed a hidden check
+Cost      240 model calls, 3629065 tokens
+Jobs      26 done by one agent and a reviewer, 1 by one developer of the team and a reviewer
+Desks     46 change(s) tried before review, 11 of them failing the project's tests; 40 command(s) run by developers
+
+  SOLVED  click-command-suggestions: 3/3 checks, run succeeded, 10 calls, 201921 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  click-default-map-nargs: 2/2 checks, run succeeded, 7 calls, 57473 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  click-func-type-message: 2/2 checks, run succeeded, 3 calls, 19972 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  click-prompt-ansi: 2/2 checks, run succeeded, 5 calls, 54373 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  cobra-completion-os-args: 2/2 checks, run succeeded, 7 calls, 77810 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  cobra-no-duplicate-args: 2/2 checks, run succeeded, 3 calls, 22762 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  commander-help-group-conflict: 2/2 checks, run succeeded, 4 calls, 34186 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  commander-inspect-ipv6: 2/2 checks, run succeeded, 5 calls, 46110 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  commander-unicode-variadic: 2/2 checks, run succeeded, 3 calls, 23725 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  expr-aggregate-scope: 2/2 checks, run succeeded, 12 calls, 191221 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  expr-disable-env: 2/2 checks, run succeeded, 26 calls, 424786 tokens, 3 rework round(s), by one agent and a reviewer
+  SOLVED  expr-groupby-noncomparable: 2/2 checks, run succeeded, 10 calls, 105266 tokens, 3 rework round(s), by one agent and a reviewer
+  SOLVED  goyaml-empty-sequence-item: 2/2 checks, run succeeded, 8 calls, 59730 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  goyaml-omitzero-unexported: 2/2 checks, run succeeded, 7 calls, 52660 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  markdown-abbr-empty: 2/2 checks, run succeeded, 4 calls, 28578 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  markdown-codehilite-escape: 2/2 checks, run succeeded, 6 calls, 40183 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  markdown-toc-bare-label: 2/2 checks, run succeeded, 4 calls, 28943 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  ron-char-apostrophe: 2/2 checks, run succeeded, 9 calls, 133712 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  ron-implicit-some: 2/2 checks, run succeeded, 11 calls, 148102 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-begin-transaction: 2/2 checks, run succeeded, 7 calls, 127840 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-compact: 2/2 checks, run succeeded, 3 calls, 33286 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-dotted-names: 2/2 checks, run succeeded, 6 calls, 62832 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-escape-backslashes: 2/2 checks, run succeeded, 4 calls, 43836 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  ufo-base-prefix: 2/2 checks, run succeeded, 4 calls, 29811 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  ufo-leading-slashes: 2/2 checks, run succeeded, 3 calls, 17974 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  yaml-empty-value-newlines: 2/2 checks, run succeeded, 14 calls, 230480 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  yaml-flow-key-blank-line: 2/2 checks, run succeeded, 55 calls, 1331493 tokens, 5 rework round(s), by one developer of the team and a reviewer

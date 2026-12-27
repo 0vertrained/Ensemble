@@ -1,0 +1,63 @@
+### vm/groupby_key.go
+@@ -1,0 +1,51 @@
++package vm
++
++import (
++	"fmt"
++	"reflect"
++)
++
++// checkGroupByKey panics with a clear message when key cannot be used as a
++// Go map key. A nil key is allowed. Interface fields and array elements are
++// checked through their dynamic values, so a struct holding an uncomparable
++// value is rejected too.
++func checkGroupByKey(key any) {
++	if key == nil {
++		return
++	}
++	if !isHashable(reflect.ValueOf(key)) {
++		panic(fmt.Sprintf("cannot use %T as a key for groupBy: type is not comparable", key))
++	}
++}
++
++// isHashable reports whether v can be used as a map key at runtime.
++func isHashable(v reflect.Value) bool {
++	switch v.Kind() {
++	case reflect.Interface:
++		if v.IsNil() {
++			return true
++		}
++		return isHashable(v.Elem())
++	case reflect.Struct:
++		for i := 0; i < v.NumField(); i++ {
++			if !isHashable(v.Field(i)) {
++				return false
++			}
++		}
++		return true
++	case reflect.Array:
++		// Array comparability depends on the element type even when the
++		// array is empty, so [0][]int is not hashable.
++		if v.Len() == 0 {
++			return v.Type().Comparable()
++		}
++		for i := 0; i < v.Len(); i++ {
++			if !isHashable(v.Index(i)) {
++				return false
++			}
++		}
++		return true
++	default:
++		return v.Type().Comparable()
++	}
++}
+
+### vm/vm.go
+@@ -578,6 +578,7 @@
+ 		case OpGroupBy:
+ 			scope := vm.currScope
+ 			key := vm.pop()
++			checkGroupByKey(key)
+ 			scope.Acc.(groupBy)[key] = append(scope.Acc.(groupBy)[key], scope.Item())
+ 
+ 		case OpSortBy:

@@ -1,0 +1,40 @@
+### compiler/compiler.go
+@@ -1099,12 +1099,17 @@
+ 	case "sortBy":
+ 		c.compile(node.Arguments[0])
+ 		c.derefInNeeded(node.Arguments[0])
+-		c.emit(OpBegin)
++		// The order argument is evaluated in the enclosing scope, once, before the
++		// builtin's scope begins. It is stored in a variable and loaded after OpBegin.
++		order := c.addVariable("sortBy order")
+ 		if len(node.Arguments) == 3 {
+ 			c.compile(node.Arguments[2])
+ 		} else {
+ 			c.emit(OpPush, c.addConstant("asc"))
+ 		}
++		c.emit(OpStore, order)
++		c.emit(OpBegin)
++		c.emit(OpLoadVar, order)
+ 		c.emit(OpCreate, 2)
+ 		c.emit(OpSetAcc)
+ 		c.emitLoop(func() {
+@@ -1118,10 +1123,18 @@
+ 	case "reduce":
+ 		c.compile(node.Arguments[0])
+ 		c.derefInNeeded(node.Arguments[0])
+-		c.emit(OpBegin)
++		// The initial value is evaluated in the enclosing scope, once, before the
++		// builtin's scope begins. It is stored in a variable and loaded after OpBegin.
++		initial := -1
+ 		if len(node.Arguments) == 3 {
++			initial = c.addVariable("reduce initial")
+ 			c.compile(node.Arguments[2])
+ 			c.derefInNeeded(node.Arguments[2])
++			c.emit(OpStore, initial)
++		}
++		c.emit(OpBegin)
++		if len(node.Arguments) == 3 {
++			c.emit(OpLoadVar, initial)
+ 			c.emit(OpSetAcc)
+ 		} else {
+ 			// When no initial value is provided, we use the first element as the

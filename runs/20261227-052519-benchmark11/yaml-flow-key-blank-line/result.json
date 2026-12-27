@@ -1,0 +1,43 @@
+{
+  "id": "yaml-flow-key-blank-line",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "A flow collection key after a blank line or a comment is not read",
+  "source": {
+    "repo": "eemeli/yaml",
+    "link": "https://github.com/eemeli/yaml/pull/700"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A flow collection key is read after a blank line, a comment or an empty explicit key",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 55,
+  "tokens": 1331493,
+  "lookups": 79,
+  "rejectedArtifacts": 8,
+  "reworkRounds": 5,
+  "testRuns": 1,
+  "trials": {
+    "made": 7,
+    "failed": 4
+  },
+  "commands": 21,
+  "durationSec": 1073,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/parse/parser.ts"
+  ],
+  "size": "small",
+  "round": 1
+}

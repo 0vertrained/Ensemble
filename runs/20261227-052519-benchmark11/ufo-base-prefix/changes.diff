@@ -1,0 +1,19 @@
+### src/utils.ts
+@@ -292,7 +292,7 @@
+     return input;
+   }
+   const _base = withoutTrailingSlash(base);
+-  if (input.startsWith(_base)) {
++  if (input.startsWith(_base) && ["", "/", "?"].includes(input.charAt(_base.length))) {
+     return input;
+   }
+   return joinURL(_base, input);
+@@ -316,7 +316,7 @@
+     return input;
+   }
+   const _base = withoutTrailingSlash(base);
+-  if (!input.startsWith(_base)) {
++  if (!input.startsWith(_base) || !["", "/", "?"].includes(input.charAt(_base.length))) {
+     return input;
+   }
+   const trimmed = input.slice(_base.length);

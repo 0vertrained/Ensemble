@@ -1,0 +1,12 @@
+### src/stringify/stringifyPair.ts
+@@ -127,7 +127,9 @@
+       ws += `\n${indentComment(cs, ctx.indent)}`
+     }
+     if (valueStr === '' && !ctx.inFlow) {
+-      if (ws === '\n') ws = '\n\n'
++      // Only a comment on the key or value needs the extra newline here;
++      // a bare empty value with spaceBefore already gets its blank line below.
++      if (ws === '\n' && (keyComment || valueComment)) ws = '\n\n'
+     } else {
+       ws += `\n${ctx.indent}`
+     }

@@ -1,0 +1,17 @@
+### parser/parser.go
+@@ -1138,6 +1138,15 @@
+ 	seqCol := seqTk.Column()
+ 	seqLine := seqTk.Line()
+ 
++	if tk.Column() <= seqCol && tk.GroupType() != TokenGroupAnchorName && tk.Type() != token.TagType {
++		// in this case,
++		// ----
++		// -
++		// key: value
++		// the next token is at the dash's indentation or less, so it belongs to the enclosing node.
++		return newNullNode(ctx, ctx.insertNullToken(seqTk))
++	}
++
+ 	if tk.Column() == seqCol && tk.Type() == token.SequenceEntryType {
+ 		// in this case,
+ 		// ----

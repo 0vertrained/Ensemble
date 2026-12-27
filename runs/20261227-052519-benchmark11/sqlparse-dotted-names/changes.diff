@@ -1,0 +1,15 @@
+### sqlparse/sql.py
+@@ -18,8 +18,11 @@
+ 
+     def get_real_name(self):
+         """Returns the real name (object name) of this identifier."""
+-        # a.b
+-        dot_idx, _ = self.token_next_by(m=(T.Punctuation, '.'))
++        # The object name follows the last dot: a.b.c -> c, a.b -> b.
++        dot_idx = None
++        for idx, token in enumerate(self.tokens):
++            if token.match(T.Punctuation, '.'):
++                dot_idx = idx
+         return self._get_first_name(dot_idx, real_name=True)
+ 
+     def get_alias(self):

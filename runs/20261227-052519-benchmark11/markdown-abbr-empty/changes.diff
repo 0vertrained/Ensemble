@@ -1,0 +1,11 @@
+### markdown/extensions/abbr.py
+@@ -119,6 +119,9 @@
+             index = list(parent).index(el) + 1
+             if not isinstance(tail, AtomicString):
+                 for m in reversed(list(self.RE.finditer(tail))):
++                    if not self.abbrs[m.group(0)]:
++                        # Empty definition: leave the text as plain text.
++                        continue
+                     abbr = self.create_element(self.abbrs[m.group(0)], m.group(0), tail[m.end():])
+                     parent.insert(index, abbr)
+                     tail = tail[:m.start()]

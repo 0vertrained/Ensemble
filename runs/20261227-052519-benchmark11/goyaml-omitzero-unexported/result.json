@@ -1,0 +1,43 @@
+{
+  "id": "goyaml-omitzero-unexported",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "OmitZero panics on an embedded unexported struct",
+  "source": {
+    "repo": "goccy/go-yaml",
+    "link": "https://github.com/goccy/go-yaml/pull/852"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "OmitZero encodes an embedded unexported struct",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 7,
+  "tokens": 52660,
+  "lookups": 11,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 1,
+  "testRuns": 1,
+  "trials": {
+    "made": 2,
+    "failed": 1
+  },
+  "commands": 1,
+  "durationSec": 72,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "encode.go"
+  ],
+  "size": "one",
+  "round": 1
+}

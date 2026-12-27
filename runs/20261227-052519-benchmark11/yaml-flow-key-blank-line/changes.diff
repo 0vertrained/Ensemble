@@ -1,0 +1,45 @@
+### src/parse/parser.ts
+@@ -537,6 +537,17 @@
+         return
+     }
+ 
++    // A flow collection key at column 0 after an empty explicit key (`?`) at column 0
++    const flowAfterEmptyExplicit =
++      (this.type === 'flow-seq-start' || this.type === 'flow-map-start') &&
++      !this.onKeyLine &&
++      this.indent === map.indent - 1 &&
++      !!it.explicitKey &&
++      !it.sep &&
++      !it.value &&
++      !it.key
++    if (flowAfterEmptyExplicit) this.indent = map.indent
++
+     if (this.indent >= map.indent) {
+       const atMapIndent = !this.onKeyLine && this.indent === map.indent
+       const atNextItem =
+@@ -698,7 +709,24 @@
+                 })
+                 return
+               }
+-            } else if (atMapIndent) {
++            } else if (
++              atMapIndent &&
++              !(
++                (this.type === 'flow-seq-start' ||
++                  this.type === 'flow-map-start') &&
++                !it.explicitKey &&
++                !it.key &&
++                !it.sep &&
++                !it.value &&
++                it.start.length > 0 &&
++                it.start.every(
++                  st =>
++                    st.type === 'newline' ||
++                    st.type === 'space' ||
++                    st.type === 'comment'
++                )
++              )
++            ) {
+               map.items.push({ start })
+             }
+             this.stack.push(bv)

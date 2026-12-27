@@ -1,0 +1,43 @@
+{
+  "id": "ufo-base-prefix",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "withBase and withoutBase take a path for its base by its first letters",
+  "source": {
+    "repo": "unjs/ufo",
+    "link": "https://github.com/unjs/ufo/pull/313"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A path is under a base only up to a slash, a question mark or its end",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 4,
+  "tokens": 29811,
+  "lookups": 2,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 62,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/utils.ts"
+  ],
+  "size": "one",
+  "round": 1
+}

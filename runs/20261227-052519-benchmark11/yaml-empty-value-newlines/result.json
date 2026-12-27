@@ -1,0 +1,43 @@
+{
+  "id": "yaml-empty-value-newlines",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "A blank line after an empty map value is doubled",
+  "source": {
+    "repo": "eemeli/yaml",
+    "link": "https://github.com/eemeli/yaml/pull/642"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A key with an empty value keeps a single blank line after it",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 14,
+  "tokens": 230480,
+  "lookups": 21,
+  "rejectedArtifacts": 2,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 10,
+  "durationSec": 218,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/stringify/stringifyPair.ts"
+  ],
+  "size": "one",
+  "round": 1
+}
