@@ -12,54 +12,7 @@ It can look beyond the project when you let it. The aide and the roles that plan
 
 ## Install
 
-Needs Node 22 or newer and git, on Linux or macOS. On Windows, use WSL.
-
-```sh
-gh repo clone 0vertrained/Ensemble
-cd Ensemble
-./install.sh
-```
-
-`install.sh` builds the app where you cloned it, puts an `ensemble` command in `~/.local/bin`, and then asks the few things the app has to be told. It does not use `sudo`, and it writes nowhere but that folder, the command, and the app's own data folder, `~/.ensemble`.
-
-- **It asks three things.** Which model service and its key, which model, and the most tokens all runs may use in a day. The services it offers are Ollama Cloud, a model server on your own machine or network that speaks the OpenAI API (Ollama, LM Studio), Anthropic and OpenRouter. Or none: the demo runs without one.
-- **A key is not shown as you type it.** It is put to its own service before it is kept, a key the service turns down is not kept, and it is saved in a file only your account can read. It is never printed.
-- **Then it says what the machine has.** Node, git, the sandbox, which languages a run can be made on here, where the app keeps what it knows, and whether the model service answered.
-
-Start the app with `ensemble ui` and open `http://localhost:4317`. Everything the setup asked can be changed in the app's **Settings**, and that is where a GitHub token and a Discord bot token go: the setup asks for neither.
-
-```sh
-ensemble doctor     # check this machine again, any time; it changes nothing
-ensemble setup      # ask again, with the app stopped
-ensemble demo       # the scripted team, end to end, with no key
-```
-
-`ensemble doctor` marks each thing it looks at `ok`, `note` or `FIX`, says what to do about each, and leaves with 1 when something has to be fixed. It looks for each language's tools where a run's commands run, which is not always where your own terminal finds them: a compiler installed for your account alone, somewhere a run cannot see, is listed as not found. `--offline` leaves the model service unasked, `--json` says it all as data, and `--server` says where the app is when it is not at `http://localhost:4317`.
-
-To take up a newer version, fetch it and run `./install.sh` again. It rebuilds, and asks nothing that is already set up.
-
-To put the app on a small server of its own instead, see [deploy/README.md](deploy/README.md).
-
-## Try it
-
-Requires Node 22 or newer. No API key needed. This and the next section run the app straight from the folder, without installing it.
-
-```sh
-npm install
-npm run demo
-```
-
-The demo replaces the model with canned replies. Everything else is real: artifacts are validated, files are written, and the test suite is executed. The script deliberately walks through the failure paths:
-
-1. The product owner's first PRD has no acceptance criteria. The schema rejects it and the agent retries.
-2. The reviewer sends one task back. The developer reworks it.
-3. The reviewer misses an off-by-one. The real test run fails, QA routes the defect to the task that owns it, the fix is reviewed, and the tests pass.
-
-```sh
-npm test            # includes the full run above
-npm run typecheck
-node packages/cli/dist/main.js replay <path>/.ensemble/events.jsonl
-```
+One script installs it and asks what it has to be told. It is on [a page of its own](docs/install.md), with the demo that needs no key.
 
 ## Open the app
 
@@ -71,86 +24,11 @@ The same app as one file for a terminal is on [a page of its own](docs/terminal.
 
 ### Isolation
 
-A run executes two kinds of command: the one that installs a project, and the test command, which runs tests a model wrote. Both run in a sandbox: [bubblewrap](https://github.com/containers/bubblewrap) on Linux, the system's own sandbox on macOS.
-
-- Nothing can be written except the run's own copy of the project and a scratch home folder.
-- Your home folder and the app's data folder (the saved key, every other run) cannot be read. Folders on `PATH` under your home folder stay readable, so a Node installed there still works, and so do the folders where Rust's installer and the version managers for Python, Ruby and Java keep what they install. They can be read and not written.
-- A command is told nothing of this machine's environment but where its toolchains are. What each language's tools fetch is kept inside the run's own folder, whatever the command is, so it is there for the tests and goes with every copy.
-- Tests have no network. Installing a project is the one step that does, and even then it cannot reach the socket files of other programs, which is where a key agent or a container engine listens.
-- Other programs are out of sight and out of reach: their environment cannot be read, and they cannot be signalled.
-- There are no privileges to gain: a program that would run as the administrator is refused.
-- A command may start only so many processes, which stops a fork bomb.
-
-The two systems differ in a few things:
-
-| | Linux | macOS |
-| --- | --- | --- |
-| Tests opening a port of their own | Allowed, on a network only they can see | Refused: there is no private network to give them |
-| Memory | The command is the first thing the kernel ends when memory runs out | No protection |
-| `/tmp` | A private one, emptied afterwards | Refused; `TMPDIR` and `mktemp` point at a private folder |
-| A copy of the project that a change is tried on | Found at the project's own path, with the project itself out of sight | Found where the copy is, so a build that ties itself to a path, Rust's among them, builds what the project depends on again |
-| Clipboard, keychain, other apps | Not applicable on a server | Refused |
-
-On any system, with or without the sandbox, no command starts on a disk with less than 1 GB free, and a command that fills the disk is ended.
-
-**The sandbox is not taken on trust.** Before it is used on a machine it is put to the test there: a command inside it tries to read a hidden file, write outside its copy and reach the network, under the rules for tests and again under the rules for installing. It is used only if all of that fails. `node scripts/sandbox-report.mjs` tries a longer list and prints what happened on your machine; the **macOS sandbox** workflow runs it, and the test suite, on a Mac that GitHub provides.
-
-Fetching a public repository is the one step outside the sandbox: git itself does that, with no credentials, an empty environment and no shell, and only then does anything from the project run.
-
-`node packages/cli/dist/main.js sandbox` says whether this machine can isolate commands. `ENSEMBLE_SANDBOX` chooses what happens when it cannot: `auto` (the default) runs the commands directly and says so in the app and in the run log, `required` starts no run at all, `off` never isolates. On Ubuntu 24.04, bubblewrap also needs permission to create namespaces; [`deploy/setup.sh`](deploy/setup.sh) shows how. Windows has no sandbox of its own: run the app inside WSL.
-
-To use it away from your computer, [`deploy/README.md`](deploy/README.md) puts it on a small private server that only your own devices can reach. [`deploy/rehearsal/run.sh`](deploy/rehearsal/run.sh) rehearses that setup on a real Ubuntu 24.04 system in an emulator, tries to break out of a run under the service's own restrictions, and forces each fallback in turn.
+The sandbox a run's commands execute in is on [a page of its own](docs/isolation.md).
 
 ## Run it from the command line
 
-A model's name says where a command asks for it. A name with nothing in front goes to [Ollama](https://ollama.com), either Ollama Cloud or a local server. `switchyard/ensemble` goes through [Switchyard](https://github.com/0vertrained/Switchyard) by the route of that name, and `anthropic/claude-haiku-5-5` to Anthropic. A command is not begun when the service of a model it was given is not set up.
-
-```sh
-export OLLAMA_API_KEY=...            # Ollama Cloud only; create one at ollama.com/settings/keys
-# Or through Switchyard: export SWITCHYARD_URL=http://localhost:8080/v1 SWITCHYARD_API_KEY=... ENSEMBLE_MODEL=switchyard/ensemble
-npm run build
-node packages/cli/dist/main.js run \
-  --dir ../some-project \
-  --title "Add a slugify helper" \
-  --body "Lowercase, hyphen-separated, no punctuation."
-```
-
-It reads the project in `--dir` as the app does, says what it found, and installs it with the command it found, in that folder and shut in the sandbox. `--test` and `--test-dir` put your own in place of what it found, and `--no-install` skips the install for a folder that is installed already. This command works in the folder itself, not on a copy, so it asks before it writes there: the team plans the job, whatever its size, and the command prints the plan and waits for you to approve it. With `--yes` nobody is asked, and then one agent has the job first, as in the app. `--team sized` has that without the `--yes`, `--team whole` puts the whole team on the job whatever its size, and `--team short` one developer and a reviewer. The event log and the draft pull request text land in `.ensemble/` inside the target directory.
-
-| Variable | Meaning | Default |
-| --- | --- | --- |
-| `OLLAMA_API_KEY` | Key for Ollama Cloud | none |
-| `OLLAMA_HOST` | Server URL; use `http://localhost:11434` for a local server | `https://ollama.com` |
-| `ENSEMBLE_MODEL` | Model for every role | `gemma4:31b` |
-| `ENSEMBLE_MODEL_STRONG` | Model for the architect, designer, tech lead, developers, reviewer, QA and security | `ENSEMBLE_MODEL` |
-| `ENSEMBLE_MODEL_FAST` | Model for the product owner and release notes | `ENSEMBLE_MODEL` |
-| `ENSEMBLE_ROLE_MODELS` | A model for single roles, as `reviewer=name,qa=name` | none |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY` | Sets that service up, for a command and for the app, where it then need not be added in Settings. `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` move the first two | none |
-| `SWITCHYARD_URL`, `SWITCHYARD_API_KEY` | Sets up Switchyard, an LLM gateway, in the same way. Both or neither: its address up to `/v1`, and a key it made | none |
-| `ENSEMBLE_EMBED_MODEL` | Embedding model for search by meaning, in the wiki and in a project's code, until one is named in Settings | `embeddinggemma` |
-| `ENSEMBLE_EMBED_HOST` | An Ollama server that makes the embeddings, where the one above does not. It is never sent the key | `OLLAMA_HOST` |
-| `ENSEMBLE_MAP` | `off` runs the team without the map of the code. The same tasks run both ways say what the map buys | on |
-| `ENSEMBLE_TEAM` | Who works on a job when a run does not say. `sized`: one agent first, and the team where that is too much for one. `planned`: the team, sized to the job, with a plan you read first. `whole`: all of the team, always. `short`: one developer and a reviewer, always, after a plan | `sized`; for `ensemble run` without `--yes`, `planned` |
-
-Each of the four model settings is also a flag (`--model`, `--strong-model`, `--fast-model`, `--role-model reviewer=name`), and a role's own model wins over its tier's. `node packages/cli/dist/main.js models` lists the models of every service that is set up, by the names to give.
-
-`--max-calls` and `--max-tokens` cap a run; the defaults are 80 calls and 2,000,000 tokens.
-
-### Working in an existing repository
-
-Point `--dir` at a project that already has code and the team works on that code instead of starting from nothing.
-
-- **Looking.** The architect, developers, reviewer and QA can list files, read a file and search for text before they answer. They can also ask the map of the code for a file's outline, for where a name is defined and used, and for the passages that answer a question. Each agent turn gets at most four lookups, every lookup counts against the run's budget, and what comes back is marked as untrusted text.
-- **A map before the first look.** In a project it has never seen, a role would spend its four looks finding the place. So the architect, the developers and QA are handed the files whose words are nearest to their work, each with what it defines and on which line, before they have asked for anything. A project too large to list is shown by its folders, with how many files each holds, in place of the first few hundred names in the order of the alphabet.
-- **Grounding.** Asking a model to look first is not enough; in the first real run it never did, and the architect specified functions the code did not have. So the harness checks: an architecture that names existing files its author has not read is sent back with those files attached, and QA is shown an existing test before its suite is accepted. Whoever calls an existing test out of date is shown it first in the same way. An architect that has opened no test is also shown the ones nearest to its design. In the first real run that had to change a test, the architect knew of one, had seen only the names of the files, and named a file that does not exist. The nearest are found by their words, by the values the requirements put in quotes, and by which files a test uses. All of it goes back at once, and none of it counts as a failed attempt.
-- **Editing.** A developer changes an existing file with edits: find this text, put that in its place. An edit applies only if its find text is in the file exactly once. Otherwise it goes back to the developer with the reason, and nothing is written.
-- **Reviewing.** The reviewer and the security reviewer see a diff of each file that already existed, and the whole of each new file.
-- **Staying independent.** QA can read the existing tests to match how they are written, but its tools refuse the files the run is changing. That holds as well when it brings an existing test up to date.
-- **Secrets.** Files that usually hold credentials (`.env`, private keys, `.npmrc` and similar) are never shown to an agent and cannot be planned or written.
-
-`examples/tasklist` is a small project to try this on. The **Live run on the sample project** workflow copies it to a scratch folder, runs the team on the copy, and saves the result with a diff of what changed.
-
-**Live run on one of your projects** does the same with any public repository: it checks the repository out, runs the team on a copy, and saves the log and a diff of the files the team wrote. Nothing is pushed to the other repository. Its three fields for the install command, the test command and the test folder can be left empty: the project is then read, and installed inside the sandbox. Give a slow suite more time with `--test-timeout`.
+`ensemble run`, its models and its limits are on [a page of their own](docs/command-line.md), with what working in an existing repository takes.
 
 ### Measure the reviewer
 
