@@ -17,7 +17,7 @@ import {
   type ScriptedReply,
   type TeamConfigInput,
 } from "../src/index.js";
-import { CART, CART_TEST, oneAgentScript, shopScript, smallShopScript } from "./shop.js";
+import { CART, CART_TEST, ONE_CHANGE, oneAgentScript, shopScript, smallShopScript } from "./shop.js";
 
 /** The whole change in one change set, its tests included, as one agent alone sends it. */
 const alone = (): ScriptedReply => structuredClone(smallShopScript()["change_set:T-1"]?.[0]) as ScriptedReply;
@@ -166,14 +166,14 @@ describe("the benchmark", () => {
     const off = await run();
     expect(off.report.desks).toEqual({ trial: false, commands: false });
     expect(off.result).toMatchObject({ trials: { made: 0, failed: 0 }, commands: 0 });
-    expect(summarizeBenchmark(off.report)).toContain("Desks     off: no change was tried before review, and developers ran no commands");
+    expect(summarizeBenchmark(off.report)).toContain("Desks     off: no change was tried before review, and agents ran no commands");
 
     const on = await run({}, { trial: true });
     expect(on.report.desks).toEqual({ trial: true, commands: false });
     // Two tasks, each tried once, and the shop's own test passes with both.
     expect(on.result.trials).toEqual({ made: 2, failed: 0 });
     expect(on.report.summary).toMatchObject({ trials: 2, trialsFailed: 0, commands: 0, solved: 1 });
-    expect(summarizeBenchmark(on.report)).toContain("Desks     2 change(s) tried before review, 0 of them failing the project's tests; no commands for developers");
+    expect(summarizeBenchmark(on.report)).toContain("Desks     2 change(s) tried before review, 0 of them failing the project's tests; no commands for agents");
   });
 
   it("counts a task as solved when every hidden check passes", async () => {
@@ -341,6 +341,14 @@ describe("the benchmark", () => {
     const { report: left } = await run({ ...oneAgentScript(), "review:T-0": [doubt] }, { team: "sized" });
     expect(left.tasks[0]).toMatchObject({ solved: true, remarks: 1 });
     expect(summarizeBenchmark(left)).toMatch(/, by one agent and a reviewer, 1 remark\(s\) of the reviewer's left to judge$/m);
+    // So is work that has the project's tests started another way, with how they end once they are started as before.
+    expect(report.tasks[0]).not.toHaveProperty("start");
+    const { root, tasks: jobs } = await fixture();
+    await writeFile(path.join(root, "shop/package.json"), '{ "name": "shop", "type": "module", "scripts": { "test": "node --test" } }\n');
+    const cut = { ...ONE_CHANGE, edits: [...ONE_CHANGE.edits, { path: "package.json", find: "node --test", replace: "node --test test/discount.test.js" }] };
+    const anew = await runBenchmark({ tasks: jobs, provider: new ScriptedProvider({ ...oneAgentScript(), "change_set:T-0": [cut] }), config: { developers: 2, testCommand: "node --test", models: { fast: "f", strong: "s" }, team: "sized", trial: true, commands: false } });
+    expect(anew.tasks[0]).toMatchObject({ solved: true, start: { altered: [{ path: "package.json" }], before: "passed" } });
+    expect(summarizeBenchmark(anew)).toMatch(/, by one agent and a reviewer, with the project's tests started another way$/m);
     // One that goes to the team is counted by who of the team did it. Where nobody sized the job, nothing is said.
     const { tasks } = await fixture();
     const went = await runBenchmark({

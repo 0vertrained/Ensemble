@@ -1,7 +1,7 @@
-import type { RunEvent } from "@ensemble/core";
+import type { RunEvent, StartedBefore } from "@ensemble/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isStatic, openStream } from "./data.js";
-import { ONE_TASK, PROJECT_TESTS, buildDocument, inkOf, kindWords, workWords, type RunDocument } from "./model/document.js";
+import { ONE_TASK, PROJECT_TESTS, buildDocument, inkOf, kindWords, testsPassed, workWords, type RunDocument } from "./model/document.js";
 import { withChunk, without, type LiveText } from "./model/live.js";
 import { Meter } from "./monitor/meter.js";
 import { seatOf } from "./monitor/model.js";
@@ -55,6 +55,9 @@ const NAMES: Record<string, string> = {
   d2: "Dev B", rv: "The reviewer", qa: "QA", se: "Security", re: "Release",
 };
 const who = (role: string, agent: string): string => NAMES[inkOf(role, agent)] ?? agent;
+/** What came of the tests the project had once they were started as before the run, where the work starts them another way, or of those that are run at all. */
+const oldWay = ({ oldStart, lost, startNeeded }: { oldStart?: StartedBefore; lost?: true; startNeeded?: true }): string =>
+  startNeeded === true ? ", as they are started now" : oldStart !== undefined && !testsPassed(oldStart) ? " as they are started now, and fail as they were started before" : lost === true ? ", and not all of those you had count any more" : oldStart === undefined ? "" : ", started as before as well";
 /** The same name as it reads in the middle of a sentence. */
 const whom = (agent: string): string => {
   const name = who("", agent);
@@ -106,7 +109,9 @@ function describe(event: RunEvent | undefined): string {
         ? `${who(event.role, event.agent)} uses the tool ${event.target}`
         : event.tool === "web_search"
           ? `${who(event.role, event.agent)} searches the web for ${event.target}`
-          : `${who(event.role, event.agent)} looks at ${event.target}`;
+          : event.tool === "run"
+            ? `${who(event.role, event.agent)} runs ${event.target} at its desk`
+            : `${who(event.role, event.agent)} looks at ${event.target}`;
     case "tool.asked":
       return `${who(event.role, event.agent)} asks to use ${event.tool}, and waits for your answer`;
     case "tool.answered":
@@ -120,7 +125,7 @@ function describe(event: RunEvent | undefined): string {
       return `${work.charAt(0).toUpperCase()}${work.slice(1)} is sent back by the ${event.source === "trial" ? "harness, which tried it" : event.source === "tests" ? "tests" : "reviewer"}`;
     }
     case "trial.ran":
-      return `The harness tries ${workWords(event.taskId)} at a desk: ${(event.onlyOwn ?? []).length > 0 ? "the tests fail, and only for its own test files" : `the tests ${event.exitCode === 0 && !event.timedOut ? "pass" : "fail"}`}`;
+      return `The harness tries ${workWords(event.taskId)} at a desk: ${(event.onlyOwn ?? []).length > 0 ? "the tests fail, and only for its own test files" : `the tests ${event.exitCode === 0 && !event.timedOut ? "pass" : "fail"}${oldWay(event)}`}`;
     case "update.tried":
       return `The harness runs ${event.file} as QA changed it on the project as it was: ${event.timedOut || event.exitCode === null ? "it comes to no answer" : event.exitCode === 0 ? "it passes there, so it shows nothing new" : "it fails there, as it should"}`;
     case "commit.made":
@@ -136,7 +141,7 @@ function describe(event: RunEvent | undefined): string {
     case "gate.evaluated":
       return `${GATES[event.gate] ?? event.gate}${event.subject ? ` of ${workWords(event.subject)}` : ""} ${event.passed ? "passes" : "does not pass"}`;
     case "command.ran":
-      return `The harness runs the tests: they ${event.exitCode === 0 ? "pass" : "fail"}`;
+      return `The harness runs the tests: they ${event.exitCode === 0 ? "pass" : "fail"}${oldWay(event)}`;
     case "project.read":
       return event.stack === undefined ? "The harness reads the project, and does not recognise what it is built with" : `The harness reads the project: ${event.stack}`;
     case "project.built":

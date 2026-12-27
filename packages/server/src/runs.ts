@@ -1101,8 +1101,8 @@ export class RunManager {
   }
 
   /** The model a run talks to: the scripted one for the demo, the real one otherwise. */
-  private providerFor(demo: boolean, past: readonly RunEvent[] = []): ModelProvider {
-    if (demo) return new ScriptedProvider(demoScript(), this.options.demoPace ?? { chunkChars: 14, delayMs: 30 }).resumeAfter(past);
+  private providerFor(demo: boolean, sandbox: Sandbox, past: readonly RunEvent[] = []): ModelProvider {
+    if (demo) return new ScriptedProvider(demoScript(sandbox.status.kind !== "none" && resolveConfig(demoConfig).commands), this.options.demoPace ?? { chunkChars: 14, delayMs: 30 }).resumeAfter(past);
     if (this.options.provider === undefined) throw new RunError(400, "This server has no model provider. Only the demo can run.");
     try {
       return this.options.provider();
@@ -1213,7 +1213,7 @@ export class RunManager {
     { demo, title, from, repo, sandbox, by }: { demo: boolean; title: string; from: string | undefined; repo: string; sandbox: Sandbox; by?: string },
   ): Promise<RunSummary> {
     // Asked for before anything is created, so a missing key is an error message and not a broken run.
-    const provider = this.providerFor(demo);
+    const provider = this.providerFor(demo, sandbox);
 
     const sourceLabel = demo
       ? "demo"
@@ -1342,7 +1342,7 @@ export class RunManager {
     // The day's limits hold for a run that goes on as they do for one that starts.
     if (!demo) await this.admit(run);
     try {
-      const provider = this.providerFor(demo, events);
+      const provider = this.providerFor(demo, sandbox, events);
       const tokensLeft = demo ? undefined : run.allowance;
       const before = new Map(JSON.parse(await readFile(path.join(this.dir(id), "before.json"), "utf8")) as [string, string][]);
       // The run goes on under what was read of its project when it began, and not under a second look at a

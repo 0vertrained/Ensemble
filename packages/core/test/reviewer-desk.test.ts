@@ -1,0 +1,221 @@
+/**
+ * A reviewer that tries a change out before it says what is wrong with it: at a desk, a copy of the project with the
+ * change on it, shut in as a developer's is. Where there is no sandbox nobody is given commands, and these tests say
+ * nothing. The replies are scripted. The files, the commands, the tests and the log are real.
+ */
+import { describe, expect, it } from "vitest";
+import { type RunEvent, type ScriptedProvider, type ScriptedReply, type Workspace } from "../src/index.js";
+import { CART_EDITS, DISCOUNT_TESTS, ONE_CHANGE, runOnly, runShop, shop, shopScript, smallShopScript } from "./shop.js";
+
+const ofType = <T extends RunEvent["type"]>(events: readonly RunEvent[], type: T) => events.filter((event): event is Extract<RunEvent, { type: T }> => event.type === type);
+const prompts = (provider: ScriptedProvider, role: string, subject = "T-0"): string[] => provider.requests.filter((request) => request.role === role && request.subject === subject).map((request) => request.prompt);
+const approve = { verdict: "approve", findings: [] };
+const no = (...findings: object[]): ScriptedReply => ({ verdict: "request_changes", findings });
+const run = (command: string): ScriptedReply => ({ use_tools: [{ tool: "run", command }] });
+const passed = (events: readonly RunEvent[]) => ofType(events, "gate.evaluated").filter((event) => event.gate === "review").map((event) => event.passed);
+const asked = (events: readonly RunEvent[]): string[] => ofType(events, "artifact.rejected").filter((event) => event.kind === "review").flatMap((event) => event.errors);
+const ran = (events: readonly RunEvent[]) => ofType(events, "tool.used").filter((event) => event.tool === "run").map((event) => [event.role, event.target]);
+
+const OWN = "test/discount.test.js";
+const price = (code: string): string => `node --input-type=module -e "import { total } from './src/cart.js'; console.log('total', total([{ price: 1000, quantity: 1 }], '${code}'))"`;
+/** What a reviewer says without having tried it, and is wrong about: the change takes ten percent off. */
+const wrong = { severity: "blocker", file: "src/discount.js", comment: "The code takes nothing off.", about: "code", shows: "total of 1000 with SAVE10 gives 1000 and should give 900" };
+const letters = { severity: "major", file: "src/discount.js", comment: "A code in small letters is not known.", about: "code", shows: "total(items, 'save10') gives the full price and should give ten percent off" };
+const anyLetters = { taskId: "T-0", summary: ONE_CHANGE.summary, edits: [{ path: "src/discount.js", find: "CODES[code]", replace: "CODES[code?.toUpperCase()]" }] };
+const TRY = "You hold this change up for what its code does, and ran nothing at your desk";
+const config = { trial: true, commands: true };
+const isolated = (await shop()).isolated;
+
+describe("a reviewer where commands are not shut in", () => {
+  it("is given none, whatever the run allows, and is not asked to use any", async () => {
+    let ranAny = 0;
+    const open = new Proxy(await shop(), {
+      get(target, key) {
+        if (key === "isolated") return false;
+        if (key === "copyTo") return async (...to: Parameters<Workspace["copyTo"]>) => new Proxy(await target.copyTo(...to), { get: (copy, of) => (of === "isolated" ? false : of === "run" ? async (...what: Parameters<Workspace["run"]>) => (what[0].startsWith("echo") ? ((ranAny += 1), copy.run(...what)) : copy.run(...what)) : typeof Reflect.get(copy, of, copy) === "function" ? (Reflect.get(copy, of, copy) as (...a: unknown[]) => unknown).bind(copy) : Reflect.get(copy, of, copy)) });
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === "function" ? (value as (...of: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const { result, provider } = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [run("echo mine"), no(wrong), approve] }, open, config);
+    expect(prompts(provider, "reviewer")[0]).not.toContain('"tool": "run"');
+    expect(prompts(provider, "reviewer")[0]).not.toContain("You have a desk of your own");
+    expect(ranAny).toBe(0);
+    expect(asked(result.events).filter((one) => one.includes(TRY))).toEqual([]);
+  });
+});
+
+describe.skipIf(!isolated)("a reviewer with a desk", () => {
+  it("is told of it, on every kind of job, and only where commands are allowed", async () => {
+    const told = "You have a desk of your own: a copy of the project with this change on it, where you can run commands. Before you hold the change up for what its code does, try it there";
+    const one = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [approve] }, undefined, config);
+    const small = await runShop(smallShopScript(), undefined, { ...config, team: "short" });
+    const whole = await runShop(shopScript(), undefined, { ...config, team: "whole" });
+    for (const [provider, subject] of [[one.provider, "T-0"], [small.provider, "T-1"], [whole.provider, "T-2"]] as const) {
+      const [prompt] = prompts(provider, "reviewer", subject) as [string];
+      expect(prompt).toContain(`${told}: run the input you would name, and say in \`shows\` what came out. The harness has run the project's tests, so there is no need to run them all again.`);
+      expect(prompt).toContain("Your desk is a copy of the project with the change under review on it, shut in a sandbox with no network.");
+      expect(prompt).toContain('"tool": "read_file"');
+    }
+    const off = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [no(letters), approve] }, undefined, { trial: true, commands: false });
+    expect(prompts(off.provider, "reviewer")[0]).not.toContain('"tool": "run"');
+    expect(prompts(off.provider, "reviewer")[0]).not.toContain("You have a desk of your own");
+    expect(asked(off.result.events)).toEqual([]);
+  });
+
+  it("runs what it asks for on the project with the change on it, and leaves nothing of it to the author or the project", async () => {
+    const { result, provider, workspace } = await runOnly(
+      { "change_set:T-0": [ONE_CHANGE, run("ls; cat src/discount.js | head -n 1"), anyLetters], "review:T-0": [run(`${price("SAVE10")}; ${price("save10")}; echo mine > left.txt`), no(letters), approve] },
+      undefined,
+      config,
+    );
+    expect(result.reason).toBeUndefined();
+    expect(result.status).toBe("succeeded");
+    const [, tried] = prompts(provider, "reviewer") as [string, string];
+    expect(tried).toContain("total 900\ntotal 1000\n[exit code 0]");
+    // It ran something, so what it says of the code is taken as it says it.
+    expect(asked(result.events)).toEqual([]);
+    expect(passed(result.events)).toEqual([false, true]);
+    // The author goes on at a desk with its change on it, and without what the reviewer had left there.
+    const author = prompts(provider, "developer").at(-1) ?? "";
+    expect(author).toContain("package.json\nsrc\ntest\nconst CODES = { SAVE10: 0.1 };\n[exit code 0]");
+    expect(author).not.toContain("left.txt");
+    expect(ran(result.events).map(([role]) => role)).toEqual(["reviewer", "developer"]);
+    expect(await workspace.read("left.txt")).toBeNull();
+  });
+
+  it("is asked to try what it says of the code where it tried nothing, and takes it back when it is not so", async () => {
+    const { result, provider } = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [no(wrong), run(price("SAVE10")), approve] }, undefined, config);
+    expect(result.reason).toBeUndefined();
+    expect(asked(result.events)).toEqual([expect.stringContaining(`${TRY}, which has the change on it. The harness ran the project's tests with the change, and they pass.`)]);
+    expect(prompts(provider, "reviewer").at(-1)).toContain("total 900\n[exit code 0]");
+    expect(passed(result.events)).toEqual([true]);
+    expect(ofType(result.events, "rework.requested")).toEqual([]);
+  });
+
+  it("is believed when it says it again, and is not asked about what is no matter of trying", async () => {
+    const again = await runOnly({ "change_set:T-0": [ONE_CHANGE, anyLetters], "review:T-0": [no(letters), no(letters), approve] }, undefined, config);
+    expect(asked(again.result.events)).toHaveLength(1);
+    expect(passed(again.result.events)).toEqual([false, true]);
+    const cover = { severity: "major", file: OWN, comment: "No test has two codes.", about: "tests", shows: "two codes could both count with every test still passing" };
+    const tests = await runOnly({ "change_set:T-0": [ONE_CHANGE, anyLetters], "review:T-0": [no(cover), approve] }, undefined, config);
+    expect(asked(tests.result.events)).toEqual([]);
+    expect(passed(tests.result.events)).toEqual([false, true]);
+    // Where the project's own test fails with the change, that shows what is wrong with it.
+    const text = { ...ONE_CHANGE, edits: [...CART_EDITS.slice(0, 2), { path: "src/cart.js", find: "quantity, 0);\n", replace: "quantity, 0);\n  return String(applyDiscount(sum, code));\n" }] };
+    const same = { taskId: "T-0", summary: "The test is what is wrong.", files: [ONE_CHANGE.files[0]] };
+    const number = { taskId: "T-0", summary: "A number again.", edits: [{ path: "src/cart.js", find: "  return String(applyDiscount(sum, code));", replace: "  return applyDiscount(sum, code);" }] };
+    const broken = await runOnly({ "change_set:T-0": [text, same, number] as ScriptedReply[], "review:T-0": [no({ severity: "major", comment: "The project's test is right.", about: "code" }), approve] }, undefined, config);
+    expect(asked(broken.result.events)).toEqual([]);
+    expect(broken.result.status).toBe("succeeded");
+  });
+
+  it("is asked as well where the tests fail for the change's own test files alone, and it says that the code is what is wrong", async () => {
+    const ownFails = { ...ONE_CHANGE, files: [ONE_CHANGE.files[0], { path: OWN, content: DISCOUNT_TESTS.replaceAll("total(", "total.of(") }] };
+    const mended = { taskId: "T-0", summary: ONE_CHANGE.summary, files: [{ path: OWN, content: DISCOUNT_TESTS }] };
+    const test = { severity: "major", file: OWN, comment: "The test calls total.of, which there is not.", about: "tests", shows: "total.of is not a function" };
+    const { result, provider } = await runOnly({ "change_set:T-0": [ownFails, mended], "review:T-0": [no(wrong), run(price("SAVE10")), no(test), approve] }, undefined, { ...config, limits: { trialRounds: 0 } });
+    expect(result.reason).toBeUndefined();
+    expect(asked(result.events)).toEqual([expect.stringMatching(new RegExp(`^${TRY}, which has the change on it\\. Try it before you say it`))]);
+    // What goes back to the author is what it found once it had tried, and not what it had thought.
+    const told = prompts(provider, "developer").at(-1) ?? "";
+    expect(told).toContain("The test calls total.of, which there is not.");
+    expect(told).not.toContain("The code takes nothing off.");
+  });
+
+  it("has a few lookups when it is asked, though it had used up all it had", async () => {
+    const look = { use_tools: [{ tool: "search", text: "total" }] };
+    const { result, provider } = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [look, no(wrong), run(price("SAVE10")), run(price("save10")), run("ls"), approve] }, undefined, { ...config, limits: { lookups: 1 } });
+    expect(result.reason).toBeUndefined();
+    const said = prompts(provider, "reviewer");
+    expect(said[1]).toContain("You have no lookups left in this turn.");
+    expect(said[2]).toContain("You have 3 lookup(s) left in this turn.");
+    expect(said).toHaveLength(6);
+    expect(ran(result.events)).toHaveLength(3);
+    expect(passed(result.events)).toEqual([true]);
+  });
+
+  it("has room to see what comes out when it is asked, though it had read as much as it may", async () => {
+    const long = await shop();
+    const file = (n: number): string => Array.from({ length: 390 }, (_, i) => `export const n${n}_${i} = "${"x".repeat(60)}";`).join("\n");
+    await long.write([0, 1, 2, 3].map((n) => ({ path: `src/long${n}.js`, content: `${file(n)}\n` })));
+    const read = { use_tools: [0, 1, 2, 3].map((n) => ({ tool: "read_file", path: `src/long${n}.js` })) };
+    const { result, provider } = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [read, no(wrong), run(price("SAVE10")), approve] }, long, config);
+    expect(result.reason).toBeUndefined();
+    expect(prompts(provider, "reviewer")[1]).toContain("[cut: this turn has read as much as it may]");
+    expect(prompts(provider, "reviewer").at(-1)).toContain("total 900\n[exit code 0]");
+  });
+
+  it("has no desk where the run allows no lookups, and is not asked to use one", async () => {
+    const { result, provider } = await runOnly({ "change_set:T-0": [ONE_CHANGE, anyLetters], "review:T-0": [no(letters), approve] }, undefined, { ...config, limits: { lookups: 0 } });
+    expect(result.reason).toBeUndefined();
+    expect(asked(result.events)).toEqual([]);
+    expect(prompts(provider, "reviewer")[0]).not.toContain('"tool": "run"');
+    // Nor does a question about what shows a finding give it any.
+    const { shows: _, ...doubt } = letters;
+    const doubts = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [no(doubt), approve] }, undefined, { ...config, limits: { lookups: 0 } });
+    expect(asked(doubts.result.events)).toHaveLength(1);
+    expect(prompts(doubts.provider, "reviewer")[1]).toContain("You have no lookups left in this turn.");
+  });
+
+  it("has the change it reads on its desk where nothing was tried before, whatever the author had run there", async () => {
+    // Its author looks at its desk before it has written anything, and the harness tries nothing.
+    const { result, provider } = await runOnly({ "change_set:T-0": [run("echo mine > left.txt; ls src"), ONE_CHANGE], "review:T-0": [run("ls . src"), approve] }, undefined, { trial: false, commands: true });
+    expect(result.reason).toBeUndefined();
+    const seen = prompts(provider, "reviewer").at(-1) ?? "";
+    expect(seen).toContain("src:\ncart.js\ndiscount.js\n[exit code 0]");
+    expect(seen).not.toContain("left.txt");
+    // The same for a developer of a team.
+    const own = (shopScript()["change_set:T-2"] ?? [])[0] as ScriptedReply;
+    const team = await runShop({ "change_set:T-2": [run("echo mine > left.txt; ls src"), own], "review:T-2": [run("ls . src; grep -c applyDiscount src/cart.js"), approve] }, undefined, { trial: false, commands: true, team: "whole" });
+    expect(team.result.reason).toBeUndefined();
+    const read = prompts(team.provider, "reviewer", "T-2").at(-1) ?? "";
+    expect(read).toContain("src:\ncart.js\ndiscount.js\n2\n[exit code 0]");
+    expect(read).not.toContain("left.txt");
+  });
+
+  it("keeps what it made at that desk for its next command", async () => {
+    const { result } = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [run("echo mine > note.txt"), run("grep mine note.txt"), approve] }, undefined, { trial: false, commands: true });
+    expect(result.reason).toBeUndefined();
+    expect(ofType(result.events, "tool.used").filter((event) => event.tool === "run")).toMatchObject([{ ok: true }, { ok: true }]);
+    expect(result.events.some((event) => event.type === "files.written" && event.paths.includes("note.txt"))).toBe(false);
+  });
+
+  it("leaves the author a desk with its change on it where a trial broke off halfway", async () => {
+    // The tests fail for its own test file, which the harness takes off the desk to run the rest, and there that run breaks off.
+    let runs = 0;
+    const breaking = (of: Workspace): Workspace =>
+      new Proxy(of, {
+        get(target, key) {
+          if (key === "copyTo") return async (...to: Parameters<Workspace["copyTo"]>) => breaking(await target.copyTo(...to));
+          if (key === "run") {
+            return async (...of: Parameters<Workspace["run"]>) => {
+              if (of[0] === "node --test" && (runs += 1) === 3) throw new Error("no room left");
+              return target.run(...of);
+            };
+          }
+          const value: unknown = Reflect.get(target, key, target);
+          return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        },
+      });
+    const small = smallShopScript();
+    const own = (small["change_set:T-1"] ?? [])[0] as { files: { path: string; content: string }[] };
+    const fails = { ...own, files: own.files.map((file) => (file.path === OWN ? { ...file, content: file.content.replace("900", "901") } : file)) } as ScriptedReply;
+    const mended = { taskId: "T-1", summary: "Nine hundred.", files: own.files.filter((file) => file.path === OWN) };
+    const test = { severity: "major", file: OWN, comment: "It wants 901.", about: "tests", shows: "ten percent off 1000 is 900" };
+    const { result, provider } = await runShop({ ...small, "change_set:T-1": [fails, run("ls test"), mended], "review:T-1": [no(test), approve] }, breaking(await shop()), { ...config, team: "short" });
+    expect(result.reason).toBeUndefined();
+    // The first one came to nothing, and nothing is held against anybody for it.
+    expect(ofType(result.events, "trial.ran").map((event) => event.exitCode)).toEqual([0]);
+    expect(prompts(provider, "developer", "T-1").at(-1)).toContain("cart.test.js\ndiscount.test.js\n[exit code 0]");
+  });
+
+  it("does the same for each change of a whole team", async () => {
+    const script = shopScript();
+    const { result, provider } = await runShop({ ...script, "review:T-2": [no({ ...wrong, file: "src/cart.js" }), run(price("SAVE10")), approve] }, undefined, { ...config, team: "whole" });
+    expect(result.reason).toBeUndefined();
+    expect(asked(result.events)).toEqual([expect.stringContaining(TRY)]);
+    expect(prompts(provider, "reviewer", "T-2").at(-1)).toContain("total 900\n[exit code 0]");
+    expect(ofType(result.events, "rework.requested")).toEqual([]);
+  });
+});

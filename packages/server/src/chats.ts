@@ -35,6 +35,9 @@ import {
   reflectOnTurn,
   remarksIn,
   skillTools,
+  oldWaySaid,
+  startedSaid,
+  stillSaid,
   wikiTools,
   type ChatMessage,
   type ChatTool,
@@ -241,6 +244,9 @@ interface ChangedTest {
 const outdatedIn = (said: unknown): { file: string; tests: string[]; criterion: string; why: string }[] => (said as { outdated?: { file: string; tests: string[]; criterion: string; why: string }[] } | undefined)?.outdated ?? [];
 
 /** A run as the aide is shown it: what was asked, how it ended, and what the team decided and wrote. */
+/** Most files named to the aide that have a project's tests started another way. The digest has the rest of a run to tell as well. */
+const ALTERED_TOLD = 6;
+
 export function runDigest(events: readonly RunEvent[]): string {
   const view = projectRun(events);
   const lines = [`# ${view.title}`, `Status: ${view.status}${view.reason === undefined ? "" : ` (${view.reason})`}`, `Model calls: ${view.modelCalls}, tokens: ${view.tokens}`];
@@ -292,7 +298,16 @@ export function runDigest(events: readonly RunEvent[]): string {
         remarks.map((one) => `- ${one.file === undefined ? "" : `${one.file}: `}${one.comment}${one.shows === undefined ? "" : ` (${one.shows})`}`).join("\n"),
     );
   }
-  if (view.testRuns.length > 0) lines.push(`\n## Test runs\n${view.testRuns.map((t, i) => `- run ${i + 1}: ${t.passed ? "passed" : "failed"}`).join("\n")}`);
+  const ended = events.findLast((event) => event.type === "run.finished");
+  if (ended?.type === "run.finished" && ended.start !== undefined) {
+    const { altered, still } = ended.start;
+    lines.push(
+      `\n## How the project's tests are started now\n${startedSaid(ended.start, "the project's")} The owner is to check that none is left out that they count on.\n${altered.slice(0, ALTERED_TOLD).map((one) => `- ${one.path} ${one.said}\n`).join("")}${altered.length > ALTERED_TOLD ? `- ${altered.length - ALTERED_TOLD} more files\n` : ""}` +
+        (still === undefined ? "" : `${stillSaid(still, "the project had")} `) +
+        oldWaySaid(ended.start),
+    );
+  }
+  if (view.testRuns.length > 0) lines.push(`\n## Test runs\n${view.testRuns.map((t, i) => `- run ${i + 1}: ${t.startedAsBefore === "failed" ? "passed as the work has the tests started, and failed as they were started before" : t.passed ? "passed" : t.still === undefined ? "failed" : `passed, and did not count. ${stillSaid(t.still, "the project had")}`}`).join("\n")}`);
   if (view.filesWritten.length > 0) lines.push(`\n## Files written\n${view.filesWritten.map((f) => `- ${f}`).join("\n")}`);
   // Nobody writes a release note for the job of one agent, so its own account of the change is what there is to tell.
   const own = sized?.type === "team.sized" && sized.size === "one" ? (latest.get(`change_set ${ONE_AGENT_TASK}`) as { summary?: string } | undefined) : undefined;

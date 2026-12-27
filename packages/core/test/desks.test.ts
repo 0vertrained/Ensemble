@@ -80,6 +80,30 @@ describe("a desk", () => {
     expect(await workspace.read("src/cart.js")).toBe(CART);
   });
 
+  it("takes away what was made of a file, and nothing that is the project's own", async () => {
+    const workspace = await tempWorkspace();
+    await workspace.write([
+      { path: ".gitignore", content: "dist/\nbuild/\nnode_modules/\n" },
+      { path: "test/cart.test.ts", content: "test\n" },
+      { path: "test/cart.test.data.json", content: "{}\n" },
+      { path: "src/CartTest.java", content: "class CartTest {}\n" },
+    ]);
+    const made = ["dist/test/cart.test.js", "dist/test/cart.test.js.map", "dist/test/cart.js", "build/CartTest.class", "build/CartTest$Inner.class", "build/CartTests.class", "node_modules/a/cart.test.js"];
+    await workspace.write(made.map((path) => ({ path, content: "made\n" })));
+    const desk = await Desk.open(workspace, { files: [], deletes: ["test/cart.test.ts", "src/CartTest.java"] });
+    try {
+      await desk.clearOutputsOf([]);
+      expect(await desk.workspace.read("dist/test/cart.test.js")).toBe("made\n");
+      await desk.clearOutputsOf(["test/cart.test.ts", "src/CartTest.java"]);
+      const left: string[] = [];
+      for (const path of [...made, "test/cart.test.data.json"]) if ((await desk.workspace.read(path)) !== null) left.push(path);
+      expect(left).toEqual(["dist/test/cart.js", "build/CartTests.class", "node_modules/a/cart.test.js", "test/cart.test.data.json"]);
+      expect(await workspace.read("dist/test/cart.test.js")).toBe("made\n");
+    } finally {
+      await desk.dispose();
+    }
+  });
+
   it("leaves the harness's own folder behind when it copies", async () => {
     const workspace = await shop();
     await workspace.write([{ path: ".ensemble/events.jsonl", content: "{}\n" }]);
@@ -275,7 +299,7 @@ describe("a change tried at a desk before review", () => {
     const again = prompts(provider, "change_set", "T-2")[1] ?? "";
     expect(again).toContain("## What happened when the harness tried your change");
     expect(again).toContain("The harness put this change on a copy of the project and ran `node --test` there. The tests passed before the change, and fail with it.");
-    expect(again).toContain("If what fails is not your task's doing, such as a test of something another task owns, or a test that expects what this task is meant to change, send your change again as it is and say so in its summary.");
+    expect(again).toContain("If what fails is not your task's doing, such as a test of something another task owns, or a test that expects what this task is meant to change, leave your change as it is: send no files, edits or deletes, and say why in the summary.");
     expect(again).toContain("What the tests printed, from the end:");
     expect(again).toContain("total multiplies price by quantity");
     // It keeps working on what it last wrote.
@@ -466,8 +490,8 @@ describe("a developer with a desk of its own", () => {
     } else {
       expect(first).not.toContain('"tool": "run"');
     }
-    // Nobody else is: the reviewer, the tester and the planners look, and do not run.
-    for (const request of on.provider.requests.filter((one) => one.role !== "developer")) expect(request.prompt, request.role).not.toContain('"tool": "run"');
+    // Nobody else is but the reviewer of what a developer changed: the tester and the planners look, and do not run.
+    for (const request of on.provider.requests.filter((one) => one.role !== "developer" && one.role !== "reviewer")) expect(request.prompt, request.role).not.toContain('"tool": "run"');
     const off = await runShop({}, { trial: false, commands: false });
     expect(prompts(off.provider, "change_set", "T-1")[0]).not.toContain('"tool": "run"');
   });

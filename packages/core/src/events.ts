@@ -7,6 +7,7 @@ import { appendFileSync, closeSync, existsSync, ftruncateSync, mkdirSync, openSy
 import { dirname } from "node:path";
 import type { ArtifactKind } from "./artifacts.js";
 import type { RoleId } from "./roles.js";
+import type { TestCount } from "./test-count.js";
 
 export type StageName =
   /** One agent has the job to itself, before anything of a team's is asked for. */
@@ -58,6 +59,62 @@ export interface ResumedLimits {
   testRounds: number;
 }
 
+/** A file that has a project's tests started another way than before the run, and what was altered in it, in words that go on from its name. */
+export interface AlteredStart {
+  path: string;
+  said: string;
+  /** Set in a trial where it is not the change's doing: work that had landed before it altered this. */
+  landed?: true;
+}
+
+/**
+ * Whether the tests a project had are all run with the work, which its test runner tells by how many it ran. What
+ * starts them may be altered in more ways than anybody can list, and none of them leaves this as it was.
+ */
+export interface StillRun {
+  /** How many ran before the run had changed anything. */
+  had: number;
+  /** How many of those run with the work, started the way it has them started. */
+  runs: number;
+  /** Set where they could not be counted by themselves, and `runs` is all that ran, with whatever came with the work. */
+  atMost?: true;
+  /** Set where only those were counted that are in files the work has not touched, in `had` as well. */
+  untouched?: true;
+  /** Set where it is packages that were counted, and not tests. */
+  packages?: true;
+  /** Set where some files have a test for each entry of a table or a loop, and as many are run as the files name. Then it may only be that there are fewer entries, and nothing is lost. */
+  tables?: true;
+  /** Files of tests that the work changes, where not all of the tests are run that they hold by now: how many that should be, and how many it is. */
+  short?: { files: string[]; had: number; runs: number };
+  /** Set where the test command, which said how many it ran, says nothing of that any more. Nobody knows how many it is then, and `runs` is 0. */
+  silent?: true;
+  /** Set where the harness made one in this file fail on purpose, and the test command passed all the same. */
+  unfelt?: string;
+  /** How many files it made one fail in, where that one was not alone. */
+  files?: number;
+}
+
+/** How the tests a project had ended when they were started as before the run, with everything else of the work in place. */
+export interface StartedBefore {
+  exitCode: number | null;
+  timedOut: boolean;
+  durationMs: number;
+  outputTail: string;
+}
+
+/** How a project's tests are started with the work, where that is another way than before it, or where not all of them count any more. */
+export interface StartedNow {
+  /** What was altered for that, as far as the harness can tell. */
+  altered: AlteredStart[];
+  /**
+   * How the tests the project had end once they are started as they were, where that was tried and came to an answer.
+   * They fail and "needed" says that this hides nothing: all of them are run as they are started now, and one that fails counts.
+   */
+  before?: "passed" | "failed" | "needed";
+  /** How many of them are left, where that is not all, or where one that fails does not count. */
+  still?: StillRun;
+}
+
 export type EventBody =
   | {
       type: "run.started";
@@ -76,6 +133,8 @@ export type EventBody =
       first?: true;
       /** A review holds a change up for what it shows: see review-rule.ts. Absent from runs begun when any finding above minor did. */
       shown?: true;
+      /** The tests the project had are held to the way they were started before the run. Absent from runs begun when nothing was. */
+      startHeld?: true;
       /** Roles left off the team, to measure what each is worth. Absent from a run with the whole team. */
       without?: RoleId[];
       /** Another harness did the work, with the team's model and budget, to measure the team against it. Absent from a run of the app's own. */
@@ -165,9 +224,13 @@ export type EventBody =
       timedOut: boolean;
       durationMs: number;
       outputTail: string;
+      /** How many tests ran, where the test runner said so. */
+      tests?: TestCount;
       sandbox?: "bubblewrap" | "seatbelt" | "none";
       stoppedFor?: "disk";
       before: "passed" | "failed";
+      /** How many tests ran before the run had changed anything, where the test runner said so. */
+      stood?: TestCount;
       /**
        * Test files this run had brought up to date that were put back as they were for this trial, because nothing
        * had been done yet about what changed in them. Brought up to date, they fail until it has.
@@ -185,6 +248,16 @@ export type EventBody =
        * has them, every test passes. The harness finds out by running the tests once more.
        */
       onlyOwn?: string[];
+      /** Files that have the project's tests started another way than before the run, once the change is there. */
+      start?: AlteredStart[];
+      /** Where they are, and pass that way: how the tests the project had ended with the change once they were started as before. */
+      oldStart?: StartedBefore;
+      /** Whether all of those the project had are run with the change, where there was anything to look into and a count tells. */
+      still?: StillRun;
+      /** Set where they are not, or one that fails does not count, beyond what a reviewer had let through before. */
+      lost?: true;
+      /** Set where `oldStart` failed and hides nothing: all of them are run the new way, and one that fails counts. The work needs the new way then. */
+      startNeeded?: true;
     }
   /**
    * QA changed a test file the project already had, and the harness ran it on a copy of the project as it was
@@ -203,6 +276,7 @@ export type EventBody =
       timedOut: boolean;
       durationMs: number;
       outputTail: string;
+      tests?: TestCount;
       sandbox?: "bubblewrap" | "seatbelt" | "none";
       stoppedFor?: "disk";
     }
@@ -251,10 +325,24 @@ export type EventBody =
       timedOut: boolean;
       durationMs: number;
       outputTail: string;
+      /** How many tests ran, where the test runner said so. Absent from logs written before they were counted. */
+      tests?: TestCount;
       /** How the command was kept apart from the machine. Absent from logs written before this was recorded. */
       sandbox?: "bubblewrap" | "seatbelt" | "none";
       /** Set when the harness ended the command, or never started it, to keep the disk from filling. */
       stoppedFor?: "disk";
+      /** Files with which the work as it landed has the project's tests started another way than before the run. */
+      start?: AlteredStart[];
+      /** Where it does, and they pass that way: how the tests the project had ended on the work once they were started as before. */
+      oldStart?: StartedBefore;
+      /** Whether all of those the project had are run on the work, where there was anything to look into and a count tells. */
+      still?: StillRun;
+      /** Set where they are not, or one that fails does not count, beyond what a reviewer had let through. */
+      lost?: true;
+      /** Set where `oldStart` failed and hides nothing, as in a trial. */
+      startNeeded?: true;
+      /** Where a reviewer had let another way through: how they ended once they were started as before the run. It is held against nothing, and told. */
+      sinceTheRun?: StartedBefore;
     }
   /**
    * What the person running the team did to one agent while it worked. Each of these is in the log so that a run
@@ -370,9 +458,11 @@ export type EventBody =
    * request asked for. `testsChanged` is there when it finished and that many of the project's own test files are
    * not as they were: every check passed, and some of the checks were changed for it. `remarks` is there when it
    * finished and that many things a reviewer made more of than a minor point were left standing: it did not show
-   * them, or they are about what the tests might hold besides. They are for the owner to judge.
+   * them, or they are about what the tests might hold besides. They are for the owner to judge. `start` is there when
+   * it finished and the project's tests are started another way than before, unless a count of them says that all of
+   * them are run all the same and that says all there is to say of it, or not all of them are run or count.
    */
-  | { type: "run.finished"; status: RunStatus; reason?: string; cause?: EndCause; cannotDo?: number; testsChanged?: number; remarks?: number };
+  | { type: "run.finished"; status: RunStatus; reason?: string; cause?: EndCause; cannotDo?: number; testsChanged?: number; remarks?: number; start?: StartedNow };
 
 export type RunEvent = EventBody & { seq: number; runId: string; at: string };
 

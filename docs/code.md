@@ -18,6 +18,10 @@ benchmarks      tasks with hidden checks and reference solutions
 | --- | --- |
 | [`core/src/engine.ts`](../packages/core/src/engine.ts) | The pipeline, gates and rework loops |
 | [`core/src/review-rule.ts`](../packages/core/src/review-rule.ts) | What a review holds a change up for, and what its reviewer is asked before it is taken |
+| [`core/src/test-start.ts`](../packages/core/src/test-start.ts) | What decides which of a project's tests run, for each kind of project, and what a change alters of it |
+| [`core/src/still-run.ts`](../packages/core/src/still-run.ts) | Whether the tests a project had are all still run with the work, by counting them on copies of it |
+| [`core/src/test-count.ts`](../packages/core/src/test-count.ts) | How many tests a run ran, read off what test runners print |
+| [`core/src/test-break.ts`](../packages/core/src/test-break.ts) | A file of tests with one of them made to fail, to see that a failure still counts |
 | [`core/src/one-agent.ts`](../packages/core/src/one-agent.ts) | One agent with a job to itself: what it is told, when it gives the job away, and how much a job for one may come to |
 | [`core/src/artifacts.ts`](../packages/core/src/artifacts.ts) | Schemas for every handoff |
 | [`core/src/roles.ts`](../packages/core/src/roles.ts) | Role charters and capabilities |
@@ -34,7 +38,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | [`core/src/codemap.ts`](../packages/core/src/codemap.ts) | The map of the code: what each file defines, by the shape of its lines; the counted words of every passage; where a name is defined and used; the passages that answer a question |
 | [`core/src/workspace.ts`](../packages/core/src/workspace.ts) | Path-safe file access and command execution |
 | [`core/src/sandbox.ts`](../packages/core/src/sandbox.ts) | The sandbox every command of a run executes in |
-| [`core/src/desk.ts`](../packages/core/src/desk.ts) | A desk: the copy of the project a change is tried at, and a developer's commands run at |
+| [`core/src/desk.ts`](../packages/core/src/desk.ts) | A desk: the copy of the project a change is tried at, and where a developer's commands and its reviewer's run |
 | [`core/src/ledger.ts`](../packages/core/src/ledger.ts) | Landed work as commits on the run's own branch, in a repository kept beside the workspace, and that one branch pushed somewhere else |
 | [`core/src/home.ts`](../packages/core/src/home.ts) | A finished run's work put on a new branch in the folder its project was copied from: where the branch starts, what is not on it, and every reason it cannot be added |
 | [`core/src/git.ts`](../packages/core/src/git.ts) | How git is called, every time: with fixed arguments, an environment of its own, no hooks, and nobody's settings |

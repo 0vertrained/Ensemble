@@ -5,7 +5,8 @@
  * makes replay work: the page at any moment of a run is this function
  * applied to the events before that moment.
  */
-import type { EndCause, RoleId, RunEvent } from "@ensemble/core";
+import type { AlteredStart, EndCause, RoleId, RunEvent, StartedBefore, StartedNow, StillRun } from "@ensemble/core";
+import { isWorse, stillInShort } from "@ensemble/core/test-count";
 
 export type Ink = "po" | "ar" | "de" | "tl" | "d1" | "d2" | "rv" | "qa" | "se" | "re";
 export type StageKey = "requirements" | "architecture" | "design" | "planning" | "implementation" | "verification" | "security" | "release";
@@ -18,6 +19,47 @@ export interface Finding {
   /** An input or an action that shows it, where a reviewer gave one. */
   shows?: string;
 }
+
+/** Tests that are started another way than before the run. */
+export interface StartedAnew {
+  /** What was altered for that, file by file. */
+  altered: readonly AlteredStart[];
+  /** How those the project had ended once they were started as before, where that was tried. They failed and `needed` says that this hides nothing: all of them are run the new way, and one that fails counts. */
+  before?: { passed: boolean; needed?: true; timedOut: boolean; output: string };
+  /** How many of them are run now, where that is not all, or where one that fails does not count. */
+  still?: StillRun;
+  /** Set where that is held against the work, since no reviewer had let it through. */
+  lost?: true;
+}
+
+/** What the log has of how the project's tests were started, for a run of them. */
+interface Started {
+  start?: AlteredStart[];
+  oldStart?: StartedBefore;
+  still?: StillRun;
+  lost?: true;
+  startNeeded?: true;
+}
+
+/**
+ * Whether a run of the project's tests passed: as the work has them started, and where that is another way than before,
+ * as they were started too, unless that hides nothing. All that the project had have to be run, and to count, unless a
+ * reviewer let less through.
+ */
+export const testsPassed = ({ exitCode, timedOut, oldStart, lost, startNeeded }: { exitCode: number | null; timedOut: boolean } & Pick<Started, "oldStart" | "lost" | "startNeeded">): boolean =>
+  exitCode === 0 && !timedOut && lost !== true && (oldStart === undefined || startNeeded === true || testsPassed(oldStart));
+
+const startedAnew = ({ start: altered = [], oldStart, still, lost, startNeeded }: Started): { start?: StartedAnew } =>
+  altered.length === 0 && (still === undefined || !isWorse(still))
+    ? {}
+    : {
+        start: {
+          altered,
+          ...(oldStart === undefined ? {} : { before: { passed: testsPassed(oldStart), ...(startNeeded === undefined ? {} : { needed: startNeeded }), timedOut: oldStart.timedOut, output: oldStart.outputTail } }),
+          ...(still === undefined || !isWorse(still) ? {} : { still }),
+          ...(lost === undefined ? {} : { lost }),
+        },
+      };
 
 /** What the harness found when it tried a draft at a desk, before any reviewer read it. */
 export interface DraftTrial {
@@ -38,6 +80,8 @@ export interface DraftTrial {
   onlyOwn?: string[];
   /** The same, where no other test was there to run without them. A failure is then nobody's yet. */
   unfinished?: string[];
+  /** Set where the draft has the project's tests started another way than before the run. */
+  start?: StartedAnew;
 }
 
 export interface Draft {
@@ -137,6 +181,8 @@ export interface TestRun {
   output: string;
   /** Whether the command was shut in a sandbox. Unknown for runs recorded before this was kept. */
   isolated?: boolean;
+  /** Set where the work has the project's tests started another way than before the run. */
+  start?: StartedAnew;
 }
 
 export interface SentBack {
@@ -282,10 +328,13 @@ export interface RunDocument {
   testsChanged?: number;
   /** How many things the reviewer made more of than a minor point were left standing in work that finished, for the owner to judge. */
   remarks?: number;
+  /** What finished work alters of how the project's tests are started, and how those it had end once they are started as before. */
+  start?: StartedNow;
   security?: { verdict: "pass" | "block"; findings: Finding[] };
   release?: { title: string; summary: string; changes: string[]; risks: string[] };
   sentBack: SentBack[];
-  lookups: { seq: number; agent: string; ink: Ink; tool: string; target: string; ok: boolean }[];
+  /** `failed` is a command of an agent's own that ran and did not end well. One that was not run is not `ok` either. */
+  lookups: { seq: number; agent: string; ink: Ink; tool: string; target: string; ok: boolean; failed?: true }[];
   /** Tools an agent is waiting to use until the person says it may, oldest first. `arguments` is exactly what would be sent. */
   asks: ToolAsk[];
   /** Every answer such a question was given: whose tool it was, and whether it was allowed. */
@@ -466,7 +515,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         });
         break;
       case "tool.used":
-        doc.lookups.push({ seq: event.seq, agent: event.agent, ink: inkOf(event.role, event.agent), tool: event.tool, target: event.target, ok: event.ok });
+        doc.lookups.push({ seq: event.seq, agent: event.agent, ink: inkOf(event.role, event.agent), tool: event.tool, target: event.target, ok: event.ok, ...(event.tool === "run" && !event.ok && event.chars > 0 ? { failed: true } : {}) });
         break;
       case "tool.asked":
         doc.asks.push({ id: event.ask, seq: event.seq, agent: event.agent, ink: inkOf(event.role, event.agent), server: event.server, tool: event.tool, arguments: event.arguments, at: event.at });
@@ -568,7 +617,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         draft.trial = {
           seq: event.seq,
           command: event.command,
-          passed: event.exitCode === 0 && !event.timedOut,
+          passed: testsPassed(event),
           before: event.before,
           timedOut: event.timedOut,
           durationMs: event.durationMs,
@@ -578,6 +627,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
           ...(event.leftOut === undefined || event.leftOut.length === 0 ? {} : { leftOut: event.leftOut }),
           ...(event.unfinished === undefined || event.unfinished.length === 0 ? {} : { unfinished: event.unfinished }),
           ...(event.onlyOwn === undefined || event.onlyOwn.length === 0 ? {} : { onlyOwn: event.onlyOwn }),
+          ...startedAnew(event),
         };
         if (t.state === "in_trial") t.state = "in_review";
         break;
@@ -648,12 +698,13 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         doc.testRuns.push({
           seq: event.seq,
           command: event.command,
-          passed: event.exitCode === 0 && !event.timedOut,
+          passed: testsPassed(event),
           exitCode: event.exitCode,
           timedOut: event.timedOut,
           durationMs: event.durationMs,
           output: event.outputTail,
           ...(event.sandbox === undefined ? {} : { isolated: event.sandbox !== "none" }),
+          ...startedAnew(event),
         });
         break;
       case "wiki.consulted":
@@ -713,6 +764,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
         if (event.cause !== undefined) doc.cause = event.cause;
         if (event.testsChanged !== undefined && event.testsChanged > 0) doc.testsChanged = event.testsChanged;
         if (event.remarks !== undefined && event.remarks > 0) doc.remarks = event.remarks;
+        if (event.start !== undefined) doc.start = event.start;
         inFlight.clear();
         // Whoever was waiting for an answer has gone. If the work is taken up again, it asks again.
         doc.asks = [];
@@ -782,6 +834,17 @@ export function testsThePlanChanges(doc: RunDocument): OutdatedTests[] {
   return doc.team?.size !== "small" && doc.without?.includes("qa") === true ? [] : outdatedIn(doc.architecture);
 }
 
+/** Whether a draft changes anything of the one before it. One whose author stands by it may be a word alone. */
+export const changesNothing = ({ edits, files = [], deletes }: Pick<Draft, "edits" | "deletes"> & { files?: Draft["files"] }): boolean => edits.length + files.length + deletes.length === 0;
+
+/** What became of a draft that was sent back, once a later one was approved: that put it right, or the reviewer let it through as it was. */
+export function outcomeOf(draft: Pick<Draft, "n">, drafts: readonly (Draft | UpdateDraft)[]): string | undefined {
+  const later = drafts.filter((one) => one.n > draft.n);
+  const landed = later.findIndex((one) => one.verdict === "approved");
+  if (landed === -1) return undefined;
+  return later.slice(0, landed + 1).every(changesNothing) ? "Let through as it was" : "Put right by a later draft";
+}
+
 /** One line on where the run stands, for the header and for screen readers. */
 export function statusLine(doc: RunDocument): string {
   const short = cannotDo(doc).length > 0;
@@ -790,7 +853,8 @@ export function statusLine(doc: RunDocument): string {
   if (doc.status === "succeeded") {
     const changed = doc.testsChanged === undefined ? "" : ` ${doc.testsChanged === 1 ? "One test file" : `${doc.testsChanged} test files`} you already had ${doc.testsChanged === 1 ? "was" : "were"} changed for it.`;
     const left = doc.remarks === undefined ? "" : ` The reviewer left ${doc.remarks === 1 ? "one remark" : `${doc.remarks} remarks`} for you to judge.`;
-    return `Finished. Every check passed${short ? ", and part of what you asked was not done" : ""}.${changed}${left}`;
+    const start = doc.start === undefined ? "" : ` ${doc.start.altered.length === 0 ? "Not all of your tests count with it" : `It has your tests started another way than before${doc.start.before === "failed" ? ", and started as before some of them fail" : ""}`}.${doc.start.still === undefined ? "" : ` ${stillInShort(doc.start.still, "you had")}`}`;
+    return `Finished. Every check passed${short ? ", and part of what you asked was not done" : ""}.${changed}${start}${left}`;
   }
   if (doc.status === "rejected") return "Stopped. The plan was sent back.";
   // A reason that already says who stopped the run does not need to be told it stopped.

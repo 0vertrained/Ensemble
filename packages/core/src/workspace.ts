@@ -13,12 +13,15 @@ import path from "node:path";
 import { isSafeRelativePath, type FileWrite } from "./artifacts.js";
 import { isIgnoredBy } from "./project.js";
 import { defaultSandbox, toolchainEnv, type Sandbox } from "./sandbox.js";
+import { TestCounter, type TestCount } from "./test-count.js";
 
 export interface CommandResult {
   exitCode: number | null;
   timedOut: boolean;
   durationMs: number;
   outputTail: string;
+  /** How many tests ran, where a test runner said so in what the command printed. */
+  tests?: TestCount;
   /** How the command was kept apart from the machine. "none" means it ran directly. */
   sandbox: "bubblewrap" | "seatbelt" | "none";
   /** Set when the harness ended the command itself, or never started it, to keep the disk from filling. */
@@ -311,11 +314,16 @@ export class Workspace {
         detached: true,
       });
       let tail = "";
-      const collect = (chunk: Buffer): void => {
-        tail = (tail + chunk.toString("utf8")).slice(-OUTPUT_TAIL_BYTES);
-      };
-      child.stdout.on("data", collect);
-      child.stderr.on("data", collect);
+      const counter = new TestCounter();
+      const streams = [child.stdout, child.stderr].map((from) => {
+        const stream = counter.stream();
+        from.on("data", (chunk: Buffer) => {
+          const text = chunk.toString("utf8");
+          tail = (tail + text).slice(-OUTPUT_TAIL_BYTES);
+          stream.add(text);
+        });
+        return stream;
+      });
 
       // The command is its own process group, so this also stops anything it started.
       const end = (): void => {
@@ -352,7 +360,9 @@ export class Workspace {
         if (diskFull) {
           tail = `${tail}\nStopped by the harness: the disk had less than ${gigabytes(this.diskFloorBytes)} free.`.slice(-OUTPUT_TAIL_BYTES);
         }
-        resolve({ exitCode, timedOut, durationMs: Date.now() - started, outputTail: tail, sandbox, ...(diskFull ? { stoppedFor: "disk" as const } : {}) });
+        for (const stream of streams) stream.end();
+        const tests = counter.count;
+        resolve({ exitCode, timedOut, durationMs: Date.now() - started, outputTail: tail, ...(tests === undefined ? {} : { tests }), sandbox, ...(diskFull ? { stoppedFor: "disk" as const } : {}) });
       };
       child.on("error", (error) => {
         tail += `\n${error.message}`;

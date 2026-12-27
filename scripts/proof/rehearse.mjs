@@ -14,7 +14,7 @@ import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { answersAtOnce, givesItAway, guesses, putRight, rewords, saysNothing, startStandIn, wrongTest } from "./stand-in-model.mjs";
+import { answersAtOnce, cutsTheTests, givesItAway, guesses, putRight, rewords, saysNothing, startStandIn, takesItBack, wrongTest } from "./stand-in-model.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let failed = false;
@@ -248,11 +248,13 @@ check(
 // and the team what it gives away. Without, the command asks before it writes to the folder it works in, so the team
 // plans first: there is nobody here to answer, and the run ends at its plan with nothing written.
 const about = ["--title", "Add an about command", "--body", "`about` prints one line that names the app."];
-const [oneDid, gaveAway, unasked, doubted] = await Promise.all([
+const [oneDid, gaveAway, unasked, doubted, cut, tookBack] = await Promise.all([
   onSample({}, [...about, "--yes"]),
   onSample({ one: givesItAway, prd: answersAtOnce }, [...about, "--yes"]),
   onSample({ prd: answersAtOnce }, about),
   onSample(wrongTest, [...about, "--yes"]),
+  onSample(cutsTheTests, [...about, "--yes"]),
+  onSample(takesItBack, [...about, "--yes"]),
 ]);
 check(
   "a small job is done by one agent and read by a reviewer, from the command to the files, with no plan to approve",
@@ -297,6 +299,42 @@ check(
     doubted.said.includes("- src/cli.js: Whether the help text names the command as well was not looked at."),
   `${doubted.asked.join(" ")}\n${doubted.said.slice(-2500)}`,
 );
+// Every test there is passes with its first change, because the script no longer runs the ones that would not.
+check(
+  "a change that cuts the tests down to its own goes back, with what the others say once they are started as before",
+  cut.code === 0 &&
+    cut.of("trial.ran").map((trial) => `${trial.exitCode} ${trial.oldStart?.exitCode}`).join() === "0 1,0 0,0 0" &&
+    cut.of("rework.requested").map((sent) => `${sent.source}: ${sent.reasons[0]}`).join("\n") === "trial: the project's tests fail with it once they are started as before (package.json)\ntrial: with it, of the 10 tests the project had, 4 are still run" &&
+    cut.said.includes("and starts the project's tests another way: package.json had `test: node --test`, and has `test: node --test test/about.test.js` now; started as before they end with exit 1. Of the 10 tests the project had, none is still run)") &&
+    cut.cli.includes("return formatList(store.all());"),
+  `${cut.asked.join(" ")}\n${cut.said.slice(-3000)}`,
+);
+check(
+  "and what is left of it, though every test passes either way, takes its reviewer's word, and the owner is told",
+  cut.of("run.finished")[0]?.start?.before === "passed" &&
+    cut.asked.filter((kind) => kind === "review").length === 2 &&
+    cut.said.includes("approved, though not all of the tests the project had count with it") &&
+    cut.said.includes("## How the project's tests are started now") &&
+    cut.said.includes("- package.json had `test: node --test`, and has `test: node --test test/about.test.js test/cli.test.js` now.") &&
+    cut.said.includes("Of the 10 tests the project had, 4 are still run. Started as they were before, they pass as well.") &&
+    !["started another way", "tests count with"].some((said) => oneDid.said.includes(said)),
+  cut.said.slice(-2500),
+);
+// Where commands are not shut in, no agent is given any, and a reviewer has only the files to go by.
+if (tookBack.of("trial.ran")[0]?.sandbox === "none") console.log("     (no sandbox on this machine, so a reviewer cannot run anything here, and that is not rehearsed)");
+else {
+  check(
+    "a reviewer that says what is not so is asked to try it, does so on a copy of the project, and takes it back",
+    tookBack.code === 0 &&
+      tookBack.asked.filter((kind) => kind === "review").length === 3 &&
+      tookBack.of("tool.used").some((used) => used.role === "reviewer" && used.tool === "run" && used.ok) &&
+      tookBack.said.includes("reviewer ran node --input-type=module") &&
+      tookBack.of("rework.requested").length === 0 &&
+      tookBack.of("gate.evaluated").filter((gate) => gate.gate === "review").every((gate) => gate.passed) &&
+      tookBack.of("run.finished")[0]?.remarks === undefined,
+    `${tookBack.asked.join(" ")}\n${tookBack.said.slice(-2500)}`,
+  );
+}
 check(
   "nothing is written to the folder of somebody who did not say yes to anything",
   unasked.code !== 0 && unasked.of("run.finished")[0]?.status === "rejected" && unasked.of("files.written").length === 0 && !unasked.cli.includes("about") && !unasked.asked.includes("change_set"),

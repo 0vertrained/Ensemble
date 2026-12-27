@@ -5,9 +5,10 @@
  */
 import type { ReviewFinding } from "./artifacts.js";
 import { PROJECT_TESTS } from "./calls.js";
-import type { RunEvent, RunStatus, StageName } from "./events.js";
+import type { RunEvent, RunStatus, StageName, StartedBefore, StillRun } from "./events.js";
 import { ONE_AGENT_TASK } from "./one-agent.js";
 import type { RoleId } from "./roles.js";
+import { isWorse } from "./test-count.js";
 
 export interface RunView {
   runId: string;
@@ -27,7 +28,11 @@ export interface RunView {
   rejectedArtifacts: number;
   /** Times an agent read, listed or searched the repository. */
   lookups: number;
-  testRuns: { passed: boolean; durationMs: number }[];
+  /**
+   * `startedAsBefore` is how the tests the project had ended once they were started as before the run, where the work
+   * starts them another way, and "needed" where they failed and that hides nothing. `still` is how many of them are run, where that is fewer, or where one that fails does not count.
+   */
+  testRuns: { passed: boolean; durationMs: number; startedAsBefore?: "passed" | "failed" | "needed"; still?: StillRun }[];
   filesWritten: string[];
   /** Files the run took away and did not write again. */
   filesRemoved: string[];
@@ -58,6 +63,10 @@ export interface ToolAsk {
   arguments: string;
   at: string;
 }
+
+/** Whether a run of the project's tests passed: as the work has them started, as they were started too where that is another way and might hide something, and with none that is not run any more. */
+const passed = ({ exitCode, timedOut, oldStart, lost, startNeeded }: { exitCode: number | null; timedOut: boolean; oldStart?: StartedBefore; lost?: true; startNeeded?: true }): boolean =>
+  exitCode === 0 && !timedOut && lost !== true && (oldStart === undefined || startNeeded === true || passed(oldStart));
 
 export function projectRun(events: readonly RunEvent[]): RunView {
   const view: RunView = {
@@ -153,7 +162,7 @@ export function projectRun(events: readonly RunEvent[]): RunView {
         break;
       case "trial.ran":
         view.trials.made += 1;
-        if (event.exitCode !== 0 || event.timedOut) view.trials.failed += 1;
+        if (!passed(event)) view.trials.failed += 1;
         break;
       case "commit.made":
         view.commits.push({ sha: event.sha, message: event.message, ...(event.taskId === undefined ? {} : { taskId: event.taskId }) });
@@ -170,7 +179,7 @@ export function projectRun(events: readonly RunEvent[]): RunView {
         view.pullRequest = { repo: event.repo, number: event.number, url: event.url, draft: event.draft, updated: true };
         break;
       case "command.ran":
-        view.testRuns.push({ passed: event.exitCode === 0 && !event.timedOut, durationMs: event.durationMs });
+        view.testRuns.push({ passed: passed(event), durationMs: event.durationMs, ...(event.oldStart === undefined ? {} : { startedAsBefore: passed(event.oldStart) ? "passed" : event.startNeeded === true ? "needed" : "failed" }), ...(event.still === undefined || !isWorse(event.still) ? {} : { still: event.still }) });
         break;
       case "artifact.accepted":
         // Read from the requirements themselves, so that it is known whether or not the run stops at a plan gate.

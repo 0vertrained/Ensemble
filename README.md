@@ -63,11 +63,12 @@ A job is too much for one agent when it says so, when its change passes 200 line
 
 - **[Every handover is checked](packages/core/src/artifacts.ts)** against a schema, and goes back with the exact errors.
 - **[Tests are run, not reported.](packages/core/src/desk.ts)** A change is tried on a copy before anyone reviews it.
-- **[A reviewer has to show what is wrong.](packages/core/src/review-rule.ts)** Its doubts reach you as remarks.
+- **[Work cannot switch your tests off.](packages/core/src/still-run.ts)** The ones you had are counted, and a change that leaves some out, or has a failure not count, goes back.
+- **[A reviewer has to show what is wrong.](packages/core/src/review-rule.ts)** It can try the change on a copy of its own, and its doubts reach you as remarks.
 - **[Your tests change only where your request contradicts them](packages/core/src/outdated.ts)**, and you are told why.
 - **[Commands run in a sandbox](packages/core/src/sandbox.ts)** with no sight of your keys, and no network for the tests.
 - **[Nothing reaches your folder](packages/core/src/home.ts) [or GitHub](packages/server/src/github.ts) without your yes.** No agent can ask for it.
-- **[A run is its log.](packages/core/src/resume.ts)** It can be replayed, and continued from where it stopped. The tests cut eleven scripted runs after every event, 743 cuts in all, and each still ends the same.
+- **[A run is its log.](packages/core/src/resume.ts)** It can be replayed, and continued from where it stopped. The tests cut nineteen scripted runs after every event, 1,013 cuts in all, and each still ends the same.
 
 ## Known limits
 

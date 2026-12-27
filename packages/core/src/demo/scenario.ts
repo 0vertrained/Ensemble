@@ -7,7 +7,7 @@
  * failure path the harness has to handle:
  *
  *   1. The product owner's first PRD has no acceptance criteria -> rejected by the schema, retried.
- *   2. The reviewer sends T-1 back once -> developer reworks it.
+ *   2. The reviewer tries T-1 out where it has a desk, and sends it back once -> developer reworks it.
  *   3. The reviewer misses an off-by-one in T-2 -> the real test run fails,
  *      QA routes the defect to T-2's developer, the fix is reviewed, tests pass.
  */
@@ -121,13 +121,19 @@ test("AC-3 truncate leaves short text alone", () => {
 });
 `;
 
-/** A fresh script each call: the provider consumes queues as it goes. */
-export function demoScript(): Record<string, ScriptedReply[]> {
+/** What the reviewer of T-1 runs at its desk before it says that the code is wrong. */
+const tryIt: ScriptedReply = { use_tools: [{ tool: "run", command: `node --input-type=module -e 'import { slugify } from "./src/slugify.mjs"; console.log(slugify("Hello, World!"))'` }] };
+
+/**
+ * A fresh script each call: the provider consumes queues as it goes. `commands` says whether the agents of the run
+ * may run any. Its reviewer tries out what it says then, since one that does not is asked to.
+ */
+export function demoScript(commands = false): Record<string, ScriptedReply[]> {
   // Cloned so a caller that edits its copy cannot change the next run's script.
-  return structuredClone(script());
+  return structuredClone(script(commands));
 }
 
-function script(): Record<string, ScriptedReply[]> {
+function script(commands: boolean): Record<string, ScriptedReply[]> {
   return {
     prd: [{ ...prd, acceptanceCriteria: [] }, prd],
     architecture: [architecture],
@@ -144,6 +150,7 @@ function script(): Record<string, ScriptedReply[]> {
       { taskId: "T-3", summary: "entry point re-exporting slugify and truncate", files: [{ path: "src/index.mjs", content: entryPoint }] },
     ],
     "review:T-1": [
+      ...(commands ? [tryIt] : []),
       {
         verdict: "request_changes",
         findings: [

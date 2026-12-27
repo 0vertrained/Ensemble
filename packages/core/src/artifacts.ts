@@ -6,6 +6,7 @@
  * anything downstream is allowed to build on it.
  */
 import { z } from "zod";
+import type { StillRun } from "./events.js";
 
 /** True for a normalized relative POSIX path that cannot leave the workspace. */
 export function isSafeRelativePath(p: string): boolean {
@@ -123,18 +124,19 @@ export const Edit = z.object({
 });
 export type Edit = z.infer<typeof Edit>;
 
-export const ChangeSet = z
-  .object({
-    taskId: TaskId,
-    summary: Text,
-    files: z.array(FileWrite).default([]).describe("Complete contents, for new files and full rewrites"),
-    /** So a small change to a large file does not mean retyping the file. */
-    edits: z.array(Edit).default([]).describe("Find-and-replace changes to files that already exist"),
-    /** A rename is a file removed here and written under its new name in files. */
-    deletes: z.array(RepoPath).default([]).describe("Files to remove. To rename a file, remove it here and put it in files under its new name"),
-  })
-  .refine((c) => c.files.length + c.edits.length + c.deletes.length > 0, { message: "a change needs at least one file, one edit or one file to remove" });
+export const ChangeSet = z.object({
+  taskId: TaskId,
+  summary: Text,
+  files: z.array(FileWrite).default([]).describe("Complete contents, for new files and full rewrites"),
+  /** So a small change to a large file does not mean retyping the file. */
+  edits: z.array(Edit).default([]).describe("Find-and-replace changes to files that already exist"),
+  /** A rename is a file removed here and written under its new name in files. */
+  deletes: z.array(RepoPath).default([]).describe("Files to remove. To rename a file, remove it here and put it in files under its new name"),
+});
 export type ChangeSet = z.infer<typeof ChangeSet>;
+
+/** What is wrong with a change that has nothing in it. One that leaves an earlier version of it as it was may have nothing. */
+export const nothingIn = ({ files, edits, deletes }: ChangeSet): string[] => (files.length + edits.length + deletes.length > 0 ? [] : ["a change needs at least one file, one edit or one file to remove"]);
 
 /** A change set with its edits applied: the complete new contents of every file it touches, and the files it removes. */
 export interface Change {
@@ -288,4 +290,8 @@ export interface TestReport {
   timedOut: boolean;
   durationMs: number;
   outputTail: string;
+  /** Set where the tests pass as the work has them started, and what failed is those the project had, started as before: what the work altered of that. */
+  startedAsBefore?: { path: string; said: string }[];
+  /** Set where they pass, and what is held against the work is that not all of those the project had are run, or that one that fails does not count. */
+  still?: StillRun;
 }

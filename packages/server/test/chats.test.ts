@@ -260,6 +260,39 @@ describe("talking with the aide", () => {
     expect(runDigest(result.events.slice(0, -1))).not.toContain("would still change");
   });
 
+  it("is told where the project's tests are started another way with the work, and that the owner is to check it", () => {
+    const at = { runId: "r1", at: "2026-12-27T08:00:00.000Z" };
+    const altered = [{ path: "package.json", said: "had `test: node --test`, and has `test: true` now" }];
+    const ended = { exitCode: 0, timedOut: false, durationMs: 9, outputTail: "" };
+    const events = (before?: "passed" | "failed") =>
+      [
+        { ...at, seq: 1, type: "run.started", request: { title: "Euros", body: "" }, developers: 1, limits: { maxModelCalls: 10, maxTokens: 1000 }, models: { fast: "m", strong: "m", roles: {} } },
+        { ...at, seq: 2, type: "command.ran", command: "npm test", ...ended, start: altered, ...(before === undefined ? {} : { oldStart: { ...ended, exitCode: before === "passed" ? 0 : 1 } }) },
+        { ...at, seq: 3, type: "run.finished", status: "succeeded", start: { altered, ...(before === undefined ? {} : { before }) } },
+      ] as unknown as RunEvent[];
+    const how = "## How the project's tests are started now\nThis work has the project's tests started another way than before. The owner is to check that none is left out that they count on.\n- package.json had `test: node --test`, and has `test: true` now\n";
+    expect(runDigest(events("failed"))).toContain(`${how}Started as they were before, some of them fail. The reviewer was shown that and let it through.`);
+    expect(runDigest(events("failed"))).toContain("- run 1: passed as the work has the tests started, and failed as they were started before");
+    expect(runDigest(events("passed"))).toContain(`${how}Started as they were before, they pass as well.`);
+    expect(runDigest(events())).toContain(`${how}How they end as they were started before is not known.`);
+    expect(runDigest(events())).toMatch(/- run 1: passed$/m);
+    expect(runDigest(events().slice(0, -1))).not.toContain("started now");
+    // Of many files only some are named, or there would be no room for the rest of the run.
+    const many = Array.from({ length: 40 }, (_, i) => ({ path: `packages/p${i}/package.json`, said: `had \`test: ${"a".repeat(140)}\`, and has \`test: ${"b".repeat(140)}\` now` }));
+    const crowded = runDigest([...events().slice(0, -1), { ...at, seq: 3, type: "run.finished", status: "succeeded", start: { altered: many } } as unknown as RunEvent]);
+    expect(crowded).toContain("\n- 34 more files\nHow they end");
+    expect(crowded).toContain("## Test runs");
+    // And how many of them are run, where that is not all.
+    const still = { had: 12, runs: 10 };
+    const [first, , last] = events() as [RunEvent, RunEvent, RunEvent];
+    const fewer = runDigest([first, { ...at, seq: 2, type: "command.ran", command: "npm test", ...ended, still, lost: true }, { ...last, start: { altered: [], still } }] as unknown as RunEvent[]);
+    expect(fewer).toContain("Not all of the project's tests count with this work. The owner is to check that none is left out that they count on.\nOf the 12 tests the project had, 10 are still run. The harness knows of nothing that was altered for that.");
+    expect(fewer).toContain("- run 1: passed, and did not count. Of the 12 tests the project had, 10 are still run.");
+    const both = runDigest([first, { ...at, seq: 2, type: "command.ran", command: "npm test", ...ended, start: altered, still, oldStart: ended }, { ...last, start: { altered, still, before: "passed" } }] as unknown as RunEvent[]);
+    expect(both).toContain(`${how}Of the 12 tests the project had, 10 are still run. Started as they were before, they pass as well.`);
+    expect(both).toMatch(/- run 1: passed$/m);
+  });
+
   it("spends from the same day as the runs, and stops when the day is used up", async () => {
     const { post, get, url } = await boot({ chat: ["First answer.", "Second answer."] }, { dailyTokens: 60 });
     const chat = (await (await post("/api/chats")).json()) as ChatSummary;

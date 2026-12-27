@@ -47,6 +47,15 @@ export interface ReviewRule {
   last?: boolean;
   /** What the change does to tests. Left out where its author may not write any, and could put nothing right that is said of them. */
   tests?: ItsTests;
+  /**
+   * Set where its reviewer has a desk with the change on it, and what it says of the code can be tried there: whether
+   * it ran anything, and whether the project's tests passed when the harness ran them with the change.
+   */
+  desk?: { ran: () => boolean; pass: boolean };
+  /** The tests pass with the change only as it has them run: those the project had fail once they are started as before, or it is what `lost` says. */
+  oldStartFails?: boolean;
+  /** Set beside that where none of them fails that way, or nobody can say: not all of them are run with the change, or one that fails does not count. */
+  lost?: boolean;
 }
 
 const aboveMinor = (review: Review): ReviewFinding[] => review.findings.filter((finding) => finding.severity !== "minor");
@@ -81,36 +90,69 @@ const NOT_FOUND_OUT =
 const count = (n: number, one: string, many: string): string => (n === 1 ? one : `${n} ${many}`);
 
 /**
+ * What a reviewer is put to that would hold a change up for what its code does, and tried nothing. One of a real run
+ * said three times that inputs were not read which were, in tests that had just passed: it went by what it had said
+ * before. The change was right, and the job was taken from its author for it.
+ */
+const tryIt = ({ desk }: ReviewRule): string =>
+  `You hold this change up for what its code does, and ran nothing at your desk, which has the change on it.` +
+  `${desk?.pass !== true ? "" : " The harness ran the project's tests with the change, and they pass."} ` +
+  `Try it before you say it: run the input you give in \`shows\` there, with a short script or one test, and put in \`shows\` what came out. ` +
+  `If the code does what was asked after all, take the finding out, and approve where nothing else is left. ` +
+  `What cannot be run, such as a comment or a rule of the project's, needs no trying: send that again as it is.`;
+
+/**
+ * What a reviewer is put to that would let a change through with which the tests a project had fail, unless they are
+ * started the new way. Only the request can call for that, and whether it does is for somebody to say who has read it.
+ */
+const ONLY_THE_NEW_WAY =
+  "With this change the tests the project had fail once they are started as they were before the work, and if you let it through it lands all the same. " +
+  "That is right only where what was asked for calls for it: it cannot be done with the tests started as before, or it changes what fails. If so, send your review again as it is. " +
+  "If not, ask for changes, with `old_tests` in `about`: the tests the project had have to pass as they were started before.";
+
+/** The same where what a count says is that not all of them are run, or that one that fails does not count. */
+const NOT_ALL_OF_THEM =
+  "With this change not all of the tests the project had are run, or one that fails does not count, as what the harness found says, and if you let it through it lands all the same. " +
+  "That is right only where what was asked for calls for it. If so, send your review again as it is. " +
+  "If not, ask for changes, with `old_tests` in `about`: all of the tests the project had have to be run, and one that fails has to fail the command.";
+
+/**
  * What a reviewer is asked about its review, once, before it is taken. Asked only where the answer decides whether the
- * change is held up: what shows a finding, whether it has been found out, and whether it is about tests, where that is
- * what lets the change through or holds it up.
+ * change is held up: what shows a finding, whether it has been found out or tried, and whether it is about tests, where
+ * that is what lets the change through or holds it up.
  */
 export function questionsFor(review: Review, rule: ReviewRule, isTest: (path: string) => boolean): string[] {
   const about = (finding: ReviewFinding): string => aboutOf(finding, rule, isTest);
   // What is said of tests to somebody who writes none holds nothing up, whatever it is called.
   const serious = aboveMinor(review);
   const counts = rule.tests === undefined && rule.broken !== true ? serious.filter((finding) => about(finding) !== "tests") : serious;
-  if (!rule.shown || serious.length === 0) return [];
+  if (!rule.shown) return [];
+  const anew = rule.oldStartFails === true && (review.verdict === "approve" || holding(review, rule, isTest).length === 0) ? [rule.lost === true ? NOT_ALL_OF_THEM : ONLY_THE_NEW_WAY] : [];
+  if (serious.length === 0) return anew;
   if (review.verdict === "approve") {
-    if (counts.length === 0) return [];
+    if (counts.length === 0) return anew;
     return [
+      ...anew,
       `You approve this change with ${count(counts.length, "a finding", "findings")} above minor, and what is above minor holds a change up. If you can show it, ask for changes and say in \`shows\` what shows it. If you cannot, make it minor.`,
     ];
   }
-  if (rule.broken === true) return [];
   const holds = holding(review, rule, isTest);
+  const untried = rule.desk !== undefined && !rule.desk.ran();
+  const claims = untried && holds.some((finding) => finding.severity !== "minor" && about(finding) === "code");
+  if (rule.broken === true) return claims ? [tryIt(rule)] : [];
   const unshown = counts.filter((finding) => finding.shows === undefined && !holds.includes(finding));
   const asks: string[] = [];
   if (holds.length === 0 && unshown.length > 0) {
     asks.push(
       `You ask for changes${unshown.length === serious.length ? " and show nothing" : `, and do not say what shows ${count(unshown.length, "one of your findings", "of your findings")}`}. For each finding above minor, say in \`shows\` an input or an action, what the change gives for it and what it should give. ` +
         `For its tests, say what could break with every test still passing. What was asked for and is not there, a rule that is broken, and a fact that nobody looked up are shown by naming them. ` +
-        `Where you cannot say it, it is a doubt: make it minor. A change is not held up for doubts, so where nothing else is left, approve it.`,
+        `${untried ? "You have a desk with the change on it: run it there and see. " : ""}Where you cannot say it, it is a doubt: make it minor. A change is not held up for doubts, so where nothing else is left, approve it.`,
     );
   }
+  if (claims) asks.push(tryIt(rule));
   const unsure = holds.map((finding) => (finding.shows === undefined ? undefined : NOT_FOUND_OUT.exec(finding.shows)));
   const first = unsure[0];
-  if (first != null && unsure.every((found) => found != null)) {
+  if (!claims && first != null && unsure.every((found) => found != null)) {
     const near = first.input.slice(Math.max(0, first.index - 60), first.index + first[0].length + 40).replace(/\s+/g, " ").trim();
     asks.push(
       `What you give in \`shows\` reads as if you had not found it out: "${near}". If so, it is a doubt: make it minor, and approve where nothing else is left. If you have found it out, send it again as it is. A fact that nobody looked up is found out by that alone.`,

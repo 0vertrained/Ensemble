@@ -63,6 +63,8 @@ export interface AgentCall<K extends ArtifactKind> {
    * reply it was asked about is, since there was nothing wrong with that one but the question.
    */
   insist?: (artifact: ArtifactOf<K>) => string[];
+  /** Lookups it has at least once it has been asked such a question, on a turn that has any. One that is asked to try something has to be able to. */
+  lookupsWhenAsked?: number;
   /**
    * When the agent may give the work to others instead of doing it, in words for the agent. A reply that does so
    * says why, and the turn ends with that: `produce` throws `HandedOver`.
@@ -172,6 +174,8 @@ const FOUND_KEPT = 8;
 const REPLY_EXCERPT_CHARS = 6_000;
 /** How much tool output one agent turn may collect. Past this the agent has to answer with what it has. */
 const LOOKUP_CHAR_BUDGET = 60_000;
+/** Of that, what is left at least to one that is sent back with a question it may look into. */
+const ASKED_CHAR_BUDGET = 16_000;
 
 export interface Rejection {
   errors: readonly string[];
@@ -519,7 +523,8 @@ export class AgentRunner {
     const who = { role: call.role, agent: call.agent };
     const attempts = this.deps.schemaRetries + 1;
     const observations: Observation[] = [];
-    let lookupsLeft = call.tools === undefined ? 0 : (call.lookups ?? this.deps.lookups);
+    const lookups = call.tools === undefined ? 0 : (call.lookups ?? this.deps.lookups);
+    let lookupsLeft = lookups;
     let charsLeft = LOOKUP_CHAR_BUDGET;
     let rejection: Rejection | undefined;
     /** Files this turn has been shown, whether the agent asked or the harness read them for it. */
@@ -650,6 +655,11 @@ export class AgentRunner {
             // failed attempt, and the check behind it does not get to end the run.
             insisted = true;
             stood = parsed.value;
+            if (lookups > 0 && call.lookupsWhenAsked !== undefined) {
+              lookupsLeft = Math.max(lookupsLeft, call.lookupsWhenAsked);
+              // One that has read all it may could not read what it is asked to find out.
+              charsLeft = Math.max(charsLeft, ASKED_CHAR_BUDGET);
+            }
             recorder.emit({ type: "artifact.rejected", ...who, kind: call.kind, ...subject, errors: asked, reply: response.text.slice(0, REPLY_EXCERPT_CHARS) });
             rejection = { errors: asked, reply: response.text, once: true };
             continue;

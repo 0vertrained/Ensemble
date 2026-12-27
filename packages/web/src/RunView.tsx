@@ -2,7 +2,7 @@
  * One run: the team's display beside everything the team wrote, part by part,
  * with a deck under it that plays the run back.
  */
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   ApiError,
   answerDraft,
@@ -28,19 +28,23 @@ import {
   type RunSummary,
   type SaidOnDraft,
 } from "./data.js";
+import { oldWaySaid, startedSaid, stillSaid } from "@ensemble/core/test-count";
 import { stopChoices } from "./model/stopped.js";
 import { AskFirst, Key, Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
 import {
   ONE_TASK,
   PROJECT_TESTS,
   cannotDo,
+  changesNothing,
   kindWords,
+  outcomeOf,
   statusLine,
   testsThePlanChanges,
   workWords,
   type CommandFrom,
   type Draft,
   type DraftTrial,
+  type StartedAnew,
   type Finding,
   type Ink,
   type OutdatedTests,
@@ -86,6 +90,7 @@ const LOOKED: Record<string, string> = {
   web_search: "searched the web for",
   web_read: "read the web page",
   mcp: "used the tool",
+  run: "ran",
 };
 const FOUND_BY = { words: "its words", meaning: "its meaning", both: "its words and its meaning" } as const;
 
@@ -345,13 +350,69 @@ function DraftBody({ draft }: { draft: Pick<Draft, "edits" | "files" | "deletes"
           </Labelled>
         </p>
       ))}
+      {changesNothing(draft) && <p className="pnl-by">It leaves the draft before it as it is.</p>}
     </>
   );
 }
 
+/** Most files named that have the tests started another way. A project of many packages may have one in every package. */
+const ALTERED_SHOWN = 6;
+
+/** What was altered of how the project's tests are started, file by file, in the harness's words. It puts what the files say between backticks. */
+function Altered({ altered }: { altered: StartedAnew["altered"] }) {
+  const more = altered.length - ALTERED_SHOWN;
+  return (
+    <>
+      {altered.slice(0, ALTERED_SHOWN).map((one, i) => (
+        <Fragment key={one.path}>
+          {i > 0 && "; "}
+          <span className="path">{one.path}</span> {one.said.split("`").map((part, n) => (n % 2 === 1 ? <span key={n} className="path">&quot;{part}&quot;</span> : part))}
+        </Fragment>
+      ))}
+      {more > 0 && `; and ${more} more`}
+    </>
+  );
+}
+
+/** That the project's tests are started another way, how many of those it had are run, and what they did once they were started as before. */
+function Anew({ start }: { start: StartedAnew }) {
+  const then =
+    start.before === undefined
+      ? ""
+      : start.before.passed || start.before.needed === true
+        ? ` ${oldWaySaid({ altered: [], before: start.before.passed ? "passed" : "needed" })}`
+        : ` Started as they were before, they ${start.before.timedOut ? "run out of time" : "fail"}.`;
+  // What an earlier piece of work altered is not this one's doing.
+  const earlier = start.altered.every((one) => one.landed === true);
+  return (
+    <>
+      {start.altered.length > 0 && (
+        <>
+          . Your tests are started another way {earlier ? "since earlier work in this run" : "with it"}: <Altered altered={start.altered} />
+        </>
+      )}
+      .{start.still !== undefined && ` ${stillSaid(start.still, "you had")}`}
+      {then}
+    </>
+  );
+}
+
+/** Whether it is held against a run of the tests that they failed as they were started before. */
+const isHeld = (start: StartedAnew | undefined): boolean => start?.before?.passed === false && start.before.needed !== true;
+/** What else is held against one that passed. */
+const missing = (start: StartedAnew | undefined): string | undefined =>
+  start?.lost !== true ? undefined : start.still?.unfelt === undefined ? "not all of those you had are run" : "one that fails does not count any more";
+
 /** What the harness found when it tried a draft at a desk. The double border says nobody's word was taken for it. */
 function Trial({ trial, n }: { trial: DraftTrial; n: number }) {
-  const found = trial.passed
+  // Tests that pass only as the draft has them started are what a draft is sent back for, like tests that fail.
+  const held = isHeld(trial.start);
+  const short = missing(trial.start);
+  const found = held
+    ? "the tests pass as it has them started, and fail as they were started before"
+    : short !== undefined
+    ? `the tests pass, and ${short}`
+    : trial.passed
     ? trial.before === "passed"
       ? "the tests still pass"
       : "the tests pass now, and were failing before it"
@@ -376,14 +437,15 @@ function Trial({ trial, n }: { trial: DraftTrial; n: number }) {
         {trial.leftOut !== undefined && `. ${trial.leftOut.join(", ")} ${trial.leftOut.length === 1 ? "was" : "were"} left out, because ${trial.leftOut.length === 1 ? "it" : "they"} cannot pass before another task has done its part`}
         {trial.onlyOwn !== undefined && `. Run once more without ${trial.onlyOwn.join(", ")} as the draft has ${trial.onlyOwn.length === 1 ? "it" : "them"}, nothing fails`}
         {trial.unfinished !== undefined && `. Part of what ${trial.unfinished.join(", ")} ${trial.unfinished.length === 1 ? "expects" : "expect"} now is for another task to do, so this is held against nobody yet`}
+        {trial.start !== undefined && <Anew start={trial.start} />}
       </span>
       {!trial.passed && (
         <details className="more">
           <summary>
             <span className="fold-mark" aria-hidden="true" />
-            What the tests printed
+            {held ? "What the tests printed, started as before" : "What the tests printed"}
           </summary>
-          <pre className="code plain wrap" tabIndex={0}>{trial.output.replace(/\u001b\[[0-9;]*m/g, "").trim() || "(nothing)"}</pre>
+          <pre className="code plain wrap" tabIndex={0}>{(held ? (trial.start?.before?.output ?? "") : trial.output).replace(/\u001b\[[0-9;]*m/g, "").trim() || "(nothing)"}</pre>
         </details>
       )}
     </div>
@@ -443,7 +505,7 @@ function LetThrough({ findings, remarks: left = 0 }: { findings: Finding[]; rema
 }
 
 /** What the reviewer said about a draft it sent back, and whether a later draft put it right. */
-function Review({ draft, resolved, author = "its developer" }: { draft: Pick<Draft, "n" | "sentBackBy" | "findings">; resolved: boolean; author?: string }) {
+function Review({ draft, outcome, author = "its developer" }: { draft: Pick<Draft, "n" | "sentBackBy" | "findings">; outcome?: string | undefined; author?: string }) {
   return (
     <div className="review">
       <p className="review-head">
@@ -452,9 +514,7 @@ function Review({ draft, resolved, author = "its developer" }: { draft: Pick<Dra
           : draft.sentBackBy === "tests"
             ? `The reviewer had nothing that holds draft ${draft.n} up, and the harness sent it back: the tests fail for its own test files`
             : `The reviewer sent draft ${draft.n} back`}{" "}
-        {resolved && (
-          <Tag dim>Put right by a later draft</Tag>
-        )}
+        {outcome !== undefined && <Tag dim>{outcome}</Tag>}
       </p>
       <FindingList findings={draft.findings} />
     </div>
@@ -523,7 +583,7 @@ function Task({ task, liveText, writing, over }: { task: TaskView; liveText: Map
       {busy && <Writing ink={busy.ink} live={liveText.get(busy.agent)} what={latest ? "another draft" : "the first draft"} />}
       {reviewing && <Writing ink="rv" live={liveText.get(reviewing.agent)} what="a review of this draft" />}
 
-      {latest?.verdict === "sent_back" && <Review draft={latest} resolved={false} />}
+      {latest?.verdict === "sent_back" && <Review draft={latest} />}
       {latest?.verdict === "approved" && task.state === "landed" && <LetThrough findings={latest.findings} remarks={latest.remarks} />}
 
       {earlier.length > 0 && (
@@ -541,7 +601,7 @@ function Task({ task, liveText, writing, over }: { task: TaskView; liveText: Map
                 </p>
                 <DraftBody draft={draft} />
                 {draft.trial && <Trial trial={draft.trial} n={draft.n} />}
-                {draft.verdict === "sent_back" && <Review draft={draft} resolved={task.drafts.some((later) => later.n > draft.n && later.verdict === "approved")} />}
+                {draft.verdict === "sent_back" && <Review draft={draft} outcome={outcomeOf(draft, task.drafts)} />}
               </div>
             ))}
           </div>
@@ -717,7 +777,7 @@ function OwnTests({ update, doc, liveText, writing }: { update: TestUpdate; doc:
       )}
       {busy && <Writing ink="qa" live={liveText.get(busy.agent)} what={latest ? "another draft" : "what they should expect now"} />}
       {reviewing && <Writing ink="rv" live={liveText.get(reviewing.agent)} what="a review of this change" />}
-      {latest?.verdict === "sent_back" && <Review draft={latest} resolved={false} author="QA" />}
+      {latest?.verdict === "sent_back" && <Review draft={latest} author="QA" />}
       {latest?.verdict === "approved" && update.state === "landed" && <LetThrough findings={latest.findings} />}
       {earlier.length > 0 && (
         <details className="more">
@@ -732,7 +792,7 @@ function OwnTests({ update, doc, liveText, writing }: { update: TestUpdate; doc:
                   <span className="lbl">Draft {draft.n}</span>
                 </p>
                 <UpdateBody draft={draft} />
-                {draft.verdict === "sent_back" && <Review draft={draft} resolved={update.drafts.some((later) => later.n > draft.n && later.verdict === "approved")} author="QA" />}
+                {draft.verdict === "sent_back" && <Review draft={draft} outcome={outcomeOf(draft, update.drafts)} author="QA" />}
               </div>
             ))}
           </div>
@@ -744,16 +804,28 @@ function OwnTests({ update, doc, liveText, writing }: { update: TestUpdate; doc:
 
 /** One run of the tests by the harness. The double border says nobody's word was taken for it. */
 function Seal({ run, n }: { run: TestRun; n: number }) {
+  const held = isHeld(run.start);
+  const short = missing(run.start);
   return (
     <div className="seal arrive">
       <span className="ic ink" aria-hidden="true" style={{ backgroundPosition: run.passed ? "-144px 0" : "-180px 0" }} />
       <span className="seal-big">
-        Test run {n}: {run.passed ? "passed" : run.timedOut ? "ran out of time" : "failed"}
+        Test run {n}: {held ? "passed as the work has the tests started, and failed as they were started before" : short !== undefined ? `passed, and ${short}` : run.passed ? "passed" : run.timedOut ? "ran out of time" : "failed"}
       </span>
       <span className="seal-small">
         {run.command} / {(run.durationMs / 1000).toFixed(1)} s / run by the harness
         {run.isolated === undefined ? "" : run.isolated ? ", shut in a sandbox with no network" : ", not isolated from this machine"}
+        {run.start !== undefined && <Anew start={run.start} />}
       </span>
+      {held && (
+        <details className="more">
+          <summary>
+            <span className="fold-mark" aria-hidden="true" />
+            What the tests printed, started as before
+          </summary>
+          <pre className="code plain wrap" tabIndex={0}>{(run.start?.before?.output ?? "").replace(/\u001b\[[0-9;]*m/g, "").trim() || "(nothing)"}</pre>
+        </details>
+      )}
       <details className="more">
         <summary>
           <span className="fold-mark" aria-hidden="true" />
@@ -2448,6 +2520,21 @@ export function RunView({ id }: { id: string }) {
                 </span>
               </p>
             )}
+            {doc.status === "succeeded" && doc.start !== undefined && (
+              // What runs the checks is not what it was, and a check that is no longer run fails nothing.
+              <p className="notice">
+                <span>
+                  {startedSaid(doc.start, "your").slice(0, -1)}
+                  {doc.start.altered.length > 0 && (
+                    <>
+                      : <Altered altered={doc.start.altered} />
+                    </>
+                  )}
+                  . {doc.start.still !== undefined && `${stillSaid(doc.start.still, "you had")} `}
+                  {oldWaySaid(doc.start)} Check that no test you count on is left out.
+                </span>
+              </p>
+            )}
             {doc.status === "succeeded" && doc.remarks !== undefined && (
               // Nor is it all to know that every gate passed where a reviewer still had something against the work.
               <p className="notice">
@@ -2561,7 +2648,7 @@ export function RunView({ id }: { id: string }) {
                 <li key={lookup.seq}>
                   <span className="lbl">{WHO[lookup.ink]}</span>
                   {LOOKED[lookup.tool] ?? "asked for"} <span className="path">{lookup.target}</span>
-                  {lookup.ok ? "" : " (refused)"}
+                  {lookup.ok ? "" : lookup.failed === true ? " (it failed)" : " (refused)"}
                 </li>
               ))}
             </ul>

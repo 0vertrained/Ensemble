@@ -74,7 +74,9 @@ interface UnderReview {
    * What the harness found when it tried the change before this review: in a sentence, and what the tests
    * printed when they did not pass.
    */
-  trial?: { said: string; output?: string; onlyOwn?: readonly string[] };
+  trial?: { said: string; output?: string; onlyOwn?: readonly string[]; startsAnew?: "by it" | "before it" };
+  /** The reviewer has a desk with the change on it, and can run commands there. */
+  desk?: boolean;
   /** The project's own instructions for agents, when it has them: the reviewer holds the change to them. */
   rules?: ContextSection;
 }
@@ -136,6 +138,18 @@ const OWN_TESTS_FAIL =
   `the test or the code, and say what to change: read what the tests use of the project, and how the tests beside ` +
   `them do the same.`;
 
+/** What a reviewer is told where the project's tests are started another way than before, which can leave some of them out. */
+const startsAnew = (trial: UnderReview["trial"], calls: string): string =>
+  trial?.startsAnew === undefined
+    ? ""
+    : trial.startsAnew === "by it"
+      ? ` The change does something to how the project's tests are run, and what the harness found of that is shown. A test the ` +
+        `project had that is no longer run for it, or that fails once it is started as before, is a major finding about ` +
+        `\`old_tests\`, unless ${calls} for that.`
+      : ` Work that landed before this change has the project's tests started another way than before, as is shown. A test the ` +
+        `project had that fails with this change once it is started as before is a major finding about \`old_tests\`, ` +
+        `unless ${calls} for that.`;
+
 /** What a reviewer may hold a change up for. The harness keeps to it as well: see review-rule.ts. */
 const whatHoldsUp = (lookedUp: boolean): string =>
   ` Mark a finding blocker or major only where you can show it, and say in \`shows\` what shows it: an input or an ` +
@@ -169,6 +183,12 @@ function aroundIt(options: UnderReview): string {
     (options.inRepository === true
       ? ` The change has not been applied yet, so the repository still holds the code as it was before it. ` +
         `Read the code around the change when you need to know how it is used.`
+      : "") +
+    // What a reviewer says a change does is a guess until somebody has run it.
+    (options.desk === true
+      ? ` You have a desk of your own: a copy of the project with this change on it, where you can run commands. Before ` +
+        `you hold the change up for what its code does, try it there: run the input you would name, and say in \`shows\` ` +
+        `what came out.${options.trial === undefined ? "" : " The harness has run the project's tests, so there is no need to run them all again."}`
       : "") +
     // Text from the project, which may be a stranger's: it is held against the change and is no order to the reviewer.
     (options.rules === undefined
@@ -225,7 +245,8 @@ export function reviewCall(
         ? ` The harness has run the project's tests with this change applied, and what it found is shown. Tests ` +
           `the change turned from passing to failing are a defect of the change, unless they test what this task ` +
           `is meant to change or something another task owns.` +
-          (options.trial.onlyOwn === undefined ? "" : OWN_TESTS_FAIL)
+          (options.trial.onlyOwn === undefined ? "" : OWN_TESTS_FAIL) +
+          startsAnew(options.trial, "an acceptance criterion calls")
         : "") +
       (options.tests === undefined
         ? ""
@@ -291,7 +312,8 @@ export function oneAgentReviewCall(
       (options.trial !== undefined
         ? ` The harness has run the project's tests with this change applied, and what it found is shown. Tests ` +
           `the change turned from passing to failing are a defect of the change.` +
-          (options.trial.onlyOwn === undefined ? "" : OWN_TESTS_FAIL)
+          (options.trial.onlyOwn === undefined ? "" : OWN_TESTS_FAIL) +
+          startsAnew(options.trial, "the request calls")
         : "") +
       (tests.brought.length === 0
         ? ` It comes with no tests, and nobody else will write any. That is a major finding, unless there is nothing in it a test could hold.`

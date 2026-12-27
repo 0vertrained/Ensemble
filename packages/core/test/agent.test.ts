@@ -307,6 +307,23 @@ describe("an agent with repository tools", () => {
     expect(log.filter((e) => e.type === "artifact.accepted")).toHaveLength(1);
   });
 
+  it("can look into what it is asked, though it had used up its lookups and all it may read", async () => {
+    const files = Array.from({ length: 4 }, (_, i) => ({ path: `big${i}.txt`, content: "x".repeat(100).concat("\n").repeat(300) }));
+    const all = { use_tools: files.map(({ path }) => ({ tool: "read_file", path })) };
+    const again = { use_tools: [{ tool: "read_file", path: "src/price.js" }] };
+    const { runner, provider, call, used } = await harness([all, review, again, review], { files, lookups: 1 });
+    expect(await runner.produce({ ...call, insist: () => ["Look at what price gives."], lookupsWhenAsked: 2 })).toEqual(review);
+    expect(used().map((e) => e.ok)).toEqual([true, true, true, false, true]);
+    expect(provider.requests[1]?.prompt).toContain("Not shown: this turn has read as much as it may");
+    expect(provider.requests[1]?.prompt).toContain("You have no lookups left in this turn.");
+    expect(provider.requests[2]?.prompt).toContain("You have 2 lookup(s) left in this turn.");
+    expect(provider.requests[3]?.prompt).toContain("n * 1.2");
+    // One that is not asked to look into anything gets no more of either.
+    const { runner: other, provider: said, call: plain } = await harness([all, review, again, review], { files, lookups: 1 });
+    await other.produce({ ...plain, insist: () => ["Say it another way."] });
+    expect(said.requests[2]?.prompt).toContain("You have no lookups left in this turn.");
+  });
+
   it("takes a reply at once when the second look asks nothing of it", async () => {
     const { runner, budget, call, store } = await harness([review]);
     expect(await runner.produce({ ...call, insist: () => [] })).toEqual(review);

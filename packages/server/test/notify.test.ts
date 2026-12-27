@@ -285,6 +285,24 @@ describe("a message when something needs the owner", () => {
     // What the reviewer left to the owner: how many remarks, and not what they say.
     expect(messageFor(heard({ type: "run.finished", status: "succeeded", remarks: 1 }), true)?.text).toBe('"Add discount codes": the work is done and ready for you to read. The reviewer left one remark for you to judge.');
     expect(messageFor(heard({ type: "run.finished", status: "succeeded", testsChanged: 1, remarks: 2 }), true)?.text).toContain("It changed one test file you already had. The reviewer left 2 remarks for you to judge.");
+    // That their tests are started another way by now: not in which file, and not with what.
+    const altered = [{ path: "package.json", said: "had `test: node --test`, and has `test: true` now" }];
+    expect(messageFor(heard({ type: "run.finished", status: "succeeded", start: { altered, before: "passed" } }), true)?.text).toBe(
+      '"Add discount codes": the work is done and ready for you to read. It has your tests started another way than before: check that none you count on is left out.',
+    );
+    expect(messageFor(heard({ type: "run.finished", status: "succeeded", start: { altered, before: "failed" }, remarks: 1 }), true)?.text).toContain(
+      "It has your tests started another way than before, and started as before some of them fail: check that none you count on is left out. The reviewer left one remark for you to judge.",
+    );
+    // How many of them are run is said, and a file that the harness knows it by is not.
+    expect(messageFor(heard({ type: "run.finished", status: "succeeded", start: { altered, before: "passed", still: { had: 12, runs: 10 } } }), true)?.text).toContain(
+      "It has your tests started another way than before. Of the 12 tests you had, 10 are still run. Check that none you count on is left out.",
+    );
+    const unfelt = messageFor(heard({ type: "run.finished", status: "succeeded", start: { altered: [], still: { had: 12, runs: 12, unfelt: "test/secret.test.js" } } }), true)?.text;
+    expect(unfelt).toContain("Not all of your tests count with it. All 12 tests you had are still run, and one that fails does not count any more. Check that none you count on is left out.");
+    expect(unfelt).not.toContain("secret");
+    const short = messageFor(heard({ type: "run.finished", status: "succeeded", start: { altered: [], still: { had: 12, runs: 12, short: { files: ["test/secret.test.js"], had: 4, runs: 3 } } } }), true)?.text;
+    expect(short).toContain("Of the 4 tests in a file that this work changes, 3 are run. Check");
+    expect(short).not.toContain("secret");
     // A long title is cut, and everything else that happens in a run is let go.
     expect(messageFor(heard({ type: "approval.requested", gate: "plan" }, "x".repeat(200)), true)?.text).toContain(`"${"x".repeat(79)}…"`);
     expect(messageFor(heard({ type: "stage.started", stage: "planning" }), true)).toBeUndefined();

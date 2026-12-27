@@ -837,7 +837,7 @@ async function demo(dirArg: string | undefined): Promise<number> {
   const result = await runTeam({
     request: demoRequest,
     workspace,
-    provider: new ScriptedProvider(demoScript()),
+    provider: new ScriptedProvider(demoScript(workspace.isolated && resolveConfig(demoConfig).commands)),
     config: demoConfig,
     store: new JsonlEventStore(log),
     approve: async () => ({ approved: true, by: "demo (auto-approve)" }),

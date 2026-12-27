@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./test-count": {
+      "types": "./dist/test-count.d.ts",
+      "default": "./dist/test-count.js"
     }
   },
   "files": [

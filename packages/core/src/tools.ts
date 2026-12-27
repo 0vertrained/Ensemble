@@ -577,10 +577,13 @@ export interface CommandToolsOptions {
   /** The desk to run at. Asked for each time, so that a desk made after the last change is the one used. */
   desk: () => Promise<Pick<Workspace, "run" | "isolated">>;
   timeoutMs: number;
+  /** Set for a reviewer, whose desk has somebody else's change on it: the one it reads. */
+  reviews?: true;
 }
 
 /**
- * Running a command, for an agent that has a desk: a copy of the project that holds its own latest change.
+ * Running a command, for an agent that has a desk: a copy of the project that holds its own latest change, or for a
+ * reviewer the change it reads.
  *
  * Until this, every command a run executed came from configuration, and a model chose none of them. A model's
  * own command is a different thing, so it runs under two rules. It runs only shut in the sandbox, with no
@@ -598,6 +601,9 @@ export class CommandTools implements ToolBox {
     sample: `{"tool": "run", "command": "node --test test/"}`,
   };
 
+  /** Whether anything was run. What was refused, or could not be started, was not. */
+  ran = false;
+
   constructor(private readonly options: CommandToolsOptions) {}
 
   handles(tool: ToolRequest["tool"]): boolean {
@@ -605,9 +611,16 @@ export class CommandTools implements ToolBox {
   }
 
   describe(): string {
+    const says = `- {"tool": "run", "command": "node --test test/"} runs a shell command at your desk and returns what it printed and its exit code. `;
+    if (this.options.reviews === true) {
+      return (
+        `${says}Your desk is a copy of the project with the change under review on it, shut in a sandbox with no network. ` +
+        `Use it to try what you would say of the change: one input, with a short script, or one test. ` +
+        `What a command writes is thrown away with the desk.`
+      );
+    }
     return (
-      `- {"tool": "run", "command": "node --test test/"} runs a shell command at your desk and returns what it printed and its exit code. ` +
-      `Your desk is a copy of the project that holds your own latest change, shut in a sandbox with no network. ` +
+      `${says}Your desk is a copy of the project that holds your own latest change, shut in a sandbox with no network. ` +
       `Use it to run the tests, to try the code, or to look around. What a command writes is thrown away with the desk: ` +
       `to change a file, put it in your change.`
     );
@@ -620,6 +633,7 @@ export class CommandTools implements ToolBox {
       // A model wrote this command. It runs shut in, or not at all.
       if (!desk.isolated) return fail("Not run: a command from an agent runs only inside a sandbox, and this machine has none. Answer from the files.");
       const result = await desk.run(request.command, this.options.timeoutMs);
+      this.ran = true;
       const said = result.outputTail.trimEnd().slice(-COMMAND_OUTPUT_CHARS);
       const how = result.stoppedFor === "disk" ? "stopped by the harness: the disk was nearly full" : result.timedOut ? `stopped after ${Math.round(this.options.timeoutMs / 1000)} seconds` : `exit code ${result.exitCode}`;
       return { ok: result.exitCode === 0 && !result.timedOut, output: `${said === "" ? "(it printed nothing)" : said}\n[${how}]` };

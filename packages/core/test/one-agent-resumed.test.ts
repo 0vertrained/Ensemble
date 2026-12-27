@@ -89,7 +89,7 @@ describe("a run that one agent had first, cut off at any point and continued", (
     const went = await live(fails, { ...other, before, resume: true });
     expect(went.result.reason).toBeUndefined();
     expect(ofType(other.log, "trial.ran")[0]).not.toHaveProperty("onlyOwn");
-    expect(ofType(other.log, "handed.over")).toMatchObject([{ why: "the project's tests still failed with its change after 1 tries" }]);
+    expect(ofType(other.log, "handed.over")).toMatchObject([{ why: "the project's tests still failed with its change after one try" }]);
   });
 
   it("ends as it would have: its work landed, and the tests failed on it", async () => {

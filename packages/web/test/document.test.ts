@@ -3,8 +3,8 @@ import { ScriptedProvider, Workspace, demoConfig, demoRequest, demoScript, runTe
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { buildDocument, cannotDo, inkOf, statusLine } from "../src/model/document.js";
-import { handedOverEvents, oneAgentEvents, remarkEvents, smallEvents } from "./small.js";
+import { buildDocument, cannotDo, changesNothing, inkOf, outcomeOf, statusLine, type Draft } from "../src/model/document.js";
+import { handedOverEvents, oneAgentEvents, remarkEvents, smallEvents, startedAnewEvents } from "./small.js";
 
 async function demoEvents(): Promise<RunEvent[]> {
   const workspace = await Workspace.open(await mkdtemp(path.join(tmpdir(), "ensemble-doc-")));
@@ -261,6 +261,68 @@ describe("the case file built from a run's events", () => {
     const held = buildDocument(await oneAgentEvents());
     expect(held).not.toHaveProperty("remarks");
     expect(held.one?.task.drafts[0]?.findings[0]?.shows).toBe("whoever reads the file finds no word on it");
+  });
+
+  it("tells a draft that a later one put right from one that was let through as it was", () => {
+    const draft = (n: number, verdict?: "approved" | "sent_back", ...changed: string[]): Draft => ({
+      n, seq: n, summary: "s", edits: [], files: changed.map((path) => ({ path, content: "" })), deletes: [], findings: [], ...(verdict === undefined ? {} : { verdict }),
+    });
+    const first = draft(1, "sent_back", "a.js");
+    expect(outcomeOf(first, [first, draft(2, "approved", "a.js")])).toBe("Put right by a later draft");
+    // Its author left it as it was, and the reviewer let it through.
+    expect(outcomeOf(first, [first, draft(2, "approved")])).toBe("Let through as it was");
+    expect(outcomeOf(first, [first, draft(2, "sent_back", "a.js"), draft(3, "approved")])).toBe("Put right by a later draft");
+    expect(outcomeOf(first, [first, draft(2, "sent_back"), draft(3, "approved"), draft(4, "sent_back", "a.js")])).toBe("Let through as it was");
+    // Nothing has become of it yet, or what was let through came before it.
+    expect(outcomeOf(first, [first, draft(2, "sent_back")])).toBeUndefined();
+    expect(outcomeOf(first, [first, draft(2)])).toBeUndefined();
+    expect(outcomeOf(draft(2, "sent_back"), [draft(1, "approved"), draft(2, "sent_back")])).toBeUndefined();
+    expect([changesNothing(draft(1)), changesNothing(first), changesNothing({ edits: [], deletes: ["a.js"] })]).toEqual([true, false, false]);
+  });
+
+  it("tells tests that pass from tests that pass only as the work has them started, in each trial, at the end, and in one line", async () => {
+    const doc = buildDocument(await startedAnewEvents());
+    const altered = [{ path: "package.json", said: "had `test: node --test`, and has `test: node --test test/slug.test.mjs` now" }];
+    const [first, second] = doc.one?.task.drafts ?? [];
+    expect(first).toMatchObject({ verdict: "sent_back", sentBackBy: "harness", trial: { passed: false, timedOut: false, start: { altered, before: { passed: false, timedOut: false } } } });
+    // What they printed as they were started before, which is what the draft was sent back for.
+    expect(first?.trial?.start?.before?.output).toContain("leaves a title as it is");
+    expect(first?.trial?.output).not.toContain("leaves a title as it is");
+    expect(second).toMatchObject({ verdict: "approved", trial: { passed: false, start: { altered } } });
+    // Its reviewer let that through, so nothing is held to the old way at the end, and what is said there is how many are left. Where nobody has, the run of the tests says how they ended.
+    expect(doc.testRuns).toMatchObject([{ passed: true, start: { altered: [], still: { had: 1, runs: 0 } } }]);
+    for (const nothing of ["before", "lost"]) expect(doc.testRuns[0]?.start).not.toHaveProperty(nothing);
+    const ran = { type: "command.ran", seq: 1, runId: "r1", at: "2026-12-27T12:00:00.000Z", command: "npm test", exitCode: 0, timedOut: false, durationMs: 9, outputTail: "ok", start: altered } as unknown as RunEvent;
+    expect(buildDocument([ran]).testRuns).toMatchObject([{ passed: true, start: { altered } }]);
+    expect(buildDocument([{ ...ran, oldStart: { exitCode: 1, timedOut: false, durationMs: 9, outputTail: "not ok" } } as RunEvent]).testRuns).toMatchObject([{ passed: false, output: "ok", start: { before: { passed: false, timedOut: false, output: "not ok" } } }]);
+    expect(buildDocument([{ ...ran, oldStart: { exitCode: 0, timedOut: false, durationMs: 9, outputTail: "ok" } } as RunEvent]).testRuns).toMatchObject([{ passed: true, start: { before: { passed: true } } }]);
+    expect(doc.start).toEqual({ altered, before: "failed", still: { had: 1, runs: 0 } });
+    expect(statusLine(doc)).toBe("Finished. Every check passed. It has your tests started another way than before, and started as before some of them fail. Of the one test you had, none is still run.");
+    expect(statusLine({ ...doc, start: { altered, before: "passed" }, testsChanged: 1, remarks: 1 })).toBe(
+      "Finished. Every check passed. One test file you already had was changed for it. It has your tests started another way than before. The reviewer left one remark for you to judge.",
+    );
+    // How many of them are run is told where that is not all, and is held against the work unless a reviewer let it through, whether or not they pass the old way.
+    const still = { had: 12, runs: 10 };
+    expect(buildDocument([{ ...ran, start: undefined, still, lost: true } as unknown as RunEvent]).testRuns).toMatchObject([{ passed: false, start: { altered: [], still, lost: true } }]);
+    expect(buildDocument([{ ...ran, still, lost: true, oldStart: { exitCode: 0, timedOut: false, durationMs: 9, outputTail: "ok" } } as unknown as RunEvent]).testRuns[0]).toMatchObject({ passed: false, start: { altered, still, lost: true, before: { passed: true } } });
+    expect(buildDocument([{ ...ran, still } as unknown as RunEvent]).testRuns[0]).toMatchObject({ passed: true, start: { altered, still } });
+    expect(buildDocument([{ ...ran, start: undefined, still: { had: 12, runs: 12 } } as unknown as RunEvent]).testRuns[0]).not.toHaveProperty("start");
+    // They fail the old way, and all of them are run the new way and count: that hides nothing, and is held against nothing.
+    const needed = { ...ran, still: { had: 12, runs: 12 }, oldStart: { exitCode: 1, timedOut: false, durationMs: 9, outputTail: "not ok" }, startNeeded: true };
+    expect(buildDocument([needed as unknown as RunEvent]).testRuns[0]).toMatchObject({ passed: true, start: { altered, before: { passed: false, needed: true } } });
+    expect(statusLine({ ...doc, start: { altered, before: "needed" } })).toBe("Finished. Every check passed. It has your tests started another way than before.");
+    expect(statusLine({ ...doc, start: { altered: [], still } })).toBe("Finished. Every check passed. Not all of your tests count with it. Of the 12 tests you had, 10 are still run.");
+    // A run whose tests are started as they always were says nothing of it.
+    const plain = buildDocument(await oneAgentEvents());
+    expect(plain).not.toHaveProperty("start");
+    expect(plain.testRuns[0]).not.toHaveProperty("start");
+    expect(plain.one?.task.drafts[0]?.trial).not.toHaveProperty("start");
+  });
+
+  it("tells a command of an agent's own that failed from one that was not run", () => {
+    const at = { runId: "r1", at: "2026-12-27T12:00:00.000Z" };
+    const used = (seq: number, tool: string, ok: boolean, chars: number) => ({ type: "tool.used", role: "reviewer", agent: "reviewer", tool, target: "node --test", ok, chars, seq, ...at }) as unknown as RunEvent;
+    expect(buildDocument([used(1, "run", true, 9), used(2, "run", false, 9), used(3, "run", false, 0), used(4, "read_file", false, 9)]).lookups.map(({ ok, failed }) => [ok, failed])).toEqual([[true, undefined], [false, true], [false, undefined], [false, undefined]]);
   });
 
   it("says why the job of one agent went to the team, and keeps what it wrote apart from the team's work", async () => {

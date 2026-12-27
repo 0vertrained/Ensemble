@@ -38,7 +38,7 @@ export class CutStore implements EventStore {
   }
 }
 
-export type Tests = (workspace: Workspace) => Promise<Pick<CommandResult, "exitCode" | "outputTail">>;
+export type Tests = (workspace: Workspace) => Promise<Pick<CommandResult, "exitCode" | "outputTail" | "tests">>;
 
 /**
  * A workspace that does nothing more once `dead` says so, the way a process that was killed writes nothing
@@ -105,6 +105,11 @@ export async function live(
   return { result, provider };
 }
 
+/** What is said of tests that are started another way than before the run, and of how many of them are run. */
+const anew = ({ start, oldStart, still, lost, startNeeded, sinceTheRun }: Pick<Extract<RunEvent, { type: "command.ran" }>, "start" | "oldStart" | "still" | "lost" | "startNeeded" | "sinceTheRun">): string =>
+  `${start === undefined ? "" : ` started anew: ${start.map((one) => `${one.path} ${one.said}`).join("; ")} -> ${oldStart?.exitCode ?? "not tried"}${startNeeded === true ? ", and needed" : ""}`}` +
+  `${still === undefined ? "" : ` ${still.runs} of ${still.had} run, ${still.unfelt ?? "and felt"}${lost === true ? ", which is held against it" : ""}`}${sinceTheRun === undefined ? "" : ` and since the run ${sinceTheRun.exitCode}`}`;
+
 /** What the pipeline itself wrote, with developers made alike: which of two free developers takes a task is luck. */
 export const steps = (events: readonly RunEvent[]): string[] =>
   events
@@ -124,7 +129,7 @@ export const steps = (events: readonly RunEvent[]): string[] =>
         case "files.written":
           return [`${e.type} ${e.paths.join(",")}`];
         case "command.ran":
-          return [`${e.type} ${e.exitCode}`];
+          return [`${e.type} ${e.exitCode}${anew(e)}`];
         case "approval.requested":
         case "approval.resolved":
           return [e.type];
@@ -138,7 +143,7 @@ export const steps = (events: readonly RunEvent[]): string[] =>
         case "plan.made":
           return [`${e.type} ${e.plan.tasks.map((task) => task.id).join(",")}`];
         case "trial.ran":
-          return [`${e.type} ${e.taskId} ${e.round} ${e.exitCode} ${e.before} ${(e.asBefore ?? []).join(",")} ${(e.leftOut ?? []).join(",")} ${(e.unfinished ?? []).join(",")} ${(e.onlyOwn ?? []).join(",")}`];
+          return [`${e.type} ${e.taskId} ${e.round} ${e.exitCode} ${e.before} ${(e.asBefore ?? []).join(",")} ${(e.leftOut ?? []).join(",")} ${(e.unfinished ?? []).join(",")} ${(e.onlyOwn ?? []).join(",")}${anew(e)}`];
         case "update.tried":
           return [`${e.type} ${e.file} ${e.round} ${e.exitCode}`];
         default:
@@ -153,7 +158,7 @@ export const answers = (events: readonly RunEvent[]): string[] =>
     .sort();
 
 /** How a run ended, with all that its end says for the owner to read. */
-const ending = (events: readonly RunEvent[]): object[] => ofType(events, "run.finished").map(({ status, reason, cause, cannotDo, testsChanged, remarks }) => ({ status, reason, cause, cannotDo, testsChanged, remarks }));
+const ending = (events: readonly RunEvent[]): object[] => ofType(events, "run.finished").map(({ status, reason, cause, cannotDo, testsChanged, remarks, start }) => ({ status, reason, cause, cannotDo, testsChanged, remarks, start }));
 
 /** Calls that were made for work the log does not show finished: they are the ones a cut loses. */
 export function lostCalls(events: readonly RunEvent[]): number {

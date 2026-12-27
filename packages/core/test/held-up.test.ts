@@ -51,8 +51,8 @@ describe("a change that fails its trial", () => {
     const again = prompts(provider, "developer").at(-1) ?? "";
     expect(again).toContain(`They fail with it. The harness then ran them again with the change's own test files left out, or as the project has them (${OWN}), and every test passes: whatever the project's own tests hold still works with the code of this change`);
     expect(again).toContain("So look at your tests before your code.");
-    // A test it wrote is its own doing, so it is not told that it may send the change again as it is.
-    expect(again).not.toContain("send it again as it is");
+    // A test it wrote is its own doing, so it is not told that it may leave its change as it is.
+    expect(again).not.toContain("leave your change as it is");
   });
 
   it("is said to fail the project's tests where one of those fails with its code, and its own files where it alters what they share", async () => {
@@ -62,7 +62,7 @@ describe("a change that fails its trial", () => {
     expect(ofType(result.events, "trial.ran")[0]).not.toHaveProperty("onlyOwn");
     expect(ofType(result.events, "rework.requested").map((event) => event.reasons)).toEqual([["the project's tests passed before the change and fail with it"]]);
     expect(prompts(provider, "developer").at(-1)).toContain("Change your work so that they pass.");
-    expect(prompts(provider, "developer").at(-1)).toContain("If what fails is not your change's doing, send it again as it is and say so in its summary.");
+    expect(prompts(provider, "developer").at(-1)).toContain("If what fails is not your change's doing, leave your change as it is: send no files, edits or deletes, and say why in the summary.");
 
     // A change that takes away what a test of the project's held, and that test with it: put back, the test fails.
     const moved = { taskId: "T-0", summary: "total is a method now.", files: [{ path: "src/cart.js", content: "export const cart = { total: (items) => items.length };\n" }, { path: "test/method.test.js", content: brokenTests }], deletes: ["test/cart.test.js"] };
@@ -234,7 +234,7 @@ describe("a change that fails its trial", () => {
     const again = prompts(provider, "developer", "T-1").at(-1) ?? "";
     expect(again).toContain("total.of is not a function");
     expect(again).toContain("So look at your tests before your code.");
-    expect(again).not.toContain("send your change again as it is");
+    expect(again).not.toContain("leave your change as it is");
 
     const stuck = await run([wrong, { ...stillFails(1), taskId: "T-1" }], { trialRounds: 0, reviewRounds: 1 });
     expect(stuck.result).toMatchObject({ status: "escalated", reason: "the tests still failed for the test files of T-1 after 1 rework round(s)" });
@@ -262,12 +262,21 @@ describe("a change that fails its trial", () => {
       expect(reworks(result.events)).toEqual([["trial", 1], ["review", 1]]);
       // Whose doing it is has been judged by then: its author is shown what failed, and no longer told that it may stand by its change.
       const [, first, last] = prompts(provider, "developer") as [string, string, string];
-      expect(first).toContain("send it again as it is");
+      expect(first).toContain("leave your change as it is");
       expect(last).toContain(`- [${severity}] The project's test is right.`);
       expect(last).toContain("Your reviewer was shown this, and what it asks for is above. Your change has to make them pass.");
       expect(last).toContain("total multiplies price by quantity");
-      expect(last).not.toContain("send it again as it is");
+      expect(last).not.toContain("leave your change as it is");
     }
+    // It says so with a word alone, where it is told that it may, and nowhere else: not of its first change, nor of what its reviewer sent back.
+    const word = { taskId: "T-0", summary: "The test is what is wrong." };
+    const script = { "change_set:T-0": [word, asText(ONE_CHANGE), word, word, asNumber] as ScriptedReply[], "review:T-0": [no({ severity: "major", comment: "The project's test is right." }), approve] };
+    const { result: said } = await runOnly(script, undefined, { trial: true });
+    expect(said.reason).toBeUndefined();
+    const refused = said.events.flatMap((event) => (event.type === "artifact.rejected" && event.kind === "change_set" ? [event.errors] : []));
+    expect(refused).toEqual([["a change needs at least one file, one edit or one file to remove"], ["a change needs at least one file, one edit or one file to remove"]]);
+    expect(reworks(said.events)).toEqual([["trial", 1], ["review", 1]]);
+    expect(said.events.flatMap((event) => (event.type === "trial.ran" ? [event.exitCode] : []))).toEqual([1, 1, 0]);
     // One that approves it with something above minor is asked which it is, and what it leaves above minor holds the change up.
     const both = await run({ verdict: "approve", findings: [letters] }, { verdict: "approve", findings: [letters] });
     expect(asked(both.result.events)).toEqual([expect.stringContaining("You approve this change with a finding above minor")]);

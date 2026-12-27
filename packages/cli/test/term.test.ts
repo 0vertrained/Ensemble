@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { ScriptedProvider, Skills, Wiki, demoRequest, demoScript, detectSandbox, type RunEvent, type ScriptedReply } from "@ensemble/core";
+import { ScriptedProvider, Skills, Wiki, demoRequest, demoScript, detectSandbox, oldWaySaid as oldWayByCore, startedSaid as startedByCore, stillSaid as saidByCore, type RunEvent, type ScriptedReply } from "@ensemble/core";
 import { ChatManager, Notifier, OutsideAccess, Owner, RunManager, SettingsStore, StandingOrders, startUiServer, type RunSummary, type UiServer } from "@ensemble/server";
-import { ApiError, Clean, Client, Flow, Terminal, ago, eventLine, plain, readKept, readRun, serverAddress, standing, wrap, writeKept, type Io } from "../src/term.js";
+import { ApiError, Clean, Client, Flow, Terminal, ago, eventLine, oldWaySaid, plain, readKept, readRun, serverAddress, standing, startedSaid, stillInShort, whereItIs, wrap, writeKept, type Io } from "../src/term.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TOOL_SERVER = path.join(HERE, "..", "..", "server", "test", "fixtures", "tool-server.mjs");
@@ -290,6 +290,43 @@ describe("what the terminal prints", () => {
     );
     const own = { type: "trial.ran", taskId: "T-0", agent: "developer-1", round: 1, command: "node --test", exitCode: 1, timedOut: false, durationMs: 900, outputTail: "", before: "passed", onlyOwn: ["test/a.test.js\u001b[2J"] };
     expect(eventLine(event(own))?.text).toBe("  the harness tried the change at a desk: node --test failed (exit 1), 0.9 s. It fails only for its own test files: test/a.test.js");
+    // Tests that are started another way with the work: where, and how those the project had end once they are started as before.
+    const start = [{ path: "package.json\u001b[2J", said: "had `test: node --test`, and has `test: true` now" }];
+    const failed = { exitCode: 1, timedOut: false, durationMs: 80, outputTail: "" };
+    expect(eventLine(event({ ...own, exitCode: 0, onlyOwn: undefined, start }))?.text).toBe("  the harness tried the change at a desk: node --test passed, 0.9 s. It has your tests started another way, in package.json");
+    expect(eventLine(event({ ...own, exitCode: 0, onlyOwn: undefined, start, oldStart: failed }))?.text).toBe("  the harness tried the change at a desk: node --test passed, 0.9 s. It has your tests started another way, in package.json. Started as before, they fail");
+    expect(eventLine(event({ ...own, exitCode: 0, onlyOwn: undefined, start: start.map((one) => ({ ...one, landed: true })) }))?.text).toBe("  the harness tried the change at a desk: node --test passed, 0.9 s. Earlier work has your tests started another way, in package.json");
+    const ran = { type: "command.ran", command: "npm test", exitCode: 0, timedOut: false, durationMs: 900, outputTail: "", start };
+    expect(eventLine(event({ ...ran, oldStart: { ...failed, exitCode: 0 } }))?.text).toBe("  ran npm test: passed, 0.9 s. With your tests started as before the work, they pass as well");
+    expect(eventLine(event({ ...ran, oldStart: { ...failed, exitCode: 0, timedOut: true } }))?.text).toBe("  ran npm test: passed, 0.9 s. With your tests started as before the work, they fail");
+    expect(eventLine(event({ type: "run.finished", status: "succeeded", start: { altered: start, before: "passed" } }))?.text).toBe("Finished. Every check passed. It has your tests started another way than before: /run says how.");
+    expect(eventLine(event({ type: "run.finished", status: "succeeded", start: { altered: start, before: "failed" } }))?.text).toBe(
+      "Finished. Every check passed. It has your tests started another way than before, and started as before some of them fail: /run says how.",
+    );
+    // And how many of them are run, where that is not all, or one that fails does not count.
+    const [fewer, unfelt] = [{ had: 12, runs: 10 }, { had: 1, runs: 1, unfelt: "test/a.test.js\u001b[2J" }];
+    expect(eventLine(event({ ...own, exitCode: 0, onlyOwn: undefined, still: fewer, lost: true }))?.text).toBe("  the harness tried the change at a desk: node --test passed, 0.9 s. Of the 12 tests you had, 10 are still run");
+    expect(eventLine(event({ ...own, exitCode: 0, onlyOwn: undefined, start, oldStart: failed, still: fewer }))?.text).toMatch(/in package\.json\. Started as before, they fail\. Of the 12 tests you had, 10 are still run$/);
+    expect(eventLine(event({ ...own, exitCode: 0, onlyOwn: undefined, still: { had: 12, runs: 12 } }))?.text).toBe("  the harness tried the change at a desk: node --test passed, 0.9 s");
+    expect(eventLine(event({ ...ran, still: unfelt }))?.text).toBe("  ran npm test: passed, 0.9 s. The one test you had is still run, and one that fails does not count any more");
+    expect(eventLine(event({ type: "run.finished", status: "succeeded", start: { altered: [], still: fewer } }))?.text).toBe("Finished. Every check passed. Not all of your tests count with it. Of the 12 tests you had, 10 are still run. /run says more.");
+    // They fail the old way, and that hides nothing.
+    expect(eventLine(event({ ...own, exitCode: 0, onlyOwn: undefined, start, oldStart: failed, startNeeded: true }))?.text).toMatch(/in package\.json\. Started as before, the command fails, which hides none of them$/);
+    expect(eventLine(event({ ...ran, oldStart: failed, startNeeded: true }))?.text).toBe("  ran npm test: passed, 0.9 s. With your tests started as before the work, the command fails, which hides none of them");
+    expect(eventLine(event({ type: "run.finished", status: "succeeded", start: { altered: start, before: "needed" } }))?.text).toBe("Finished. Every check passed. It has your tests started another way than before: /run says how.");
+    // The file stands alone, and says it as the others do.
+    for (const [had, runs] of [[1, 0], [1, 1], [2, 0], [2, 1], [12, 2], [12, 12]] as const) {
+      for (const more of [{}, { atMost: true as const }, { packages: true as const }, { unfelt: "a.js" }, { unfelt: "a.js", files: 2 }, { silent: true as const, unfelt: "a.js", files: 9 }, { tables: true as const }, { short: { files: ["a.js"], had: 1, runs: 0 } }, { short: { files: ["a.js", "b.js", "c.js", "d.js"], had: 9, runs: 1 } }]) {
+        expect(`${stillInShort({ had, runs, ...more })}${whereItIs({ had, runs, ...more })}`, `${runs} of ${had}`).toBe(saidByCore({ had, runs, ...more }, "you had"));
+      }
+    }
+    for (const altered of [[], start]) {
+      expect(startedSaid({ altered })).toBe(startedByCore({ altered }, "your"));
+      for (const before of [undefined, "passed", "failed", "needed"] as const) expect(oldWaySaid({ altered, ...(before === undefined ? {} : { before }) }), before).toBe(oldWayByCore({ altered, ...(before === undefined ? {} : { before }) }));
+    }
+    // A command of an agent's own that failed was run all the same.
+    const used = (ok: boolean, chars: number) => eventLine(event({ type: "tool.used", role: "reviewer", agent: "reviewer", tool: "run", target: "node try.mjs", ok, chars }))?.text;
+    expect([used(true, 9), used(false, 9), used(false, 0)]).toEqual(["  reviewer ran node try.mjs", "  reviewer ran node try.mjs (it failed)", "  reviewer ran node try.mjs (nothing shown)"]);
     // QA's change to them, which the log keeps under a name that is no task's.
     expect(eventLine(event({ type: "agent.called", role: "qa", agent: "qa", kind: "test_update", attempt: 1 }))?.text).toBe("  qa is writing the change to the project's own tests");
     expect(eventLine(event({ type: "agent.called", role: "reviewer", agent: "reviewer", kind: "review", subject: "tests", attempt: 1 }))?.text).toBe("  reviewer is writing a review of the change to the project's own tests");
@@ -590,6 +627,61 @@ describe("the terminal app against a running app", () => {
     expect(said.replace(/\s+/g, " ")).toContain(
       "The reviewer left 1 remark for you to judge. It did not hold the work up. It is what the reviewer suspects and did not show, or would like the tests to hold as well. - src/index.mjs: Nobody has checked who else imports this.",
     );
+  });
+
+  it("reads out what finished work alters of how the project's tests are started", async () => {
+    // The first task's developer gives the test script a pattern, in words that try to clear the screen. The test the project had passes either way.
+    const demo = demoScript();
+    const plan = structuredClone((demo["task_plan"] ?? []).at(-1)) as { tasks: { id: string; files: string[] }[] };
+    const first = plan.tasks[0] as { id: string; files: string[] };
+    first.files.push("package.json");
+    const [draft, ...later] = demo[`change_set:${first.id}`] ?? [];
+    const change = { ...(draft as object), edits: [{ path: "package.json", find: "node --test", replace: "node --test --test-name-pattern=\\u001b[2J." }] };
+    const app = await boot({
+      files: {
+        "package.json": '{ "name": "notes", "type": "module", "scripts": { "test": "node --test" } }\n',
+        "test/notes.test.js": 'import { test } from "node:test";\n\ntest("is there", () => {});\n',
+      },
+      script: { task_plan: [plan], [`change_set:${first.id}`]: [change, ...later] as ScriptedReply[] },
+    });
+    const run = await app.manager.start({ source: "sample", sample: "notes", title: "Count the notes", body: "Show how many.", testCommand: "node --test" });
+    await until(async () => (await app.manager.summary(run.id)).status === "awaiting_approval", "the plan to wait");
+    const me = desk(["y"]);
+    const terminal = new Terminal(new Client(app.url), me.io);
+    await terminal.command("approve", []);
+    await app.over(run.id);
+    me.take();
+    await terminal.command("run", []);
+    const said = me.take();
+    expect(said).not.toContain("\u001b");
+    expect(said.replace(/\s+/g, " ")).toContain(
+      "This work has your tests started another way than before. - package.json had `test: node --test`, and has `test: node --test --test-name-pattern= [2J.` now. How they end as they were started before is not known. Check that no test you count on is left out.",
+    );
+    // The same run, as it would be told where nobody knows what was altered and a count says that some are left out, or are not felt.
+    const told = async (start: string): Promise<string> => {
+      const instead = (async (...what: Parameters<typeof fetch>) => {
+        const answer = await fetch(...what);
+        const text = await answer.text();
+        return new Response(text.replace(/"start":\{"altered":\[.*?\]\}/g, `"start":${start}`), { status: answer.status, headers: answer.headers });
+      }) as typeof fetch;
+      await new Terminal(new Client(app.url, { fetch: instead }), me.io).command("run", []);
+      return me.take().replace(/\s+/g, " ");
+    };
+    expect(await told('{"altered":[],"still":{"had":3,"runs":1}}')).toContain(
+      "Not all of your tests count with this work. Of the 3 tests you had, one is still run. The harness knows of nothing that was altered for that. Check that no test you count on is left out.",
+    );
+    expect(await told('{"altered":[{"path":"a.js","said":"is new"}],"before":"passed","still":{"had":1,"runs":1,"unfelt":"test/a.test.js"}}')).toContain(
+      "- a.js is new. The one test you had is still run, and one that fails does not count any more. The harness made one in test/a.test.js fail on purpose, and the test command passed all the same. Started as they were before, they pass as well.",
+    );
+  });
+
+  it("knows what finished work alters of it from the end of a run, and from no other place", () => {
+    const altered = [{ path: "package.json", said: "had `test: node --test`, and has `test: true` now" }];
+    const ended = (start?: object) => readRun([event({ type: "run.finished", status: "succeeded", ...(start === undefined ? {} : { start }) })]);
+    expect(ended({ altered, before: "failed" }).start).toEqual({ altered, before: "failed" });
+    expect(ended()).not.toHaveProperty("start");
+    // A run that goes on has not ended with anything yet.
+    expect(readRun([event({ type: "run.finished", status: "succeeded", start: { altered } }), event({ type: "run.resumed", by: "you", limits: {} })])).not.toHaveProperty("start");
   });
 
   it("says what the team cannot do before the tasks of a plan, and again when the plan is approved", async () => {

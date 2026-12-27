@@ -19,7 +19,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { AgentRunner, type ContextSection } from "../agent.js";
-import type { ChangeSet } from "../artifacts.js";
+import { nothingIn, type ChangeSet } from "../artifacts.js";
 import { BudgetTracker } from "../budget.js";
 import { CodeMap } from "../codemap.js";
 import { Desk } from "../desk.js";
@@ -209,7 +209,7 @@ export async function runSolo(options: SoloOptions): Promise<RunResult> {
         context,
         validate: (change: ChangeSet) => {
           const touched = [...change.files.map((file) => file.path), ...change.edits.map((edit) => edit.path), ...change.deletes];
-          const problems = touched.filter(protectedPath).map((path) => `${path} is not yours to change.`);
+          const problems = [...nothingIn(change), ...touched.filter(protectedPath).map((path) => `${path} is not yours to change.`)];
           if (change.taskId !== ONE_TASK) problems.push(`Use ${ONE_TASK} as the taskId.`);
           if (problems.length > 0) return problems;
           const resolved = resolveChange(change, base);

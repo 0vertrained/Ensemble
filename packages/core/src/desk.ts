@@ -9,7 +9,7 @@
  * A desk is thrown away. What a command writes on it goes with it: the only way a change reaches the project is
  * as a change set, through review.
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { FileWrite } from "./artifacts.js";
@@ -22,6 +22,8 @@ export interface DeskChange {
 }
 
 const nothing = (): void => undefined;
+/** Folders that builds put what they make in, beside those that are no part of a project's files, and what only a compiler writes. */
+const MADE = /(?:^|\/)(?:build|out|target|bin|obj|_build|__pycache__|\.[^/]+)\/|\.(?:class|pyc|o|beam)$/;
 
 /**
  * Keeps each copy of a project whole. Several may be made at once, and while one is, nothing is written to the
@@ -77,6 +79,28 @@ export class Desk {
   async put(change: DeskChange): Promise<void> {
     await this.workspace.remove(change.deletes ?? []);
     await this.workspace.write(change.files);
+  }
+
+  /**
+   * Take away what was made of these files, by what it is called and where it is: `dist/cart.test.js` of
+   * `test/cart.test.ts`, and `CartTest.class` of `CartTest.java`. What is part of the project's source stays.
+   */
+  async clearOutputsOf(paths: readonly string[]): Promise<void> {
+    const stems = paths.map((one) => path.basename(one).replace(/\.[^.]+$/, "")).filter((one) => one !== "");
+    if (stems.length === 0) return;
+    const root = path.join(this.dir, "project");
+    const source = new Set(await this.workspace.list(Infinity));
+    const walk = async (dir: string): Promise<void> => {
+      for (const entry of await readdir(path.join(root, dir), { withFileTypes: true })) {
+        const relative = dir === "" ? entry.name : `${dir}/${entry.name}`;
+        if (entry.isDirectory()) {
+          if (entry.name !== "node_modules" && entry.name !== ".git") await walk(relative);
+        } else if (stems.some((stem) => entry.name.startsWith(`${stem}.`) || entry.name.startsWith(`${stem}$`)) && (!source.has(relative) || MADE.test(relative))) {
+          await rm(path.join(root, relative), { force: true });
+        }
+      }
+    };
+    await walk("");
   }
 
   /** Run a command at the desk, shut in as every command of a run is. */

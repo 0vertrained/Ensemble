@@ -27,8 +27,9 @@ const ONE = { taskId: "T-0", summary: "Add slugify, with its test.", files: [{ p
 const SAID = { taskId: "T-0", summary: "Add slugify, with its test and a line on what a slug is.", edits: [{ path: "src/slug.mjs", find: "export const slugify", replace: "// A slug: lower case, and words joined by dashes.\nexport const slugify" }] };
 const ASKS = { verdict: "request_changes", findings: [{ severity: "major", file: "src/slug.mjs", comment: "Say what a slug is.", shows: "whoever reads the file finds no word on it" }] };
 
-async function events(script: Record<string, ScriptedReply[]>, config: TeamConfigInput): Promise<RunEvent[]> {
+async function events(script: Record<string, ScriptedReply[]>, config: TeamConfigInput, files: { path: string; content: string }[] = []): Promise<RunEvent[]> {
   const workspace = await Workspace.open(await mkdtemp(path.join(tmpdir(), "ensemble-small-")));
+  await workspace.write(files);
   const result = await runTeam({
     request: { title: "Add a slug helper", body: "slugify turns a title into a URL slug." },
     workspace,
@@ -53,6 +54,19 @@ export const remarkEvents = (): Promise<RunEvent[]> => {
   const right = { taskId: "T-0", summary: "Joined with dashes, as its test says now.", files: ONE.files.slice(1) };
   const doubt = { verdict: "request_changes", findings: [{ severity: "major", file: "src/slug.mjs", comment: "Nobody has checked a title with accents." }, { severity: "minor", comment: "I would call it toSlug." }] };
   return events({ "change_set:T-0": [wrong, right], "review:T-0": [approve, doubt] }, { team: "sized", trial: true, limits: { trialRounds: 0 } });
+};
+/**
+ * A job in a project that had a test, which the change breaks and has left out of `npm test`. Its author stands by it,
+ * and its reviewer lets it through twice, the second time having been asked whether that is what was asked for.
+ */
+export const startedAnewEvents = (): Promise<RunEvent[]> => {
+  const had = [
+    { path: "package.json", content: '{ "type": "module", "scripts": { "test": "node --test" } }\n' },
+    { path: "src/slug.mjs", content: "export const slugify = (text) => text;\n" },
+    { path: "test/old.test.mjs", content: 'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { slugify } from "../src/slug.mjs";\n\ntest("leaves a title as it is", () => {\n  assert.equal(slugify("Hello"), "Hello");\n});\n' },
+  ];
+  const cut = { ...ONE, edits: [{ path: "package.json", find: "node --test", replace: "node --test test/slug.test.mjs" }] };
+  return events({ "change_set:T-0": [cut, { ...ONE, summary: "Titles are lowercased now, as was asked for.", files: ONE.files.slice(0, 1) }], "review:T-0": [approve] }, { team: "sized", trial: true, testCommand: "npm test" }, had);
 };
 /** A job whose one agent sent a change that its reviewer turned down for as many rounds as there are, so that it went to the team. */
 export const handedOverEvents = (): Promise<RunEvent[]> => events({ ...TEAM, "change_set:T-0": [ONE, SAID], "review:T-0": [ASKS] }, { team: "sized", limits: { reviewRounds: 1 } });

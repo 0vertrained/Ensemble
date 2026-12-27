@@ -18,6 +18,7 @@ import type { ArtifactKind } from "./artifacts.js";
 import type { RoleId } from "./roles.js";
 import type { BudgetLimits, Spent } from "./budget.js";
 import type { EndCause, EventBody, ResumedLimits, RunEvent, RunStatus } from "./events.js";
+import type { TestCount } from "./test-count.js";
 import type { CommandResult } from "./workspace.js";
 
 export interface ResumeOptions {
@@ -198,7 +199,12 @@ export interface RecordedDecision {
 }
 
 /** A trial of a change as the log recorded it, and whether the change went back to its developer for it. */
-export type RecordedTrial = CommandResult & Pick<Extract<EventBody, { type: "trial.ran" }>, "before" | "asBefore" | "leftOut" | "unfinished" | "onlyOwn"> & { sentBack?: true };
+export type RecordedTrial = CommandResult & Pick<Extract<EventBody, { type: "trial.ran" }>, "before" | "asBefore" | "leftOut" | "unfinished" | "onlyOwn" | "start" | "oldStart" | "still" | "lost" | "startNeeded" | "stood"> & { sentBack?: true };
+
+type RecordedStart = Pick<Extract<EventBody, { type: "command.ran" }>, "start" | "oldStart" | "still" | "lost" | "startNeeded">;
+
+/** A run of the project's tests on what had landed, as the log recorded it. */
+export type RecordedTestRun = CommandResult & Pick<Extract<EventBody, { type: "command.ran" }>, "start" | "oldStart" | "still" | "lost" | "startNeeded" | "sinceTheRun">;
 
 /** A try of a changed test file on the project as it was, as the log recorded it. */
 export type RecordedUpdateTrial = CommandResult & Pick<Extract<EventBody, { type: "update.tried" }>, "along">;
@@ -209,8 +215,18 @@ const resultOf = (event: Extract<EventBody, { type: "trial.ran" | "update.tried"
   timedOut: event.timedOut,
   durationMs: event.durationMs,
   outputTail: event.outputTail,
+  ...(event.tests === undefined ? {} : { tests: event.tests }),
   sandbox: event.sandbox ?? "none",
   ...(event.stoppedFor === undefined ? {} : { stoppedFor: event.stoppedFor }),
+});
+
+/** What it says of tests that are started another way than before the run. */
+const startedOf = ({ start, oldStart, still, lost, startNeeded }: RecordedStart): RecordedStart => ({
+  ...(start === undefined ? {} : { start }),
+  ...(oldStart === undefined ? {} : { oldStart }),
+  ...(still === undefined ? {} : { still }),
+  ...(lost === undefined ? {} : { lost }),
+  ...(startNeeded === undefined ? {} : { startNeeded }),
 });
 
 const keyOf = (kind: string, subject: string | undefined): string => `${kind}\u0000${subject ?? ""}`;
@@ -293,6 +309,8 @@ export class Replay {
   first = false;
   /** Whether a review holds a change up only for what it shows, as this run began. */
   shown = false;
+  /** Whether it held the tests the project had to the way they were started. */
+  startHeld = false;
   /** Whether each review of a piece of work let it through, in the order they were taken. */
   private readonly reviews = new Map<string, boolean[]>();
   /** Whether that agent's turn ended with the job going to the team. */
@@ -303,10 +321,12 @@ export class Replay {
   designed = false;
   /** Whether the project's tests passed before the run had changed anything, where the log tells. */
   stood: boolean | undefined;
+  /** How many of them ran then, where the log tells. */
+  had: TestCount | undefined;
 
   private readonly artifacts = new Map<string, unknown[]>();
   private readonly decisions: RecordedDecision[] = [];
-  private readonly commands: CommandResult[] = [];
+  private readonly commands: RecordedTestRun[] = [];
   /** The trials the log holds for each task, oldest first: how each ended, and how the tests stood before it. */
   private readonly trials = new Map<string, RecordedTrial[]>();
   /** The same for each of the project's own test files that was changed: how it ended on the project as it was. */
@@ -334,6 +354,7 @@ export class Replay {
           break;
         case "trial.ran":
           if (!landed) this.stood ??= event.before === "passed";
+          this.had ??= event.stood;
           this.trials.set(event.taskId, [
             ...(this.trials.get(event.taskId) ?? []),
             {
@@ -343,6 +364,8 @@ export class Replay {
               ...(event.leftOut === undefined ? {} : { leftOut: event.leftOut }),
               ...(event.unfinished === undefined ? {} : { unfinished: event.unfinished }),
               ...(event.onlyOwn === undefined ? {} : { onlyOwn: event.onlyOwn }),
+              ...startedOf(event),
+              ...(event.stood === undefined ? {} : { stood: event.stood }),
             },
           ]);
           break;
@@ -355,8 +378,8 @@ export class Replay {
           break;
         }
         case "update.tried":
-          // A changed test is tried only where the project's tests passed to begin with.
-          this.stood ??= true;
+          // A changed test is tried only where the project's tests passed to begin with. How many there were the log does not say here, and a run that counts them has to know.
+          if (!this.startHeld) this.stood ??= true;
           this.updates.set(event.file, [...(this.updates.get(event.file) ?? []), { ...resultOf(event), ...(event.along === undefined ? {} : { along: event.along }) }]);
           break;
         case "task.assigned":
@@ -365,6 +388,7 @@ export class Replay {
         case "run.started":
           this.first = event.first === true;
           this.shown = event.shown === true;
+          this.startHeld = event.startHeld === true;
           break;
         case "team.sized":
           this.sized = event.size;
@@ -382,7 +406,7 @@ export class Replay {
           this.decisions.push({ approved: event.approved, by: event.by, ...(event.note === undefined ? {} : { note: event.note }), ...(event.via === undefined ? {} : { via: event.via }) });
           break;
         case "command.ran":
-          this.commands.push(resultOf(event));
+          this.commands.push({ ...resultOf(event), ...startedOf(event), ...(event.sinceTheRun === undefined ? {} : { sinceTheRun: event.sinceTheRun }) });
           break;
         case "operator.paused":
           this.paused.add(event.agent);
@@ -445,7 +469,7 @@ export class Replay {
   }
 
   /** The next test run the log holds. */
-  command(): CommandResult | undefined {
+  command(): RecordedTestRun | undefined {
     return this.commands.shift();
   }
 

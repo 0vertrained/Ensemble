@@ -25,8 +25,9 @@ export type RoleId =
  * roles get it.
  */
 /**
- * `commands.run` is the say-so to run a command at a desk: a copy of the project, shut in the sandbox. It is the
- * developer's alone. QA is kept from the implementation, and a command could read it.
+ * `commands.run` is the say-so to run a command at a desk: a copy of the project, shut in the sandbox. A developer
+ * has it to try its own change, and the reviewer to try the change it reads before it says what is wrong with it. QA
+ * is kept from the implementation, and a command could read it.
  */
 export type Capability = "repo.read" | "wiki.read" | "outside.use" | "workspace.write" | "tests.write" | "github.write" | "commands.run";
 
@@ -109,7 +110,7 @@ export const ROLES: Record<RoleId, Role> = {
       "and contracts. When you request changes, each finding must say what is wrong, what shows it, and what " +
       "would make it right.",
     produces: ["review"],
-    capabilities: ["repo.read"],
+    capabilities: ["repo.read", "commands.run"],
     tier: "strong",
   },
   qa: {

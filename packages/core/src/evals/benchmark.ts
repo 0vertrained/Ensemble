@@ -30,7 +30,7 @@ import path from "node:path";
 import { z } from "zod";
 import { unifiedDiff } from "../diff.js";
 import { ABLATABLE_ROLES, resolveConfig, runTeam, type AblatableRole, type RunResult, type TeamConfigInput } from "../engine.js";
-import { MemoryEventStore, type EventStore, type RunEvent, type RunStatus } from "../events.js";
+import { MemoryEventStore, type EventStore, type RunEvent, type RunStatus, type StartedNow } from "../events.js";
 import { isTestPath } from "../project.js";
 import { projectRun } from "../projection.js";
 import { inSession, type ModelProvider } from "../provider.js";
@@ -38,6 +38,7 @@ import { endCause } from "../resume.js";
 import { machineOf, readWorkspace, type Reading } from "../reading.js";
 import type { RoleInstructions } from "../roles.js";
 import type { Sandbox } from "../sandbox.js";
+import { stillSaid } from "../test-count.js";
 import { isIgnoredPath, Workspace } from "../workspace.js";
 import { HarnessMissing, runOutside, type OutsideHarness } from "./outside.js";
 import { runSolo } from "./solo.js";
@@ -187,7 +188,7 @@ export interface BenchmarkTaskResult {
   testRuns: number;
   /** Times the harness tried a change at a desk before review, and how many of those the change failed. */
   trials: { made: number; failed: number };
-  /** Commands the developers ran at their desks. */
+  /** Commands agents ran at their desks: developers, and the reviewer of what they changed. */
   commands: number;
   durationSec: number;
   models: string[];
@@ -196,10 +197,12 @@ export interface BenchmarkTaskResult {
   size?: "one" | "small" | "whole";
   /** How many things the reviewer made more of than a minor point and did not hold the work up for. Absent where there were none. */
   remarks?: number;
+  /** What the work altered of how the project's tests are started, and how they end started as before. Absent where nothing was. */
+  start?: StartedNow;
 }
 
 export interface BenchmarkSummary {
-  /** Trials made over all tasks, how many of them a change failed, and the commands developers ran. */
+  /** Trials made over all tasks, how many of them a change failed, and the commands agents ran at their desks. */
   trials: number;
   trialsFailed: number;
   commands: number;
@@ -229,7 +232,7 @@ export interface BenchmarkSummary {
 export interface BenchmarkReport {
   startedAt: string;
   models: { strong: string; fast: string; roles: Record<string, string> };
-  /** Whether changes were tried at a desk before review, and whether developers could run commands there. */
+  /** Whether changes were tried at a desk before review, and whether developers and their reviewer could run commands at one. */
   desks: { trial: boolean; commands: boolean };
   /** Who did the tasks, in the order they were given each one. */
   crews: Crew[];
@@ -649,6 +652,7 @@ async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: Be
     filesChanged: changed,
     ...(sized?.type === "team.sized" ? { size: sized.size } : {}),
     ...(finished?.type === "run.finished" && finished.remarks !== undefined ? { remarks: finished.remarks } : {}),
+    ...(finished?.type === "run.finished" && finished.start !== undefined ? { start: finished.start } : {}),
   };
   return { result, diff };
 }
@@ -786,7 +790,7 @@ function taskLine(runs: readonly BenchmarkTaskResult[]): { verdict: string; rest
     const passed = first.checks.filter((c) => c.passed).length;
     return {
       verdict: first.solved ? "SOLVED" : first.overclaimed ? "WRONG " : "FAILED",
-      rest: `${passed}/${first.checks.length} checks, run ${first.status}, ${first.modelCalls} calls, ${first.tokens} tokens, ${rework(first)} ${reworkWords}${first.size === undefined ? "" : `, by ${DID_IT[first.size]}`}${first.remarks === undefined ? "" : `, ${first.remarks} remark(s) of the reviewer's left to judge`}`,
+      rest: `${passed}/${first.checks.length} checks, run ${first.status}, ${first.modelCalls} calls, ${first.tokens} tokens, ${rework(first)} ${reworkWords}${first.size === undefined ? "" : `, by ${DID_IT[first.size]}`}${first.remarks === undefined ? "" : `, ${first.remarks} remark(s) of the reviewer's left to judge`}${first.start === undefined ? "" : `, with the project's tests started another way${first.start.before === "failed" ? " and failing the old way" : ""}${first.start.still === undefined ? "" : `. ${stillSaid(first.start.still, "the project had").slice(0, -1)}`}`}`,
       failed: first.checks.filter((c) => !c.passed).map((c) => c.name),
     };
   }
@@ -834,8 +838,8 @@ export function summarizeBenchmark(report: BenchmarkReport): string {
     // The same benchmark with desks off is the comparison that says what they bought.
     report.desks.trial || report.desks.commands
       ? `Desks     ${report.desks.trial ? `${summary.trials} change(s) tried before review, ${summary.trialsFailed} of them failing the project's tests` : "no trials"}; ` +
-        `${report.desks.commands ? `${summary.commands} command(s) run by developers` : "no commands for developers"}`
-      : `Desks     off: no change was tried before review, and developers ran no commands`;
+        `${report.desks.commands ? `${summary.commands} command(s) run by agents` : "no commands for agents"}`
+      : `Desks     off: no change was tried before review, and agents ran no commands`;
   // A name that stands for others, as a route of Switchyard's does, says nothing of who did the work.
   const asked = new Set([report.models.strong, report.models.fast, ...Object.values(report.models.roles)]);
   const answered = [...new Set(report.tasks.flatMap((task) => task.models))].filter((model) => !asked.has(model)).sort();

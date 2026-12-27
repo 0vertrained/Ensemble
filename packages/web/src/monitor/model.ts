@@ -9,7 +9,7 @@
  * seats. A role this run has no use for keeps its seat, unlit.
  */
 import type { RunEvent } from "@ensemble/core";
-import { ONE_TASK, PROJECT_TESTS } from "../model/document.js";
+import { ONE_TASK, PROJECT_TESTS, testsPassed } from "../model/document.js";
 
 export type AgentState = "work" | "wait" | "gate" | "done" | "paused";
 export type StageLight = "ghost" | "lit" | "alarm";
@@ -121,7 +121,7 @@ const KIND: Record<string, { short: string; doing: string }> = {
   release_note: { short: "release", doing: "Writing the release note." },
 };
 
-const TOOL: Record<string, string> = { read_file: "read", search: "grep", list_dir: "ls", list_files: "ls", outline: "map", find_symbol: "def?", find_code: "code?", find_tests: "shown", wiki_search: "wiki?", wiki_read: "wiki", web_search: "web?", web_read: "web", mcp: "tool" };
+const TOOL: Record<string, string> = { read_file: "read", search: "grep", list_dir: "ls", list_files: "ls", outline: "map", find_symbol: "def?", find_code: "code?", find_tests: "shown", wiki_search: "wiki?", wiki_read: "wiki", web_search: "web?", web_read: "web", mcp: "tool", run: "ran" };
 
 /** The seat an agent sits in. Developers beyond the second share the two developer seats in turn. */
 export function seatOf(agent: string): string {
@@ -360,7 +360,10 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
         say("qa", `$ try ${event.file.slice(event.file.lastIndexOf("/") + 1)} on old code`, event.timedOut || event.exitCode === null ? "[fail] came to no answer" : event.exitCode === 0 ? "[fail] passes there as well" : "[ok] fails there, as it should");
         break;
       case "command.ran":
-        say("qa", `$ ${event.command}`, `${event.exitCode === 0 ? "[ok]" : "[fail]"} exit ${event.timedOut ? "timeout" : (event.exitCode ?? "none")} in ${Math.round(event.durationMs / 1000)}s`);
+        say("qa", `$ ${event.command}`, `${event.exitCode === 0 && !event.timedOut ? "[ok]" : "[fail]"} exit ${event.timedOut ? "timeout" : (event.exitCode ?? "none")} in ${Math.round(event.durationMs / 1000)}s`);
+        // The tests the project had, held to the way they were started before the work. Kept short, as every line here is.
+        if (event.oldStart !== undefined) say("qa", event.startNeeded === true ? "[ok] needs the new way to start" : `${testsPassed(event.oldStart) ? "[ok]" : "[fail]"} and as started before`);
+        if (event.lost === true) say("qa", "[fail] not all of yours count");
         break;
       case "approval.requested":
         gateOpen = true;

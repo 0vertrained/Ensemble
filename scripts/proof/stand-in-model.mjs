@@ -142,6 +142,46 @@ export const wrongTest = {
   review: () => json({ verdict: "request_changes", findings: [{ severity: "major", file: "src/cli.js", comment: "Whether the help text names the command as well was not looked at." }] }),
 };
 
+/**
+ * One agent that breaks a command the project has, and cuts `npm test` down to its own test, so that nothing says so.
+ * Told that the tests the project had fail once they are started as they were, it puts the command right. It still has
+ * some of them left out, which pass as well. Told of that, it leaves its change as it is and says why, its reviewer says
+ * twice that it is right, and what is left out is for the owner to know.
+ */
+const ITS_OWN_ONLY = "node --test test/about.test.js";
+export const cutsTheTests = {
+  one: (prompt) => {
+    if (prompt.includes("and ran the others once more on another copy: they fail")) {
+      return json({
+        taskId: "T-0",
+        summary: "`about` prints one line that names the app, and `list` shows every task as before.",
+        edits: [
+          { path: "src/cli.js", find: "return formatList([]);", replace: "return formatList(store.all());" },
+          { path: "package.json", find: ITS_OWN_ONLY, replace: `${ITS_OWN_ONLY} test/cli.test.js` },
+        ],
+      });
+    }
+    if (prompt.includes("and ran the others once more on another copy: they pass that way as well")) return json({ taskId: "T-0", summary: "`npm test` leaves the store's own tests out, since they are run elsewhere." });
+    if (!prompt.includes("return formatList(store.all());")) return one(prompt);
+    const reply = JSON.parse(one(prompt));
+    const edits = reply.edits.map((edit) => ({ ...edit, replace: edit.replace.replace("formatList(store.all())", "formatList([])") }));
+    return json({ ...reply, edits: [...edits, { path: "package.json", find: "node --test", replace: ITS_OWN_ONLY }] });
+  },
+};
+
+/**
+ * A reviewer that says something of a change that is not so, and has not tried it. Asked to, it runs the command at its
+ * desk, reads what comes out, and lets the change through.
+ */
+export const takesItBack = {
+  review: (prompt) =>
+    prompt.includes("TaskList keeps a list of tasks.\n[exit code 0")
+      ? json({ verdict: "approve", findings: [] })
+      : prompt.includes("ran nothing at your desk")
+        ? json({ use_tools: [{ tool: "run", command: "node --input-type=module -e \"import { run } from './src/cli.js'; console.log(run(['about']))\"" }] })
+        : json({ verdict: "request_changes", findings: [{ severity: "blocker", file: "src/cli.js", about: "code", comment: "`about` prints an empty line.", shows: "`about` gives nothing, and it should give the app's name" }] }),
+};
+
 /** A test file for `about`, which holds the line to what `holds` says of it. */
 const tests = (name, holds) => ({
   files: [

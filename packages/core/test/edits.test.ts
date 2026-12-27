@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChangeSet, resolveChange } from "../src/index.js";
+import { ChangeSet, nothingIn, resolveChange } from "../src/index.js";
 
 const FILE = `function area(w, h) {
   return w * h;
@@ -121,8 +121,9 @@ describe("targeted edits", () => {
     expect(kept.ok && kept.change.files[0]?.content).toBe("still none");
   });
 
-  it("needs a change set to change something", () => {
-    expect(ChangeSet.safeParse({ taskId: "T-1", summary: "s" }).success).toBe(false);
+  it("needs a change set to change something, unless it leaves an earlier one as it is", () => {
+    expect(nothingIn(change({}))).toEqual(["a change needs at least one file, one edit or one file to remove"]);
+    for (const some of [{ files: [{ path: "a", content: "" }] }, { edits: [{ path: "a", find: "b", replace: "" }] }, { deletes: ["a"] }]) expect(nothingIn(change(some))).toEqual([]);
     expect(ChangeSet.safeParse({ taskId: "T-1", summary: "s", edits: [{ path: "a", find: "", replace: "b" }] }).success).toBe(false);
   });
 });

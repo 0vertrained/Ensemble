@@ -9,6 +9,7 @@ import { CART_TEST, DISCOUNT_TESTS } from "./shop.js";
 const isTest = (path: string): boolean => path.startsWith("test/");
 const review = (verdict: "approve" | "request_changes", ...findings: object[]): Review => Review.parse({ verdict, findings });
 const no = (...findings: object[]): Review => review("request_changes", ...findings);
+const yes = (...findings: object[]): Review => review("approve", ...findings);
 const held = (one: Review, rule: ReviewRule): string[] => holding(one, rule, isTest).map((finding) => finding.comment);
 const asks = (one: Review, rule: ReviewRule): string[] => questionsFor(one, rule, isTest);
 
@@ -135,6 +136,57 @@ describe("what a reviewer is asked before its review is taken", () => {
     expect(asks(no({ ...code, shows: "nothing its author looked up says so: it is unverified" }), rule)[0]).toContain("A fact that nobody looked up is found out by that alone.");
     // One that is found out holds the change up by itself.
     expect(asks(no({ ...code, shows: "so this is unverified" }, code), rule)).toEqual([]);
+  });
+});
+
+describe("what a reviewer is asked that has a desk and tried nothing at it", () => {
+  const desk = (ran: boolean, pass = true) => ({ ran: () => ran, pass });
+  const TRY = "You hold this change up for what its code does, and ran nothing at your desk, which has the change on it.";
+
+  it("is to try what it says of the code, and it is told that the tests pass where they do", () => {
+    const [asked, ...more] = asks(no(code, cover), { shown: true, tests, desk: desk(false) });
+    expect(asked).toContain(`${TRY} The harness ran the project's tests with the change, and they pass. Try it before you say it: run the input you give in \`shows\` there`);
+    expect(more).toEqual([]);
+    expect(asks(no(code), { shown: true, tests, desk: desk(false, false) })[0]).toContain(`${TRY} Try it before you say it`);
+    // Not whether it has found it out as well: trying it is how to.
+    expect(asks(no({ ...code, shows: "so this is unverified" }), { shown: true, tests, desk: desk(false) })).toEqual([expect.stringContaining(TRY)]);
+    // The same in the last round, and where only the change's own tests fail and somebody has to say which is wrong.
+    expect(asks(no(code, cover), { shown: true, last: true, tests, desk: desk(false) })).toEqual([expect.stringContaining(TRY)]);
+    expect(asks(no(code), { shown: true, broken: true, tests, desk: desk(false, false) })).toEqual([expect.stringContaining(TRY)]);
+  });
+
+  it("is nothing where it ran something, has no desk, or says nothing of the code that would hold the change up", () => {
+    expect(asks(no(code), { shown: true, tests, desk: desk(true) })).toEqual([]);
+    expect(asks(no(code), { shown: true, tests })).toEqual([]);
+    expect(asks(no(cover), { shown: true, tests, desk: desk(false) })).toEqual([]);
+    expect(asks(no(old), { shown: true, tests, desk: desk(false) })).toEqual([]);
+    expect(asks(no({ ...small, about: "code" }), { shown: true, broken: true, tests, desk: desk(false) })).toEqual([]);
+    // A minor point of the code beside what does hold it up, though all that is found of a change that breaks tests does.
+    expect(asks(no(cover, { ...small, about: "code" }), { shown: true, broken: true, tests, desk: desk(false) })).toEqual([]);
+    expect(asks(no(code), { shown: false, desk: desk(false) })).toEqual([]);
+    // One that shows nothing is asked for that, and told where it can find out.
+    expect(asks(no(doubt), { shown: true, tests, desk: desk(false) })).toEqual([expect.stringMatching(/^You ask for changes and show nothing\..* You have a desk with the change on it: run it there and see\. Where you cannot say it/)]);
+    expect(asks(no(doubt), { shown: true, tests, desk: desk(true) })[0]).not.toContain("You have a desk");
+  });
+});
+
+describe("what a reviewer is asked of a change with which the project's tests pass only as it has them started", () => {
+  const ONLY = "With this change the tests the project had fail once they are started as they were before the work";
+  const rule: ReviewRule = { shown: true, broken: true, tests, oldStartFails: true };
+
+  it("is whether that was asked for, where it would let the change through", () => {
+    expect(asks(yes(), rule)).toEqual([expect.stringContaining(ONLY)]);
+    expect(asks(yes(small), rule)).toEqual([expect.stringContaining(ONLY)]);
+    expect(asks(yes(), rule)[0]).toContain("That is right only where what was asked for calls for it: it cannot be done with the tests started as before, or it changes what fails. If so, send your review again as it is. If not, ask for changes, with `old_tests` in `about`");
+    // One that lets it through with something serious to say is asked about both at once: it is asked only once.
+    expect(asks(yes(doubt), rule)).toEqual([expect.stringContaining(ONLY), expect.stringMatching(/^You approve this change with a finding above minor/)]);
+  });
+
+  it("is nothing of the kind where it holds the change up, where they pass as before, or in a run that began before this", () => {
+    expect(asks(no(old), rule)).toEqual([]);
+    expect(asks(no(small), rule)).toEqual([]);
+    expect(asks(yes(), { ...rule, broken: false, oldStartFails: false })).toEqual([]);
+    expect(asks(yes(), { ...rule, shown: false })).toEqual([]);
   });
 });
 
