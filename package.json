@@ -1,6 +1,7 @@
 {
   "name": "ensemble",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "workspaces": [
     "packages/*"

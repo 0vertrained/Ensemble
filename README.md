@@ -81,3 +81,5 @@ A job is too much for one agent when it says so, when its change passes 200 line
 - **Use it:** [Installing it](docs/install.md) · [The app](docs/app.md) · [In a terminal](docs/terminal.md) · [On the command line](docs/command-line.md) · [On a private server](deploy/README.md)
 - **See how it is built:** [How it works, rule by rule](docs/how-it-works.md) · [Isolation](docs/isolation.md) · [The code, file by file](docs/code.md)
 - **Judge it:** [The benchmark](docs/benchmark.md) · [Results](docs/results.md) · [Known limits](docs/limits.md) · [Roadmap](docs/roadmap.md)
+
+Ensemble is under the [MIT License](LICENSE).
