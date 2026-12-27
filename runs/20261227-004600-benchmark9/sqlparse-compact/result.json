@@ -1,0 +1,45 @@
+{
+  "id": "sqlparse-compact",
+  "crew": "team",
+  "kind": "feature",
+  "title": "An option for more compact reindented output",
+  "source": {
+    "repo": "andialbrecht/sqlparse",
+    "link": "https://github.com/andialbrecht/sqlparse/issues/783"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "compact keeps a CASE expression on one line, and leaves other output alone",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 3,
+  "tokens": 34717,
+  "lookups": 4,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 1,
+  "durationSec": 46,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "sqlparse/cli.py",
+    "sqlparse/filters/reindent.py",
+    "sqlparse/formatter.py"
+  ],
+  "size": "one",
+  "round": 1
+}

@@ -1,0 +1,14 @@
+### markdown/extensions/toc.py
+@@ -407,7 +407,11 @@
+                     el.attrib["id"] = unique(self.slugify(html.unescape(name), self.sep), used_ids, id_counters)
+ 
+                 data_toc_label = ''
+-                if 'data-toc-label' in el.attrib:
++                if 'data-toc-label' in el.attrib and el.attrib['data-toc-label'] is None:
++                    # A valueless label, as `attr_list` writes `{: data-toc-label }`, is no label:
++                    # the heading's own text is its name. The attribute is removed all the same.
++                    del el.attrib['data-toc-label']
++                elif 'data-toc-label' in el.attrib:
+                     data_toc_label = run_postprocessors(unescape(el.attrib['data-toc-label']), self.md)
+                     # Overwrite name with sanitized value of `data-toc-label`.
+                     name = escape_cdata(strip_tags(data_toc_label))

@@ -1,0 +1,43 @@
+{
+  "id": "yaml-empty-value-newlines",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "A blank line after an empty map value is doubled",
+  "source": {
+    "repo": "eemeli/yaml",
+    "link": "https://github.com/eemeli/yaml/pull/642"
+  },
+  "status": "escalated",
+  "reason": "T-1 was still not approved after 2 rework round(s)",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A key with an empty value keeps a single blank line after it",
+      "passed": false,
+      "output": "d values\n    ○ skipped undefined\n    ○ skipped [1, undefined, 2]\n    ○ skipped { a: 'A', b: undefined, c: 'C' }\n    ○ skipped { a: 'A', b: null, c: 'C' }\n    ○ skipped { a: 'A', b: Scalar(undefined), c: 'C' }\n    ○ skipped Map { 'a' => 'A', 'b' => undefined, 'c' => 'C' }\n    keepUndefined: true\n      ○ skipped undefined\n      ○ skipped { a: 'A', b: undefined, c: 'C' }\n  replacer\n    ○ skipped empty array\n    ○ skipped Object, array of string\n    ○ skipped Map, array of string\n    ○ skipped Object, array of number\n    ○ skipped Map, array of number\n    ○ skipped function as logger\n    ○ skipped function as filter of Object entries\n    ○ skipped function as filter of Map entries\n    ○ skipped function as transformer\n    ○ skipped createNode, !!set\n    ○ skipped createNode, !!omap\n  YAML.stringify options as scalar\n    ○ skipped number\n    ○ skipped string\n  YAML.stringify on ast Document\n    ○ skipped null document\n    ○ skipped Document with comments\n  flow collection padding\n    ○ skipped default\n    ○ skipped default\n\n  ● maps › No extra whitespace for empty values › Single newline after key with empty value\n\n    expect(received).toBe(expected) // Object.is equality\n\n    - Expected  - 0\n    + Received  + 2\n\n      map:\n        item:\n\n    +\n      anothermap:\n        anotheritem:\n\n\n    +\n\n    \u001b[0m \u001b[90m 410 |\u001b[39m \u001b[32m      `\u001b[39m\n     \u001b[90m 411 |\u001b[39m       \u001b[36mconst\u001b[39m doc \u001b[33m=\u001b[39m \u001b[33mYAML\u001b[39m\u001b[33m.\u001b[39mparseDocument(src)\n    \u001b[31m\u001b[1m>\u001b[22m\u001b[39m\u001b[90m 412 |\u001b[39m       expect(\u001b[33mString\u001b[39m(doc))\u001b[33m.\u001b[39mtoBe(src)\n     \u001b[90m     |\u001b[39m                           \u001b[31m\u001b[1m^\u001b[22m\u001b[39m\n     \u001b[90m 413 |\u001b[39m     })\n     \u001b[90m 414 |\u001b[39m   })\n     \u001b[90m 415 |\u001b[39m\u001b[0m\n\n      at Object.toBe (tests/doc/stringify.ts:412:27)\n\nTest Suites: 1 failed, 1 total\nTests:       1 failed, 216 skipped, 217 total\nSnapshots:   0 total\nTime:        1.544 s\nRan all test suites matching /tests\\/doc\\/stringify.ts/i with tests matching \"Single newline after key with empty value\".\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 30,
+  "tokens": 807257,
+  "lookups": 35,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 4,
+  "testRuns": 0,
+  "trials": {
+    "made": 6,
+    "failed": 3
+  },
+  "commands": 10,
+  "durationSec": 487,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [],
+  "size": "small",
+  "round": 1
+}

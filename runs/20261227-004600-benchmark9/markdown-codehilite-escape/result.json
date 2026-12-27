@@ -1,0 +1,43 @@
+{
+  "id": "markdown-codehilite-escape",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "codehilite writes the language name into HTML unescaped",
+  "source": {
+    "repo": "Python-Markdown/markdown",
+    "link": "https://github.com/Python-Markdown/markdown/commit/3d70cfccdc0b54c0783edd5e7d168c5d8bfc0b1e"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "The language name is escaped in the class attribute",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 7,
+  "tokens": 58909,
+  "lookups": 10,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 42,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "markdown/extensions/codehilite.py"
+  ],
+  "size": "one",
+  "round": 1
+}

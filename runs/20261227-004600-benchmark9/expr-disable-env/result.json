@@ -1,0 +1,45 @@
+{
+  "id": "expr-disable-env",
+  "crew": "team",
+  "kind": "feature",
+  "title": "Let DisableBuiltin hide the $env variable",
+  "source": {
+    "repo": "expr-lang/expr",
+    "link": "https://github.com/expr-lang/expr/pull/949"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "DisableBuiltin hides $env, and $env works without it",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 9,
+  "tokens": 156962,
+  "lookups": 25,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 3,
+  "durationSec": 206,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "checker/checker.go",
+    "compiler/compiler.go",
+    "expr.go"
+  ],
+  "size": "one",
+  "round": 1
+}

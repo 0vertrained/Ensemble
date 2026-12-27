@@ -1,0 +1,12 @@
+### parser/parser.go
+@@ -1138,7 +1138,9 @@
+ 	seqCol := seqTk.Column()
+ 	seqLine := seqTk.Line()
+ 
+-	if tk.Column() == seqCol && tk.Type() == token.SequenceEntryType {
++	// A token at the dash's column that is not a dash on a later line belongs to
++	// the enclosing mapping, so the sequence item is null.
++	if tk.Column() == seqCol {
+ 		// in this case,
+ 		// ----
+ 		// - <value does not defined>

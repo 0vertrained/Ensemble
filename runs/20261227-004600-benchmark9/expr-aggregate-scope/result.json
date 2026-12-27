@@ -1,0 +1,43 @@
+{
+  "id": "expr-aggregate-scope",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "reduce and sortBy evaluate their third argument in the wrong scope",
+  "source": {
+    "repo": "expr-lang/expr",
+    "link": "https://github.com/expr-lang/expr/pull/1002"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "The third argument of reduce and sortBy is evaluated in the enclosing scope, in order",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 11,
+  "tokens": 245942,
+  "lookups": 24,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 301,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "compiler/compiler.go"
+  ],
+  "size": "one",
+  "round": 1
+}

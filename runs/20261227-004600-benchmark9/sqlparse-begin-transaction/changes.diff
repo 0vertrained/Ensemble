@@ -1,0 +1,45 @@
+### sqlparse/engine/statement_splitter.py
+@@ -7,7 +7,14 @@
+ 
+ from sqlparse import sql, tokens as T
+ 
++# Words that, after BEGIN or END, make the statement a transaction statement
++# rather than a BEGIN ... END block.
++TRANSACTION_WORDS = frozenset({
++    'TRANSACTION', 'WORK', 'TRAN', 'DISTRIBUTED', 'DEFERRED', 'IMMEDIATE',
++    'EXCLUSIVE',
++})
+ 
++
+ class StatementSplitter:
+     """Filter that split stream at individual statements"""
+ 
+@@ -22,6 +29,8 @@
+         self._begin_depth = 0
+         self._seen_begin = False
+ 
++        # State before a BEGIN or END that may turn out to be a transaction
++        self._undo = None
+         self.consume_ws = False
+         self.tokens = []
+         self.level = 0
+@@ -96,6 +105,19 @@
+ 
+                 # Reset filter and prepare to process next statement
+                 self._reset()
++
++            # A BEGIN or END taken as a block keyword is undone if the next
++            # word is a transaction word, as in BEGIN TRANSACTION or END WORK.
++            # Whitespace and comments are skipped when looking for that word.
++            if self._undo is not None and not (
++                    ttype in T.Whitespace or ttype in T.Comment):
++                if value.upper() in TRANSACTION_WORDS:
++                    self._begin_depth, self.level, self._in_case = self._undo
++                self._undo = None
++            if ttype in T.Keyword and (
++                    value.upper() == 'BEGIN'
++                    or (value.upper() == 'END' and not self._in_case)):
++                self._undo = (self._begin_depth, self.level, self._in_case)
+ 
+             # Change current split level (increase, decrease or remain equal)
+             self.level += self._change_splitlevel(ttype, value)

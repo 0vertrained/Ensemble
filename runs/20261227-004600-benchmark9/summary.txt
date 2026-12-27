@@ -1,0 +1,27 @@
+Models    strong=switchyard/ensemble fast=switchyard/ensemble
+Answered  by switchyard/anthropic/claude-haiku-5-5
+Solved    14 of 16 tasks (every hidden check passed)
+Checks    30 of 32 passed
+Reported  the team called 14 of 16 runs a success; 0 of those failed a hidden check
+Cost      161 model calls, 3340263 tokens
+Jobs      14 done by one agent and a reviewer, 2 by one developer of the team and a reviewer
+Desks     32 change(s) tried before review, 13 of them failing the project's tests; 41 command(s) run by developers
+
+  SOLVED  expr-aggregate-scope: 2/2 checks, run succeeded, 11 calls, 245942 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  expr-disable-env: 2/2 checks, run succeeded, 9 calls, 156962 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  expr-groupby-noncomparable: 2/2 checks, run succeeded, 8 calls, 82856 tokens, 2 rework round(s), by one agent and a reviewer
+  SOLVED  goyaml-empty-sequence-item: 2/2 checks, run succeeded, 5 calls, 47052 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  goyaml-omitzero-unexported: 2/2 checks, run succeeded, 5 calls, 34440 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  markdown-abbr-empty: 2/2 checks, run succeeded, 4 calls, 28765 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  markdown-codehilite-escape: 2/2 checks, run succeeded, 7 calls, 58909 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  markdown-toc-bare-label: 2/2 checks, run succeeded, 3 calls, 19349 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-begin-transaction: 2/2 checks, run succeeded, 4 calls, 73002 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-compact: 2/2 checks, run succeeded, 3 calls, 34717 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-dotted-names: 2/2 checks, run succeeded, 7 calls, 91787 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-escape-backslashes: 2/2 checks, run succeeded, 5 calls, 47966 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  ufo-base-prefix: 2/2 checks, run succeeded, 7 calls, 64071 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  ufo-leading-slashes: 2/2 checks, run succeeded, 6 calls, 42274 tokens, 1 rework round(s), by one agent and a reviewer
+  FAILED  yaml-empty-value-newlines: 1/2 checks, run escalated, 30 calls, 807257 tokens, 4 rework round(s), by one developer of the team and a reviewer
+            failed: A key with an empty value keeps a single blank line after it
+  FAILED  yaml-flow-key-blank-line: 1/2 checks, run escalated, 47 calls, 1504914 tokens, 6 rework round(s), by one developer of the team and a reviewer
+            failed: A flow collection key is read after a blank line, a comment or an empty explicit key

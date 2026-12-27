@@ -1,0 +1,23 @@
+### sqlparse/filters/output.py
+@@ -63,8 +63,8 @@
+                 continue
+ 
+             # Token has escape chars
+-            elif "'" in token.value:
+-                token.value = token.value.replace("'", "\\'")
++            elif '\\' in token.value or "'" in token.value:
++                token.value = token.value.replace('\\', '\\\\').replace("'", "\\'")
+ 
+             # Put the token
+             yield sql.Token(T.Text, token.value)
+@@ -112,8 +112,8 @@
+                 continue
+ 
+             # Token has escape chars
+-            elif '"' in token.value:
+-                token.value = token.value.replace('"', '\\"')
++            elif '\\' in token.value or '"' in token.value:
++                token.value = token.value.replace('\\', '\\\\').replace('"', '\\"')
+ 
+             # Put the token
+             yield sql.Token(T.Text, token.value)

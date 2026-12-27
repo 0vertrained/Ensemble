@@ -1,0 +1,43 @@
+{
+  "id": "sqlparse-dotted-names",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "The real name of a name with more than two dotted parts is wrong",
+  "source": {
+    "repo": "andialbrecht/sqlparse",
+    "link": "https://github.com/andialbrecht/sqlparse/issues/332"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "The real name of a long dotted name is its last part",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 7,
+  "tokens": 91787,
+  "lookups": 12,
+  "rejectedArtifacts": 1,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 1,
+  "durationSec": 85,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "sqlparse/sql.py"
+  ],
+  "size": "one",
+  "round": 1
+}

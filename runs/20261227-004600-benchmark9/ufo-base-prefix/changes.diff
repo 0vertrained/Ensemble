@@ -1,0 +1,40 @@
+### src/utils.ts
+@@ -292,7 +292,7 @@
+     return input;
+   }
+   const _base = withoutTrailingSlash(base);
+-  if (input.startsWith(_base)) {
++  if (isPathUnderBase(input, _base)) {
+     return input;
+   }
+   return joinURL(_base, input);
+@@ -316,11 +316,28 @@
+     return input;
+   }
+   const _base = withoutTrailingSlash(base);
+-  if (!input.startsWith(_base)) {
++  if (!isPathUnderBase(input, _base)) {
+     return input;
+   }
+   const trimmed = input.slice(_base.length);
+   return trimmed[0] === "/" ? trimmed : "/" + trimmed;
++}
++
++/**
++ * Checks whether a path is under a base (given without its trailing slash).
++ *
++ * The base must be followed by nothing, a `/` or a `?`, so `/admin-dashboard`
++ * is not under `/admin`. The root base `/` contains every path that starts with `/`.
++ */
++function isPathUnderBase(input: string, _base: string): boolean {
++  if (!input.startsWith(_base)) {
++    return false;
++  }
++  if (_base === "/") {
++    return true;
++  }
++  const next = input[_base.length];
++  return next === undefined || next === "/" || next === "?";
+ }
+ 
+ /**
