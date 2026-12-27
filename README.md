@@ -2,6 +2,15 @@
 
 A software team made of AI agents, run by an orchestrator you can read.
 
+<p><a href="https://0vertrained.github.io/ensemble/#run-recorded-3">
+  <picture>
+    <source media="(max-width: 543px) and (prefers-color-scheme: light)" srcset="docs/img/phone-day.png">
+    <source media="(max-width: 543px)" srcset="docs/img/phone-night.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/img/app-day.png">
+    <img src="docs/img/app-night.png" width="100%" alt="The app, drawn like the display of an old handheld game. Ten robots sit at their desks, and the tech lead waves under the words 1 NEEDS YOU. Its plan waits, with two keys: Approve and Send back.">
+  </picture>
+</a></p>
+
 [Watch a recorded run](https://0vertrained.github.io/ensemble/#run-recorded-3) in your browser, or [try it yourself](#try-it) without a key.
 
 You give it a request. One agent takes the job first, and a reviewer reads its change. A job that is too much for one agent goes to a team: product owner, architect, designer, tech lead, developers, code reviewer, QA, security and release. You approve the team's plan before any code is written. What comes back is a tested, reviewed change, as a branch in your folder, a patch or a draft pull request.
