@@ -1,0 +1,11 @@
+Models    strong=switchyard/ensemble fast=switchyard/ensemble
+Answered  by switchyard/anthropic/claude-haiku-5-5
+Solved    2 of 2 tasks (every hidden check passed)
+Checks    4 of 4 passed
+Reported  the team called 2 of 2 runs a success; 0 of those failed a hidden check
+Cost      58 model calls, 1127595 tokens
+Jobs      1 done by one agent and a reviewer, 1 by one developer of the team and a reviewer
+Desks     9 change(s) tried before review, 5 of them failing the project's tests; 25 command(s) run by developers
+
+  SOLVED  yaml-empty-value-newlines: 2/2 checks, run succeeded, 50 calls, 1002476 tokens, 6 rework round(s), by one developer of the team and a reviewer
+  SOLVED  yaml-flow-key-blank-line: 2/2 checks, run succeeded, 8 calls, 125119 tokens, 0 rework round(s), by one agent and a reviewer

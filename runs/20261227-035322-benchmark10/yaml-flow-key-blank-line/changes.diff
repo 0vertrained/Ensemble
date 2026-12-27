@@ -1,0 +1,16 @@
+### src/parse/parser.ts
+@@ -698,7 +698,13 @@
+                 })
+                 return
+               }
+-            } else if (atMapIndent) {
++            } else if (
++              atMapIndent &&
++              (it.sep ||
++                it.value ||
++                it.explicitKey ||
++                bv.type !== 'flow-collection')
++            ) {
+               map.items.push({ start })
+             }
+             this.stack.push(bv)

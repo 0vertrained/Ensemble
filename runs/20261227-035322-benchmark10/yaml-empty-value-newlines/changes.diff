@@ -1,0 +1,10 @@
+### src/stringify/stringifyPair.ts
+@@ -127,7 +127,7 @@
+       ws += `\n${indentComment(cs, ctx.indent)}`
+     }
+     if (valueStr === '' && !ctx.inFlow) {
+-      if (ws === '\n') ws = '\n\n'
++      if (ws === '\n' && (keyComment || vcb || valueComment)) ws = '\n\n'
+     } else {
+       ws += `\n${ctx.indent}`
+     }

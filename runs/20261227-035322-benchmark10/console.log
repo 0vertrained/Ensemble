@@ -1,0 +1,467 @@
+BENCHMARK  2 task(s), models strong=switchyard/ensemble fast=switchyard/ensemble, Switchyard at http://127.0.0.1:35989/v1
+Who        the team
+Isolation  Commands run isolated: no network, nothing outside the run's copy can be changed, and secrets are out of sight.
+
+[yaml-empty-value-newlines] RUN    "A blank line after an empty map value is doubled" with one agent first
+[yaml-empty-value-newlines] READ   Node (npm): tests `npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite` (you)
+[yaml-empty-value-newlines] MAP    147 files of code, 419 definitions
+[yaml-empty-value-newlines] STAGE  one agent
+[yaml-empty-value-newlines]   T-0 assigned to developer-1
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringifyPair.ts
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringifyCollection.ts
+[yaml-empty-value-newlines]   developer-1 searched for blank
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   developer-1 asked for mkdir -p tests/tmp && cat > tests/tmp/repro.ts <<'EOF'
+import { parseDocument, Document } from '../../src/index.ts'
+const src = 'map:\n  item:\n\nanothermap:\n  anotheritem:\n\n'
+const doc = parseDocument(src)
+console.log(JSON.stringify(String(doc)))
+console.log(JSON.stringify(src))
+const m: any = doc.contents
+const mm: any = m.items[0].value
+console.log('inner item spaceBefore', mm.items[0].key && mm.items[0].key.spaceBefore, 'value', JSON.stringify(mm.items[0].value))
+const v: any = mm.items[0].value
+console.log('valueNode', v && v.spaceBefore, v && v.commentBefore)
+const k2: any = m.items[1].key
+console.log('top key2 spaceBefore', k2.spaceBefore)
+EOF
+node --experimental-strip-types tests/tmp/repro.ts 2>&1 | head -30; echo EXIT $?
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   developer-1 asked for mkdir -p tests/tmp && cat > tests/tmp/repro.mts <<'EOF'
+import { parseDocument } from '../../src/index.ts'
+const src = 'map:\n  item:\n\nanothermap:\n  anotheritem:\n\n'
+const doc: any = parseDocument(src)
+console.log(JSON.stringify(String(doc)))
+console.log(JSON.stringify(src))
+const inner: any = doc.contents.items[0].value
+const pair: any = inner.items[0]
+console.log('keySpaceBefore', pair.key.spaceBefore, 'valueIsNode', !!pair.value, 'valSpaceBefore', pair.value && pair.value.spaceBefore, 'valComment', pair.value && pair.value.commentBefore)
+const k2: any = doc.contents.items[1].key
+console.log('top key2 spaceBefore', k2.spaceBefore)
+const ai: any = doc.contents.items[1].value.items[0]
+console.log('anotheritem value', JSON.stringify(ai.value && ai.value.value), ai.value && ai.value.spaceBefore)
+EOF
+node --experimental-strip-types tests/tmp/repro.mts 2>&1 | head -30
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   developer-1 asked for mkdir -p tests/tmp && cat > tests/tmp/repro.mts <<'EOF'
+import { parseDocument } from '../../src/public-api.ts'
+const src = 'map:\n  item:\n\nanothermap:\n  anotheritem:\n\n'
+const doc: any = parseDocument(src)
+console.log(JSON.stringify(String(doc)))
+console.log(JSON.stringify(src))
+const inner: any = doc.contents.items[0].value
+const pair: any = inner.items[0]
+console.log('innerKeySB', pair.key.spaceBefore, 'valType', pair.value && pair.value.constructor.name, 'valSB', pair.value && pair.value.spaceBefore)
+const k2: any = doc.contents.items[1].key
+console.log('top key2 spaceBefore', k2.spaceBefore)
+const ai: any = doc.contents.items[1].value.items[0]
+console.log('anotheritem valSB', ai.value && ai.value.spaceBefore, 'valtype', ai.value && ai.value.constructor.name)
+EOF
+node --experimental-strip-types tests/tmp/repro.mts 2>&1 | head -30
+[yaml-empty-value-newlines]   developer-1 read src/index.ts
+[yaml-empty-value-newlines]   developer-1 searched for spaceBefore
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   developer-1 asked for mkdir -p tests/tmp && cat > tests/tmp/repro.ts <<'EOF'
+import { parseDocument } from '../../src/index.ts'
+test('repro', () => {
+  const src = 'map:\n  item:\n\nanothermap:\n  anotheritem:\n\n'
+  const doc: any = parseDocument(src)
+  console.log(JSON.stringify(String(doc)), JSON.stringify(src))
+  const inner: any = doc.contents.items[0].value
+  const pair: any = inner.items[0]
+  console.log('innerKeySB', pair.key.spaceBefore, 'valSB', pair.value && pair.value.spaceBefore, 'valType', pair.value && pair.value.constructor.name)
+  const k2: any = doc.contents.items[1].key
+  console.log('top key2 spaceBefore', k2.spaceBefore)
+  const ai: any = doc.contents.items[1].value.items[0]
+  console.log('anotheritem valSB', ai.value && ai.value.spaceBefore, 'valType', ai.value && ai.value.constructor.name)
+})
+EOF
+npx jest --config config/jest.config.js tests/tmp/repro.ts 2>&1 | head -60
+[yaml-empty-value-newlines]   developer-1 asked for grep -n 'spaceBefore' src/compose/resolve-block-map.ts src/compose/resolve-block-seq.ts src/compose/compose-collection.ts src/compose/compose-node.ts | head -30; grep -n 'spaceBefore' src/stringify/*.ts
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-flow-key-blank-line] RUN    "A flow collection key after a blank line or a comment is not read" with one agent first
+[yaml-flow-key-blank-line] READ   Node (npm): tests `npx vitest run --exclude tests/yaml-test-suite.ts --exclude tests/json-test-suite.ts` (you)
+[yaml-flow-key-blank-line] MAP    143 files of code, 347 definitions
+[yaml-flow-key-blank-line] STAGE  one agent
+[yaml-flow-key-blank-line]   T-0 assigned to developer-1
+[yaml-flow-key-blank-line]   developer-1 -> change_set T-0
+[yaml-flow-key-blank-line]   developer-1 read src/parse/parser.ts
+[yaml-flow-key-blank-line]   developer-1 read src/parse/parser.ts
+[yaml-flow-key-blank-line]   developer-1 read src/parse/parser.ts
+[yaml-flow-key-blank-line]   developer-1 searched for [3]: 4
+[yaml-flow-key-blank-line]   developer-1 -> change_set T-0
+[yaml-flow-key-blank-line]   developer-1 read src/parse/parser.ts
+[yaml-flow-key-blank-line]   developer-1 asked for ls node_modules/.bin | grep -E '^(tsx|vitest|ts-node)$'; node --version; node -e "const {parse}=require('./dist/index.js')" 2>&1 | head -5; cat package.json | head -60
+[yaml-empty-value-newlines]   REJECTED change_set T-0 from developer-1: reply is not valid JSON (Unexpected token 'I', "I'm going "... is not valid JSON)
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0 (attempt 2)
+[yaml-empty-value-newlines]   developer-1 asked for cat > /tmp/fix.js <<'EOF'
+const fs = require('fs');
+const p = 'src/stringify/stringifyPair.ts';
+let s = fs.readFileSync(p, 'utf8');
+const a = "      if (ws === '\n') ws = '\n\n'\n";
+const n = s.split(a).length - 1;
+if (n !== 1) { console.log('match count', n); process.exit(1); }
+s = s.replace(a, '');
+fs.writeFileSync(p, s);
+console.log('applied');
+EOF
+node /tmp/fix.js && cat > tests/tmp/repro.ts <<'EOF'
+import { parseDocument } from '../../src/index.ts'
+test('repro', () => {
+  const src = 'map:\n  item:\n\nanothermap:\n  anotheritem:\n\n'
+  expect(String(parseDocument(src))).toBe(src)
+})
+EOF
+npx jest --config config/jest.config.js tests/tmp/repro.ts 2>&1 | tail -30
+[yaml-empty-value-newlines]   developer-1 asked for npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite 2>&1 | grep -E '✕|Tests:|Suites:' | head -40
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0 (attempt 2)
+[yaml-empty-value-newlines]   developer-1 asked for python3 - <<'PY'
+p='src/stringify/stringifyPair.ts'
+s=open(p).read()
+a="    if (valueStr === '' && !ctx.inFlow) {\n      if (ws === '\\n') ws = '\\n\\n'\n    } else {\n      ws += `\\n${ctx.indent}`\n    }"
+b="    if (valueStr !== '' || ctx.inFlow) {\n      ws += `\\n${ctx.indent}`\n    }"
+print('count', s.count(a))
+if s.count(a)==1:
+    s=s.replace(a,b)
+    open(p,'w').write(s)
+    print('applied')
+PY
+grep -n "valueStr !== ''" src/stringify/stringifyPair.ts; mkdir -p tests/tmp && cat > tests/tmp/repro.ts <<'EOF'
+import { parseDocument } from '../../src/index.ts'
+test('repro', () => {
+  const src = 'map:\n  item:\n\nanothermap:\n  anotheritem:\n\n'
+  expect(String(parseDocument(src))).toBe(src)
+})
+EOF
+npx jest --config config/jest.config.js tests/tmp/repro.ts 2>&1 | grep -E 'Tests:|Expected|Received' ; npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite tests/tmp 2>&1 | grep -E '✕|Tests:|Suites:' | head -40
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0 (attempt 2)
+[yaml-flow-key-blank-line]   developer-1 asked for npx tsx -e "import {Parser} from './src/parse/parser.ts'; for (const s of ['1: 2\n[3]: 4','1: 2\n\n[3]: 4','1: 2\n# c\n[3]: 4','?\n[3]: 4']) { console.log(JSON.stringify(s)); console.log(JSON.stringify(new Parser().parse(s), (k,v)=>k==='source'||k==='offset'||k==='indent'?undefined:v)) }" 2>&1 | head -80 (nothing shown)
+[yaml-flow-key-blank-line]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   developer-1 asked for npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite tests/tmp 2>&1 | grep -B2 -A40 '●' | head -120
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringifyPair.ts
+[yaml-empty-value-newlines]   developer-1 searched for \n\n
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0 (attempt 2)
+[yaml-flow-key-blank-line]   developer-1 read src/compose/resolve-block-map.ts
+[yaml-flow-key-blank-line]   developer-1 asked for cat > /tmp/t.ts <<'EOF'
+import { parseDocument } from '/work/src/public-api.ts'
+for (const s of ['1: 2\n[3]: 4', '1: 2\n\n[3]: 4', '1: 2\n# c\n[3]: 4', '?\n[3]: 4']) {
+  const d = parseDocument(s)
+  console.log(JSON.stringify(s), JSON.stringify(d.errors.map(e => e.message)), JSON.stringify(d.toJS()))
+}
+EOF
+cp /tmp/t.ts ./t-scratch.ts && sed -i "s#/work/src#./src#" t-scratch.ts && timeout 40 node --experimental-strip-types t-scratch.ts 2>&1 | head -30
+[yaml-flow-key-blank-line]   developer-1 -> change_set T-0
+[yaml-flow-key-blank-line]   developer-1 asked for cat > dump-scratch.ts <<'EOF'
+import { Parser } from './src/parse/parser.ts'
+const strip = (k: string, v: unknown) => (k === 'source' || k === 'offset' || k === 'indent' ? undefined : v)
+for (const s of ['1: 2\n[3]: 4', '1: 2\n\n[3]: 4', '1: 2\n# c\n[3]: 4', '?\n[3]: 4']) {
+  console.log(JSON.stringify(s))
+  console.log(JSON.stringify(new Parser().parse(s), strip))
+}
+EOF
+timeout 40 node --experimental-strip-types dump-scratch.ts 2>&1 | grep -v Warning | head -40
+[yaml-flow-key-blank-line]   developer-1 read src/parse/parser.ts
+[yaml-flow-key-blank-line]   developer-1 -> change_set T-0
+[yaml-flow-key-blank-line]   REJECTED change_set T-0 from developer-1: The request states '1: 2\n[3]: 4', and no test has it written out.; A test proves a criterion by holding the result to what the criterion states. Write each value above into a test that fails when the result does not have it. Do not work a value out the way the code would: a test that computes its expectation as the code computes its answer passes whatever the code does. A quoted word that only names something and is no part of the result, such as a command or a file, needs no test of its own: where that is all that is listed, send the same tests again.
+[yaml-flow-key-blank-line]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   TRIED  T-0 at a desk: `npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite` -> exit 1 in 5779 ms (passed before the change)
+[yaml-empty-value-newlines]   REWORK T-0 round 1, from trial: the project's tests passed before the change and fail with it
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringifyPair.ts
+[yaml-empty-value-newlines]   developer-1 read tests/doc/comments.ts
+[yaml-empty-value-newlines]   developer-1 asked for git stash && npx jest --config config/jest.config.js tests/doc/comments.ts -t 'empty value with spaceBefore' 2>&1 | tail -5; git stash pop (nothing shown)
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-flow-key-blank-line]   TRIED  T-0 at a desk: `npx vitest run --exclude tests/yaml-test-suite.ts --exclude tests/json-test-suite.ts` -> exit 0 in 4334 ms (passed before the change)
+[yaml-flow-key-blank-line]   reviewer -> review T-0
+[yaml-empty-value-newlines]   developer-1 asked for cat > tests/dbg-tmp.ts <<'EOF'
+import * as YAML from '../src/index.ts'
+test('dbg', () => {
+  const src = 'key1:\n\n  # comment\nkey2: x\n'
+  const doc: any = YAML.parseDocument(src)
+  const p0 = doc.contents.items[0]
+  const v = p0.value
+  console.log(JSON.stringify({ vsb: v && v.spaceBefore, vcb: v && v.commentBefore, vc: v && v.comment, kc: p0.key.comment, kcb: p0.key.commentBefore, vtype: v && v.constructor.name, vval: v && v.value, pairCount: doc.contents.items.length, k2cb: doc.contents.items[1].key.commentBefore, k2vsb: doc.contents.items[1].value && doc.contents.items[1].value.spaceBefore }))
+  console.log(JSON.stringify(String(doc)))
+})
+EOF
+npx jest --config config/jest.config.js tests/dbg-tmp.ts 2>&1 | grep -v -i browserslist | head -60; rm -f tests/dbg-tmp.ts
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringifyPair.ts
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-flow-key-blank-line]   reviewer read src/parse/parser.ts
+[yaml-flow-key-blank-line]   reviewer -> review T-0
+[yaml-flow-key-blank-line]   GATE review T-0: pass (approved)
+[yaml-flow-key-blank-line]   developer-1 wrote tests/doc/block-map-flow-key.ts, src/parse/parser.ts
+[yaml-flow-key-blank-line] TEAM   a job for one agent and a reviewer: its change had 8 lines in one file when it landed, tests not counted (counted by the harness)
+[yaml-flow-key-blank-line] STAGE  verification
+[yaml-empty-value-newlines]   TRIED  T-0 at a desk: `npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite` -> exit 0 in 7393 ms (passed before the change)
+[yaml-empty-value-newlines]   reviewer -> review T-0
+[yaml-empty-value-newlines]   reviewer read src/stringify/stringifyPair.ts
+[yaml-empty-value-newlines]   reviewer read src/stringify/stringifyCollection.ts
+[yaml-empty-value-newlines]   reviewer searched for join(
+[yaml-empty-value-newlines]   reviewer -> review T-0
+[yaml-flow-key-blank-line]   RAN `npx vitest run --exclude tests/yaml-test-suite.ts --exclude tests/json-test-suite.ts` -> exit 0 in 6266 ms (isolated)
+[yaml-flow-key-blank-line]   GATE tests: pass (exit code 0)
+[yaml-flow-key-blank-line] DONE   succeeded
+[yaml-flow-key-blank-line] SCORED 2/2 hidden checks passed; the run itself succeeded
+[yaml-empty-value-newlines]   GATE review T-0: FAIL (2 finding(s))
+[yaml-empty-value-newlines]   REWORK T-0 round 1, from review: [major] src/stringify/stringifyPair.ts: The guard now tests `valueComment` (the value node's trailing `comment`), but the comment in the diff says it is meant to keep the second newline when a comment sits on the value. The comment before the value is `vcb`, which is a different field. The guard also changes output for a case the request says must stay as it is today: a key that has a comment on its own line (`keyComment`) and an empty value followed by a blank line. Before the change, `ws === '\n'` became `'\n\n'` there. After it, `ws` stays `'\n'` unless the value has a trailing comment. What shows it: Input: 'a: #c\n\nb: 1\n' (key comment, empty value, blank line, no value comment). Before the change, the `ws === '\n'` branch runs and writes '\n\n'. After the change, the branch is skipped because `valueComment` is null, so `ws` stays '\n'. The output loses or changes the blank line that the code produced before. The branch should only be narrowed to the case the request actually describes: the blank line after an empty value with no comment before it. Any case where a key comment or a comment before the value is present should keep its current output. | [major] tests/doc/empty-value-blank-line.ts: The request says that where the empty value has a comment before it, the blank line and the comment are written as they are today. None of the three tests covers a comment before an empty value, or a key comment on an empty value, so that requirement is not held. What shows it: With every test still passing, the change could alter the output for 'a: #c\n\nb: 1\n' or for an empty value that has a comment before it, because no test feeds either input and compares it with the output from before the change.
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringifyPair.ts
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringifyCollection.ts
+[yaml-empty-value-newlines]   developer-1 searched for keyComment
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   TRIED  T-0 at a desk: `npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite` -> exit 1 in 5837 ms (passed before the change)
+[yaml-empty-value-newlines]   REWORK T-0 round 2, from trial: the project's tests passed before the change and fail with it
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringifyPair.ts
+[yaml-empty-value-newlines]   developer-1 read tests/doc/comments.ts
+[yaml-empty-value-newlines]   developer-1 searched for stringifyPair
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   REJECTED change_set T-0 from developer-1: reply is not valid JSON (Unexpected token 'I', "I need to "... is not valid JSON)
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0 (attempt 2)
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringifyCollection.ts
+[yaml-empty-value-newlines]   developer-1 asked for node -e "const Y=require('./dist/index.js');" 2>/dev/null; npx tsx -e "import * as Y from './src/index.ts'; for (const s of ['map:\n  item:\n\nanothermap:\n  anotheritem:\n\n','key1:\n\n  # comment\nkey2: x\n','a: #c\n\nb: 1\n']) { const d=Y.parseDocument(s); console.log(JSON.stringify(s)); console.log(JSON.stringify(String(d))); console.log(JSON.stringify(d.contents.items.map(p=>({k:p.key&&p.key.comment, v:p.value&&{sb:p.value.spaceBefore, cb:p.value.commentBefore, c:p.value.comment}})))) }" (nothing shown)
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0 (attempt 2)
+[yaml-empty-value-newlines]   developer-1 read src/compose/resolve-block-map.ts
+[yaml-empty-value-newlines]   developer-1 searched for spaceBefore
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0 (attempt 2)
+[yaml-empty-value-newlines]   developer-1 asked for cat > tests/probe.ts <<'EOF'
+import * as YAML from '../src/index.ts'
+function dump(n: any): any {
+  if (!n || typeof n !== 'object') return n
+  const o: any = { t: n.type ?? n.constructor.name }
+  if (n.spaceBefore) o.sb = 1
+  if (n.commentBefore) o.cb = n.commentBefore
+  if (n.comment) o.c = n.comment
+  if (n.items) o.items = n.items.map((p: any) => [dump(p.key), dump(p.value)])
+  return o
+}
+test('probe', () => {
+  for (const s of ['map:\n  item:\n\nanothermap:\n  anotheritem:\n\n', 'key1:\n\n  # comment\nkey2: x\n', 'a: #c\n\nb: 1\n']) {
+    const d = YAML.parseDocument(s)
+    console.log(JSON.stringify(s) + '\n' + JSON.stringify(String(d)) + '\n' + JSON.stringify(dump(d.contents)))
+  }
+})
+EOF
+npx jest --config config/jest.config.js tests/probe.ts 2>&1 | grep -v -i browserslist | head -120
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringifyCollection.ts
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0 (attempt 2)
+[yaml-empty-value-newlines]   TRIED  T-0 at a desk: `npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite` -> exit 1 in 5782 ms (passed before the change, and fails only for its own test files: tests/doc/empty-value-blank-line.ts)
+[yaml-empty-value-newlines]   reviewer -> review T-0
+[yaml-empty-value-newlines]   GATE review T-0: FAIL (3 finding(s))
+[yaml-empty-value-newlines]   REWORK T-0 round 2, from review: [blocker] src/stringify/stringifyPair.ts: The change does not touch src/stringify/stringifyPair.ts. The diff says '(no change to the existing file)', so the doubled blank line after an empty map value is still produced. The request's main case is not fixed. What shows it: Input 'map:\n  item:\n\nanothermap:\n  anotheritem:\n\n'. The harness output shows String(parseDocument(src)) gives 'map:\n  item:\n\n\nanothermap:\n  anotheritem:\n\n\n', with an extra blank line after item: and after anotheritem:. It should give the input back unchanged, with one blank line after item: and one after anotheritem:. The fix must go in the empty-value branch of stringifyPair.ts, narrowed to an empty value with no comment before it, so that the key-comment and comment-before cases keep their current output. | [major] tests/doc/empty-value-blank-line.ts: The test 'comment before an empty value followed by a blank line is unchanged' asserts that the output equals the input. The request says such cases are written 'as they are today', which means the pre-change output, not a round trip. The harness shows the output has an extra blank line before 'anothermap: 1', so the expectation conflicts with the request's own rule and the test fails. What shows it: Input 'map:\n  # note\n  item:\n\nanothermap: 1\n'. The test expects the output to equal the input. The harness shows it is different, with an extra blank line before 'anothermap: 1'. The expectation should be the output of the unmodified code for this input, checked against the original behaviour, not the input text. | [major] tests/doc/empty-value-blank-line.ts: The test 'one blank line is kept after item: and after anotheritem:' is the only one that checks the exact lines. It fails now because of the doubled blank lines, and it would also fail if the fix made the blank line disappear, so it does not hold the request by itself. Nothing checks that the comment-before-value output matches today's output, so a change there could go unnoticed while the tests pass. What shows it: With every test still passing, a change that alters 'a: #c\n\nb: 1\n' or an empty value with a comment before it would not be caught, because no test compares those inputs with the output from before the change. Add a comparison against the pre-change output for both cases.
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringifyPair.ts
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringifyCollection.ts
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   developer-1 asked for cat > /tmp/probe.test.ts <<'EOF'
+import * as YAML from '../repo/src/index.ts'
+test('probe', () => {
+  const src = 'map:\n  item:\n\nanothermap:\n  anotheritem:\n\n'
+  const doc: any = YAML.parseDocument(src)
+  const m: any = doc.contents.items[0].value
+  const item: any = m.items[0]
+  const top: any = doc.contents.items[1]
+  const anotherItem: any = doc.contents.items[1].value.items[0]
+  console.log(JSON.stringify({
+    keySpaceBefore: item.key.spaceBefore, valSpaceBefore: item.value && item.value.spaceBefore, valType: item.value && item.value.type,
+    topKeySpaceBefore: top.key.spaceBefore, anotherValSpaceBefore: anotherItem.value && anotherItem.value.spaceBefore,
+    stringified: String(doc)
+  }))
+})
+EOF
+cp /tmp/probe.test.ts tests/probe-tmp.ts && npx jest --config config/jest.config.js tests/probe-tmp.ts 2>&1 | head -60; rm -f tests/probe-tmp.ts
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   developer-1 asked for cat > tests/probe-tmp.ts <<'EOF'
+import * as YAML from '../src/index.ts'
+test('probe', () => {
+  const show = (src: string) => {
+    const doc: any = YAML.parseDocument(src)
+    const out: any[] = []
+    const walk = (n: any, path: string) => {
+      if (!n || typeof n !== 'object') return
+      if (n.items && Array.isArray(n.items)) {
+        n.items.forEach((it: any, i: number) => {
+          const k = it.key, v = it.value
+          out.push({ path: path + '/' + i, keySB: !!(k && k.spaceBefore), valNull: v == null, valType: v && v.type, valSB: !!(v && v.spaceBefore), valCB: v && v.commentBefore, valC: v && v.comment })
+          if (v && typeof v === 'object') walk(v, path + '/' + i + 'v')
+        })
+      }
+    }
+    walk(doc.contents, '')
+    console.log(JSON.stringify({ src, out, str: String(doc) }))
+  }
+  show('map:\n  item:\n\nanothermap:\n  anotheritem:\n\n')
+  show('a:\n\nb: 1\n')
+  show('map:\n  # note\n  item:\n\nanothermap: 1\n')
+})
+EOF
+npx jest --config config/jest.config.js tests/probe-tmp.ts 2>&1 | grep -v '^\s*$' | head -60; rm -f tests/probe-tmp.ts
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   developer-1 asked for cat > /tmp/e.js <<'EOF'
+const fs=require('fs');const p='src/stringify/stringifyPair.ts';
+let s=fs.readFileSync(p,'utf8');
+const a="if (ws === '\\n') ws = '\\n\\n'";
+if(!s.includes(a)) throw new Error('anchor missing');
+s=s.replace(a, "if (ws === '\\n') ws = keyComment || (isNode(key) && key.commentBefore) ? '\\n\\n' : '\\n'");
+fs.writeFileSync(p,s);
+EOF
+node /tmp/e.js && grep -n "key.commentBefore" src/stringify/stringifyPair.ts && cat > tests/probe-tmp.ts <<'EOF'
+import * as YAML from '../src/index.ts'
+test('probe', () => {
+  const srcs = ['map:\n  item:\n\nanothermap:\n  anotheritem:\n\n', 'a:\n\nb: 1\n', 'a: #c\n\nb: 1\n', 'map:\n  # note\n  item:\n\nanothermap: 1\n']
+  console.log(JSON.stringify(srcs.map(s => String(YAML.parseDocument(s)))))
+})
+EOF
+npx jest --config config/jest.config.js tests/probe-tmp.ts 2>&1 | grep '\["' ; rm -f tests/probe-tmp.ts
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0
+[yaml-empty-value-newlines]   REJECTED change_set T-0 from developer-1: reply is not valid JSON (Unexpected token '<', "
+<invoke_pl"... is not valid JSON)
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0 (attempt 2)
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringify.ts
+[yaml-empty-value-newlines]   developer-1 read src/compose/resolve-block-map.ts
+[yaml-empty-value-newlines]   developer-1 asked for cat > tests/probe-tmp.ts <<'EOF'
+import * as YAML from '../src/index.ts'
+test('probe', () => {
+  const show = (src: string) => {
+    const doc: any = YAML.parseDocument(src)
+    const map: any = doc.contents.items[0].value
+    const item: any = map.items[0]
+    console.log(JSON.stringify({ src, mapCB: map.commentBefore, mapItems: map.items.length, itemKeyCB: item.key.commentBefore, itemKeySB: item.key.spaceBefore, itemValCB: item.value && item.value.commentBefore, itemValSB: item.value && item.value.spaceBefore, itemValType: item.value && item.value.type, str: String(doc) }))
+  }
+  show('map:\n  item:\n\nanothermap:\n  anotheritem:\n\n')
+  show('map:\n  # note\n  item:\n\nanothermap: 1\n')
+  show('map:\n  x: 1\n  # note\n  item:\n\nanothermap: 1\n')
+})
+EOF
+npx jest --config config/jest.config.js tests/probe-tmp.ts 2>&1 | grep '{"src' ; rm -f tests/probe-tmp.ts
+[yaml-empty-value-newlines]   developer-1 -> change_set T-0 (attempt 2)
+[yaml-empty-value-newlines]   TRIED  T-0 at a desk: `npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite` -> exit 1 in 5871 ms (passed before the change)
+[yaml-empty-value-newlines] TEAM   takes over from the one agent: the project's tests still failed with its change after 3 tries
+[yaml-empty-value-newlines] STAGE  requirements
+[yaml-empty-value-newlines]   product-owner -> prd
+[yaml-empty-value-newlines] STAGE  architecture
+[yaml-empty-value-newlines]   architect -> architecture
+[yaml-empty-value-newlines]   architect read src/stringify/stringifyPair.ts
+[yaml-empty-value-newlines]   architect read src/stringify/stringifyCollection.ts
+[yaml-empty-value-newlines]   architect searched for blank line
+[yaml-empty-value-newlines]   architect searched for spacing
+[yaml-empty-value-newlines]   architect -> architecture
+[yaml-empty-value-newlines]   architect searched for spaceBefore
+[yaml-empty-value-newlines]   architect read src/compose/resolve-block-map.ts
+[yaml-empty-value-newlines]   architect searched for blank line after seq in map
+[yaml-empty-value-newlines]   architect -> architecture
+[yaml-empty-value-newlines]   architect read src/compose/resolve-props.ts
+[yaml-empty-value-newlines]   architect read src/compose/compose-node.ts
+[yaml-empty-value-newlines]   architect read src/stringify/stringifyDocument.ts
+[yaml-empty-value-newlines]   architect searched for item:\n\n
+[yaml-empty-value-newlines]   architect -> architecture
+[yaml-empty-value-newlines]   architect read src/stringify/stringify.ts
+[yaml-empty-value-newlines]   architect read src/compose/compose-collection.ts
+[yaml-empty-value-newlines]   architect -> architecture
+[yaml-empty-value-newlines]   architect read tests/doc/comments.ts
+[yaml-empty-value-newlines]   architect read tests/doc/stringify.ts
+[yaml-empty-value-newlines]   architect was shown the 30 tests nearest to the design
+[yaml-empty-value-newlines]   REJECTED architecture from architect: tests/doc/comments.ts is under tests/, which belongs to QA: QA writes every test after implementation. Remove this path, and remove anything that exists only to hold tests.; tests/doc/stringify.ts is under tests/, which belongs to QA: QA writes every test after implementation. Remove this path, and remove anything that exists only to hold tests.; Your reply relies on tests/doc/comments.ts, tests/doc/stringify.ts, which you had not read. Their contents are now under "What you have looked at so far". Check everything you wrote against that code, correct whatever does not match it, and send the complete artifact again.; The project's tests nearest to this design are now under "What you have looked at so far". They were found by their words and by the files they use, so most of them will go on passing. Hold each against the acceptance criteria. Where a criterion makes what a test expects untrue, name the test in outdated, with its file as it is written there. Then send the complete artifact again.
+[yaml-empty-value-newlines]   architect -> architecture
+[yaml-empty-value-newlines] TEAM   a small job, for one developer and a reviewer: its design changes one file and names 2 test files to prove it (counted by the harness)
+[yaml-empty-value-newlines] STAGE  design skipped: the work has no user interface
+[yaml-empty-value-newlines] STAGE  planning
+[yaml-empty-value-newlines] PLAN   made by the harness from the design: T-1
+[yaml-empty-value-newlines]   APPROVED by benchmark
+[yaml-empty-value-newlines]   GATE plan_approval: pass (approved by benchmark)
+[yaml-empty-value-newlines] STAGE  implementation
+[yaml-empty-value-newlines]   T-1 assigned to developer-1
+[yaml-empty-value-newlines]   developer-1 -> change_set T-1
+[yaml-empty-value-newlines]   developer-1 read src/stringify/stringifyCollection.ts
+[yaml-empty-value-newlines]   developer-1 searched for spaceBefore
+[yaml-empty-value-newlines]   developer-1 -> change_set T-1
+[yaml-empty-value-newlines]   developer-1 asked for npx jest --config config/jest.config.js tests/doc/comments tests/doc/stringify 2>&1 | tail -n 15
+[yaml-empty-value-newlines]   developer-1 asked for cat > /tmp/e.js <<'EOF'
+const fs=require('fs');const p='src/stringify/stringifyPair.ts';let s=fs.readFileSync(p,'utf8');
+const a="if (ws === '\\n') ws = '\\n\\n'";
+const b="if (ws === '\\n' && (keyComment || vcb || valueComment)) ws = '\\n\\n'";
+if(!s.includes(a)) throw new Error('not found');
+s=s.replace(a,b);fs.writeFileSync(p,s);console.log('edited');
+EOF
+node /tmp/e.js && grep -n "ws = '\\\\n\\\\n'" src/stringify/stringifyPair.ts
+[yaml-empty-value-newlines]   developer-1 asked for cat > tests/doc/tmp-t1.ts <<'EOF'
+import * as YAML from 'yaml'
+
+test('ac1', () => {
+  const src = 'map:\n  item:\n\nanothermap:\n  anotheritem:\n\n'
+  expect(String(YAML.parseDocument(src))).toBe(src)
+})
+test('ac4', () => {
+  const src = 'map:\n  item:\n\n'
+  expect(String(YAML.parseDocument(src))).toBe(src)
+})
+test('ac5', () => {
+  const src = 'map:\n  item:\nanothermap:\n  anotheritem:\n'
+  expect(String(YAML.parseDocument(src))).toBe(src)
+})
+test('ac8', () => {
+  const src = 'map:\n  item:\n\nanothermap:\n  anotheritem:\n\n'
+  const once = String(YAML.parseDocument(src))
+  expect(String(YAML.parseDocument(once))).toBe(once)
+})
+EOF
+npx jest --config config/jest.config.js tests/doc/comments tests/doc/stringify tests/doc/tmp-t1 2>&1 | grep -E 'Tests:|✕|Expected|Received' | head -n 60
+[yaml-empty-value-newlines]   developer-1 -> change_set T-1
+[yaml-empty-value-newlines]   TRIED  T-1 at a desk: `npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite` -> exit 0 in 5784 ms (passed before the change)
+[yaml-empty-value-newlines]   reviewer -> review T-1
+[yaml-empty-value-newlines]   reviewer read src/stringify/stringifyPair.ts
+[yaml-empty-value-newlines]   reviewer -> review T-1
+[yaml-empty-value-newlines]   GATE review T-1: FAIL (1 finding(s))
+[yaml-empty-value-newlines]   REWORK T-1 round 1, from review: [major] tests/doc/comments.ts: AC-6 has no test. Nothing in the new describe block covers an empty map value that has a comment line before the blank line, so a change in that path would go unnoticed. What shows it: Input 'map:\n  item:\n  # c\n\nanothermap:\n  anotheritem:\n' (or a similar comment-before-blank form) is not parsed and written back anywhere in the new tests. Breaking the comment-bearing branch of stringifyPair, so that its output differs from the pre-change version, would leave every new test passing. The test should assert that String(YAML.parseDocument(src)) for such an input equals the output of the pre-change code, written as an exact string.
+[yaml-empty-value-newlines]   developer-1 -> change_set T-1
+[yaml-empty-value-newlines]   developer-1 asked for mkdir -p tests && cat > tests/probe.ts <<'EOF'
+import * as YAML from 'yaml'
+test('probe', () => {
+  const srcs = [
+    'map:\n  item:\n\nanothermap:\n  anotheritem:\n\n',
+    'map:\n  item:\n\n',
+    'map:\n  item:\nanothermap:\n  anotheritem:\n',
+    'map:\n  item:\n  # c\n\nanothermap:\n  anotheritem:\n',
+    'map:\n  item:\n# c\n\nanothermap:\n  anotheritem:\n',
+    'map:\n  item:\n\n# c\nanothermap:\n  anotheritem:\n'
+  ]
+  for (const s of srcs) console.log('IN ' + JSON.stringify(s) + '\nOUT ' + JSON.stringify(String(YAML.parseDocument(s))))
+})
+EOF
+npx jest --config config/jest.config.js tests/probe.ts 2>&1 | grep -E '^ *(IN|OUT) ' ; echo EXIT $?
+[yaml-empty-value-newlines]   developer-1 -> change_set T-1
+[yaml-empty-value-newlines]   TRIED  T-1 at a desk: `npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite` -> exit 1 in 5743 ms (passed before the change, and fails only for its own test files: tests/doc/comments.ts)
+[yaml-empty-value-newlines]   REWORK T-1 round 1, from trial: the tests fail only for what the change does in its own test files (tests/doc/comments.ts): without that, every test passes
+[yaml-empty-value-newlines]   developer-1 -> change_set T-1
+[yaml-empty-value-newlines]   TRIED  T-1 at a desk: `npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite` -> exit 0 in 5778 ms (passed before the change)
+[yaml-empty-value-newlines]   reviewer -> review T-1
+[yaml-empty-value-newlines]   reviewer read src/stringify/stringifyPair.ts
+[yaml-empty-value-newlines]   reviewer -> review T-1
+[yaml-empty-value-newlines]   GATE review T-1: pass (approved)
+[yaml-empty-value-newlines]   developer-1 wrote src/stringify/stringifyPair.ts, tests/doc/comments.ts
+[yaml-empty-value-newlines] STAGE  verification
+[yaml-empty-value-newlines]   RAN `npx jest --config config/jest.config.js --testPathIgnorePatterns tests/_utils tests/json-test-suite tests/yaml-test-suite` -> exit 0 in 5738 ms (isolated)
+[yaml-empty-value-newlines]   GATE tests: pass (exit code 0)
+[yaml-empty-value-newlines] STAGE  security
+[yaml-empty-value-newlines]   security -> security_review
+[yaml-empty-value-newlines]   GATE security: pass (no blocking findings)
+[yaml-empty-value-newlines] STAGE  release
+[yaml-empty-value-newlines]   release -> release_note
+[yaml-empty-value-newlines] DONE   succeeded
+[yaml-empty-value-newlines] SCORED 2/2 hidden checks passed; the run itself succeeded
+
+Models    strong=switchyard/ensemble fast=switchyard/ensemble
+Answered  by switchyard/anthropic/claude-haiku-5-5
+Solved    2 of 2 tasks (every hidden check passed)
+Checks    4 of 4 passed
+Reported  the team called 2 of 2 runs a success; 0 of those failed a hidden check
+Cost      58 model calls, 1127595 tokens
+Jobs      1 done by one agent and a reviewer, 1 by one developer of the team and a reviewer
+Desks     9 change(s) tried before review, 5 of them failing the project's tests; 25 command(s) run by developers
+
+  SOLVED  yaml-empty-value-newlines: 2/2 checks, run succeeded, 50 calls, 1002476 tokens, 6 rework round(s), by one developer of the team and a reviewer
+  SOLVED  yaml-flow-key-blank-line: 2/2 checks, run succeeded, 8 calls, 125119 tokens, 0 rework round(s), by one agent and a reviewer
+
+Report  /home/runner/work/_temp/bench/benchmark.json

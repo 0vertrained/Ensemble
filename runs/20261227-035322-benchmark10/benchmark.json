@@ -1,0 +1,146 @@
+{
+  "startedAt": "2026-12-27T03:38:26.579Z",
+  "models": {
+    "strong": "switchyard/ensemble",
+    "fast": "switchyard/ensemble",
+    "roles": {}
+  },
+  "desks": {
+    "trial": true,
+    "commands": true
+  },
+  "crews": [
+    "team"
+  ],
+  "repeats": 1,
+  "tasks": [
+    {
+      "id": "yaml-empty-value-newlines",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "A blank line after an empty map value is doubled",
+      "source": {
+        "repo": "eemeli/yaml",
+        "link": "https://github.com/eemeli/yaml/pull/642"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A key with an empty value keeps a single blank line after it",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 50,
+      "tokens": 1002476,
+      "lookups": 68,
+      "rejectedArtifacts": 4,
+      "reworkRounds": 6,
+      "testRuns": 1,
+      "trials": {
+        "made": 8,
+        "failed": 5
+      },
+      "commands": 21,
+      "durationSec": 881,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/stringify/stringifyPair.ts"
+      ],
+      "size": "small",
+      "round": 1
+    },
+    {
+      "id": "yaml-flow-key-blank-line",
+      "crew": "team",
+      "kind": "bugfix",
+      "title": "A flow collection key after a blank line or a comment is not read",
+      "source": {
+        "repo": "eemeli/yaml",
+        "link": "https://github.com/eemeli/yaml/pull/700"
+      },
+      "status": "succeeded",
+      "checks": [
+        {
+          "name": "The project's original tests still pass",
+          "passed": true
+        },
+        {
+          "name": "A flow collection key is read after a blank line, a comment or an empty explicit key",
+          "passed": true
+        }
+      ],
+      "solved": true,
+      "overclaimed": false,
+      "modelCalls": 8,
+      "tokens": 125119,
+      "lookups": 12,
+      "rejectedArtifacts": 1,
+      "reworkRounds": 0,
+      "testRuns": 1,
+      "trials": {
+        "made": 1,
+        "failed": 0
+      },
+      "commands": 4,
+      "durationSec": 235,
+      "models": [
+        "switchyard/anthropic/claude-haiku-5-5"
+      ],
+      "filesChanged": [
+        "src/parse/parser.ts"
+      ],
+      "size": "one",
+      "round": 1
+    }
+  ],
+  "summary": {
+    "trials": 9,
+    "trialsFailed": 5,
+    "commands": 25,
+    "scored": 2,
+    "solved": 2,
+    "tasks": 2,
+    "rate": 1,
+    "margin": 0,
+    "always": 2,
+    "never": 0,
+    "sometimes": 0,
+    "reportedSuccess": 2,
+    "overclaimed": 0,
+    "checksPassed": 4,
+    "checksTotal": 4,
+    "modelCalls": 58,
+    "tokens": 1127595,
+    "durationSec": 1116
+  },
+  "by": {
+    "team": {
+      "trials": 9,
+      "trialsFailed": 5,
+      "commands": 25,
+      "scored": 2,
+      "solved": 2,
+      "tasks": 2,
+      "rate": 1,
+      "margin": 0,
+      "always": 2,
+      "never": 0,
+      "sometimes": 0,
+      "reportedSuccess": 2,
+      "overclaimed": 0,
+      "checksPassed": 4,
+      "checksTotal": 4,
+      "modelCalls": 58,
+      "tokens": 1127595,
+      "durationSec": 1116
+    }
+  }
+}
