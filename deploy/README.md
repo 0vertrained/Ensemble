@@ -10,7 +10,7 @@ This puts the app on a small rented server that only your own devices can reach.
 
 `setup.sh` does all of it on the server's first boot. You paste four lines when you create the server and never open a terminal.
 
-To run the app on your own computer instead, see **Install** in the [main README](../README.md): one script builds it there and asks what it has to be told.
+To run the app on your own computer instead, see [Installing it](../docs/install.md): one script builds it there and asks what it has to be told.
 
 ## What you need first
 

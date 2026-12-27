@@ -2,50 +2,73 @@
 
 A software team made of AI agents, run by an orchestrator you can read.
 
-You give it a request. A small job goes to one agent, whose change a reviewer reads, and comes back finished. A larger one goes to a team: a product owner, architect, designer, tech lead, developers, code reviewer, QA engineer, security reviewer and release engineer each do one job, and you approve their plan before any code is written. Either way the result is a tested, reviewed change ready to open as a draft pull request.
+[Watch a recorded run](https://0vertrained.github.io/ensemble/#run-recorded-3) in your browser, or [try it yourself](#try-it) without a key.
 
-It is not only a factory. Beside the team there is an **aide** you can talk to: it thinks an idea through with you and puts it up as a run for you to start. There is a **wiki** it keeps as the team's knowledge base, with a graph of how its pages link, and **skills**: procedures the aide writes down after doing something, so that it does it the same way next time.
+You give it a request. One agent takes the job first, and a reviewer reads its change. A job that is too much for one agent goes to a team: product owner, architect, designer, tech lead, developers, code reviewer, QA, security and release. You approve the team's plan before any code is written. What comes back is a tested, reviewed change, as a branch in your folder, a patch or a draft pull request.
 
-It can look beyond the project when you let it. The aide and the roles that plan and build can search the **web**, and use the tools of any **MCP server** you connect. You say who gets what, and a tool that changes anything waits for your press.
+The agents write. The orchestrator hands out the work, runs the tests itself and logs every step. It is plain TypeScript with one dependency, [zod](https://zod.dev), and no agent framework.
 
-> Status: built end to end, and short of proof. The orchestrator, the web app and the terminal app are complete, the commands a run executes are shut in a sandbox on Linux and macOS, and one script installs it. With a real model, through Ollama, the team has built features in JavaScript projects, brought two tests that a request contradicted up to date, searched the web, used a connected tool server, and made a change to a public Python project that passed checks it never saw. With Claude Haiku 5.5, through Switchyard, it has solved all 34 benchmark tasks it was given. Of those, 27 are real changes to public projects in Python, Go, JavaScript, TypeScript and Rust, and on Dec 27, 2026, it solved all 27 in one run. One agent alone was given eleven of them and solved all eleven, for a quarter of what the team had cost. That is why one agent now has each job first. The draft pull request, runs that start from an issue, the bot on Discord, the aide and its memory, and the model services other than Ollama and Switchyard have met stand-ins and scripted replies only (see [Known limits](docs/limits.md)). What comes next is in the [Roadmap](docs/roadmap.md).
+## Results
 
-## Install
+The benchmark has 27 real changes to ten public projects, in Python, Go, JavaScript, TypeScript and Rust. Each task starts from the project as it was just before the change, and is scored by tests the agents never see. On December 27, 2026, Ensemble solved all 27 in one run, with Claude Haiku 5.5, for $0.62.
 
-One script installs it and asks what it has to be told. It is on [a page of its own](docs/install.md), with the demo that needs no key.
+The surprise was the team. On 11 of those tasks it solved nothing that one agent could not, for four times the money:
 
-## Open the app
+| Who did them | Solved | Model calls | Cost |
+| --- | --- | --- | --- |
+| The whole team | 11 of 11 | 186 | $0.49 |
+| One agent alone | 11 of 11 | 46 | $0.11 |
+| One agent first, with a reviewer | 11 of 11 | 89 | $0.23 |
 
-Every screen and what it does is on [a page of its own](docs/app.md).
+So one agent now has every job first. The reviewer stays: it was $0.02 of that $0.23, and in the run of all 27 it caught three defects before they landed.
 
-### In a terminal
+The changes are small, each was made once each way, and the model may have seen some of them in training. Two of the 27 failed at first, and the harness was mended before the run that solved them all. [What each run showed](docs/results.md) · [Every run, task by task](https://0vertrained.github.io/ensemble/results/)
 
-The same app as one file for a terminal is on [a page of its own](docs/terminal.md).
+## Try it
 
-### Isolation
+The demo needs no key. A script plays the model, and the rest is real: the checks, the files and the test runs. You need Node 22 and git, on Linux, macOS or WSL.
 
-The sandbox a run's commands execute in is on [a page of its own](docs/isolation.md).
+```sh
+git clone https://github.com/0vertrained/Ensemble
+cd Ensemble
+npm install
+npm run ui      # the app, at http://localhost:4317: press Watch the demo
+npm run demo    # or the same run in the terminal, in a few seconds
+```
 
-## Run it from the command line
-
-`ensemble run`, its models and its limits are on [a page of their own](docs/command-line.md), with what working in an existing repository takes.
-
-### Measure it
-
-How the reviewer and the team are measured is on [a page of its own](docs/benchmark.md), and [what the runs have shown](docs/results.md) on another.
+For work of your own, `./install.sh` adds an `ensemble` command and asks which model service to use. Start the app with `ensemble ui` and give it a folder or a public GitHub repository. The team works on a copy. [The app](docs/app.md) can also search the web, use MCP tools, and start a run on a schedule or from a GitHub issue.
 
 ## How it works
 
-The pipeline and every rule the engine enforces are on [a page of their own](docs/how-it-works.md).
+```
+one agent -> tried on a copy -> reviewed -> it lands -> the tests run
 
-## Layout
+too much for one? the team starts from the project as it was:
 
-What each file holds is on [a page of its own](docs/code.md).
+requirements -> architecture -> design -> plan -> you approve
+  -> developers in parallel, every change tried and reviewed
+  -> the tests, with defects sent back -> security -> release
+```
 
-## Roadmap
+A job is too much for one agent when it says so, when its change passes 200 lines besides the tests (a guess, so far), or when it cannot get past the tests or the reviewer. The rules are in code, where no agent can talk its way round them:
 
-What is built and what comes next is on [a page of its own](docs/roadmap.md).
+- **[Every handover is checked](packages/core/src/artifacts.ts)** against a schema, and goes back with the exact errors.
+- **[Tests are run, not reported.](packages/core/src/desk.ts)** A change is tried on a copy before anyone reviews it.
+- **[A reviewer has to show what is wrong.](packages/core/src/review-rule.ts)** Its doubts reach you as remarks.
+- **[Your tests change only where your request contradicts them](packages/core/src/outdated.ts)**, and you are told why.
+- **[Commands run in a sandbox](packages/core/src/sandbox.ts)** with no sight of your keys, and no network for the tests.
+- **[Nothing reaches your folder](packages/core/src/home.ts) [or GitHub](packages/server/src/github.ts) without your yes.** No agent can ask for it.
+- **[A run is its log.](packages/core/src/resume.ts)** It can be replayed, and continued from where it stopped. The tests cut eleven scripted runs after every event, 743 cuts in all, and each still ends the same.
 
 ## Known limits
 
-What has not been tried, and what it cannot do, is on [a page of its own](docs/limits.md).
+- **The team has not been worth its cost so far.** Until December 25, 2026, every job went to it, changes of two lines included, because the harness sized a job by how many criteria it had. Larger or vaguer work has not been measured.
+- **Some parts have only met stand-ins.** The draft pull request, runs that start from an issue, the bot on Discord, the aide, and the model services other than Ollama and Switchyard have not been tried against the real thing.
+- **The sandbox is not a virtual machine.** Without one (Windows outside WSL, Linux without bubblewrap) commands run on your machine directly: do not point it at code or models you do not trust there. Installing a project runs that project's install scripts with the network on.
+- **It is for one person**, and has been checked in Chrome only. [All the limits](docs/limits.md)
+
+## Documentation
+
+- **Use it:** [Installing it](docs/install.md) · [The app](docs/app.md) · [In a terminal](docs/terminal.md) · [On the command line](docs/command-line.md) · [On a private server](deploy/README.md)
+- **See how it is built:** [How it works, rule by rule](docs/how-it-works.md) · [Isolation](docs/isolation.md) · [The code, file by file](docs/code.md)
+- **Judge it:** [The benchmark](docs/benchmark.md) · [Results](docs/results.md) · [Known limits](docs/limits.md) · [Roadmap](docs/roadmap.md)

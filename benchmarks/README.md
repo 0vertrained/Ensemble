@@ -1,6 +1,6 @@
 # The benchmark's tasks
 
-Each folder here is one task: a request, the project it starts from, and checks the team never sees. `ensemble bench` gives each task to the team, to one agent working alone, or to Aider, and only those checks decide whether it was solved.
+Each folder here is one task: a request, the project it starts from, and checks the team never sees. `ensemble bench` gives each task to the team, to one agent working alone, or to Aider, and only those checks decide whether it was solved. How to run it is on [The benchmark](../docs/benchmark.md), and what it has shown is on [Results](../docs/results.md).
 
 There are two kinds of task.
 
