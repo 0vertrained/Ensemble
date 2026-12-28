@@ -19,7 +19,7 @@ The agents write. The orchestrator hands out the work, runs the tests itself and
 
 ## Results
 
-The benchmark has 27 real changes to ten public projects, in Python, Go, JavaScript, TypeScript and Rust. Each task starts from the project as it was just before the change, and is scored by tests the agents never see. On December 27, 2026, Ensemble solved all 27 in one run, with Claude Haiku 5.5, for $0.62.
+The benchmark has 27 real changes to ten public projects, in Python, Go, JavaScript, TypeScript and Rust. Each task starts from the project as it was just before the change, and is scored by tests the agents never see. With Claude Haiku 5.5, Ensemble solved all 27 in one run on December 27, 2026, for $0.62. A day later it solved 26, for $0.91. In the other one the code was right, and was thrown away over a requirement the team had made up.
 
 The surprise was the team. On 11 of those tasks it solved nothing that one agent could not, for four times the money:
 
@@ -29,9 +29,9 @@ The surprise was the team. On 11 of those tasks it solved nothing that one agent
 | One agent alone | 11 of 11 | 46 | $0.11 |
 | One agent first, with a reviewer | 11 of 11 | 89 | $0.23 |
 
-So one agent now has every job first. The reviewer stays: it was $0.02 of that $0.23, and in the run of all 27 it caught three defects before they landed.
+So one agent now has every job first. The reviewer stays: it was $0.02 of that $0.23, and in the first run of all 27 it caught three defects before they landed.
 
-The changes are small, each was made once each way, and the model may have seen some of them in training. Two of the 27 failed at first, and the harness was mended before the run that solved them all. [What each run showed](docs/results.md) · [Every run, task by task](https://0vertrained.github.io/ensemble/results/)
+The changes are small, each was made once each way, and the model may have seen some of them in training. Two of the 27 failed at first, and the harness was mended before the first run of them all. [What each run showed](docs/results.md) · [Every run, task by task](https://0vertrained.github.io/ensemble/results/)
 
 ## Try it
 
