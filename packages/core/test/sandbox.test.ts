@@ -364,12 +364,13 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
       expect(result.outputTail).not.toContain("got reached");
     });
 
-    it("is there for the command that installs a project", async () => {
-      const result = await ws.run(fetchIt, 30_000, { network: true });
-      expect(result.outputTail).toContain("got reached");
-    });
-
     const own = `node -e "const s = require('http').createServer((q, r) => r.end('own')).listen(0, '127.0.0.1', () => fetch('http://127.0.0.1:' + s.address().port).then(r => r.text()).then(t => { console.log('got ' + t); s.close(); }))"`;
+
+    it("is there for the command that installs a project, on macOS without what was already listening", async () => {
+      const result = await ws.run(fetchIt, 30_000, { network: true });
+      expect(result.outputTail).toContain(mac ? "blocked" : "got reached");
+      expect((await ws.run(own, 30_000, { network: true })).outputTail).toContain("got own");
+    });
 
     it.skipIf(!linux)("still lets tests talk to a server they start themselves", async () => {
       const result = await ws.run(own, 30_000);
