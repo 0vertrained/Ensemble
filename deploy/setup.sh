@@ -13,6 +13,9 @@
 # The model key is not one of them. You enter it in the app, under Settings,
 # once the server is up, so it never sits in the record of how the server
 # was created.
+#
+# On a server that is already set up, `setup.sh updater` replaces only what
+# keeps it up to date, and updates it once.
 set -euo pipefail
 exec > >(tee -a /var/log/ensemble-setup.log) 2>&1
 
@@ -23,6 +26,84 @@ REHEARSAL="${ENSEMBLE_SETUP_REHEARSAL:-0}"
 REPO="${ENSEMBLE_REPO:-0vertrained/Ensemble}"
 PORT=4317
 export DEBIAN_FRONTEND=noninteractive
+
+# What keeps the server up to date. Nothing from the repository runs as root: root fetches it and puts the
+# finished build in place, and the build itself runs as an account that can write only a folder of its own.
+install_updater() {
+  id ensemble-build >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ensemble-build --create-home --shell /usr/sbin/nologin ensemble-build
+  chmod 0700 /var/lib/ensemble-build
+  cat > /usr/local/sbin/ensemble-update <<'UPDATE'
+#!/usr/bin/env bash
+# Brings the server up to date with the main branch and restarts the app if anything changed.
+#
+# Root only fetches the code and puts the finished build in place. What is in the repository is run, to build
+# it, as ensemble-build: that account can write its own folder and nothing else, and can read neither the
+# app's settings and runs nor the GitHub token. A build that fails leaves the app as it was.
+set -euo pipefail
+. /etc/ensemble/update.env
+APP=/opt/ensemble
+SOURCE=/opt/ensemble-source
+BUILD=/var/lib/ensemble-build
+cd /
+# The token is passed as a header and never written into the checkout.
+git_auth() {
+  git -c "http.extraHeader=Authorization: Basic $(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)" "$@"
+}
+as_builder() {
+  runuser -u ensemble-build -- setpriv --no-new-privs env -i PATH=/usr/bin:/bin HOME="${BUILD}" "$@"
+}
+restart=no
+
+[ -d "${SOURCE}/.git" ] || git init --quiet "${SOURCE}"
+git_auth -C "${SOURCE}" fetch --quiet --depth 1 "https://github.com/${ENSEMBLE_REPO}.git" main
+wanted="$(git -C "${SOURCE}" rev-parse FETCH_HEAD)"
+if [ "${wanted}" = "$(cat "${APP}/.git/HEAD" 2>/dev/null || true)" ]; then
+  echo "Already up to date."
+else
+  rm -rf "${BUILD}/app" "${APP}.new"
+  as_builder mkdir "${BUILD}/app"
+  git -C "${SOURCE}" archive "${wanted}" | as_builder tar -C "${BUILD}/app" -xf -
+  as_builder sh -c 'cd "${HOME}/app" && npm ci --ignore-scripts --no-audit --no-fund && npm run build && npm run build:web'
+  # The account that built it reads it out, and root writes it down as its own.
+  install -d -m 0755 "${APP}.new"
+  as_builder tar -C "${BUILD}/app" -cf - . | tar -C "${APP}.new" -xf - --no-same-owner --no-same-permissions
+  chmod -R u-s,g-s,go-w,a+rX "${APP}.new"
+  # Where the app reads which version it is. Whatever the build left at that name goes first, so that root never
+  # writes through a link of its making.
+  rm -rf "${APP}.new/.git"
+  install -d -m 0755 "${APP}.new/.git"
+  printf '%s\n' "${wanted}" > "${APP}.new/.git/HEAD"
+  rm -rf "${APP}.old"
+  [ ! -e "${APP}" ] || mv "${APP}" "${APP}.old"
+  mv "${APP}.new" "${APP}"
+  rm -rf "${APP}.old" "${BUILD}/app"
+  echo "Updated to ${wanted:0:7}."
+  restart=yes
+fi
+
+# A newer Node may have been put in place underneath the app, which goes on with the old one until it restarts.
+pid="$(systemctl show ensemble.service --property MainPID --value 2>/dev/null || true)"
+if [ -n "${pid}" ] && [ "${pid}" != 0 ]; then
+  case "$(readlink "/proc/${pid}/exe" || true)" in *" (deleted)") restart=yes ;; esac
+  [ "${restart}" = no ] || systemctl restart ensemble.service
+fi
+UPDATE
+  chmod 0700 /usr/local/sbin/ensemble-update
+
+  # Ubuntu installs its own security updates by itself. This has it do the same for Node, which comes from
+  # somewhere else.
+  cat > /etc/apt/apt.conf.d/52ensemble-node <<'NODE'
+Unattended-Upgrade::Origins-Pattern { "site=deb.nodesource.com"; };
+NODE
+}
+
+if [ "${1:-}" = "updater" ]; then
+  [ -f /etc/ensemble/update.env ] || { echo "This server has not been set up yet: there is no /etc/ensemble/update.env."; exit 1; }
+  install_updater
+  /usr/local/sbin/ensemble-update
+  echo "Done. The app is built by an account of its own from now on, and Node is kept up to date with the system."
+  exit 0
+fi
 
 if [ "${REHEARSAL}" = "1" ]; then
   : "${TS_IP:?a rehearsal needs TS_IP}" "${TS_NAME:?a rehearsal needs TS_NAME}"
@@ -52,25 +133,21 @@ echo "== 3/8 Install Node"
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
 apt-get install -y nodejs
 
-echo "== 4/8 Fetch and build Ensemble"
-# The token is passed as a header and never written into the checkout, which the service can read.
-git_auth() {
-  git -c "http.extraHeader=Authorization: Basic $(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)" "$@"
-}
-rm -rf /opt/ensemble
-git_auth clone --depth 1 "https://github.com/${REPO}.git" /opt/ensemble
-cd /opt/ensemble
-npm ci --ignore-scripts --no-audit --no-fund
-npm run build
-npm run build:web
-chown -R root:root /opt/ensemble
-chmod -R go-w /opt/ensemble
+fi
+install -d -m 0755 /etc/ensemble
+(
+  umask 077
+  printf 'GITHUB_TOKEN=%s\nENSEMBLE_REPO=%s\n' "${GITHUB_TOKEN}" "${REPO}" > /etc/ensemble/update.env
+)
+install_updater
+if [ "${REHEARSAL}" != "1" ]; then
+  echo "== 4/8 Fetch and build Ensemble"
+  /usr/local/sbin/ensemble-update
 fi
 
 echo "== 5/8 Create the service account and its settings"
 id ensemble >/dev/null 2>&1 || useradd --system --home-dir /var/lib/ensemble --create-home --shell /usr/sbin/nologin ensemble
 install -d -o ensemble -g ensemble -m 0700 /var/lib/ensemble /var/lib/ensemble/data
-install -d -m 0755 /etc/ensemble
 (
   umask 077
   # required: the app starts no run whose commands it cannot shut in the sandbox.
@@ -83,7 +160,6 @@ ENSEMBLE_SANDBOX=required
 ENSEMBLE_DAILY_TOKENS=${ENSEMBLE_DAILY_TOKENS:-3000000}
 ENSEMBLE_DAILY_USD=${ENSEMBLE_DAILY_USD:-5}
 SETTINGS
-  printf 'GITHUB_TOKEN=%s\nENSEMBLE_REPO=%s\n' "${GITHUB_TOKEN}" "${REPO}" > /etc/ensemble/update.env
 )
 
 echo "== 6/8 Shut the team's commands in a sandbox"
@@ -188,32 +264,6 @@ LimitCORE=0
 [Install]
 WantedBy=multi-user.target
 UNIT
-
-cat > /usr/local/sbin/ensemble-update <<'UPDATE'
-#!/usr/bin/env bash
-# Brings the server up to date with the main branch and restarts the app if anything changed.
-set -euo pipefail
-. /etc/ensemble/update.env
-cd /opt/ensemble
-git_auth() {
-  git -c "http.extraHeader=Authorization: Basic $(printf 'x-access-token:%s' "${GITHUB_TOKEN}" | base64 -w0)" "$@"
-}
-before="$(git rev-parse HEAD)"
-git_auth fetch --depth 1 origin main
-git reset --hard --quiet FETCH_HEAD
-if [ "${before}" = "$(git rev-parse HEAD)" ]; then
-  echo "Already up to date."
-  exit 0
-fi
-npm ci --ignore-scripts --no-audit --no-fund
-npm run build
-npm run build:web
-chown -R root:root /opt/ensemble
-chmod -R go-w /opt/ensemble
-systemctl restart ensemble
-echo "Updated to $(git rev-parse --short HEAD)."
-UPDATE
-chmod 0700 /usr/local/sbin/ensemble-update
 
 # For an owner who has lost the app's password: run this in the server's console. The next person to open the
 # app chooses a new one.

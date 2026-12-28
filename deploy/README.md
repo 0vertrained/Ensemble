@@ -80,7 +80,19 @@ The monitor itself does not buzz when the plan starts waiting: the screen raises
 - **The two values you paste** stay in the provider's record of how the server was created. One is a Tailscale key that worked once and is now spent. The other is the GitHub token, which can only read the Ensemble repository. The app and its tests are blocked from reading that record.
 - **Spending.** Ollama bills per token. The app reads what the account has used today from Ollama itself, and once that reaches the dollar limit it starts no run and stops the ones that are going. That counts spending from anywhere, including a GitHub workflow using the same account. Ollama's figures arrive late, so the token limit is what holds in the meantime. If the figures cannot be read while a dollar limit is set, no run starts.
 - **A runaway test cannot take the server down.** The app and everything it runs are held to three quarters of the server's memory and 2,048 processes. When memory runs out the kernel ends the run's command, not the app, and the run records a failed test. A command that fills the disk is ended before the disk is full.
+- **Updates are built apart from everything else.** Every hour the server fetches `main`, and an account that can write only its own folder builds it. Root puts the result in place and runs nothing from the repository. A build that fails leaves the app as it was. Whoever can push to `main` still decides what the app does, so keep two-factor sign-in on for that GitHub account.
+- **Node is updated with the system.** Its security releases are installed by themselves, like Ubuntu's own, and the app starts again on the new one within the hour.
 - **The GitHub token** can only read the Ensemble repository. When it expires, updates stop until you replace it in `/etc/ensemble/update.env`.
+
+## A server set up before December 28, 2026
+
+It builds its updates as root, and nothing updates its Node. To change both, wait until this version has arrived (**Settings** → **Version**). Then open the droplet's **Recovery Console**, sign in as `root`, and run:
+
+```bash
+bash /opt/ensemble/deploy/setup.sh updater
+```
+
+It takes a few minutes and ends with `Done.` Your runs, settings and password stay as they are.
 
 ## If you lose the password
 
