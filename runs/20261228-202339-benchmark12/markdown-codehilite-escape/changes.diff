@@ -1,0 +1,20 @@
+### markdown/extensions/codehilite.py
+@@ -24,6 +24,7 @@
+ from . import Extension
+ from ..treeprocessors import Treeprocessor
+ from ..util import parseBoolValue
++from ..serializers import RE_AMP
+ from typing import TYPE_CHECKING, Callable, Any
+ 
+ if TYPE_CHECKING:  # pragma: no cover
+@@ -179,7 +180,9 @@
+             txt = txt.replace('"', '&quot;')
+             classes = []
+             if self.lang:
+-                classes.append('{}{}'.format(self.lang_prefix, self.lang))
++                lang = RE_AMP.sub('&amp;', self.lang)
++                lang = lang.replace('<', '&lt;').replace('>', '&gt;').replace('"', '&quot;')
++                classes.append('{}{}'.format(self.lang_prefix, lang))
+             if self.options['linenos']:
+                 classes.append('linenums')
+             class_str = ''

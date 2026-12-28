@@ -1,0 +1,43 @@
+{
+  "id": "cobra-no-duplicate-args",
+  "crew": "team",
+  "kind": "feature",
+  "title": "A validator that refuses repeated arguments",
+  "source": {
+    "repo": "spf13/cobra",
+    "link": "https://github.com/spf13/cobra/pull/2397"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "NoDuplicateArgs refuses a repeated argument and allows the rest",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 8,
+  "tokens": 81586,
+  "lookups": 2,
+  "rejectedArtifacts": 2,
+  "reworkRounds": 2,
+  "testRuns": 1,
+  "trials": {
+    "made": 3,
+    "failed": 1
+  },
+  "commands": 0,
+  "durationSec": 120,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "args.go"
+  ],
+  "size": "one",
+  "round": 1
+}

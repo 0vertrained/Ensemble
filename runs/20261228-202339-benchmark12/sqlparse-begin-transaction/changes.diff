@@ -1,0 +1,88 @@
+### sqlparse/engine/statement_splitter.py
+@@ -7,7 +7,12 @@
+ 
+ from sqlparse import sql, tokens as T
+ 
++# Words that, written directly after BEGIN or END, make it a transaction
++# statement rather than the start or end of a BEGIN ... END block.
++TRANSACTION_WORDS = ('TRANSACTION', 'WORK', 'TRAN', 'DISTRIBUTED',
++                     'DEFERRED', 'IMMEDIATE', 'EXCLUSIVE')
+ 
++
+ class StatementSplitter:
+     """Filter that split stream at individual statements"""
+ 
+@@ -21,7 +26,17 @@
+         self._is_create = False
+         self._begin_depth = 0
+         self._seen_begin = False
++        # (level change, block depth, in_case) from a BEGIN or END that is the
++        # first significant token of its statement; set only then, so a BEGIN
++        # inside CREATE ... BEGIN is never read as a transaction
++        self._pending_block = None
++        # (level change, block depth, in_case) when a transaction word followed
++        # BEGIN/END; undone only if a ';' comes straight after that word
++        self._transaction_candidate = None
+ 
++        # whether a non-whitespace, non-comment token has been seen in this statement
++        self._has_content = False
++
+         self.consume_ws = False
+         self.tokens = []
+         self.level = 0
+@@ -29,6 +44,32 @@
+     def _change_splitlevel(self, ttype, value):
+         """Get the new split level (increase, decrease or remain equal)"""
+ 
++        # whitespace and comments neither end nor change a pending BEGIN/END
++        if ttype in T.Whitespace or ttype in T.Comment:
++            return 0
++
++        # True when this token is the first significant one of its statement
++        starts_statement = not self._has_content
++        self._has_content = True
++
++        # A transaction word right after BEGIN/END may make the BEGIN/END a
++        # transaction statement. Only the token after the word settles it: a ';'
++        # makes it one, so undo the block's effect. Any other token (for example
++        # 'work := 1;' in a procedure body) keeps the block as it was.
++        candidate = self._transaction_candidate
++        self._transaction_candidate = None
++        if candidate is not None and ttype is T.Punctuation and value == ';':
++            returned, depth, in_case = candidate
++            self._begin_depth = depth
++            self._in_case = in_case
++            return -returned
++
++        pending = self._pending_block
++        self._pending_block = None
++        if pending is not None and value.upper() in TRANSACTION_WORDS:
++            self._transaction_candidate = pending
++            return 0
++
+         # parenthesis increase/decrease a level
+         if ttype is T.Punctuation and value == '(':
+             return 1
+@@ -54,15 +95,18 @@
+             return 1
+ 
+         if unified == 'BEGIN':
++            returned = 1 if self._is_create else 0
++            if starts_statement:
++                self._pending_block = (returned, self._begin_depth, self._in_case)
+             self._begin_depth += 1
+             self._seen_begin = True
+-            if self._is_create:
+-                # FIXME(andi): This makes no sense.  ## this comment neither
+-                return 1
+-            return 0
++            # FIXME(andi): This makes no sense.  ## this comment neither
++            return returned
+ 
+         # BEGIN and CASE/WHEN both end with END
+         if unified == 'END':
++            if starts_statement:
++                self._pending_block = (-1, self._begin_depth, self._in_case)
+             if not self._in_case:
+                 self._begin_depth = max(0, self._begin_depth - 1)
+             else:

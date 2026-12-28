@@ -1,0 +1,58 @@
+### vm/comparable.go
+@@ -1,0 +1,46 @@
++package vm
++
++import (
++	"fmt"
++	"reflect"
++)
++
++// checkGroupByKey panics with a clear message when key cannot be used as a Go map key.
++// A nil key is allowed.
++func checkGroupByKey(key any) {
++	if key == nil {
++		return
++	}
++	if !isComparableValue(reflect.ValueOf(key)) {
++		panic(fmt.Sprintf("cannot use %T as a key for groupBy: type is not comparable", key))
++	}
++}
++
++// isComparableValue reports whether the dynamic value v can be hashed as a map key.
++func isComparableValue(v reflect.Value) bool {
++	switch v.Kind() {
++	case reflect.Slice, reflect.Map, reflect.Func:
++		return false
++	case reflect.Interface:
++		return v.IsNil() || isComparableValue(v.Elem())
++	case reflect.Array:
++		if !v.Type().Elem().Comparable() {
++			return false
++		}
++		for i := 0; i < v.Len(); i++ {
++			if !isComparableValue(v.Index(i)) {
++				return false
++			}
++		}
++		return true
++	case reflect.Struct:
++		for i := 0; i < v.NumField(); i++ {
++			if !isComparableValue(v.Field(i)) {
++				return false
++			}
++		}
++		return true
++	default:
++		return true
++	}
++}
+
+### vm/vm.go
+@@ -578,6 +578,7 @@
+ 		case OpGroupBy:
+ 			scope := vm.currScope
+ 			key := vm.pop()
++			checkGroupByKey(key)
+ 			scope.Acc.(groupBy)[key] = append(scope.Acc.(groupBy)[key], scope.Item())
+ 
+ 		case OpSortBy:

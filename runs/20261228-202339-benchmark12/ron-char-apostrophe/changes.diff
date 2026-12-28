@@ -1,0 +1,39 @@
+### src/parse.rs
+@@ -343,6 +343,8 @@
+     pub fn integer<T: Integer>(&mut self) -> Result<T> {
+         let src_backup = self.src();
+ 
++        let start_cursor = self.cursor;
++
+         let is_negative = match self.peek_char_or_eof()? {
+             '+' => {
+                 self.skip_next_char();
+@@ -364,6 +366,11 @@
+                             ))
+                         }
+                     },
++                    '\'' => {
++                        // An apostrophe must be escaped inside a byte literal
++                        self.prev_cursor = start_cursor;
++                        return Err(Error::ExpectedByteLiteral);
++                    }
+                     b if b.is_ascii() => b as u8,
+                     _ => return Err(Error::ExpectedByteLiteral),
+                 };
+@@ -586,9 +593,16 @@
+     }
+ 
+     pub fn char(&mut self) -> Result<char> {
++        let start_cursor = self.cursor;
+         self.expect_char('\'', Error::ExpectedChar)?;
+ 
+         let c = self.next_char()?;
++
++        if c == '\'' {
++            // An apostrophe must be escaped inside a char literal
++            self.prev_cursor = start_cursor;
++            return Err(Error::ExpectedChar);
++        }
+ 
+         let c = if c == '\\' {
+             match self.parse_escape(EscapeEncoding::Utf8, true)? {

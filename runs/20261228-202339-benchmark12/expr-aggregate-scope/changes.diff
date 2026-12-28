@@ -1,0 +1,68 @@
+### compiler/compiler.go
+@@ -1099,12 +1099,13 @@
+ 	case "sortBy":
+ 		c.compile(node.Arguments[0])
+ 		c.derefInNeeded(node.Arguments[0])
+-		c.emit(OpBegin)
+ 		if len(node.Arguments) == 3 {
+ 			c.compile(node.Arguments[2])
+ 		} else {
+ 			c.emit(OpPush, c.addConstant("asc"))
+ 		}
++		c.emit(OpSwap)
++		c.emit(OpBegin)
+ 		c.emit(OpCreate, 2)
+ 		c.emit(OpSetAcc)
+ 		c.emitLoop(func() {
+@@ -1118,12 +1119,14 @@
+ 	case "reduce":
+ 		c.compile(node.Arguments[0])
+ 		c.derefInNeeded(node.Arguments[0])
+-		c.emit(OpBegin)
+ 		if len(node.Arguments) == 3 {
+ 			c.compile(node.Arguments[2])
+ 			c.derefInNeeded(node.Arguments[2])
++			c.emit(OpSwap)
++			c.emit(OpBegin)
+ 			c.emit(OpSetAcc)
+ 		} else {
++			c.emit(OpBegin)
+ 			// When no initial value is provided, we use the first element as the
+ 			// accumulator. But first we must check if the array is empty to avoid
+ 			// an index out of range panic.
+
+### vm/opcodes.go
+@@ -87,5 +87,6 @@
+ 	OpAnd
+ 	OpOr
+ 	OpCallBuiltinSafe
++	OpSwap // Swaps the two top stack values.
+ 	OpEnd // This opcode must be at the end of this list.
+ )
+
+### vm/program.go
+@@ -393,6 +393,9 @@
+ 		case OpOr:
+ 			code("OpOr")
+ 
++		case OpSwap:
++			code("OpSwap")
++
+ 		case OpEnd:
+ 			code("OpEnd")
+ 
+
+### vm/vm.go
+@@ -674,6 +674,12 @@
+ 			b := vm.pop()
+ 			vm.push(a.(bool) || b.(bool))
+ 
++		case OpSwap:
++			a := vm.pop()
++			b := vm.pop()
++			vm.push(a)
++			vm.push(b)
++
+ 		case OpEnd:
+ 			vm.Scopes = vm.Scopes[:len(vm.Scopes)-1]
+ 			if len(vm.Scopes) > 0 {

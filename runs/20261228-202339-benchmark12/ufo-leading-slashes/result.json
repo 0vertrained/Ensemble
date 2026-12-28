@@ -1,0 +1,43 @@
+{
+  "id": "ufo-leading-slashes",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "withoutBase can leave a protocol-relative URL",
+  "source": {
+    "repo": "unjs/ufo",
+    "link": "https://github.com/unjs/ufo/pull/335"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "What is left after the base starts with one slash",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 5,
+  "tokens": 35657,
+  "lookups": 5,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 1,
+  "testRuns": 1,
+  "trials": {
+    "made": 2,
+    "failed": 1
+  },
+  "commands": 0,
+  "durationSec": 61,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "src/utils.ts"
+  ],
+  "size": "one",
+  "round": 1
+}

@@ -1,0 +1,43 @@
+{
+  "id": "yaml-flow-key-blank-line",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "A flow collection key after a blank line or a comment is not read",
+  "source": {
+    "repo": "eemeli/yaml",
+    "link": "https://github.com/eemeli/yaml/pull/700"
+  },
+  "status": "escalated",
+  "reason": "T-1 was still not approved after 2 rework round(s)",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A flow collection key is read after a blank line, a comment or an empty explicit key",
+      "passed": false,
+      "output": "\u001b[32m- 0\u001b[39m\n\u001b[31m+ 1\u001b[39m\n\n\u001b[36m \u001b[2m❯\u001b[22m tests/doc/parse.ts:\u001b[2m224:24\u001b[22m\u001b[39m\n    \u001b[90m222|\u001b[39m   \u001b[34mtest\u001b[39m(\u001b[32m'flow collection key after a blank line (#646)'\u001b[39m\u001b[33m,\u001b[39m () \u001b[33m=>\u001b[39m {\n    \u001b[90m223|\u001b[39m     \u001b[35mconst\u001b[39m doc \u001b[33m=\u001b[39m \u001b[33mYAML\u001b[39m\u001b[33m.\u001b[39m\u001b[34mparseDocument\u001b[39m(\u001b[32m'1: 2\\n\\n[3]: 4'\u001b[39m)\n    \u001b[90m224|\u001b[39m     \u001b[34mexpect\u001b[39m(doc\u001b[33m.\u001b[39merrors)\u001b[33m.\u001b[39m\u001b[34mtoHaveLength\u001b[39m(\u001b[34m0\u001b[39m)\n    \u001b[90m   |\u001b[39m                        \u001b[31m^\u001b[39m\n    \u001b[90m225|\u001b[39m     \u001b[34mexpect\u001b[39m(doc\u001b[33m.\u001b[39mvalue)\u001b[33m.\u001b[39m\u001b[34mtoMatchObject\u001b[39m(\n    \u001b[90m226|\u001b[39m       \u001b[34m_map\u001b[39m([\n\n\u001b[31m\u001b[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯\u001b[22m\u001b[39m\n\n\u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m tests/doc/parse.ts\u001b[2m > \u001b[22mflow collection keys\u001b[2m > \u001b[22mflow collection key after a comment line (#646)\n\u001b[31m\u001b[1mAssertionError\u001b[22m: expected [ …(1) ] to have a length of +0 but got 1\u001b[39m\n\n\u001b[32m- Expected\u001b[39m\n\u001b[31m+ Received\u001b[39m\n\n\u001b[32m- 0\u001b[39m\n\u001b[31m+ 1\u001b[39m\n\n\u001b[36m \u001b[2m❯\u001b[22m tests/doc/parse.ts:\u001b[2m235:24\u001b[22m\u001b[39m\n    \u001b[90m233|\u001b[39m   \u001b[34mtest\u001b[39m(\u001b[32m'flow collection key after a comment line (#646)'\u001b[39m\u001b[33m,\u001b[39m () \u001b[33m=>\u001b[39m {\n    \u001b[90m234|\u001b[39m     \u001b[35mconst\u001b[39m doc \u001b[33m=\u001b[39m \u001b[33mYAML\u001b[39m\u001b[33m.\u001b[39m\u001b[34mparseDocument\u001b[39m(\u001b[32m'1: 2\\n# c\\n[3]: 4'\u001b[39m)\n    \u001b[90m235|\u001b[39m     \u001b[34mexpect\u001b[39m(doc\u001b[33m.\u001b[39merrors)\u001b[33m.\u001b[39m\u001b[34mtoHaveLength\u001b[39m(\u001b[34m0\u001b[39m)\n    \u001b[90m   |\u001b[39m                        \u001b[31m^\u001b[39m\n    \u001b[90m236|\u001b[39m     \u001b[34mexpect\u001b[39m(doc\u001b[33m.\u001b[39mvalue)\u001b[33m.\u001b[39m\u001b[34mtoMatchObject\u001b[39m(\n    \u001b[90m237|\u001b[39m       \u001b[34m_map\u001b[39m([\n\n\u001b[31m\u001b[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯\u001b[22m\u001b[39m\n\n\n\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[31m1 failed\u001b[39m\u001b[22m\u001b[90m (1)\u001b[39m\n\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[31m2 failed\u001b[39m\u001b[22m\u001b[2m | \u001b[22m\u001b[1m\u001b[32m2 passed\u001b[39m\u001b[22m\u001b[2m | \u001b[22m\u001b[33m91 skipped\u001b[39m\u001b[90m (95)\u001b[39m\n\u001b[2m   Start at \u001b[22m 20:23:01\n\u001b[2m   Duration \u001b[22m 476ms\u001b[2m (transform 283ms, setup 17ms, import 325ms, tests 18ms, environment 0ms)\u001b[22m\n\n"
+    }
+  ],
+  "solved": false,
+  "overclaimed": false,
+  "modelCalls": 48,
+  "tokens": 1024661,
+  "lookups": 48,
+  "rejectedArtifacts": 11,
+  "reworkRounds": 8,
+  "testRuns": 0,
+  "trials": {
+    "made": 9,
+    "failed": 6
+  },
+  "commands": 15,
+  "durationSec": 1133,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [],
+  "size": "small",
+  "round": 1
+}

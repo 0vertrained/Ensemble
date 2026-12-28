@@ -1,0 +1,16 @@
+### parser/parser.go
+@@ -1175,6 +1175,14 @@
+ 		return nil, errors.ErrSyntax("tag is not allowed in this sequence context", tk.RawToken())
+ 	}
+ 
++	if tk.Line() != seqLine && tk.Column() == seqCol {
++		// in this case,
++		// ----
++		// -
++		// <next key at the dash column>
++		return newNullNode(ctx, ctx.insertNullToken(seqTk))
++	}
++
+ 	if tk.Column() < seqCol {
+ 		// in this case,
+ 		// ----

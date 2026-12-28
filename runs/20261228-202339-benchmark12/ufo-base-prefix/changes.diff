@@ -1,0 +1,41 @@
+### src/utils.ts
+@@ -292,7 +292,7 @@
+     return input;
+   }
+   const _base = withoutTrailingSlash(base);
+-  if (input.startsWith(_base)) {
++  if (isUnderBase(input, _base)) {
+     return input;
+   }
+   return joinURL(_base, input);
+@@ -316,11 +316,29 @@
+     return input;
+   }
+   const _base = withoutTrailingSlash(base);
+-  if (!input.startsWith(_base)) {
++  if (!isUnderBase(input, _base)) {
+     return input;
+   }
+   const trimmed = input.slice(_base.length);
+   return trimmed[0] === "/" ? trimmed : "/" + trimmed;
++}
++
++/**
++ * Whether `input` lies under `base` at a path-segment boundary.
++ *
++ * `base` is expected without a trailing slash. An empty base (root) matches
++ * everything. Otherwise `input` must start with `base` and be followed by
++ * nothing, a '/' or a '?'.
++ */
++function isUnderBase(input: string, base: string): boolean {
++  if (!input.startsWith(base)) {
++    return false;
++  }
++  if (base === "") {
++    return true;
++  }
++  const next = input.charAt(base.length);
++  return next === "" || next === "/" || next === "?";
+ }
+ 
+ /**

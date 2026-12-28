@@ -1,0 +1,11 @@
+### src/utils.ts
+@@ -329,7 +329,8 @@
+     return input;
+   }
+   const trimmed = input.slice(_base.length);
+-  return trimmed[0] === "/" ? trimmed : "/" + trimmed;
++  // Collapse any leading slashes so the result is protocol-relative safe (never '//host')
++  return "/" + trimmed.replace(/^\/+/, "");
+ }
+ 
+ /**

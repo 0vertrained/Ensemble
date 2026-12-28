@@ -1,0 +1,18 @@
+### markdown/extensions/toc.py
+@@ -408,9 +408,13 @@
+ 
+                 data_toc_label = ''
+                 if 'data-toc-label' in el.attrib:
+-                    data_toc_label = run_postprocessors(unescape(el.attrib['data-toc-label']), self.md)
+-                    # Overwrite name with sanitized value of `data-toc-label`.
+-                    name = escape_cdata(strip_tags(data_toc_label))
++                    # The `attr_list` extension writes a bare `{: data-toc-label }` with a
++                    # value of None. A valueless label is no label: the heading's own text stays its name.
++                    raw_label = el.attrib['data-toc-label']
++                    if raw_label is not None:
++                        data_toc_label = run_postprocessors(unescape(raw_label), self.md)
++                        # Overwrite name with sanitized value of `data-toc-label`.
++                        name = escape_cdata(strip_tags(data_toc_label))
+                     # Remove the data-toc-label attribute as it is no longer needed
+                     del el.attrib['data-toc-label']
+ 

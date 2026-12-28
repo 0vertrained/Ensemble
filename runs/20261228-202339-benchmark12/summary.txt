@@ -1,0 +1,37 @@
+Models    strong=switchyard/ensemble fast=switchyard/ensemble
+Answered  by switchyard/anthropic/claude-haiku-5-5
+Solved    26 of 27 tasks (every hidden check passed)
+Checks    54 of 55 passed
+Reported  the team called 26 of 27 runs a success; 0 of those failed a hidden check
+Cost      297 model calls, 5168142 tokens
+Jobs      24 done by one agent and a reviewer, 3 by one developer of the team and a reviewer
+Desks     55 change(s) tried before review, 16 of them failing the project's tests; 65 command(s) run by agents
+
+  SOLVED  click-command-suggestions: 3/3 checks, run succeeded, 8 calls, 158662 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  click-default-map-nargs: 2/2 checks, run succeeded, 18 calls, 506109 tokens, 1 rework round(s), by one developer of the team and a reviewer
+  SOLVED  click-func-type-message: 2/2 checks, run succeeded, 9 calls, 60627 tokens, 2 rework round(s), by one agent and a reviewer
+  SOLVED  click-prompt-ansi: 2/2 checks, run succeeded, 7 calls, 82434 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  cobra-completion-os-args: 2/2 checks, run succeeded, 9 calls, 109356 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  cobra-no-duplicate-args: 2/2 checks, run succeeded, 8 calls, 81586 tokens, 2 rework round(s), by one agent and a reviewer
+  SOLVED  commander-help-group-conflict: 2/2 checks, run succeeded, 7 calls, 77334 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  commander-inspect-ipv6: 2/2 checks, run succeeded, 4 calls, 35990 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  commander-unicode-variadic: 2/2 checks, run succeeded, 4 calls, 33737 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  expr-aggregate-scope: 2/2 checks, run succeeded, 12 calls, 182315 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  expr-disable-env: 2/2 checks, run succeeded, 14 calls, 250197 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  expr-groupby-noncomparable: 2/2 checks, run succeeded, 8 calls, 134005 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  goyaml-empty-sequence-item: 2/2 checks, run succeeded, 5 calls, 39481 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  goyaml-omitzero-unexported: 2/2 checks, run succeeded, 34 calls, 873534 tokens, 4 rework round(s), by one developer of the team and a reviewer
+  SOLVED  markdown-abbr-empty: 2/2 checks, run succeeded, 5 calls, 39690 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  markdown-codehilite-escape: 2/2 checks, run succeeded, 5 calls, 50267 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  markdown-toc-bare-label: 2/2 checks, run succeeded, 3 calls, 19668 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  ron-char-apostrophe: 2/2 checks, run succeeded, 6 calls, 86373 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  ron-implicit-some: 2/2 checks, run succeeded, 8 calls, 123355 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-begin-transaction: 2/2 checks, run succeeded, 20 calls, 308186 tokens, 3 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-compact: 2/2 checks, run succeeded, 5 calls, 64762 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-dotted-names: 2/2 checks, run succeeded, 7 calls, 74917 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-escape-backslashes: 2/2 checks, run succeeded, 4 calls, 43827 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  ufo-base-prefix: 2/2 checks, run succeeded, 4 calls, 29875 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  ufo-leading-slashes: 2/2 checks, run succeeded, 5 calls, 35657 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  yaml-empty-value-newlines: 2/2 checks, run succeeded, 30 calls, 641537 tokens, 2 rework round(s), by one agent and a reviewer
+  FAILED  yaml-flow-key-blank-line: 1/2 checks, run escalated, 48 calls, 1024661 tokens, 8 rework round(s), by one developer of the team and a reviewer
+            failed: A flow collection key is read after a blank line, a comment or an empty explicit key

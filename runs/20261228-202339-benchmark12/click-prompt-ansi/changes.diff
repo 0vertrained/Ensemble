@@ -1,0 +1,19 @@
+### src/click/termui.py
+@@ -13,6 +13,7 @@
+ 
+ from ._compat import isatty
+ from ._compat import strip_ansi
++from . import _compat
+ from .exceptions import Abort
+ from .exceptions import UsageError
+ from .globals import resolve_color_default
+@@ -84,6 +85,9 @@
+     """Call a prompt function, passing the full prompt on non-Windows so
+     readline can handle line editing and cursor positioning correctly.
+     """
++    stream = sys.stderr if err else sys.stdout
++    if _compat.should_strip_ansi(stream, resolve_color_default(None)):
++        text = strip_ansi(text)
+     if err:
+         with redirect_stdout(sys.stderr):
+             return func(text)

@@ -1,0 +1,43 @@
+### CHANGES.rst
+@@ -18,6 +18,13 @@
+     -   :class:`CompositeParamType` and the number-range base are now
+         generic with abstract methods.
+ 
++-   A string default from ``default_map`` for an option whose ``nargs`` is not
++    ``1`` is now split the same way as the matching environment variable value,
++    so a multi-value default can be written as one string. Tuples and lists in
++    ``default_map`` are unchanged. An empty string in ``default_map`` is treated
++    as unset, as an empty environment variable is, so the parameter's own default
++    is used.
++
+ Version 8.3.3
+ -------------
+ 
+
+### src/click/core.py
+@@ -3309,6 +3309,25 @@
+         """
+         value, source = super().consume_value(ctx, opts)
+ 
++        # A string default from default_map for a parameter that takes more than one
++        # value is split the same way as an environment variable string.
++        if (
++            source == ParameterSource.DEFAULT_MAP
++            and isinstance(value, str)
++            and self.nargs != 1
++        ):
++            if value == "":
++                # An empty string is treated as unset, as an empty environment
++                # variable is. Fall back to the parameter's own default.
++                value = self.default
++                if callable(value):
++                    value = value()
++                source = ParameterSource.DEFAULT
++            else:
++                value = self.type.split_envvar_value(value)
++                if self.multiple:
++                    value = batch(value, self.nargs)  # type: ignore[assignment]
++
+         # The parser will emit a sentinel value if the option is allowed to as a flag
+         # without a value.
+         if value is FLAG_NEEDS_VALUE:

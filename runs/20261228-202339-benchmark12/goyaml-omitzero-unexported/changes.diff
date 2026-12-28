@@ -1,0 +1,27 @@
+### encode.go
+@@ -737,11 +737,21 @@
+ 
+ func (e *Encoder) isOmittedByOmitZero(v reflect.Value) bool {
+ 	kind := v.Kind()
+-	if z, ok := v.Interface().(IsZeroer); ok {
+-		if (kind == reflect.Ptr || kind == reflect.Interface) && v.IsNil() {
+-			return true
++	// Interface() panics on a value reached through an unexported field, so
++	// IsZero is only called on values that can be interfaced. Any other value
++	// is judged by its kind below, as a type without an IsZero method.
++	if v.CanInterface() {
++		if z, ok := v.Interface().(IsZeroer); ok {
++			if (kind == reflect.Ptr || kind == reflect.Interface) && v.IsNil() {
++				return true
++			}
++			return z.IsZero()
+ 		}
+-		return z.IsZero()
++	}
++	// A nil pointer or interface reached through an unexported field is encoded
++	// as it is without OmitZero, so it is not judged zero here.
++	if !v.CanInterface() && (kind == reflect.Ptr || kind == reflect.Interface) {
++		return false
+ 	}
+ 	switch kind {
+ 	case reflect.String:

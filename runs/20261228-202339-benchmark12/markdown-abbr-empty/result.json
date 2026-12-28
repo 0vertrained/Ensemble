@@ -1,0 +1,43 @@
+{
+  "id": "markdown-abbr-empty",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "An abbreviation with an empty definition is marked up after inline elements",
+  "source": {
+    "repo": "Python-Markdown/markdown",
+    "link": "https://github.com/Python-Markdown/markdown/commit/8bfb9aaa49399b3c5104bc85402097f6cd11b67d"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "An abbreviation with no definition is left alone after an inline element",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 5,
+  "tokens": 39690,
+  "lookups": 7,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 0,
+  "testRuns": 1,
+  "trials": {
+    "made": 1,
+    "failed": 0
+  },
+  "commands": 3,
+  "durationSec": 56,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "markdown/extensions/abbr.py"
+  ],
+  "size": "one",
+  "round": 1
+}
