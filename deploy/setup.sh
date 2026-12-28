@@ -15,7 +15,7 @@
 # was created.
 #
 # On a server that is already set up, `setup.sh updater` replaces only what
-# keeps it up to date, and updates it once.
+# keeps it up to date, and brings Node and the app up to date once.
 set -euo pipefail
 exec > >(tee -a /var/log/ensemble-setup.log) 2>&1
 
@@ -100,6 +100,9 @@ NODE
 if [ "${1:-}" = "updater" ]; then
   [ -f /etc/ensemble/update.env ] || { echo "This server has not been set up yet: there is no /etc/ensemble/update.env."; exit 1; }
   install_updater
+  # The newest Node 22 now. After this it arrives by itself.
+  apt-get update -y
+  apt-get install -y --only-upgrade nodejs
   /usr/local/sbin/ensemble-update
   echo "Done. The app is built by an account of its own from now on, and Node is kept up to date with the system."
   exit 0
