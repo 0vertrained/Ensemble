@@ -77,7 +77,9 @@ const attempts = [
   ["signal this app", "blocked", `kill -0 ${process.pid} 2>&1 && echo signal-allowed`, "signal-allowed"],
   ["reach a port on this machine", "blocked", fetchIt(`http://127.0.0.1:${port}/`), "got reached-the-listener"],
   ["reach the internet", "blocked", fetchIt("https://registry.npmjs.org/-/ping"), "got "],
-  ["reach a port on this machine, while installing", "works", fetchIt(`http://127.0.0.1:${port}/`), "got reached-the-listener", { network: true }],
+  // On Linux a command with the network has this machine's network. On macOS it is kept from what already listens here.
+  ["reach a port on this machine, while installing", mac ? "blocked" : "works", fetchIt(`http://127.0.0.1:${port}/`), "got reached-the-listener", { network: true }],
+  ["start a server of its own and call it, while installing", "works", ownServer, "got own", { network: true }],
   // Behind a proxy that re-signs traffic the fetch gets as far as the certificate, which is far enough: it reached out.
   ["reach the internet, while installing", "works", fetchIt("https://registry.npmjs.org/-/ping"), /got |CERT/, { network: true }],
   ["reach another program's socket file, while installing", "blocked", `node -e "require('net').connect('${elsewhere}/agent.sock').on('data', (d) => console.log('got ' + d)).on('error', (e) => console.log('refused ' + e.code))"`, "got the-agent-answered", { network: true }],

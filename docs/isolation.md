@@ -3,9 +3,9 @@
 A run executes two kinds of command: the one that installs a project, and the test command, which runs tests a model wrote. Both run in a sandbox: [bubblewrap](https://github.com/containers/bubblewrap) on Linux, the system's own sandbox on macOS.
 
 - Nothing can be written except the run's own copy of the project and a scratch home folder.
-- Your home folder and the app's data folder (the saved key, every other run) cannot be read. Folders on `PATH` under your home folder stay readable, so a Node installed there still works, and so do the folders where Rust's installer and the version managers for Python, Ruby and Java keep what they install. They can be read and not written.
+- No home folder, and nothing in the app's data folder (the saved key, every other run), can be read. Neither can other disks: `/mnt` and `/media` on Linux, which under WSL is where the drives of Windows are, and `/Volumes` on macOS. Folders on `PATH` in any of these stay readable, so a Node installed there still works, and so do the folders where Rust's installer and the version managers for Python, Ruby and Java keep what they install. They can be read and not written.
 - A command is told nothing of this machine's environment but where its toolchains are. What each language's tools fetch is kept inside the run's own folder, whatever the command is, so it is there for the tests and goes with every copy.
-- Tests have no network. Installing a project is the one step that does, and even then it cannot reach the socket files of other programs, which is where a key agent or a container engine listens.
+- Tests have no network. Installing a project is the one step that does, and even then it cannot reach the socket files of other programs, which is where a key agent or a container engine listens. The app itself, which listens on your computer, does nothing for a program that has not signed in.
 - Other programs are out of sight and out of reach: their environment cannot be read, and they cannot be signalled.
 - There are no privileges to gain: a program that would run as the administrator is refused.
 - A command may start only so many processes, which stops a fork bomb.
@@ -15,6 +15,7 @@ The two systems differ in a few things:
 | | Linux | macOS |
 | --- | --- | --- |
 | Tests opening a port of their own | Allowed, on a network only they can see | Refused: there is no private network to give them |
+| While installing: programs that already listen on this machine, such as a database or a model server | Within reach: a command with the network has this machine's network | Refused. The servers it starts itself it can reach |
 | Memory | The command is the first thing the kernel ends when memory runs out | No protection |
 | `/tmp` | A private one, emptied afterwards | Refused; `TMPDIR` and `mktemp` point at a private folder |
 | A copy of the project that a change is tried on | Found at the project's own path, with the project itself out of sight | Found where the copy is, so a build that ties itself to a path, Rust's among them, builds what the project depends on again |

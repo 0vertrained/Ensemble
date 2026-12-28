@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MAX_PROCESSES, SandboxRequiredError, Workspace, detectSandbox, parseSandboxMode, seatbeltProfile, toolchainsOf, trySandbox, type Sandbox } from "../src/index.js";
+import { MAX_PROCESSES, SandboxRequiredError, Workspace, detectSandbox, listeningIn, parseSandboxMode, seatbeltProfile, toolchainsOf, trySandbox, type Sandbox } from "../src/index.js";
 
 const probe = await detectSandbox();
 const isolated = probe.status.kind !== "none";
@@ -117,6 +117,25 @@ describe("the rules given to the macOS sandbox", () => {
     expect(installing).toContain('(literal "/private/var/run/mDNSResponder")');
     expect(seatbeltProfile({ hidden: 1, shown: 0, network: false })).not.toContain("(allow network*)");
   });
+
+  it("keep that command from the programs already listening on this Mac", () => {
+    // What macOS prints: IPv4, both, IPv6, a connection that is no listener, and a line of another kind.
+    const printed = [
+      "Active Internet connections (including servers)",
+      "Proto Recv-Q Send-Q  Local Address          Foreign Address        (state)    ",
+      "tcp4       0      0  127.0.0.1.4317         *.*                    LISTEN     ",
+      "tcp46      0      0  *.11434                *.*                    LISTEN     ",
+      "tcp6       0      0  ::1.4317               *.*                    LISTEN     ",
+      "tcp4       0      0  192.168.1.20.52011     140.82.112.4.443       ESTABLISHED",
+      "udp4       0      0  *.5353                 *.*                               ",
+    ].join("\n");
+    expect(listeningIn(printed)).toEqual([4317, 11434]);
+    expect(listeningIn("")).toEqual([]);
+    const rules = seatbeltProfile({ hidden: 1, shown: 0, network: true, taken: [4317, 11434] });
+    for (const port of [4317, 11434]) expect(rules.indexOf(`(deny network-outbound (remote ip "localhost:${port}"))`)).toBeGreaterThan(rules.indexOf("(allow network*)"));
+    // A command with no network is refused all of it anyway.
+    expect(seatbeltProfile({ hidden: 1, shown: 0, network: false, taken: [4317] })).not.toContain("4317");
+  });
 });
 
 describe.skipIf(!isolated)("inside the sandbox", () => {
@@ -160,6 +179,10 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
     expect(hidden).toBeGreaterThan(at("--ro-bind", "/", "/"));
     expect(at("--tmpfs", realpathSync(homedir()))).toBeGreaterThan(-1);
     expect(at("--bind", ws.root, ws.root)).toBeGreaterThan(hidden);
+    // Other people's home folders and other disks as well, each before what is inside of it.
+    for (const dir of ["/home", "/root", "/mnt", "/media"]) if (existsSync(dir)) expect(at("--tmpfs", dir), dir).toBeGreaterThan(-1);
+    const emptied = args.flatMap((arg, i) => (args[i - 1] === "--tmpfs" ? [arg] : []));
+    expect(emptied.filter((dir, i) => emptied.slice(0, i).some((earlier) => earlier.startsWith(`${dir}/`)))).toEqual([]);
     expect(args).not.toContain("--share-net");
     expect(sandbox.wrap({ command: "true", workspace: ws.root, home: "/tmp/h", network: true }).args).toContain("--share-net");
   });

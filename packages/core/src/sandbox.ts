@@ -6,8 +6,9 @@
  * On Linux the commands run inside bubblewrap. Inside it:
  *   - the whole disk is read-only, except the run's own copy of the project
  *     and a scratch home folder;
- *   - the folders that hold secrets and other runs (the real home folder,
- *     the app's data folder) are replaced by empty ones;
+ *   - the folders that hold secrets and other runs (every home folder, the
+ *     app's data folder) and the places other disks are found at are
+ *     replaced by empty ones;
  *   - there is no network, unless the command is the one that installs the
  *     project;
  *   - other processes are invisible, so the app's own environment, which
@@ -17,9 +18,11 @@
  *     short of memory the kernel ends the command before anything else.
  *
  * On macOS the same promises are kept by the system's own sandbox, the one
- * behind sandbox-exec, with two differences: tests cannot open ports on
+ * behind sandbox-exec, with three differences: tests cannot open ports on
  * this machine either, because macOS has no private network to give them,
- * and nothing caps memory.
+ * nothing caps memory, and the command that installs a project is kept from
+ * the programs that were already listening on this machine, which on Linux
+ * it is not: there, having the network means having this machine's.
  *
  * Whichever it is, it is not taken on trust. Before a sandbox is used on a
  * machine it is made to prove itself there: a command inside it tries to
@@ -54,6 +57,11 @@ export interface SandboxedCommand {
   home: string;
   /** Only the command that installs a project gets the network. */
   network: boolean;
+  /**
+   * Keep a command that has the network from the programs already listening on this machine: this app, a model
+   * server, a database. What the command starts itself it can still talk to. Only the macOS sandbox can do this.
+   */
+  keepOffMachine?: boolean;
   /**
    * Where the command should find the project, when that is not where it is. A copy of a project is shown at
    * the path of the project it was copied from, so that whatever the project's tools wrote down about where
@@ -118,6 +126,9 @@ export const MAX_PROCESSES = 4096;
  */
 const FIRST_TO_GO = 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$@"';
 
+/** What Linux keeps a command from reading, besides what the caller hides: every home folder, and where other disks are found (under WSL, the drives of Windows). */
+const LINUX_HIDDEN = ["/home", "/root", "/mnt", "/media"];
+
 class Bubblewrap implements Sandbox {
   readonly status: SandboxStatus = { kind: "bubblewrap" };
   private readonly hidden: string[];
@@ -131,7 +142,8 @@ class Bubblewrap implements Sandbox {
     /** Whether this machine has prlimit, which sets the limit on processes. */
     private readonly limitProcesses: boolean,
   ) {
-    this.hidden = [...new Set(hide.map(real).filter((p): p is string => p !== null && p !== "/"))].filter((p) => existsSync(p));
+    // The folders the others are inside of come first: a folder emptied later would take what was put in it along.
+    this.hidden = [...new Set([...LINUX_HIDDEN, ...hide].map(real).filter((p): p is string => p !== null && p !== "/"))].filter((p) => existsSync(p)).sort((a, b) => a.length - b.length);
     // A Node installed under a hidden folder (a version manager in the home folder) has to stay usable. The
     // folder holding the running Node comes back read-only, and so does anything else on PATH under a hidden one.
     ({ shown: this.shown, nodeBin: this.nodeBin } = programFolders(this.hidden));
@@ -166,9 +178,10 @@ class Bubblewrap implements Sandbox {
     for (const dir of this.hidden) args.push("--tmpfs", dir);
     if (spec.network) {
       args.push("--share-net");
-      // The file that names the DNS servers is often a link into /run, which was just emptied.
+      // The file that names the DNS servers is often a link into /run, which was just emptied. Under WSL it is one into /mnt.
       const resolv = real("/etc/resolv.conf");
       if (resolv !== null && within(resolv, "/run")) args.push("--ro-bind", path.dirname(resolv), path.dirname(resolv));
+      else if (resolv !== null && this.hidden.some((dir) => within(resolv, dir))) args.push("--ro-bind", resolv, resolv);
     }
     for (const dir of this.shown) args.push("--ro-bind-try", dir, dir);
     args.push("--bind", spec.home, spec.home, "--bind", spec.workspace, at, "--chdir", at);
@@ -194,6 +207,8 @@ function toolchainHomes(env: NodeJS.ProcessEnv = process.env, home: string = hom
     from("ASDF_DATA_DIR", ".asdf"),
     from("MISE_DATA_DIR", ".local", "share", "mise"),
     { dir: path.join(home, ".sdkman", "candidates") },
+    // Homebrew on Linux has a home folder to itself.
+    { dir: "/home/linuxbrew/.linuxbrew" },
   ].filter((one) => existsSync(one.dir));
 }
 
@@ -232,7 +247,7 @@ function programFolders(hidden: readonly string[]): { shown: string[]; nodeBin: 
  * Folders are passed in as parameters (sandbox-exec -D), never written into the text, so no path can change
  * what a rule means.
  */
-export function seatbeltProfile(counts: { hidden: number; shown: number; network: boolean }): string {
+export function seatbeltProfile(counts: { hidden: number; shown: number; network: boolean; taken?: readonly number[] }): string {
   const list = (name: string, count: number): string => Array.from({ length: count }, (_, i) => `(subpath (param "${name}_${i}"))`).join(" ");
   const own = '(subpath (param "WORKSPACE")) (subpath (param "HOME"))';
   const open = [own, list("SHOW", counts.shown)].filter((part) => part !== "").join(" ");
@@ -272,6 +287,8 @@ export function seatbeltProfile(counts: { hidden: number; shown: number; network
           "; But not the socket files of other programs on this Mac, which is where a key agent or a container",
           "; engine listens. Only the one that looks up names, and socket files in the command's own folders.",
           `(deny network-outbound (require-all (subpath "/") (require-not (require-any (literal "/private/var/run/mDNSResponder") ${own}))))`,
+          "; Nor the programs that were listening on this Mac when the command began. Its own servers it can reach.",
+          ...(counts.taken ?? []).map((port) => `(deny network-outbound (remote ip "localhost:${port}"))`),
         ]
       : [
           "; No network. A socket file in the command's own folders is not the network: tools talk to themselves that way.",
@@ -280,6 +297,27 @@ export function seatbeltProfile(counts: { hidden: number; shown: number; network
           `(allow network-bind network-inbound network-outbound ${own})`,
         ]),
   ].join("\n");
+}
+
+/** The ports that programs listen on, out of what `netstat -an -p tcp` prints on macOS. */
+export function listeningIn(printed: string): number[] {
+  const ports = printed
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter((words) => words.at(-1) === "LISTEN")
+    // The address and the port are joined by a dot: 127.0.0.1.4317, *.5000, ::1.631
+    .map((words) => Number(/\.(\d+)$/.exec(words[3] ?? "")?.[1]));
+  return [...new Set(ports)].filter((port) => Number.isInteger(port) && port > 0 && port <= 65_535).sort((a, b) => a - b);
+}
+
+/** The same, as this Mac has it now. */
+function portsTaken(): number[] {
+  try {
+    return listeningIn(execFileSync("/usr/sbin/netstat", ["-an", "-p", "tcp"], { encoding: "utf8", timeout: 5000, maxBuffer: 16 * 1024 * 1024 }));
+  } catch {
+    // Not known, so not kept from them. The app itself asks for its password all the same.
+    return [];
+  }
 }
 
 /** What macOS keeps a command from reading, besides what the caller hides: every home folder, other disks, and other programs' temporary files. */
@@ -323,7 +361,8 @@ class Seatbelt implements Sandbox {
     // Programs that need a temporary folder get one inside the scratch home; the account's own is out of reach.
     const temporary = path.join(spec.home, ".tmp");
     mkdirSync(temporary, { recursive: true });
-    const args = ["-p", seatbeltProfile({ hidden: this.hidden.length, shown: this.shown.length, network: spec.network })];
+    const taken = spec.network && spec.keepOffMachine === true ? portsTaken() : [];
+    const args = ["-p", seatbeltProfile({ hidden: this.hidden.length, shown: this.shown.length, network: spec.network, taken })];
     const define = (name: string, value: string): void => void args.push("-D", `${name}=${value}`);
     define("WORKSPACE", spec.workspace);
     define("HOME", spec.home);
