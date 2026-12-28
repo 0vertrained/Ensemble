@@ -15,7 +15,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
-import { ANTHROPIC_URL, defaultSandbox, describeSandbox, type SandboxStatus } from "@ensemble/core";
+import { ANTHROPIC_URL, describeSandbox, projectSandbox, type SandboxStatus } from "@ensemble/core";
 import { ModelAccess, RunError, SettingsStore, readCommit, type SavedService } from "@ensemble/server";
 import { wrap } from "./term.js";
 
@@ -286,7 +286,7 @@ export async function look(options: LookOptions): Promise<Facts> {
 
   const git = /(\d+\.\d+(\.\d+)?)/.exec((await run("git", ["--version"])) ?? "")?.[1];
   const version = await readCommit(options.root).catch(() => undefined);
-  const sandbox = (await defaultSandbox()).status;
+  const sandbox = (await projectSandbox()).status;
   // Where no command of a run may start at all, there is nothing to ask.
   const languages = sandbox.kind === "none" && sandbox.refuses ? undefined : await options.languages?.().catch(() => undefined);
   return {

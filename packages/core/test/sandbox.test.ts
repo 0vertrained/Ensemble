@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MAX_PROCESSES, SandboxRequiredError, Workspace, detectSandbox, listeningIn, parseSandboxMode, seatbeltProfile, toolchainsOf, trySandbox, type Sandbox } from "../src/index.js";
+import { MAX_PROCESSES, SandboxRequiredError, Workspace, describeSandbox, detectSandbox, listeningIn, parseSandboxMode, projectSandbox, seatbeltProfile, toolchainsOf, trySandbox, type Sandbox } from "../src/index.js";
 
 const probe = await detectSandbox();
 const isolated = probe.status.kind !== "none";
@@ -43,14 +43,26 @@ describe("choosing how commands are isolated", () => {
   });
 
   it.skipIf(!linux)("says so when bubblewrap is not installed", async () => {
-    const saved = process.env["PATH"];
+    const saved = { PATH: process.env["PATH"], ENSEMBLE_SANDBOX: process.env["ENSEMBLE_SANDBOX"] };
     // An empty PATH is a machine without bubblewrap.
     process.env["PATH"] = await mkdtemp(path.join(tmpdir(), "ensemble-empty-path-"));
     try {
       const sandbox = await detectSandbox({ mode: "required" });
       expect(sandbox.status).toMatchObject({ kind: "none", refuses: true, reason: expect.stringContaining("bubblewrap is not installed") });
+      // A project's commands are not run there unless somebody says that they may be, and whoever asks why is told how.
+      delete process.env["ENSEMBLE_SANDBOX"];
+      const unasked = (await projectSandbox()).status;
+      expect(unasked).toMatchObject({ kind: "none", refuses: true, unasked: true });
+      expect(describeSandbox(unasked)).toContain("ENSEMBLE_SANDBOX=auto");
+      process.env["ENSEMBLE_SANDBOX"] = "auto";
+      expect((await projectSandbox()).status).toMatchObject({ kind: "none", refuses: false });
+      process.env["ENSEMBLE_SANDBOX"] = "required";
+      expect((await projectSandbox()).status).not.toHaveProperty("unasked");
     } finally {
-      process.env["PATH"] = saved;
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
     }
   });
 });

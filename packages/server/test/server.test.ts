@@ -608,6 +608,18 @@ describe("isolation", () => {
     expect(((await refused.json()) as { error: string }).error).toContain("must be isolated");
   });
 
+  it("runs the demo and nothing else where commands cannot be isolated and nobody has said what then", async () => {
+    const sandbox = await detectSandbox({ mode: "required", platform: "win32", unasked: true });
+    const { post, state, shop } = await boot({ sandbox, provider: () => new ScriptedProvider(shopScript()), keyCheck: () => 200 });
+    await post("/api/settings/key", { key: KEY });
+    expect((await state()).sandbox).toMatchObject({ isolated: false, refuses: true, detail: expect.stringContaining("Only the demo can run") });
+    // A project's commands were written by a model. Running them as this account is something to ask for.
+    const refused = await post("/api/runs", { source: "folder", folder: shop, title: "Add discount codes" });
+    expect(refused.status).toBe(503);
+    expect(((await refused.json()) as { error: string }).error).toContain("ENSEMBLE_SANDBOX=auto");
+    expect((await post("/api/runs", { source: "demo" })).status).toBe(201);
+  });
+
   it("never hands the app's own folder to a team", async () => {
     const { post, dataDir, root } = await boot({ provider: () => new ScriptedProvider(shopScript()), keyCheck: () => 200 });
     await post("/api/settings/key", { key: KEY });

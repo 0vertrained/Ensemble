@@ -30,7 +30,8 @@
  * sandbox is accepted only if every one of those fails.
  *
  * Where no sandbox is available the choice is the caller's: "auto" runs the
- * command directly and says so, "required" refuses to run it.
+ * command directly and says so, "required" refuses to run it. The app
+ * refuses unless it was told otherwise (projectSandbox).
  */
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
@@ -46,8 +47,11 @@ export type SandboxStatus =
   | { kind: "bubblewrap" }
   /** macOS: the system's own sandbox. */
   | { kind: "seatbelt" }
-  /** `refuses` is true when the mode is "required": no command runs at all. */
-  | { kind: "none"; reason: string; refuses: boolean };
+  /**
+   * `refuses` is true when the mode is "required": no command runs at all. `unasked` says that nobody chose that
+   * mode, so that whoever reads why nothing runs is also told what to choose.
+   */
+  | { kind: "none"; reason: string; refuses: boolean; unasked?: true };
 
 export interface SandboxedCommand {
   command: string;
@@ -108,8 +112,8 @@ const basePath = (): string => process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/
 
 class NoSandbox implements Sandbox {
   readonly status: SandboxStatus;
-  constructor(reason: string, refuses: boolean) {
-    this.status = { kind: "none", reason, refuses };
+  constructor(reason: string, refuses: boolean, unasked = false) {
+    this.status = { kind: "none", reason, refuses, ...(refuses && unasked ? { unasked } : {}) };
   }
   wrap(spec: SandboxedCommand): { file: string; args: string[]; path: string } {
     if (this.status.kind === "none" && this.status.refuses) throw new SandboxRequiredError(this.status.reason);
@@ -460,12 +464,15 @@ export interface DetectOptions {
   hide?: readonly string[];
   /** The system to act as. Left out, the one this runs on. Tests use it to stand on a system with no sandbox. */
   platform?: NodeJS.Platform;
+  /** The mode is "required" because nobody chose one. */
+  unasked?: boolean;
 }
 
 /** Find out whether commands can be isolated on this machine, by putting the sandbox to the test here. */
 export async function detectSandbox(options: DetectOptions = {}): Promise<Sandbox> {
   const mode = options.mode ?? "auto";
   const refuses = mode === "required";
+  const unasked = options.unasked === true;
   if (mode === "off") return new NoSandbox("isolation is turned off (ENSEMBLE_SANDBOX=off)", false);
   const hide = [homedir(), ...(options.hide ?? [])];
 
@@ -475,7 +482,7 @@ export async function detectSandbox(options: DetectOptions = {}): Promise<Sandbo
   let ways: ((alsoHide?: string) => Sandbox)[];
   const platform = options.platform ?? process.platform;
   if (platform !== process.platform && (platform === "linux" || platform === "darwin")) {
-    return new NoSandbox(`the sandbox of ${platform === "linux" ? "Linux" : "macOS"} is not on this system`, refuses);
+    return new NoSandbox(`the sandbox of ${platform === "linux" ? "Linux" : "macOS"} is not on this system`, refuses, unasked);
   }
   if (platform === "linux") {
     name = "bubblewrap";
@@ -490,22 +497,22 @@ export async function detectSandbox(options: DetectOptions = {}): Promise<Sandbo
     install = "sandbox-exec is not on this Mac";
     ways = [(alsoHide) => new Seatbelt(alsoHide === undefined ? hide : [...hide, alsoHide])];
   } else {
-    return new NoSandbox("isolation needs Linux or macOS. On Windows, run this inside WSL; here the team's tests run directly, as your own account", refuses);
+    return new NoSandbox("isolation needs Linux or macOS. On Windows, run this inside WSL; here the team's tests run directly, as your own account", refuses, unasked);
   }
 
   let last = "";
   for (const way of ways) {
     const trial = await trySandbox((alsoHide) => way(alsoHide));
-    if (trial.missing) return new NoSandbox(install, refuses);
+    if (trial.missing) return new NoSandbox(install, refuses, unasked);
     if (!trial.started) {
       last = trial.said.split("\n")[0] ?? "";
       continue;
     }
     // It runs. If it does not hold, no other way of building it is tried: a sandbox that leaks is not used.
-    if (trial.broken.length > 0) return new NoSandbox(`${name} started but did not hold when tested: ${trial.broken.join(", ")}`, refuses);
+    if (trial.broken.length > 0) return new NoSandbox(`${name} started but did not hold when tested: ${trial.broken.join(", ")}`, refuses, unasked);
     return way();
   }
-  return new NoSandbox(`${name} is there but could not start${last === "" ? "" : `: ${last.slice(0, 200)}`}`, refuses);
+  return new NoSandbox(`${name} is there but could not start${last === "" ? "" : `: ${last.slice(0, 200)}`}`, refuses, unasked);
 }
 
 let shared: Promise<Sandbox> | undefined;
@@ -516,8 +523,19 @@ export function defaultSandbox(): Promise<Sandbox> {
   return shared;
 }
 
+/**
+ * The sandbox for the commands of a project somebody chose: as ENSEMBLE_SANDBOX says, and where it says nothing,
+ * one that holds or none of them run. A model writes what they run, for a project nobody here may have read, so
+ * running them as the person's own account is something that person has to ask for.
+ */
+export function projectSandbox(hide: readonly string[] = []): Promise<Sandbox> {
+  const said = process.env["ENSEMBLE_SANDBOX"]?.trim() ?? "";
+  return detectSandbox({ mode: said === "" ? "required" : parseSandboxMode(said), unasked: said === "", hide });
+}
+
 /** One line for a person: how commands run here. */
 export function describeSandbox(status: SandboxStatus): string {
   if (status.kind !== "none") return "Commands run isolated: no network, nothing outside the run's copy can be changed, and secrets are out of sight.";
+  if (status.unasked) return `Only the demo can run: commands have to be isolated, and ${status.reason}. To run them as your own account instead, start with ENSEMBLE_SANDBOX=auto.`;
   return status.refuses ? `Nothing can run: commands must be isolated here, and ${status.reason}.` : `Commands are not isolated: ${status.reason}.`;
 }

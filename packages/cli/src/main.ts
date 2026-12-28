@@ -33,6 +33,7 @@ import {
   loadBenchmark,
   machineOf,
   projectRun,
+  projectSandbox,
   readJsonl,
   readWorkspace,
   resolveConfig,
@@ -54,6 +55,7 @@ import {
   type KeyCheck,
   type LoadedTask,
   type OutsideHarness,
+  type Sandbox,
   type TeamConfigInput,
 } from "@ensemble/core";
 import { ChatManager, DiscordBot, Notifier, Offering, OutsideAccess, Owner, RunManager, StandingInstructions, StandingOrders, WikiEmbedding, readCommit, readInstructions, startUiServer } from "@ensemble/server";
@@ -161,8 +163,9 @@ const USAGE = `ensemble <command>
         installed, and on macOS, they run isolated: no network, nothing
         outside the run's copy can be changed, and secrets are out of
         sight. The sandbox is tested on this machine before it is trusted.
-        ENSEMBLE_SANDBOX chooses: auto (isolate when possible, the default),
-        required (run nothing that cannot be isolated) or off.
+        ENSEMBLE_SANDBOX chooses: required (run nothing that cannot be
+        isolated, the default for everything but the demo), auto (isolate
+        when possible) or off.
 
   ui [--port <n>] [--data <path>] [--listen <address>] [--allow-host <name>]
         Open the web app on this computer: start runs, watch the team write,
@@ -346,14 +349,14 @@ function describeModels(settings: ModelSettings): string {
 const modelsIn = (settings: ModelSettings): string[] => [settings.models.strong, settings.models.fast, ...Object.values(settings.roleModels)];
 
 /** One line saying how commands will run. Stops the command when they must be isolated and cannot be. */
-async function isolation(): Promise<string> {
-  const { status } = await defaultSandbox();
+async function isolation(found: Promise<Sandbox> = projectSandbox()): Promise<string> {
+  const { status } = await found;
   if (status.kind === "none" && status.refuses) throw new Error(describeSandbox(status));
   return describeSandbox(status);
 }
 
 async function sandboxCommand(): Promise<number> {
-  const { status } = await defaultSandbox();
+  const { status } = await projectSandbox();
   console.log(describeSandbox(status));
   return status.kind === "none" ? 1 : 0;
 }
@@ -840,7 +843,8 @@ async function ui(argv: string[]): Promise<number> {
 
 async function demo(dirArg: string | undefined): Promise<number> {
   const dir = dirArg ? path.resolve(dirArg) : await mkdtemp(path.join(tmpdir(), "ensemble-demo-"));
-  console.log(`Isolation  ${await isolation()}\n`);
+  // What the demo runs is this app's own code, so it runs wherever it can.
+  console.log(`Isolation  ${await isolation(defaultSandbox())}\n`);
   const workspace = await Workspace.open(dir);
   const log = path.join(workspace.root, ".ensemble", "events.jsonl");
   const result = await runTeam({
