@@ -3,7 +3,7 @@
  * that were not in it, and how many there were does: with as many as before, none was left out, whatever else became of
  * the way they are started.
  */
-import type { StartedNow, StillRun } from "./events.js";
+import type { StartedNow, StillRun, Unrun } from "./events.js";
 
 /** What the runners of a run say of it, all of them taken together. */
 export interface TestCount {
@@ -36,6 +36,15 @@ export const stillSaid = (still: StillRun, whose: string): string => `${stillInS
 
 const whereItIs = ({ unfelt, files = 1, short }: StillRun): string =>
   short !== undefined ? ` ${short.files.length === 1 ? "It is" : "They are"} ${short.files.slice(0, 3).join(", ")}${short.files.length > 3 ? ` and ${short.files.length - 3} more` : ""}.` : unfelt === undefined ? "" : ` The harness made one in ${unfelt}${files === 1 ? "" : `, and one in ${files === 2 ? "another file" : `each of ${files - 1} other files`},`} fail on purpose, and the test command passed all the same.`;
+
+/** What is said of tests that the work brings and that are not run. `named` has it name the files, which are the project's. */
+export function unrunSaid({ files }: Unrun, named = true): string {
+  const where = named ? `${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more files` : ""}` : files.length === 1 ? "a file of its own" : `${files.length} files of its own`;
+  return `The tests that this work brings in ${where} are never run by the test command.`;
+}
+
+/** The same for whoever has the work in the end, with what that means. */
+export const unrunTold = (unrun: Unrun): string => `${unrunSaid(unrun)} They prove nothing yet.`;
 
 /** What the work does to how a project's tests are run, before it is said what: something that is known to have them started another way, or not. */
 export const startedSaid = ({ altered }: Pick<StartedNow, "altered">, whose: string): string => (altered.length > 0 ? `This work has ${whose} tests started another way than before.` : `Not all of ${whose} tests count with this work.`);

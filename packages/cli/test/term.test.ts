@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { ScriptedProvider, Skills, Wiki, demoRequest, demoScript, detectSandbox, oldWaySaid as oldWayByCore, startedSaid as startedByCore, stillSaid as saidByCore, type RunEvent, type ScriptedReply } from "@ensemble/core";
+import { ScriptedProvider, Skills, Wiki, demoRequest, demoScript, detectSandbox, oldWaySaid as oldWayByCore, startedSaid as startedByCore, stillSaid as saidByCore, unrunTold as unrunByCore, type RunEvent, type ScriptedReply } from "@ensemble/core";
 import { ChatManager, Notifier, OutsideAccess, Owner, RunManager, SettingsStore, StandingOrders, startUiServer, type RunSummary, type UiServer } from "@ensemble/server";
-import { ApiError, Clean, Client, Flow, Terminal, ago, eventLine, oldWaySaid, plain, readKept, readRun, serverAddress, standing, startedSaid, stillInShort, whereItIs, wrap, writeKept, type Io } from "../src/term.js";
+import { ApiError, Clean, Client, Flow, Terminal, ago, eventLine, oldWaySaid, plain, readKept, readRun, serverAddress, standing, startedSaid, stillInShort, unrunTold, whereItIs, wrap, writeKept, type Io } from "../src/term.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TOOL_SERVER = path.join(HERE, "..", "..", "server", "test", "fixtures", "tool-server.mjs");
@@ -314,6 +314,12 @@ describe("what the terminal prints", () => {
     expect(eventLine(event({ ...own, exitCode: 0, onlyOwn: undefined, start, oldStart: failed, startNeeded: true }))?.text).toMatch(/in package\.json\. Started as before, the command fails, which hides none of them$/);
     expect(eventLine(event({ ...ran, oldStart: failed, startNeeded: true }))?.text).toBe("  ran npm test: passed, 0.9 s. With your tests started as before the work, the command fails, which hides none of them");
     expect(eventLine(event({ type: "run.finished", status: "succeeded", start: { altered: start, before: "needed" } }))?.text).toBe("Finished. Every check passed. It has your tests started another way than before: /run says how.");
+    // Tests of its own that are never run.
+    const unrun = { files: ["spec/a.test.js\u001b[2J"] };
+    expect(eventLine(event({ ...own, exitCode: 0, onlyOwn: undefined, unrun }))?.text).toBe("  the harness tried the change at a desk: node --test passed, 0.9 s. The tests that this work brings in spec/a.test.js are never run by the test command");
+    expect(eventLine(event({ ...ran, unrun }))?.text).toBe("  ran npm test: passed, 0.9 s. The tests that this work brings in spec/a.test.js are never run by the test command");
+    expect(eventLine(event({ type: "run.finished", status: "succeeded", unrun }))?.text).toBe("Finished. Every check passed. It brings tests that are never run: /run says which.");
+    for (const files of [["a"], ["a", "b", "c", "d"]]) expect(unrunTold({ files })).toBe(unrunByCore({ files }));
     // The file stands alone, and says it as the others do.
     for (const [had, runs] of [[1, 0], [1, 1], [2, 0], [2, 1], [12, 2], [12, 12]] as const) {
       for (const more of [{}, { atMost: true as const }, { packages: true as const }, { unfelt: "a.js" }, { unfelt: "a.js", files: 2 }, { silent: true as const, unfelt: "a.js", files: 9 }, { tables: true as const }, { short: { files: ["a.js"], had: 1, runs: 0 } }, { short: { files: ["a.js", "b.js", "c.js", "d.js"], had: 9, runs: 1 } }]) {
@@ -625,7 +631,7 @@ describe("the terminal app against a running app", () => {
     const said = me.take();
     expect(said).not.toContain("\u001b");
     expect(said.replace(/\s+/g, " ")).toContain(
-      "The reviewer left 1 remark for you to judge. It did not hold the work up. It is what the reviewer suspects and did not show, or would like the tests to hold as well. - src/index.mjs: Nobody has checked who else imports this.",
+      "The reviewer left 1 remark for you to judge. It did not hold the work up. It is what the reviewer suspects and did not show, would like the tests to hold as well, or asks for beyond your request. - src/index.mjs: Nobody has checked who else imports this.",
     );
   });
 
@@ -662,7 +668,7 @@ describe("the terminal app against a running app", () => {
       const instead = (async (...what: Parameters<typeof fetch>) => {
         const answer = await fetch(...what);
         const text = await answer.text();
-        return new Response(text.replace(/"start":\{"altered":\[.*?\]\}/g, `"start":${start}`), { status: answer.status, headers: answer.headers });
+        return new Response(text.replace(/"start":\{"altered":\[.*?\]\}/g, `"start":${start}`).replace(/"start":null,"unrun"/g, '"unrun"'), { status: answer.status, headers: answer.headers });
       }) as typeof fetch;
       await new Terminal(new Client(app.url, { fetch: instead }), me.io).command("run", []);
       return me.take().replace(/\s+/g, " ");
@@ -670,6 +676,7 @@ describe("the terminal app against a running app", () => {
     expect(await told('{"altered":[],"still":{"had":3,"runs":1}}')).toContain(
       "Not all of your tests count with this work. Of the 3 tests you had, one is still run. The harness knows of nothing that was altered for that. Check that no test you count on is left out.",
     );
+    expect(await told('null,"unrun":{"files":["spec/a.test.js"]}')).toContain("The tests that this work brings in spec/a.test.js are never run by the test command. They prove nothing yet.");
     expect(await told('{"altered":[{"path":"a.js","said":"is new"}],"before":"passed","still":{"had":1,"runs":1,"unfelt":"test/a.test.js"}}')).toContain(
       "- a.js is new. The one test you had is still run, and one that fails does not count any more. The harness made one in test/a.test.js fail on purpose, and the test command passed all the same. Started as they were before, they pass as well.",
     );
@@ -680,8 +687,11 @@ describe("the terminal app against a running app", () => {
     const ended = (start?: object) => readRun([event({ type: "run.finished", status: "succeeded", ...(start === undefined ? {} : { start }) })]);
     expect(ended({ altered, before: "failed" }).start).toEqual({ altered, before: "failed" });
     expect(ended()).not.toHaveProperty("start");
+    const unrun = { files: ["spec/a.test.js"] };
+    expect(readRun([event({ type: "run.finished", status: "succeeded", unrun })]).unrun).toEqual(unrun);
     // A run that goes on has not ended with anything yet.
-    expect(readRun([event({ type: "run.finished", status: "succeeded", start: { altered } }), event({ type: "run.resumed", by: "you", limits: {} })])).not.toHaveProperty("start");
+    const on = readRun([event({ type: "run.finished", status: "succeeded", start: { altered }, unrun }), event({ type: "run.resumed", by: "you", limits: {} })]);
+    for (const nothing of ["start", "unrun"]) expect(on).not.toHaveProperty(nothing);
   });
 
   it("says what the team cannot do before the tasks of a plan, and again when the plan is approved", async () => {

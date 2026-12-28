@@ -36,6 +36,35 @@ export const HAND_OVER =
   `have no means for, such as looking a thing up on the web when none of your tools can. Do not hand it over ` +
   `because the project is large or new to you.`;
 
+/**
+ * What it is asked before the job is taken from it, once. In a run of 27 jobs one gave its job away with the words that it
+ * did not need a team, and another was about to because a request for a tool had gone wrong.
+ */
+export const sureToHandOver = (why: string): string =>
+  `You are about to give this job away: "${why}". A team then writes requirements, a design and a plan for it, which its owner waits ` +
+  `for and pays several times over. That is right only where one of these holds: the change comes to more than about ${SMALL_LINES} ` +
+  `lines besides its tests, it needs a screen to be designed, the request leaves open something its owner has to decide, or it asks ` +
+  `for something you have no means for. If one does, send hand_over again and say which, and what shows it. If none does, the job is ` +
+  `yours: look at what you need, and send your change. Code you have not read yet, and a request for a tool that went wrong, are no ` +
+  `reason: ask for it again.`;
+
+/** What it is asked, once, where its change comes to more than a job for one has. A slip can make a small change a large one. */
+export const isAllOfThat = (lines: number, files: number): string =>
+  `Your change comes to ${lines} lines in ${files === 1 ? "one file" : `${files} files`}, tests not counted, and a job for one agent has ${SMALL_LINES} at most. ` +
+  `Sent as it is, it goes to a team that begins again from nothing. If the request can be met with less, send that: a file that is ` +
+  `written anew where an edit would do counts in full, and so do lines of which only the spaces changed. If it cannot, send the same change again.`;
+
+/** What it is asked once, by how the question reads. */
+const ASKED_ONCE = {
+  hand_over: /^You are about to give this job away: /,
+  size: /^Your change comes to \d+ lines /,
+  tests: /^Nothing in your change is a test\. /,
+  values: /, and no test has (?:it|them) written out/,
+};
+
+/** Which of those it has been asked already, from what the log says it was told: a run that is continued asks none of them again. */
+export const askedAlready = (told: readonly string[]): string[] => Object.entries(ASKED_ONCE).flatMap(([what, reads]) => (told.some((one) => reads.test(one)) ? [what] : []));
+
 /** What the one agent is asked for, in its first round and in the ones after. */
 export function oneAgentInstructions(o: {
   /** Whether it has sent a change already, and what follows is on top of that. */

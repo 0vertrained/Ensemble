@@ -303,6 +303,10 @@ describe("a message when something needs the owner", () => {
     const short = messageFor(heard({ type: "run.finished", status: "succeeded", start: { altered: [], still: { had: 12, runs: 12, short: { files: ["test/secret.test.js"], had: 4, runs: 3 } } } }), true)?.text;
     expect(short).toContain("Of the 4 tests in a file that this work changes, 3 are run. Check");
     expect(short).not.toContain("secret");
+    // Tests that came with the work and are never run: how many, and not in which file.
+    expect(messageFor(heard({ type: "run.finished", status: "succeeded", unrun: { files: ["test/secret.test.js"] }, remarks: 1 }), true)?.text).toBe(
+      '"Add discount codes": the work is done and ready for you to read. The tests that this work brings in a file of its own are never run by the test command. The reviewer left one remark for you to judge.',
+    );
     // A long title is cut, and everything else that happens in a run is let go.
     expect(messageFor(heard({ type: "approval.requested", gate: "plan" }, "x".repeat(200)), true)?.text).toContain(`"${"x".repeat(79)}…"`);
     expect(messageFor(heard({ type: "stage.started", stage: "planning" }), true)).toBeUndefined();

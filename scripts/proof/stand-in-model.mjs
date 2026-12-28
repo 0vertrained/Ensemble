@@ -182,6 +182,21 @@ export const takesItBack = {
         : json({ verdict: "request_changes", findings: [{ severity: "blocker", file: "src/cli.js", about: "code", comment: "`about` prints an empty line.", shows: "`about` gives nothing, and it should give the app's name" }] }),
 };
 
+/**
+ * One agent that asks for a tool the way it would elsewhere, in tags, and then leaves behind nothing but a placeholder for
+ * one, as a real model did one time in fifteen. Its test is in a folder where the project keeps none and that the test
+ * command does not look in. Asked for a test, and told that this one is never run, it leaves it there and says why.
+ */
+export const losesItsTest = {
+  one: (prompt) => {
+    if (prompt.includes("are never run by the test command")) return json({ taskId: "T-0", summary: "`about` prints one line that names the app. Its test is for the nightly job, which looks in spec/." });
+    if (!prompt.includes("return formatList(store.all());")) return 'I look at the command first.\n\n<invoke name="read_file">\n<parameter name="path">src/cli.js</parameter>\n</invoke>';
+    if (!prompt.includes("What became of your last reply") && !prompt.includes("Nothing in your change is a test")) return "\n<invoke_tool_placeholder>\n</invoke_tool_placeholder>";
+    const reply = JSON.parse(one(prompt));
+    return json({ ...reply, files: reply.files.map((file) => ({ ...file, path: "spec/about.js" })) });
+  },
+};
+
 /** A test file for `about`, which holds the line to what `holds` says of it. */
 const tests = (name, holds) => ({
   files: [

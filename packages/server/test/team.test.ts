@@ -103,9 +103,10 @@ describe("a run that says who works on it", () => {
       if (event.type === "approval.requested") await app.post(`/api/runs/${run.id}/approval`, { approved: true });
     });
     expect(end.at(-1)).toMatchObject({ type: "run.finished", status: "succeeded" });
-    // The one agent had its turn once, and the job did not go back to it.
+    // The one agent had its turn once, in which it was asked whether it was sure, and the job did not go back to it.
     expect(ofType(end, "handed.over")).toHaveLength(1);
-    expect(ofType(end, "agent.called").filter((event) => event.subject === "T-0")).toHaveLength(1);
+    expect(ofType(end, "agent.called").filter((event) => event.subject === "T-0").map((event) => event.attempt)).toEqual([1, 1]);
+    expect(ofType(end, "artifact.rejected").filter((event) => event.subject === "T-0")).toHaveLength(1);
     expect(ofType(end, "files.written")).toHaveLength(1);
   });
 

@@ -30,7 +30,7 @@ import path from "node:path";
 import { z } from "zod";
 import { unifiedDiff } from "../diff.js";
 import { ABLATABLE_ROLES, resolveConfig, runTeam, type AblatableRole, type RunResult, type TeamConfigInput } from "../engine.js";
-import { MemoryEventStore, type EventStore, type RunEvent, type RunStatus, type StartedNow } from "../events.js";
+import { MemoryEventStore, type EventStore, type RunEvent, type RunStatus, type StartedNow, type Unrun } from "../events.js";
 import { isTestPath } from "../project.js";
 import { projectRun } from "../projection.js";
 import { inSession, type ModelProvider } from "../provider.js";
@@ -38,7 +38,7 @@ import { endCause } from "../resume.js";
 import { machineOf, readWorkspace, type Reading } from "../reading.js";
 import type { RoleInstructions } from "../roles.js";
 import type { Sandbox } from "../sandbox.js";
-import { stillSaid } from "../test-count.js";
+import { stillSaid, unrunSaid } from "../test-count.js";
 import { isIgnoredPath, Workspace } from "../workspace.js";
 import { HarnessMissing, runOutside, type OutsideHarness } from "./outside.js";
 import { runSolo } from "./solo.js";
@@ -199,6 +199,8 @@ export interface BenchmarkTaskResult {
   remarks?: number;
   /** What the work altered of how the project's tests are started, and how they end started as before. Absent where nothing was. */
   start?: StartedNow;
+  /** Tests that the work brought and that are never run. */
+  unrun?: Unrun;
 }
 
 export interface BenchmarkSummary {
@@ -653,6 +655,7 @@ async function workOn(loaded: LoadedTask, crew: Crew, round: number, options: Be
     ...(sized?.type === "team.sized" ? { size: sized.size } : {}),
     ...(finished?.type === "run.finished" && finished.remarks !== undefined ? { remarks: finished.remarks } : {}),
     ...(finished?.type === "run.finished" && finished.start !== undefined ? { start: finished.start } : {}),
+    ...(finished?.type === "run.finished" && finished.unrun !== undefined ? { unrun: finished.unrun } : {}),
   };
   return { result, diff };
 }
@@ -790,7 +793,7 @@ function taskLine(runs: readonly BenchmarkTaskResult[]): { verdict: string; rest
     const passed = first.checks.filter((c) => c.passed).length;
     return {
       verdict: first.solved ? "SOLVED" : first.overclaimed ? "WRONG " : "FAILED",
-      rest: `${passed}/${first.checks.length} checks, run ${first.status}, ${first.modelCalls} calls, ${first.tokens} tokens, ${rework(first)} ${reworkWords}${first.size === undefined ? "" : `, by ${DID_IT[first.size]}`}${first.remarks === undefined ? "" : `, ${first.remarks} remark(s) of the reviewer's left to judge`}${first.start === undefined ? "" : `, with the project's tests started another way${first.start.before === "failed" ? " and failing the old way" : ""}${first.start.still === undefined ? "" : `. ${stillSaid(first.start.still, "the project had").slice(0, -1)}`}`}`,
+      rest: `${passed}/${first.checks.length} checks, run ${first.status}, ${first.modelCalls} calls, ${first.tokens} tokens, ${rework(first)} ${reworkWords}${first.size === undefined ? "" : `, by ${DID_IT[first.size]}`}${first.remarks === undefined ? "" : `, ${first.remarks} remark(s) of the reviewer's left to judge`}${first.start === undefined ? "" : `, with the project's tests started another way${first.start.before === "failed" ? " and failing the old way" : ""}${first.start.still === undefined ? "" : `. ${stillSaid(first.start.still, "the project had").slice(0, -1)}`}`}${first.unrun === undefined ? "" : `. ${unrunSaid(first.unrun).slice(0, -1)}`}`,
       failed: first.checks.filter((c) => !c.passed).map((c) => c.name),
     };
   }

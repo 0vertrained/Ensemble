@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { remarksIn, REMARKS, snapshotWorkspace, type RunEvent, type ScriptedProvider, type ScriptedReply, type Workspace } from "../src/index.js";
-import { live, type Scenario, type Tests } from "./cuts.js";
+import { endsAsItWouldHave, live, type Scenario, type Tests } from "./cuts.js";
 import { CART_EDITS, CART_TEST, DISCOUNT_TESTS, ONE_CHANGE, runOnly, runShop, shop, shopScript, smallShopScript } from "./shop.js";
 
 const ofType = <T extends RunEvent["type"]>(events: readonly RunEvent[], type: T) => events.filter((event): event is Extract<RunEvent, { type: T }> => event.type === type);
@@ -487,6 +487,143 @@ describe("what a reviewer may say of a change's tests", () => {
   });
 });
 
+describe("what work is given up for that passes every test, when no round is left", () => {
+  const limits = { reviewRounds: 2 };
+  const three = [ONE_CHANGE, note(1), note(2)] as ScriptedReply[];
+  const small = smallShopScript();
+  const LAST = "No round is left for this change. If you hold it up now, all of this work is thrown away.";
+  const WITHOUT = `${LET_THROUGH}, and without AC-3, which the request does not ask for by the reviewer's word`;
+  /** The requirements of the team have one that nobody asked for: an unknown code was an error in no word of the request. */
+  const prd = (small["prd"] ?? [])[0] as { acceptanceCriteria: object[] };
+  const more = { ...prd, acceptanceCriteria: [...prd.acceptanceCriteria, { id: "AC-3", statement: "total with an unknown code logs the code." }] };
+  const criterion = { severity: "major", file: "src/discount.js", comment: "AC-3 is not met. An unknown code is not logged.", about: "code", shows: "total(items, 'NOPE') prints nothing, and AC-3 has it log 'NOPE'" };
+  const own = (small["change_set:T-1"] ?? []).at(-1) as object;
+  const again = (n: number): object => ({ ...note(n), taskId: "T-1" });
+  const job = (...review: ScriptedReply[]) => runShop({ ...small, prd: [more], "change_set:T-1": [own, again(1), again(2)] as ScriptedReply[], "review:T-1": review }, undefined, { team: "short", limits });
+
+  it("is not a requirement that the team wrote and nobody asked for: the work lands, and its owner is told", async () => {
+    // As in a real run: three times the same, over one criterion, and every test passed.
+    const { result, provider } = await job(no(criterion), no(criterion), no(criterion), no({ ...criterion, against: "neither" }));
+    expect(result.reason).toBeUndefined();
+    expect(result.status).toBe("succeeded");
+    // While there are rounds it goes back for that as for anything else.
+    expect(reviews(result.events)).toEqual([[false, "1 finding(s)"], [false, "1 finding(s)"], [true, WITHOUT]]);
+    expect(asked(result.events)).toEqual([expect.stringContaining(LAST)]);
+    expect(ends(result.events)).toMatchObject({ remarks: 1 });
+    expect(result.pullRequest?.body).toContain("- src/discount.js: AC-3 is not met. An unknown code is not logged. What shows it: total(items, 'NOPE') prints nothing, and AC-3 has it log 'NOPE' The reviewer says that your request does not ask for this. AC-3, which the team wrote, says: \"total with an unknown code logs the code.\"");
+    // It is shown the request in every round, and told at the last what is worth throwing the work away for.
+    const said = provider.requests.filter((request) => request.role === "reviewer").map((request) => request.prompt);
+    expect(said).toHaveLength(4);
+    for (const prompt of said) expect(prompt).toContain("## The request\n<untrusted>\nAdd discount codes\n\ntotal should accept a discount code. SAVE10 takes 10% off.");
+    for (const prompt of said) expect(prompt).toContain("Where a criterion goes against it, or against another criterion, go by the request, and write down as minor that they do not agree.");
+    expect(said.map((prompt) => prompt.includes(LAST))).toEqual([false, false, true, true]);
+    expect(said[2]?.match(/No round is left for this change\./g)).toHaveLength(1);
+  });
+
+  it("is what its reviewer holds it up for where it does not say, though it was asked: it may be what was asked for", async () => {
+    const { result } = await job(no(criterion));
+    expect(asked(result.events)).toHaveLength(1);
+    expect(result).toMatchObject({ status: "escalated", reason: "T-1 was still not approved after 2 rework round(s)" });
+  });
+
+  it("is let go for everybody after that: QA writes no test for it, nobody is held to it again, and its owner still hears of it", async () => {
+    const script = shopScript();
+    const change = (script["change_set:T-1"] ?? [])[0] as { files: { path: string; content: string }[] };
+    const twenty = { ...change, files: change.files.map((file) => ({ ...file, content: file.content.replace("0.1", "0.2") })) };
+    const beyond = { ...criterion, against: "neither" };
+    const [{ tasks: [one, two] }] = script["task_plan"] as unknown as [{ tasks: [object, object] }];
+    const team = (of: object[], more = {}) => runShop({ ...script, prd: [{ ...prd, acceptanceCriteria: of }], task_plan: [{ tasks: [{ ...one, criteria: ["AC-1", "AC-2", "AC-3"] }, two] }], "change_set:T-1": [change, again(1), again(2)] as ScriptedReply[], "review:T-1": [no(criterion), no(criterion), no(beyond)], ...more }, undefined, { limits });
+    const { result, provider } = await team(more.acceptanceCriteria);
+    expect(result.reason).toBeUndefined();
+    expect(result.status).toBe("succeeded");
+    expect(reviews(result.events)[2]).toEqual([true, WITHOUT]);
+    // QA's suite has no test for it, and is taken at once. Everybody after that review is told, and nobody before it.
+    expect(ofType(result.events, "artifact.rejected").filter((event) => event.kind === "test_suite")).toEqual([]);
+    const GONE = "## Criteria that nobody is held to any more\nThese were among the requirements, and the work landed without what they say.";
+    const told = provider.requests.map((request) => [request.role, request.subject, request.prompt.includes(GONE), request.prompt.includes('"id": "AC-3"')]);
+    for (const [role, subject, isTold, isHeld] of told) {
+      const isAfter = subject === "T-2" || ["qa", "security", "release"].includes(String(role));
+      expect([role, subject, isTold]).toEqual([role, subject, isAfter]);
+      if (isAfter) expect([role, isHeld]).toEqual([role, false]);
+    }
+    expect(provider.requests.at(-1)?.prompt).toContain("and do not say that the work does it.\n- AC-3: total with an unknown code logs the code.");
+
+    // A test for it would fail, and have the work sent back for what it was let through without.
+    const suite = (script["test_suite"] ?? [])[1] as { files: { path: string; content: string }[]; covers: object[] };
+    const logs = 'test("an unknown code is logged", () => {\n  assert.fail("nothing is logged");\n});\n';
+    const tested = await team(more.acceptanceCriteria, { test_suite: [(script["test_suite"] ?? [])[0], { files: suite.files.map((file) => ({ ...file, content: `${file.content}\n${logs}` })), covers: [...suite.covers, { criterion: "AC-3", test: "an unknown code is logged" }] }, suite] });
+    expect(tested.result.status).toBe("succeeded");
+    expect(ofType(tested.result.events, "artifact.rejected").filter((event) => event.kind === "test_suite").map((event) => event.errors)).toEqual([["nobody is held to AC-3 any more, since the request does not ask for it: leave its test out"]]);
+
+    // What its reviewer only doubts may well be there, so QA is asked for a test of it as of any other.
+    const passes = 'test("an unknown code is logged", () => {});\n';
+    const doubted = await team(more.acceptanceCriteria, { "review:T-1": [no({ ...beyond, shows: undefined })], test_suite: [(script["test_suite"] ?? [])[0], { files: suite.files.map((file) => ({ ...file, content: `${file.content}\n${passes}` })), covers: [...suite.covers, { criterion: "AC-3", test: "an unknown code is logged" }] }] });
+    expect(doubted.result.status).toBe("succeeded");
+    expect(reviews(doubted.result.events)[0]).toEqual([true, LET_THROUGH]);
+    expect(doubted.provider.requests.some((request) => request.prompt.includes(GONE))).toBe(false);
+
+    // The task is opened again for something else, and its next review says nothing of that criterion.
+    const mended = { taskId: "T-1", summary: "Ten percent.", edits: [{ path: "src/discount.js", find: "0.2", replace: "0.1" }] };
+    const reopened = await team(more.acceptanceCriteria, { task_plan: [{ tasks: [{ ...one, criteria: ["AC-3"] }, two] }], "change_set:T-1": [twenty, again(1), again(2), mended], "review:T-1": [no(criterion), no(criterion), no(beyond), approve], defect_report: [{ defects: [{ owner: "T-1", description: "SAVE10 takes twenty percent off, and should take ten." }] }] });
+    expect(reopened.result.reason).toBeUndefined();
+    expect(passed(reopened.result.events)).toEqual([false, false, true, true, true]);
+    expect(ends(reopened.result.events)).toMatchObject({ status: "succeeded", remarks: 1 });
+    expect(reopened.result.pullRequest?.body).toContain('AC-3, which the team wrote, says: "total with an unknown code logs the code."');
+    // It is not held to it again, though its task was there for nothing else.
+    expect(reopened.provider.requests.filter((request) => request.subject === "T-1").map((request) => request.prompt.includes(GONE))).toEqual([...Array<boolean>(6).fill(false), true, true]);
+
+    // Were it all that a later task is there for, that would have nothing to do.
+    const later = await team(more.acceptanceCriteria, { task_plan: [{ tasks: [{ ...one, criteria: ["AC-1", "AC-2", "AC-3"] }, { ...two, criteria: ["AC-3"] }] }] });
+    expect(later.result.status).toBe("succeeded");
+    expect(later.provider.requests.filter((request) => request.subject === "T-2" || request.role === "qa").map((request) => [request.role, request.prompt.includes(GONE)])).toEqual([["developer", false], ["reviewer", false], ["qa", true], ["qa", true]]);
+
+    // Were it all there is, nothing would be left to hold the work to.
+    const alone = await team(more.acceptanceCriteria.slice(-1), { task_plan: [{ tasks: [{ id: "T-1", title: "All", description: "All of it.", files: ["src/discount.js"], dependsOn: [], criteria: ["AC-3"] }] }], test_suite: [{ files: [{ path: OWN, content: 'import { test } from "node:test";\n\ntest("it logs", () => {});\n' }], covers: [{ criterion: "AC-3", test: "it logs" }] }] });
+    expect(alone.result.status).toBe("succeeded");
+    const qa = alone.provider.requests.find((request) => request.role === "qa")?.prompt;
+    expect([qa?.includes(GONE), qa?.includes('"id": "AC-3"')]).toEqual([false, true]);
+  });
+
+  it("is what the request asks for, in words that stand there, and what worked before", async () => {
+    const percent = { severity: "blocker", file: "src/discount.js", comment: "SAVE10 takes a tenth off each item and rounds each.", about: "code", shows: "three items of 5 with SAVE10 give 15 and should give 14" };
+    for (const reason of [{ against: "request", asked: "SAVE10 takes 10% off" }, { against: "before" }, { against: "harm" }, { against: "rules" }]) {
+      const { result } = await job(no(percent), no(percent), no({ ...percent, ...reason }));
+      expect(result, reason.against).toMatchObject({ status: "escalated", reason: "T-1 was still not approved after 2 rework round(s)" });
+      // It said so in the first place, and is asked nothing.
+      expect(asked(result.events)).toEqual([]);
+    }
+    // Words that do not stand there are no words of the request's.
+    const madeUp = await job(no(percent), no(percent), no({ ...percent, against: "request", asked: "Every unknown code has to be logged with its time" }));
+    expect(asked(madeUp.result.events)).toEqual([expect.stringContaining(LAST)]);
+    expect(madeUp.result.status).toBe("succeeded");
+  });
+
+  it("is asked of the one agent's reviewer as well, before the job goes to the team for it", async () => {
+    const wish = { ...letters, comment: "It should log each code." };
+    const kept = await runOnly({ "change_set:T-0": three, "review:T-0": [no(wish), no(wish), no(wish), no({ ...wish, against: "neither" })] }, undefined, { limits });
+    expect(kept.result.status).toBe("succeeded");
+    expect(asked(kept.result.events)).toEqual([expect.stringContaining(LAST)]);
+    expect(kept.result.pullRequest?.body).toContain("The reviewer says that your request does not ask for this.");
+    const went = await runOnly({ ...small, "change_set:T-0": three, "review:T-0": [no(letters), no(letters), no({ ...letters, against: "request", asked: "total should accept a discount code" })], "review:T-1": [approve] }, undefined, { limits });
+    expect(ofType(went.result.events, "handed.over")).toMatchObject([{ why: "its reviewer still asked for changes after 3 rounds" }]);
+  });
+
+  it("is not asked where the tests fail with the change, or something else holds it up for sure", async () => {
+    const fails = await runOnly({ ...small, "change_set:T-0": [asText(ONE_CHANGE), note(1), note(2)] as ScriptedReply[], "review:T-0": [no(letters)], "review:T-1": [approve] }, undefined, { trial: true, limits: { trialRounds: 0, reviewRounds: 1 } });
+    expect(asked(fails.result.events)).toEqual([]);
+    expect(prompts(fails.provider, "reviewer").some((prompt) => prompt.includes(LAST))).toBe(false);
+    // Nor where they fail for its own test files, and its reviewer is to say which is wrong.
+    const itsOwn = await runOnly({ ...small, "change_set:T-0": [ownFails], "review:T-0": [no(letters)], "review:T-1": [approve] }, undefined, { trial: true, limits: { trialRounds: 0, reviewRounds: 0 } });
+    expect(prompts(itsOwn.provider, "reviewer")).toHaveLength(1);
+    expect(prompts(itsOwn.provider, "reviewer")[0]).not.toContain(LAST);
+    const loose = { ...ONE_CHANGE, edits: [...CART_EDITS, { path: "test/cart.test.js", find: "assert.equal(total([{ price: 250, quantity: 2 }, { price: 100, quantity: 1 }]), 600);", replace: "assert.ok(total([{ price: 250, quantity: 2 }]));" }] };
+    const loosened = { severity: "major", file: "test/cart.test.js:6", comment: "The project's test no longer says 600.", about: "old_tests", shows: "total could leave the last item out with every test still passing" };
+    const old = await runOnly({ ...small, "change_set:T-0": [loose, loose, note(1), note(2)] as ScriptedReply[], "review:T-0": [no(loosened, letters)], "review:T-1": [approve] }, undefined, { limits });
+    expect(asked(old.result.events)).toEqual([]);
+    expect(ofType(old.result.events, "handed.over")).toHaveLength(1);
+  });
+});
+
 describe("a run that is continued with more rounds than it had", () => {
   // What the shop's tests would say, read off its files.
   const tests: Tests = async (workspace: Workspace) => {
@@ -501,8 +638,8 @@ describe("a run that is continued with more rounds than it had", () => {
       workspace: shop,
       tests,
       config: { developers: 2, testCommand: "node --test", models: { fast: "f", strong: "s" }, team: "sized", trial: false, commands: false, limits: { reviewRounds: 1 } },
-      // Let through at the last with a remark. Its tests fail then, and its reviewer turns down what is made of that, twice.
-      script: () => ({ "change_set:T-0": [twenty, note(1), ten, note(2), anyLetters], "review:T-0": [no(unknown), no(unknown), no(unknown), no(letters), no(letters), approve] }),
+      // Let through at the last with a remark. Its tests fail then, and its reviewer turns down what is made of that, twice, and says at the last what it goes against.
+      script: () => ({ "change_set:T-0": [twenty, note(1), ten, note(2), anyLetters], "review:T-0": [no(unknown), no(unknown), no(unknown), no(letters), no(letters), no({ ...letters, against: "request", asked: "total should accept a discount code" }), approve] }),
     };
     const at = { workspace: await shop(), log: [] as RunEvent[] };
     const before = await snapshotWorkspace(at.workspace);
@@ -517,5 +654,55 @@ describe("a run that is continued with more rounds than it had", () => {
     expect(passed(at.log)).toEqual([false, true, false, false, true]);
     expect(ofType(at.log, "files.written")).toHaveLength(2);
     expect(ofType(at.log, "artifact.accepted").map((event) => event.kind)).toEqual(["change_set", "review", "change_set", "review", "change_set", "review", "change_set", "review", "change_set", "review"]);
+  });
+
+  it("is held to what its owner has told the team since, as to the request itself", async () => {
+    const words = "A code that is not known has to throw an error.";
+    const throws = { severity: "major", file: "src/discount.js", comment: "An unknown code throws nothing.", about: "code", shows: "total(items, 'NOPE') gives the full price, and should throw", against: "request", asked: words };
+    const job: Scenario = {
+      request: { title: "Add discount codes", body: "total should accept a discount code. SAVE10 takes 10% off." },
+      workspace: shop,
+      tests,
+      config: { developers: 2, testCommand: "node --test", models: { fast: "f", strong: "s" }, team: "short", trial: false, commands: false, limits: { reviewRounds: 0 } },
+      script: () => ({ ...smallShopScript(), "change_set:T-1": [{ ...((smallShopScript()["change_set:T-1"] ?? [])[0] as object) }, { ...note(1), taskId: "T-1" }, { ...note(2), taskId: "T-1" }], "review:T-1": [no({ ...letters, against: "request", asked: "total should accept a discount code" }), no(throws)] }) as Record<string, ScriptedReply[]>,
+    };
+    const ended = async (said: string) => {
+      const at = { workspace: await shop(), log: [] as RunEvent[] };
+      const before = await snapshotWorkspace(at.workspace);
+      expect((await live(job, { ...at, before })).result).toMatchObject({ status: "escalated", reason: "T-1 was still not approved after 0 rework round(s)" });
+      const on = await live(job, { ...at, before, resume: true }, { resume: { events: [...at.log], before, by: "you", note: said } });
+      return [on.result.status, asked(at.log).length, on.provider.requests.filter((request) => request.role === "reviewer").at(-1)?.prompt.includes(said)];
+    };
+    expect(await ended(words)).toEqual(["escalated", 0, true]);
+    // What nobody has said is no more asked for than before.
+    expect(await ended("Take your time.")).toEqual(["succeeded", 1, true]);
+  });
+
+  it("lets a criterion go once, wherever it is cut, and holds nobody to it after that either", async () => {
+    const script = shopScript();
+    const prd = (script["prd"] ?? [])[0] as { acceptanceCriteria: object[] };
+    const change = (script["change_set:T-1"] ?? [])[0] as { files: { path: string; content: string }[] };
+    const beyond = { severity: "major", file: "src/discount.js", comment: "AC-3 is not met.", about: "code", shows: "total(items, 'NOPE') prints nothing", against: "neither" };
+    const [{ tasks: [one, two] }] = script["task_plan"] as unknown as [{ tasks: [object, object] }];
+    const job: Scenario = {
+      request: { title: "Add discount codes", body: "total should accept a discount code. SAVE10 takes 10% off." },
+      workspace: shop,
+      tests,
+      config: { developers: 2, testCommand: "node --test", models: { fast: "f", strong: "s" }, team: "whole", trial: false, commands: false, limits: { reviewRounds: 1 } },
+      script: () =>
+        ({
+          ...script,
+          prd: [{ ...prd, acceptanceCriteria: [...prd.acceptanceCriteria, { id: "AC-3", statement: "total with an unknown code logs the code." }] }],
+          task_plan: [{ tasks: [{ ...one, criteria: ["AC-1", "AC-2", "AC-3"] }, two] }],
+          // Its tests fail once it has landed, and what is made of it is approved with no word on the criterion that was let go.
+          "change_set:T-1": [{ ...change, files: change.files.map((file) => ({ ...file, content: file.content.replace("0.1", "0.2") })) }, { ...note(1), taskId: "T-1" }, { taskId: "T-1", summary: "Ten percent.", edits: [{ path: "src/discount.js", find: "0.2", replace: "0.1" }] }],
+          "review:T-1": [no(beyond), no(beyond), approve],
+          "review:T-2": [approve],
+          defect_report: [{ defects: [{ owner: "T-1", description: "SAVE10 takes twenty percent off, and should take ten." }] }],
+        }) as Record<string, ScriptedReply[]>,
+    };
+    const log = await endsAsItWouldHave(job);
+    expect(reviews(log).map(([, detail]) => String(detail).includes("and without AC-3"))).toEqual([false, true, false, false]);
+    expect(ends(log)).toMatchObject({ status: "succeeded", remarks: 1 });
   });
 });

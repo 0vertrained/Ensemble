@@ -62,6 +62,8 @@ export const ToolRequest = z.discriminatedUnion("tool", [
   z.object({ tool: z.literal("mcp"), server: z.string().min(1).max(40), name: z.string().min(1).max(120), arguments: z.record(z.string(), z.unknown()).optional() }),
 ]);
 export type ToolRequest = z.infer<typeof ToolRequest>;
+/** What the tools are called. */
+export const TOOL_NAMES: ReadonlySet<string> = new Set(ToolRequest.options.map((one) => one.shape.tool.value));
 
 /** The reply an agent sends when it wants to look before it answers. */
 export const Lookup = z.object({ use_tools: z.array(ToolRequest).min(1).max(MAX_REQUESTS_PER_LOOKUP) });

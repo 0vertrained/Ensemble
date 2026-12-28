@@ -19,7 +19,7 @@ The agents write. The orchestrator hands out the work, runs the tests itself and
 
 ## Results
 
-The benchmark has 27 real changes to ten public projects, in Python, Go, JavaScript, TypeScript and Rust. Each task starts from the project as it was just before the change, and is scored by tests the agents never see. With Claude Haiku 5.5, Ensemble solved all 27 in one run on December 27, 2026, for $0.62. A day later it solved 26, for $0.91. In the other one the code was right, and was thrown away over a requirement the team had made up.
+The benchmark has 27 real changes to ten public projects, in Python, Go, JavaScript, TypeScript and Rust. Each task starts from the project as it was just before the change, and is scored by tests the agents never see. With Claude Haiku 5.5, Ensemble solved all 27 in one run on December 27, 2026, for $0.62. A day later it solved 26, for $0.91. In the other one the code was right, and was thrown away over a requirement the team had made up. The rule that did it has been changed since, and no real model has worked under the new one yet.
 
 The surprise was the team. On 11 of those tasks it solved nothing that one agent could not, for four times the money:
 
@@ -63,12 +63,12 @@ A job is too much for one agent when it says so, when its change passes 200 line
 
 - **[Every handover is checked](packages/core/src/artifacts.ts)** against a schema, and goes back with the exact errors.
 - **[Tests are run, not reported.](packages/core/src/desk.ts)** A change is tried on a copy before anyone reviews it.
-- **[Work cannot switch your tests off.](packages/core/src/still-run.ts)** The ones you had are counted, and a change that leaves some out, or has a failure not count, goes back.
-- **[A reviewer has to show what is wrong.](packages/core/src/review-rule.ts)** It can try the change on a copy of its own, and its doubts reach you as remarks.
+- **[Work cannot switch your tests off.](packages/core/src/still-run.ts)** The ones you had are counted, and a change that leaves some out, or has a failure not count, goes back. So does one whose own tests are never run.
+- **[A reviewer has to show what is wrong.](packages/core/src/review-rule.ts)** It can try the change on a copy of its own. Its doubts reach you as remarks, and once no round is left, so does what only the team had asked for.
 - **[Your tests change only where your request contradicts them](packages/core/src/outdated.ts)**, and you are told why.
 - **[Commands run in a sandbox](packages/core/src/sandbox.ts)** with no sight of your keys, and no network for the tests.
 - **[Nothing reaches your folder](packages/core/src/home.ts) [or GitHub](packages/server/src/github.ts) without your yes.** No agent can ask for it.
-- **[A run is its log.](packages/core/src/resume.ts)** It can be replayed, and continued from where it stopped. The tests cut nineteen scripted runs after every event, 1,013 cuts in all, and each still ends the same.
+- **[A run is its log.](packages/core/src/resume.ts)** It can be replayed, and continued from where it stopped. The tests cut twenty-three scripted runs after every event, 1,234 cuts in all, and each still ends the same.
 
 ## Known limits
 

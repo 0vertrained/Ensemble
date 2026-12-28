@@ -138,14 +138,115 @@ describe("an agent with repository tools", () => {
     expect(store.read().flatMap((e) => (e.type === "agent.called" ? [e.attempt] : []))).toEqual([1, 1, 1, 1]);
     expect(used()).toEqual([]);
     // Its author is shown what it sent and what was wrong with it, and the log keeps both.
-    expect(provider.requests[1]?.prompt).toContain(`## Your previous reply\n${unreadable}`);
-    expect(provider.requests[1]?.prompt).toContain("- reply is not valid JSON (Expected ',' or '}'");
-    expect(store.read().filter((e) => e.type === "artifact.rejected")).toHaveLength(3);
+    expect(provider.requests[1]?.prompt).toContain(`## Your last reply\n${unreadable}\n\n## What became of your last reply\nNothing was run or looked up: your reply is not valid JSON (Expected ',' or '}'`);
+    expect(provider.requests[1]?.prompt).toContain("Put that right and send the request again, or send the artifact.");
+    const kept = store.read().filter((e): e is Extract<RunEvent, { type: "artifact.rejected" }> => e.type === "artifact.rejected");
+    expect(kept.map((e) => [e.errors.length, e.errors[0]?.slice(0, 23), e.reply])).toEqual(Array.from({ length: 3 }, () => [1, "reply is not valid JSON", unreadable]));
 
     // Two lookups, then three attempts.
     const endless = await harness([unreadable], { lookups: 2 });
     await expect(endless.runner.produce(endless.call)).rejects.toThrow(/did not produce a valid review in 3 attempts/);
     expect(endless.budget.modelCalls).toBe(5);
+  });
+
+  it("runs a request that is written another way than it was told, and what comes back is the answer", async () => {
+    const tagged = "I look at the price first.\n\n<invoke name=\"read_file\">\n<parameter name=\"path\">src/price.js</parameter>\n</invoke>";
+    const { runner, provider, store, call, used } = await harness([tagged, review]);
+    expect(await runner.produce(call)).toEqual(review);
+    expect(used().map((e) => [e.tool, e.target, e.ok])).toEqual([["read_file", "src/price.js", true]]);
+    expect(provider.requests[1]?.prompt).toContain("1 | export const price = (n) => n * 1.2;");
+    expect(provider.requests[1]?.prompt).not.toContain("What became of your last reply");
+    expect(store.read().filter((e) => e.type === "artifact.rejected")).toEqual([]);
+  });
+
+  it("says how to ask for a tool where a reply sets out to and does not say for what, without showing it its tags", async () => {
+    const nothing = "\n<invoke_tool_placeholder>\n</invoke_tool_placeholder>";
+    const { runner, provider, store, call, used } = await harness([nothing, { use_tools: [{ tool: "list_files" }] }, review]);
+    expect(await runner.produce(call)).toEqual(review);
+    const [first, second, third] = provider.requests.map((r) => r.prompt);
+    expect(first).toContain("That object, written out as text, is the only way to use a tool here.");
+    expect(second).toContain("You have 2 lookup(s) left in this turn.");
+    expect(second).toMatch(/## What became of your last reply\nNothing was run or looked up\. You set out to use a tool, and what arrived does not say which one, or for what\.[^\n]*\n\{"use_tools": \[\{"tool": "read_file"[^\n]*\n[^\n]*If not, send the artifact\.$/);
+    expect(second).not.toContain("placeholder");
+    // It is told once, of the reply it is about.
+    expect(third).not.toContain("What became of your last reply");
+    expect(used().map((e) => e.tool)).toEqual(["list_files"]);
+    expect(store.read().flatMap((e) => (e.type === "agent.called" ? [e.attempt] : []))).toEqual([1, 1, 1]);
+    expect(store.read().flatMap((e) => (e.type === "artifact.rejected" ? [[e.errors, e.reply]] : []))).toEqual([[["reply sets out to use a tool and does not say which, or for what"], nothing]]);
+
+    // With no lookups left it is an attempt, and the turn ends.
+    const endless = await harness([nothing], { lookups: 2 });
+    await expect(endless.runner.produce(endless.call)).rejects.toThrow("did not produce a valid review in 3 attempts: You have no lookups left in this turn.");
+    expect(endless.budget.modelCalls).toBe(5);
+  });
+
+  it("takes one that nobody can read for a failed attempt once it has come three times in a row", async () => {
+    const nothing = "\n<invoke_tool_placeholder>\n</invoke_tool_placeholder>";
+    const look = { use_tools: [{ tool: "list_files" }] };
+    const attempts = (store: MemoryEventStore): number[] => store.read().flatMap((e) => (e.type === "agent.called" ? [e.attempt] : []));
+    const endless = await harness([nothing], { lookups: 16 });
+    await expect(endless.runner.produce(endless.call)).rejects.toThrow("did not produce a valid review in 3 attempts: reply sets out to use a tool and does not say which, or for what");
+    expect(attempts(endless.store)).toEqual([1, 1, 1, 1, 2, 3]);
+    // One that is read in between begins the count anew.
+    const now = await harness([nothing, nothing, nothing, look, nothing, nothing, nothing, review], { lookups: 16 });
+    expect(await now.runner.produce(now.call)).toEqual(review);
+    expect(attempts(now.store)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
+  });
+
+  it("is told of a request that nobody can read beside others that are run", async () => {
+    const slip = '{"use_tools": [{"tool": "search", "query": "say "hi""}, {"tool": "list_files"}]}';
+    const { runner, provider, call, used } = await harness([slip, review]);
+    expect(await runner.produce(call)).toEqual(review);
+    expect(used().map((e) => e.tool)).toEqual(["list_files"]);
+    expect(provider.requests[1]?.prompt).toContain('One more request in your reply was not run: what stands there is not valid JSON. A quotation mark inside a string is written \\". Send it again if you still need it.');
+  });
+
+  it("is told what is wrong with an answer that has a slip in it, also where what is left of a tag stands before it", async () => {
+    const slip = '<invoke_tool_placeholder>\n</invoke_tool_placeholder>\n{"verdict": "approve", "findings": [}';
+    const { runner, provider, call, store } = await harness([slip, review]);
+    expect(await runner.produce(call)).toEqual(review);
+    expect(provider.requests[1]?.prompt).toContain("- reply is not valid JSON (");
+    expect(provider.requests[1]?.prompt).not.toContain("You set out to use a tool");
+    expect(store.read().flatMap((e) => (e.type === "agent.called" ? [e.attempt] : []))).toEqual([1, 2]);
+  });
+
+  it("goes on asking what it had asked, whatever comes back that says nothing of it", async () => {
+    const other = { verdict: "approve", findings: [{ severity: "minor", comment: "Checked." }] };
+    const replies = [review, "\n<invoke_tool_placeholder", '{"use_tools": [{"tool": "search", "query": "say "hi""}]}', "I look at the price before I answer.", other];
+    const { runner, provider, call, store } = await harness(replies);
+    let asked = 0;
+    expect(await runner.produce({ ...call, insist: () => (asked++ === 0 ? ["Did you look at the price?"] : []) })).toEqual(other);
+    const said = provider.requests.map((r) => r.prompt);
+    expect(said[0]).not.toContain("Did you look");
+    for (const prompt of said.slice(1)) {
+      expect(prompt).toContain(`## Your previous reply\n${JSON.stringify(review, null, 2)}\n\n## Why it was rejected\n`);
+      expect(prompt).toContain("- Did you look at the price?");
+    }
+    expect(said.slice(1).map((prompt) => /## What became of your last reply\n(.{30})/.exec(prompt)?.[1])).toEqual([undefined, "Nothing was run or looked up. Y", "Nothing was run or looked up: ", "There is no JSON object in it, "].map((one) => one?.slice(0, 30)));
+    expect(said[4]).toContain("## Your last reply\nI look at the price before I answer.");
+    // Words alone are an attempt at the answer, and the other two are not.
+    expect(store.read().flatMap((e) => (e.type === "agent.called" ? [e.attempt] : []))).toEqual([1, 1, 1, 1, 2]);
+  });
+
+  it("takes what it had asked about where nothing else comes", async () => {
+    const { runner, call } = await harness([review, "I am not sure."]);
+    expect(await runner.produce({ ...call, insist: () => ["Did you look at the price?"] })).toEqual(review);
+  });
+
+  it("ends a turn that comes to nothing with what was wrong with the last reply, whatever it had been asked before", async () => {
+    const words = await harness(["Looks fine to me."]);
+    await expect(words.runner.produce(words.call)).rejects.toThrow("reviewer did not produce a valid review in 3 attempts: reply has no JSON object in it");
+    const both = await harness([{ verdict: "maybe" }, "Looks fine to me."]);
+    await expect(both.runner.produce(both.call)).rejects.toThrow("in 3 attempts: reply has no JSON object in it");
+  });
+
+  it("tells an agent without tools that there is nothing in its reply, and says no more of tools", async () => {
+    const { runner, provider, call } = await harness(["Looks fine to me.", "", review]);
+    const { tools: _, ...alone } = call;
+    expect(await runner.produce(alone)).toEqual(review);
+    expect(provider.requests[1]?.prompt).toMatch(/## Your last reply\nLooks fine to me\.\n\n## What became of your last reply\nThere is no JSON object in it, so there is nothing to take\. Reply with the artifact and nothing else\.$/);
+    expect(provider.requests[2]?.prompt).not.toContain("## Your last reply");
+    expect(provider.requests[2]?.prompt).not.toContain("use_tools");
   });
 
   it("runs the first four requests when a lookup asks for more", async () => {

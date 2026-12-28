@@ -8,9 +8,13 @@ import {
   ONE_AGENT_FRAMING,
   SMALL_LINES,
   WebLookup,
+  askedAlready,
+  isAllOfThat,
   projectRun,
   sizeOf,
   snapshotWorkspace,
+  sureToHandOver,
+  unprovenValues,
   type Ledger,
   type RunEvent,
   type ScriptedProvider,
@@ -301,17 +305,101 @@ describe("a job that is too much for one agent", () => {
     // Read off the log, the job is no longer that agent's to finish, and the team's task is done.
     expect(projectRun(result.events).tasks).toEqual({ "T-0": { agent: "developer-1", status: "handed_over", reworkRounds: 0 }, "T-1": { agent: "developer-1", status: "done", reworkRounds: 0 } });
     // The team is not told what was tried, and the developer among it is a developer again.
-    expect(provider.requests.filter((request) => request.system.includes(ONE_AGENT_FRAMING)).map((request) => request.subject)).toEqual(["T-0", "T-0"]);
+    expect(provider.requests.filter((request) => request.system.includes(ONE_AGENT_FRAMING)).map((request) => request.subject)).toEqual(["T-0", "T-0", "T-0"]);
+    // It is asked once whether one of the reasons there are holds, with its own in front of it.
+    const [, , sure] = prompts(provider, "developer") as [string, string, string];
+    expect(sure).toContain(`You are about to give this job away: "${FOR_THE_TEAM.hand_over}".`);
+    expect(sure).toContain("If one does, send hand_over again and say which, and what shows it. If none does, the job is yours");
+    expect(sure).toContain("Go through each item below, change your previous reply wherever an item calls for it");
     expect(provider.requests.filter((request) => request.subject !== "T-0").some((request) => request.prompt.includes("hand_over"))).toBe(false);
     expect(result.plan?.tasks.map((task) => task.id)).toEqual(["T-1"]);
     expect(result.releaseNote?.title).toBe("Add discount codes");
     expect(result.pullRequest?.body).toContain("- A small job: one developer wrote the change and its tests");
   });
 
+  it("stays with an agent that thinks better of giving it away, which is asked once and no more", async () => {
+    // What a real agent said of a job it then lost to the team.
+    const contrary = { hand_over: "This is a small, self-contained change to src/cart.js, so it does not need a team's plan" };
+    const { result, provider } = await runOnly({ "change_set:T-0": [contrary, ONE_CHANGE], "review:T-0": [approve] });
+    expect(result.reason).toBeUndefined();
+    expect(ofType(result.events, "handed.over")).toEqual([]);
+    expect(ofType(result.events, "team.sized")).toMatchObject([{ size: "one" }]);
+    expect(ofType(result.events, "artifact.rejected").map((event) => event.errors)).toEqual([[expect.stringMatching(/^You are about to give this job away: "This is a small, self-contained change to src\/cart\.js, so it does not need a team's plan"\. /)]]);
+    // It is no failed attempt.
+    expect(ofType(result.events, "agent.called").filter((event) => event.role === "developer").map((event) => event.attempt)).toEqual([1, 1]);
+    expect(prompts(provider, "developer")).toHaveLength(2);
+
+    // In a later round it has been asked, and its word is taken.
+    const fails = { ...ONE_CHANGE, edits: [...CART_EDITS.slice(0, 2), { path: "src/cart.js", find: "quantity, 0);\n", replace: "quantity, 0);\n  return String(applyDiscount(sum, code));\n" }] };
+    const later = await runOnly(thenTheTeam([contrary, fails, FOR_THE_TEAM]), undefined, { trial: true });
+    wentToTheTeam(later.result.events, "agent", FOR_THE_TEAM.hand_over);
+    expect(prompts(later.provider, "developer").slice(0, 3).map((prompt) => prompt.includes("You are about to give this job away"))).toEqual([false, true, false]);
+    expect(later.provider.requests.filter((request) => request.subject === "T-0")).toHaveLength(3);
+  });
+
+  it("does not go to the team for a file that was sent with nothing in it by mistake", async () => {
+    // A real agent sent the file it had changed before along with its next change, with nothing in it: 1,074 lines to take away.
+    const [cart, wiped] = [`${CART}${lines(SMALL_LINES)}`, { path: "src/cart.js", content: "" }];
+    const workspace = await shop();
+    await workspace.write([{ path: "src/cart.js", content: cart }]);
+    const slip = { taskId: "T-0", summary: ONE_CHANGE.summary, files: [...ONE_CHANGE.files, wiped] };
+    const { result, provider } = await runOnly({ "change_set:T-0": [slip, ONE_CHANGE], "review:T-0": [approve] }, workspace);
+    expect(result.reason).toBeUndefined();
+    expect(ofType(result.events, "handed.over")).toEqual([]);
+    const count = cart.trimEnd().split("\n").length;
+    expect(ofType(result.events, "artifact.rejected").map((event) => event.errors)).toEqual([
+      [`src/cart.js has nothing in it with your change, and has ${count} lines now. To leave it as it is, leave it out of your change. To change part of it, use edits. To take it away, name it in deletes. If it is to be there with nothing in it, send the same change again.`],
+    ]);
+    expect(prompts(provider, "developer")).toHaveLength(2);
+    expect(await workspace.read("src/cart.js")).toContain("applyDiscount(sum, code)");
+
+    // Asked once: a file that is to be empty can be. One that is new, or was empty before, is nothing to ask about.
+    const notes = await shop();
+    await notes.write([{ path: "NOTES.md", content: "Codes: none yet.\n" }, { path: "src/blank.js", content: "\n" }]);
+    const meant = { ...ONE_CHANGE, files: [...ONE_CHANGE.files, { path: "NOTES.md", content: "\n" }, { path: "src/blank.js", content: "" }, { path: "src/new.js", content: "" }] };
+    const kept = await runOnly({ "change_set:T-0": [meant, meant], "review:T-0": [approve] }, notes);
+    expect(kept.result.reason).toBeUndefined();
+    expect(ofType(kept.result.events, "artifact.rejected").map((event) => event.errors)).toEqual([[expect.stringMatching(/^NOTES\.md has nothing in it with your change, and has one line now\. /)]]);
+    expect(await notes.read("NOTES.md")).toBe("\n");
+  });
+
+  it("is asked about its size as well where that comes up with its answer to another question, and not a third time", async () => {
+    const workspace = await shop();
+    await workspace.write([{ path: "src/cart.js", content: `${CART}${lines(SMALL_LINES)}` }]);
+    const wipes = { taskId: "T-0", summary: ONE_CHANGE.summary, files: [...ONE_CHANGE.files, { path: "src/cart.js", content: "" }] };
+    const { result, provider } = await runOnly(thenTheTeam([wipes, wipes, wipes, ONE_CHANGE]), workspace);
+    const asked = ofType(result.events, "artifact.rejected").filter((event) => event.subject === "T-0").map((event) => event.errors);
+    expect(asked).toEqual([[expect.stringMatching(/^src\/cart\.js has nothing in it with your change/)], [expect.stringMatching(/^Your change comes to \d+ lines in 2 files, /)]]);
+    expect(prompts(provider, "developer").slice(0, 3).filter((prompt) => prompt.includes("Use T-0 as the taskId."))).toHaveLength(3);
+    expect(ofType(result.events, "handed.over")).toMatchObject([{ by: "harness", why: expect.stringMatching(/^its change came to \d+ lines/) }]);
+    // Its answer to the first can be one that needs no second.
+    const other = await shop();
+    await other.write([{ path: "src/cart.js", content: `${CART}${lines(SMALL_LINES)}` }]);
+    const right = await runOnly({ "change_set:T-0": [wipes, ONE_CHANGE], "review:T-0": [approve] }, other);
+    expect(ofType(right.result.events, "artifact.rejected")).toHaveLength(1);
+  });
+
+  it("knows from a log what it was asked, by the questions as they read", () => {
+    const values = unprovenValues([{ id: "The request", statement: "It says 'Nothing to do.' and 'Done.'" }], [{ content: "" }]);
+    for (const [what, said] of [["hand_over", sureToHandOver("it is large")], ["size", isAllOfThat(230, 2)], ["tests", "Nothing in your change is a test. Add tests under test/ that prove what the request asks for."], ["values", values[0] ?? ""], ["values", (values[0] ?? "").replace("no test has them", "no test has it")]] as const) expect(askedAlready([said, "something else"]), what).toEqual([what]);
+    expect(askedAlready(["reply is not valid JSON"])).toEqual([]);
+  });
+
   it("goes to the team when the change comes to more lines than a small job has, tests not counted", async () => {
     const big = { ...ONE_CHANGE, files: [...ONE_CHANGE.files, { path: "src/table.js", content: lines(SMALL_LINES) }] };
-    const { result, workspace } = await runOnly(thenTheTeam([big]));
+    const { result, provider, workspace } = await runOnly(thenTheTeam([big]));
     expect(result.reason).toBeUndefined();
+    // It is asked first whether the request calls for all of that, and sends the same again.
+    const [, sure] = prompts(provider, "developer") as [string, string];
+    expect(sure).toContain(`Your change comes to ${SMALL_LINES + 13} lines in 3 files, tests not counted, and a job for one agent has ${SMALL_LINES} at most. Sent as it is, it goes to a team that begins again from nothing.`);
+    // One that gives the job away for that has answered, and is not asked whether it is sure.
+    const given = await runOnly(thenTheTeam([big, { hand_over: "it cannot be done with less" }, ONE_CHANGE]));
+    wentToTheTeam(given.result.events, "agent", "it cannot be done with less");
+    expect(given.provider.requests.filter((request) => request.subject === "T-0")).toHaveLength(2);
+    // One that can do with less keeps the job, and is not asked about what it had sent before that.
+    const less = await runOnly({ "change_set:T-0": [big, ONE_CHANGE], "review:T-0": [approve] });
+    expect(ofType(less.result.events, "handed.over")).toEqual([]);
+    expect(ofType(less.result.events, "team.sized")).toMatchObject([{ size: "one", why: "its change had 13 lines in 2 files when it landed, tests not counted" }]);
     wentToTheTeam(result.events, "harness", `its change came to ${SMALL_LINES + 13} lines in 3 files, tests not counted, and a job for one agent has ${SMALL_LINES} at most`);
     expect(await workspace.read("src/table.js")).toBeNull();
     // As many lines of tests are no reason to.

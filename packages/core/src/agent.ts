@@ -16,11 +16,13 @@ import { priceOf, type BudgetTracker, type ModelPrice } from "./budget.js";
 import { RunStopped } from "./errors.js";
 import type { Recorder } from "./events.js";
 import type { ModelProvider } from "./provider.js";
+import { askedOfTools, extractJson } from "./replies.js";
 import { ROLES, can, type ModelTier, type Role, type RoleId, type RoleInstructions } from "./roles.js";
 import {
   Lookup,
   MAX_REQUESTS_PER_LOOKUP,
   normalizeRepoPath,
+  TOOL_NAMES,
   toolTarget,
   type ToolBox,
   type ToolRequest,
@@ -63,13 +65,16 @@ export interface AgentCall<K extends ArtifactKind> {
    * reply it was asked about is, since there was nothing wrong with that one but the question.
    */
   insist?: (artifact: ArtifactOf<K>) => string[];
+  /** How many times at most it is put such questions in one turn, where that is more than once: an answer to one can bring up another. */
+  insists?: number;
   /** Lookups it has at least once it has been asked such a question, on a turn that has any. One that is asked to try something has to be able to. */
   lookupsWhenAsked?: number;
   /**
    * When the agent may give the work to others instead of doing it, in words for the agent. A reply that does so
-   * says why, and the turn ends with that: `produce` throws `HandedOver`.
+   * says why, and the turn ends with that: `produce` throws `HandedOver`. With `sure` it is first asked that, once,
+   * with its own reason in front of it, unless that gives back nothing to ask.
    */
-  handOver?: string;
+  handOver?: { when: string; sure?: (why: string) => string | undefined };
   /** Who the role is told it is for this call, in place of its title and charter. What it may produce and do is still its own, held in code. */
   framing?: string;
   /** Most lookups this turn may make, where that is not the usual number. */
@@ -187,6 +192,13 @@ export interface Rejection {
   once?: boolean;
 }
 
+/** What became of an agent's last reply, where that said nothing about the work. What its author had been told of the work still stands then, and is told again. */
+export interface Unread {
+  said: string;
+  /** The reply, where seeing it again helps to put it right. */
+  reply?: string;
+}
+
 /** Times one turn may send a reply back to be checked against files its author had not read. */
 const GROUNDING_ROUNDS = 2;
 /** Most files read for an agent in one grounding round. */
@@ -205,18 +217,41 @@ export interface LookupState {
 
 const fence = (body: string): string => `<untrusted>\n${body.replaceAll("</untrusted>", "<\\/untrusted>")}\n</untrusted>`;
 
+/** How a set of tools is put to an agent, where it does not say so itself. */
+const LOOKING = {
+  heading: "Looking at the repository",
+  invite: "You can look at the repository before you answer.",
+  example: `{"use_tools": [{"tool": "read_file", "path": "src/app.js"}, {"tool": "search", "query": "exact text"}]}`,
+};
+
+/** What an agent is told whose last reply set out to use a tool and does not say which, or for what. */
+const notAsked = (tools: ToolBox): string =>
+  `Nothing was run or looked up. You set out to use a tool, and what arrived does not say which one, or for what. ` +
+  `There are no tags to call a tool with here: only the text you write arrives. To use one, reply with only this JSON object, written out as text:\n` +
+  `${(tools.about ?? LOOKING).example}\n` +
+  `Send that if there is still something to find out. If not, send the artifact.`;
+
+/** What an agent is told of requests beside the ones that were run. */
+const notRead = (lost: number): string =>
+  `${lost === 1 ? "One more request in your reply was" : `${lost} more requests in your reply were`} not run: what stands there is not valid JSON. A quotation mark inside a string is written \\". Send ${lost === 1 ? "it" : "them"} again if you still need ${lost === 1 ? "it" : "them"}.`;
+
+/** How many times in a row a request that nobody can read costs its author no attempt. After that nothing else is likely to come of it. */
+const UNREAD_FREE = 3;
+
+/** What an agent is told whose last reply had no answer in it at all. */
+const notAnswered = (tools: ToolBox | undefined): string =>
+  `There is no JSON object in it, so there is nothing to take. Reply with the artifact and nothing else` +
+  `${tools === undefined ? "." : `, or, where there is something to find out first, with only this JSON object:\n${(tools.about ?? LOOKING).example}`}`;
+
 function lookupSections(tools: ToolBox, state: LookupState): string[] {
-  const about = tools.about ?? {
-    heading: "Looking at the repository",
-    invite: "You can look at the repository before you answer.",
-    example: `{"use_tools": [{"tool": "read_file", "path": "src/app.js"}, {"tool": "search", "query": "exact text"}]}`,
-  };
+  const about = tools.about ?? LOOKING;
   const parts = [
     `## ${about.heading}\n${about.invite} To do that, reply with only ` +
       `this JSON object in place of the artifact:\n` +
       `${about.example}\n` +
       `The requests you can make:\n${tools.describe()}\n` +
       `One reply may carry up to ${MAX_REQUESTS_PER_LOOKUP} requests, so ask for everything you need together. ` +
+      `That object, written out as text, is the only way to use a tool here. ` +
       `Look only at what the job needs, then reply with the artifact.`,
   ];
   if (state.observations.length > 0) {
@@ -259,6 +294,7 @@ export function buildPrompt<K extends ArtifactKind>(
   standing?: string,
   /** Who the role is told it is, in place of its title and charter. */
   framing?: string,
+  unread?: Unread,
 ): { system: string; prompt: string } {
   const sections = call.context.map((s) =>
     s.untrusted === true ? `## ${s.title}\n${fence(s.body)}` : `## ${s.title}\n${s.body}`,
@@ -269,7 +305,7 @@ export function buildPrompt<K extends ArtifactKind>(
     `## Output schema (${call.kind})\n${JSON.stringify(z.toJSONSchema(ArtifactSchemas[call.kind]), null, 2)}`,
   ];
   if (call.handOver !== undefined) {
-    parts.push(`## Handing the job over\n${call.handOver} To do that, reply with only this JSON object in place of the artifact:\n{"hand_over": "why, in one sentence"}`);
+    parts.push(`## Handing the job over\n${call.handOver.when} To do that, reply with only this JSON object in place of the artifact:\n{"hand_over": "why, in one sentence"}`);
   }
   if (call.tools !== undefined) parts.push(...lookupSections(call.tools, lookups ?? { observations: [], left: 0 }));
   if (notes.length > 0) {
@@ -292,6 +328,10 @@ export function buildPrompt<K extends ArtifactKind>(
         `\n${rejection.errors.map((e) => `- ${e}`).join("\n")}`,
     );
   }
+  if (unread !== undefined) {
+    if (unread.reply !== undefined) parts.push(`## Your last reply\n${unread.reply.slice(0, REPLY_EXCERPT_CHARS)}`);
+    parts.push(`## What became of your last reply\n${unread.said}`);
+  }
   // The person's standing instructions come after the charter and before the ground rules, which hold over them.
   const yours =
     standing === undefined || standing === ""
@@ -302,57 +342,6 @@ export function buildPrompt<K extends ArtifactKind>(
   const who = framing ?? `You are the ${role.title} on a software team.\n${role.charter}`;
   return { system: `${who}\n\n${yours}${GROUND_RULES}`, prompt: parts.join("\n\n") };
 }
-
-/** Pull the JSON object out of a model reply, tolerating a code fence, surrounding prose or a closing bracket too many. */
-export function extractJson(text: string): { ok: true; value: unknown } | { ok: false; error: string } {
-  const fenced = /```(?:json)?\s*\n([\s\S]*?)\n```/.exec(text);
-  const object = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
-  // The mended object comes last, so a reply that can be read as it stands is never read any other way.
-  const written = withControlsWrittenOut(object);
-  const candidates = [fenced?.[1], object, text, withoutStrayClosers(object), written, withoutStrayClosers(written)];
-  let ofObject: string | undefined;
-  let ofRest: string | undefined;
-  for (const candidate of candidates) {
-    if (candidate === undefined || candidate.trim() === "") continue;
-    try {
-      return { ok: true, value: JSON.parse(candidate) };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      // What is wrong with the object itself is what its author needs to hear, and not that JSON does not start
-      // with a fence, with the words before it or with what a fence in one of its strings holds.
-      if (candidate.trimStart().startsWith("{")) ofObject ??= message;
-      else ofRest ??= message;
-    }
-  }
-  return { ok: false, error: `reply is not valid JSON (${ofObject ?? ofRest ?? "empty reply"})` };
-}
-
-/**
- * A text without the closing brackets that close nothing, such as the first "]" in {"a": [{"b": 1]}]}. A model
- * can write one time after time, and be told each time that its reply is not valid JSON without seeing why.
- * Brackets inside a string are left alone. Nothing is ever added, so what a reply is missing is not guessed at,
- * and one that was cut off stays unfinished.
- */
-function withoutStrayClosers(text: string): string {
-  const due: string[] = [];
-  // A string is passed over whole, and so is one that never ends.
-  return text.replace(/"[^"\\]*(?:\\[^][^"\\]*)*"?|[[\]{}]/g, (token) => {
-    if (token === "{") due.push("}");
-    else if (token === "[") due.push("]");
-    else if (token === "}" || token === "]") {
-      if (due.at(-1) !== token) return "";
-      due.pop();
-    }
-    return token;
-  });
-}
-
-/**
- * A text whose strings have their line breaks and tabs written as JSON writes them. Models at times put the lines of
- * a file into a string as they are, which JSON does not allow and which can mean nothing else.
- */
-const withControlsWrittenOut = (text: string): string =>
-  text.replace(/"[^"\\]*(?:\\[^][^"\\]*)*"?/g, (string) => string.replace(/[\u0000-\u001f]/g, (control) => JSON.stringify(control).slice(1, -1)));
 
 /**
  * A change set with each edit in the list of edits. Models at times put one into the list of whole files, where it
@@ -527,10 +516,15 @@ export class AgentRunner {
     let lookupsLeft = lookups;
     let charsLeft = LOOKUP_CHAR_BUDGET;
     let rejection: Rejection | undefined;
+    let unread: Unread | undefined;
+    let unreadInARow = 0;
+    /** What was wrong with the reply before this one, whatever it was. */
+    let wrong: readonly string[] = [];
     /** Files this turn has been shown, whether the agent asked or the harness read them for it. */
     const read = new Set<string>();
     let groundings = 0;
-    let insisted = false;
+    let insisted = 0;
+    let isSure = false;
     /** The reply that was sent back for a question alone. */
     let stood: ArtifactOf<K> | undefined;
 
@@ -546,7 +540,8 @@ export class AgentRunner {
         calls += 1;
         this.doing.set(call.agent, { kind: call.kind, ...subject, attempt, calls, since: Date.now(), asking: true });
 
-        const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft }, this.notes.get(call.agent), this.deps.instructions?.[role.id], call.framing ?? this.deps.framing?.[role.id]);
+        const { system, prompt } = buildPrompt(role, call, rejection, { observations, left: lookupsLeft }, this.notes.get(call.agent), this.deps.instructions?.[role.id], call.framing ?? this.deps.framing?.[role.id], unread);
+        unread = undefined;
         let response;
         try {
           const { onText, onRestart, onThinking } = this.deps;
@@ -588,18 +583,48 @@ export class AgentRunner {
           costUsd,
         });
 
+        const reply = response.text.slice(0, REPLY_EXCERPT_CHARS);
         const handed = call.handOver === undefined ? undefined : handOverIn(response.text);
-        if (handed !== undefined) throw new HandedOver(handed, "agent");
+        if (handed !== undefined) {
+          const question = isSure ? undefined : call.handOver?.sure?.(handed);
+          if (question === undefined) throw new HandedOver(handed, "agent");
+          // It costs one more call to ask, and many more to have others begin again from nothing. It is no failed attempt.
+          isSure = true;
+          const errors = [question];
+          recorder.emit({ type: "artifact.rejected", ...who, kind: call.kind, ...subject, errors, reply });
+          rejection = { errors, reply: response.text, once: true };
+          continue;
+        }
         let errors: string[];
-        const requested = call.tools === undefined ? undefined : lookupIn(response.text);
-        if (call.tools !== undefined && requested !== undefined) {
+        const asked = call.tools === undefined ? undefined : askedOfTools(response.text, TOOL_NAMES);
+        if (call.tools !== undefined && asked !== undefined) {
           if (lookupsLeft > 0) {
             // A lookup is not an attempt at the artifact, so it does not use one up.
             lookupsLeft -= 1;
-            charsLeft = await this.lookUp(call.tools, who, requested, observations, charsLeft, read);
+            if (asked !== "garbled") {
+              unreadInARow = 0;
+              if (asked.lost > 0) observations.push({ request: "use_tools", output: notRead(asked.lost) });
+              charsLeft = await this.lookUp(call.tools, who, { use_tools: asked.requests }, observations, charsLeft, read);
+              continue;
+            }
+            // Nor is one that nobody can read. It says nothing about the work, so what its author was asked about that still stands.
+            const json = extractJson(response.text);
+            const isWritten = response.text.includes('"use_tools"');
+            wrong = [isWritten && !json.ok ? json.error : "reply sets out to use a tool and does not say which, or for what"];
+            unread = isWritten && !json.ok ? { said: `Nothing was run or looked up: your ${json.error}. Put that right and send the request again, or send the artifact.`, reply: response.text } : { said: notAsked(call.tools) };
+            recorder.emit({ type: "artifact.rejected", ...who, kind: call.kind, ...subject, errors: [...wrong], reply });
+            unreadInARow += 1;
+            if (unreadInARow > UNREAD_FREE) attempt += 1;
             continue;
           }
           errors = ["You have no lookups left in this turn. Reply with the complete artifact, not a use_tools request."];
+        } else if (!response.text.includes("{")) {
+          // Words alone say nothing of the work that could be taken either. Most often they announce a look that never came.
+          wrong = ["reply has no JSON object in it"];
+          unread = { said: notAnswered(lookupsLeft > 0 ? call.tools : undefined), ...(response.text.trim() === "" ? {} : { reply: response.text }) };
+          recorder.emit({ type: "artifact.rejected", ...who, kind: call.kind, ...subject, errors: [...wrong], reply });
+          attempt += 1;
+          continue;
         } else {
           const parsed = parseArtifact(call.kind, response.text);
           const found = parsed.ok ? (call.validate?.(parsed.value) ?? []) : parsed.errors;
@@ -639,29 +664,29 @@ export class AgentRunner {
               kind: call.kind,
               ...subject,
               errors: sentBack,
-              reply: response.text.slice(0, REPLY_EXCERPT_CHARS),
+              reply,
             });
             // Where nothing was wrong with it, it may well come back the same, and is then taken.
             rejection = { errors: sentBack, reply: response.text, once: errors.length === 0 };
             continue;
           }
           if (parsed.ok && errors.length === 0) {
-            const asked = insisted || call.insist === undefined ? [] : call.insist(parsed.value);
-            if (asked.length === 0) {
+            const questions = insisted >= (call.insists ?? 1) || call.insist === undefined ? [] : call.insist(parsed.value);
+            if (questions.length === 0) {
               recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: parsed.value });
               return parsed.value;
             }
             // Sent back once for what a reading of its text found. Whatever comes back is taken: this is not a
             // failed attempt, and the check behind it does not get to end the run.
-            insisted = true;
+            insisted += 1;
             stood = parsed.value;
             if (lookups > 0 && call.lookupsWhenAsked !== undefined) {
               lookupsLeft = Math.max(lookupsLeft, call.lookupsWhenAsked);
               // One that has read all it may could not read what it is asked to find out.
               charsLeft = Math.max(charsLeft, ASKED_CHAR_BUDGET);
             }
-            recorder.emit({ type: "artifact.rejected", ...who, kind: call.kind, ...subject, errors: asked, reply: response.text.slice(0, REPLY_EXCERPT_CHARS) });
-            rejection = { errors: asked, reply: response.text, once: true };
+            recorder.emit({ type: "artifact.rejected", ...who, kind: call.kind, ...subject, errors: questions, reply });
+            rejection = { errors: questions, reply: response.text, once: true };
             continue;
           }
         }
@@ -671,13 +696,11 @@ export class AgentRunner {
           kind: call.kind,
           ...subject,
           errors,
-          reply: response.text.slice(0, REPLY_EXCERPT_CHARS),
+          reply,
         });
         rejection = { errors, reply: response.text };
-        // A request for the tools that cannot be read is no attempt at the artifact either. It uses up a lookup, as
-        // one that can be read does.
-        if (lookupsLeft > 0 && ASKING.test(response.text)) lookupsLeft -= 1;
-        else attempt += 1;
+        wrong = errors;
+        attempt += 1;
       }
       if (stood !== undefined) {
         recorder.emit({ type: "artifact.accepted", ...who, kind: call.kind, ...subject, artifact: stood });
@@ -688,7 +711,7 @@ export class AgentRunner {
     }
     throw new RunStopped(
       "failed",
-      `${call.agent} did not produce a valid ${call.kind} in ${attempts} attempts: ${(rejection?.errors ?? []).join("; ")}`,
+      `${call.agent} did not produce a valid ${call.kind} in ${attempts} attempts: ${wrong.join("; ")}`,
       { kind: "attempts", agent: call.agent },
     );
   }
@@ -787,24 +810,6 @@ function handOverIn(text: string): string | undefined {
   if (typeof why !== "string" || why.trim() === "") return undefined;
   if ([files, edits, deletes].some((list) => Array.isArray(list) && list.length > 0)) return undefined;
   return why.replace(/\s+/g, " ").trim().slice(0, HANDED_CHARS).replace(/\.$/, "");
-}
-
-/** Where a reply sets out to ask for the tools. */
-const ASKING = /\{\s*"use_tools"\s*:/;
-
-/**
- * The body of a lookup if the reply is one, otherwise undefined. No artifact
- * has a use_tools or tool key, so either one means the agent wants to look.
- * Models often send one request bare or outside a list; both are accepted.
- */
-function lookupIn(text: string): unknown {
-  const whole = extractJson(text);
-  // Words before the request can have braces of their own, and then it is read from where it starts.
-  const json = whole.ok ? whole : extractJson(text.slice(Math.max(0, text.search(ASKING))));
-  if (!json.ok || typeof json.value !== "object" || json.value === null || Array.isArray(json.value)) return undefined;
-  const value = json.value as Record<string, unknown>;
-  if ("use_tools" in value) return { use_tools: Array.isArray(value["use_tools"]) ? value["use_tools"] : [value["use_tools"]] };
-  return typeof value["tool"] === "string" ? { use_tools: [value] } : undefined;
 }
 
 function describeRequest(request: ToolRequest): string {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunEvent, ScriptedReply } from "../src/index.js";
-import { CART, CART_EDITS, CART_TEST, CART_WITH_DISCOUNT, runShop, shopScript } from "./shop.js";
+import { CART, CART_EDITS, CART_TEST, CART_WITH_DISCOUNT, runShop, shopScript, smallShopScript } from "./shop.js";
 
 const approve = { verdict: "approve", findings: [] };
 const gates = (events: RunEvent[], gate: string) =>
@@ -91,6 +91,22 @@ describe("what stops a change at review", () => {
     const review = provider.requests.find((r) => r.kind === "review")?.prompt ?? "";
     expect(review).toContain("Ask for changes only when you find a defect");
     expect(review).toContain("A different way of writing the same computation is not a defect");
+  });
+});
+
+describe("a change that would wipe a file", () => {
+  it("is put to the developer that sent it, on the whole team and on a small job, before anybody reads it", async () => {
+    const own = (shopScript()["change_set:T-2"] ?? [])[0] as ScriptedReply;
+    const wiped = { taskId: "T-2", summary: "total applies a code", files: [{ path: "src/cart.js", content: "" }] };
+    const { result, workspace } = await runShop({ "change_set:T-2": [wiped, own] });
+    expect(result.status).toBe("succeeded");
+    expect(await workspace.read("src/cart.js")).toBe(CART_WITH_DISCOUNT);
+    const asked = (events: readonly RunEvent[]) => events.flatMap((event) => (event.type === "artifact.rejected" && event.kind === "change_set" ? [event.errors] : []));
+    expect(asked(result.events)).toEqual([[expect.stringMatching(/^src\/cart\.js has nothing in it with your change, and has \d+ lines now\. To leave it as it is, leave it out of your change\./)]]);
+    const small = (smallShopScript()["change_set:T-1"] ?? []).at(-1) as { files: object[] };
+    const job = await runShop({ ...smallShopScript(), "change_set:T-1": [{ ...small, edits: [], files: [...small.files, { path: "src/cart.js", content: "" }] }, small] }, undefined, { team: "short" });
+    expect(job.result.status).toBe("succeeded");
+    expect(asked(job.result.events)).toEqual([[expect.stringMatching(/^src\/cart\.js has nothing in it/)]]);
   });
 });
 

@@ -8,11 +8,14 @@
  * not pass that way, since some of them expect what the work is there to change, the files of tests that it has touched
  * are left out altogether, of the work and of the project as it was, and the rest is compared.
  *
+ * The same numbers say whether the tests that came with the work are run. A real agent put its new tests in a folder that
+ * the test command does not look in, twice: every test passed, and none of them was among those.
+ *
  * Nothing here knows how a test runner works, and what comes out is often that nobody can say. That is no finding.
  */
-import type { StillRun } from "./events.js";
+import type { StillRun, Unrun } from "./events.js";
 import { ignoring, madeToFail, testsOn } from "./test-break.js";
-import { ranIn, type TestCount } from "./test-count.js";
+import { isWorse, ranIn, type TestCount } from "./test-count.js";
 import { calledATest, type TouchedFile } from "./test-start.js";
 import type { CommandResult } from "./workspace.js";
 
@@ -50,6 +53,8 @@ export interface Work {
   last?: boolean;
   /** How many were missing already when a reviewer last let that through. */
   given?: StillRun | undefined;
+  /** The files that whoever is to hear of it has written, where that is not all of the work. */
+  brought?: ReadonlySet<string> | undefined;
 }
 
 /** How many files are read for tests that can be made to fail, in how many of them one is at once, and in how many it is on its own where that comes to nothing. */
@@ -65,6 +70,12 @@ const WORKED_OUT = /\b(?:it|test|specify)(?:\.\w+)*\(\s*(?!async\b|function\b)[A
 const NOT_ONE_EACH = /#\[\s*(?:\w+::)*(?:rstest|test_case|case)\b|#\[\s*cfg\s*\(\s*(?!test\s*\))|\b(?:macro_rules|proptest)!|^\s*\/\/[/!]\s*```/m;
 /** What may keep a test from being run where it is run. */
 const MAY_NOT_RUN = /skip|todo|\bonly\b|\benv\b|environ|platform|importorskip|assume|disabled/i;
+/** The same in code alone, and not in a name such as "skips a blank line": a file with that in it says itself that not all of it is run. */
+const KEPT_OUT =
+  /\b[sS]kip\w*\s*[(:=]|[.@]\w*[sS]kip\w*\b|\btodo\s*[(:]|\.only\b|\bx(?:it|describe|test|specify)\s*\(|\benv\b\s*(?:[.[(]|::)|\benviron\b|\bplatform\b|importorskip|\b[aA]ssume\w*\s*[.(]|\bDisabled\w*\b|\bPending\b|\bIgnore\b|#\[\s*(?:ignore|cfg\s*\((?!\s*test\s*\)))|\/\/\s*(?:go:build|\+build)|\brunIf\b/;
+/** Of how many files that the work brings it is found out for each whether its tests are run, and how many of the project's own that are like one are tried. */
+const FILES_APART = 4;
+const FILES_BESIDE = 3;
 
 const passes = ({ exitCode, timedOut }: Ended): boolean => exitCode === 0 && !timedOut;
 const folderOf = (path: string): string => path.slice(0, path.lastIndexOf("/") + 1);
@@ -75,6 +86,36 @@ const holdsTests = (content: string | null): boolean => content !== null && (tes
 /** Whether it says how many: one for each that it names. No file holds none. */
 const saysHowMany = (path: string, content: string | null): boolean => content === null || !(path.endsWith(".rs") ? NOT_ONE_EACH.test(content) : MANY_OF_ONE.test(content) || WORKED_OUT.test(content));
 const namesOn = (content: string | null): string[] => testsOn(content).map(({ name }) => name);
+
+/** A file of tests that the work brings. */
+interface Fresh {
+  path: string;
+  now: string;
+}
+
+/** The last word of a file's name, where it has more than one, as "e2e" in `cart.e2e.js` and "IT" in `CartIT.java`: many projects tell their kinds of tests apart by it. */
+function lastWordOf(path: string): string | undefined {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const words = name.slice(0, name.lastIndexOf(".")).split(/[._-]+|(?<=[a-z\d])(?=[A-Z])/);
+  return words.length > 1 ? words.at(-1) : undefined;
+}
+
+/**
+ * Those of a project's files of tests that are of the same kind as another, the ones most like it first: in the same folder,
+ * by what their names end on, or in the same folder at the top. What all of them have in common tells no kinds apart.
+ */
+function alike(path: string, tests: readonly string[]): string[] {
+  const kindOf = (one: string): string => one.slice(one.lastIndexOf("."));
+  const topOf = (one: string): string => one.slice(0, one.indexOf("/") + 1);
+  const tells = (of: (one: string) => string | undefined): boolean => of(path) !== undefined && tests.some((one) => of(one) !== of(path));
+  const [byWord, byTop] = [tells(lastWordOf), tells(topOf)];
+  const near = (one: string): number => (folderOf(one) === folderOf(path) ? 3 : 0) + (byWord && lastWordOf(one) === lastWordOf(path) ? 2 : 0) + (byTop && topOf(one) === topOf(path) ? 2 : 0);
+  return tests.filter((one) => kindOf(one) === kindOf(path) && near(one) > 0).sort((a, b) => near(b) - near(a));
+}
+
+/** How many tests a run says it skipped, whatever its runner calls that. */
+export const skippedIn = (output: string): number =>
+  [...output.matchAll(/(\d+)\s+(?:tests?\s+)?(?:skip(?:ped|s)?|ignored|pending|todo|disabled|deselected|excluded|omissions?)\b|\b(?:skip(?:ped|s)?|ignored|pending|todo|disabled|incomplete)\s*[:=]?\s+?(\d+)|\b(?:skipped|ignored|pending)=(\d+)|^\s*--- SKIP:/gim)].reduce((sum, [, before, after, given]) => sum + Number(before ?? after ?? given ?? 1), 0);
 
 /** How many of the tests that there were are not run. */
 const missing = (still: StillRun | undefined): number => (still === undefined ? 0 : still.had - still.runs);
@@ -103,6 +144,17 @@ export function movedTests(touched: readonly TouchedFile[]): Set<string> {
  */
 export const stillRun = (copies: Copies, work: Work): Promise<StillRun | undefined> => new Counting(copies, work).answer();
 
+/**
+ * The same, and which files of tests the work brings that are never run. That is only looked into where nothing is wrong
+ * with those the project had: what is, is what the work goes back for.
+ */
+export async function testsRun(copies: Copies, work: Work): Promise<{ still?: StillRun; unrun?: Unrun }> {
+  const counting = new Counting(copies, work);
+  const still = await counting.answer();
+  const unrun = still !== undefined && isWorse(still) ? undefined : await counting.unrun().catch(() => undefined);
+  return { ...(still === undefined ? {} : { still }), ...(unrun === undefined ? {} : { unrun }) };
+}
+
 class Counting {
   /** Set where something counted packages before the run and not tests, as Go does. */
   private readonly packages: boolean;
@@ -116,6 +168,8 @@ class Counting {
   private readonly withoutNew: Put;
   /** How many tests may be missing by now. */
   private readonly letGo: number;
+  /** How they ended without anything that came with the work, where nothing else was put back for that. */
+  private withoutNewOnes: (Ended & { tests: TestCount }) | undefined;
 
   constructor(
     private readonly copies: Copies,
@@ -175,6 +229,7 @@ class Counting {
     const put: Put = [...others.map(({ path, was }) => [path, was] as const), ...this.withoutNew];
     // Where the work has no tests of its own, what ran just now is those.
     const alone = put.length === 0 ? { ...this.work.ran, tests: just } : await this.telling("the work", put);
+    if (alone !== undefined && others.every(({ was }) => was === null) && this.inCode.every(({ was }) => was === null)) this.withoutNewOnes = alone;
     if (alone !== undefined) {
       const runs = ranIn(alone.tests) - this.grown(kept) + this.takenOut();
       // With more than there were, others are run that were not, and nobody can say whether these are among them.
@@ -256,6 +311,76 @@ class Counting {
     const gone = own.reduce((sum, { was, now }) => sum + namesOn(was).filter((name) => !namesOn(now).includes(name)).length, 0);
     const had = ran + (MAY_NOT_RUN.test(came) ? -gone : this.grown(own));
     return ran === 0 || runs >= had ? undefined : { files: own.map(({ path }) => path), had, runs: Math.max(0, runs) };
+  }
+
+  /**
+   * Files of tests that the work brings, of which not one is run: as many ran without them. How many a file has is read off
+   * its text, where a helper may look like a test, so nothing is said of one that has some of them run. And that none is, is
+   * made sure of: one in each of these files is made to fail, and the command has to pass all the same.
+   */
+  async unrun(): Promise<Unrun | undefined> {
+    const { stood, ran, brought } = this.work;
+    if (this.packages) return undefined;
+    const all = [...this.differs, ...this.inCode];
+    const moved = movedTests(this.differs);
+    const fresh = all.flatMap(({ path, was, now }): Fresh[] =>
+      was !== null || now === null || moved.has(path) || brought?.has(path) === false || testsOn(now).length === 0 || KEPT_OUT.test(now) ? [] : [{ path, now }],
+    );
+    if (fresh.length === 0) return undefined;
+    const just = this.countIn(ran);
+    // Where the command says no number, only a test that fails can tell, once it is known that one of the project's own would.
+    if (just === undefined) return ran.tests === undefined ? this.neverRun(fresh, 0, async () => (await this.feelsAFailure(true)) === true) : undefined;
+    // With as many as all the files say, they are among them.
+    if (this.areSure(all) && ranIn(just) >= stood.passed - this.letGo + this.grown(all)) return undefined;
+    const isAll = fresh.length === all.filter(({ was, now }) => was === null && holdsTests(now)).length;
+    const hadNone = isAll && stood.passed === 0 && !this.copies.files.some((path) => this.copies.isTest(path));
+    /** How many of these are run. Those that are skipped for want of something, as of a package or a system, are where the command looks. */
+    const runOf = async (files: readonly Fresh[]): Promise<number | undefined> => {
+      if (hadNone && files === fresh) return ranIn(just);
+      const rest = isAll && files === fresh && this.withoutNewOnes !== undefined ? this.withoutNewOnes : await this.telling("the work", files.map(({ path }) => [path, null]));
+      return rest === undefined || skippedIn(ran.outputTail) > skippedIn(rest.outputTail) ? undefined : ranIn(just) - ranIn(rest.tests);
+    };
+    const runs = await runOf(fresh);
+    if (runs === undefined || runs < 0) return undefined;
+    if (runs === 0) return this.neverRun(fresh, just.failed);
+    // Where some of them are, it is found out which files the others are in, as far as that takes a few runs and no more.
+    if (fresh.length === 1 || fresh.length > FILES_APART) return undefined;
+    const none: Fresh[] = [];
+    for (const file of fresh) if ((await runOf([file])) === 0) none.push(file);
+    return none.length === 0 ? undefined : this.neverRun(none, just.failed);
+  }
+
+  /**
+   * Those of these files that are not where such tests of the project's own are, which are not run either, where the command
+   * passes though a test in each of them fails. `isFelt` is asked whether that says anything.
+   */
+  private async neverRun(files: readonly Fresh[], failed: number, isFelt?: () => Promise<boolean>): Promise<Unrun | undefined> {
+    const broken = files.map(({ path, now }) => [path, madeToFail(path, now)] as const);
+    if (broken.some(([, failing]) => failing === undefined)) return undefined;
+    const ended = await this.copies.run("the work", [...this.wait, ...broken.map(([path, failing]) => [path, failing ?? null] as const)]);
+    if (!passes(ended) || (ended.tests?.failed ?? 0) > failed || (await isFelt?.()) === false) return undefined;
+    const apart: string[] = [];
+    for (const { path } of files) if (!(await this.isBesideSuch(path))) apart.push(path);
+    return apart.length === 0 ? undefined : { files: apart };
+  }
+
+  /**
+   * Whether the project has tests of the same kind that the test command does not run either, as those that need a browser
+   * or a database often are: then such a test belongs there. The ones most like it are tried, each by itself.
+   */
+  private async isBesideSuch(path: string): Promise<boolean> {
+    let tried = 0;
+    for (const one of alike(path, this.copies.files.filter((one) => this.copies.isTest(one) || one.endsWith(".rs")))) {
+      if (tried >= FILES_BESIDE) break;
+      const file = this.work.touched.find((touched) => touched.path === one);
+      const content = file === undefined ? await this.copies.read(one) : file.was;
+      const failing = content === null ? undefined : madeToFail(one, content);
+      if (failing === undefined) continue;
+      tried += 1;
+      const ended = await this.copies.run("as it was", [[one, failing]]);
+      if (passes(ended) && (ended.tests?.failed ?? 0) <= this.work.stood.failed) return true;
+    }
+    return false;
   }
 
   /** How many tests the work took out of the code. */

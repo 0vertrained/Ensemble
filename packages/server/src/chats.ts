@@ -33,11 +33,13 @@ import {
   sumUpEarlier,
   projectRun,
   reflectOnTurn,
+  notAskedFor,
   remarksIn,
   skillTools,
   oldWaySaid,
   startedSaid,
   stillSaid,
+  unrunTold,
   wikiTools,
   type ChatMessage,
   type ChatTool,
@@ -294,8 +296,8 @@ export function runDigest(events: readonly RunEvent[]): string {
   const remarks = view.status === "succeeded" ? remarksIn(events) : [];
   if (remarks.length > 0) {
     lines.push(
-      `\n## What the reviewer would still change\nNone of it held the work up. It is what the reviewer suspects and did not show, or would like the tests to hold as well. The owner is to judge it.\n` +
-        remarks.map((one) => `- ${one.file === undefined ? "" : `${one.file}: `}${one.comment}${one.shows === undefined ? "" : ` (${one.shows})`}`).join("\n"),
+      `\n## What the reviewer would still change\nNone of it held the work up. It is what the reviewer suspects and did not show, would like the tests to hold as well, or asks for beyond the request. The owner is to judge it.\n` +
+        remarks.map((one) => `- ${one.file === undefined ? "" : `${one.file}: `}${one.comment}${one.shows === undefined ? "" : ` (${one.shows})`} ${notAskedFor(one)}`.trimEnd()).join("\n"),
     );
   }
   const ended = events.findLast((event) => event.type === "run.finished");
@@ -307,6 +309,7 @@ export function runDigest(events: readonly RunEvent[]): string {
         oldWaySaid(ended.start),
     );
   }
+  if (ended?.type === "run.finished" && ended.unrun !== undefined) lines.push(`\n## Tests that are never run\n${unrunTold(ended.unrun)}`);
   if (view.testRuns.length > 0) lines.push(`\n## Test runs\n${view.testRuns.map((t, i) => `- run ${i + 1}: ${t.startedAsBefore === "failed" ? "passed as the work has the tests started, and failed as they were started before" : t.passed ? "passed" : t.still === undefined ? "failed" : `passed, and did not count. ${stillSaid(t.still, "the project had")}`}`).join("\n")}`);
   if (view.filesWritten.length > 0) lines.push(`\n## Files written\n${view.filesWritten.map((f) => `- ${f}`).join("\n")}`);
   // Nobody writes a release note for the job of one agent, so its own account of the change is what there is to tell.

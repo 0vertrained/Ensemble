@@ -253,7 +253,7 @@ describe("talking with the aide", () => {
     const { result } = await runOnly({ ...oneAgentScript(), "review:T-0": [doubt] });
     expect(result.status).toBe("succeeded");
     const digest = runDigest(result.events);
-    expect(digest).toContain("## What the reviewer would still change\nNone of it held the work up. It is what the reviewer suspects and did not show, or would like the tests to hold as well.");
+    expect(digest).toContain("## What the reviewer would still change\nNone of it held the work up. It is what the reviewer suspects and did not show, would like the tests to hold as well, or asks for beyond the request.");
     expect(digest).toContain("- src/discount.js: Nobody has checked a negative total.");
     expect(digest).not.toContain("A name.");
     // While a run goes, a review may still send the work back, and nothing is left to anybody yet.
@@ -291,6 +291,11 @@ describe("talking with the aide", () => {
     const both = runDigest([first, { ...at, seq: 2, type: "command.ran", command: "npm test", ...ended, start: altered, still, oldStart: ended }, { ...last, start: { altered, still, before: "passed" } }] as unknown as RunEvent[]);
     expect(both).toContain(`${how}Of the 12 tests the project had, 10 are still run. Started as they were before, they pass as well.`);
     expect(both).toMatch(/- run 1: passed$/m);
+    // And of tests that came with the work and are never run.
+    const { start: _, ...plain } = last as unknown as Record<string, unknown>;
+    const dead = runDigest([first, { ...plain, unrun: { files: ["spec/a.test.js"] } }] as unknown as RunEvent[]);
+    expect(dead).toContain("## Tests that are never run\nThe tests that this work brings in spec/a.test.js are never run by the test command. They prove nothing yet.");
+    expect(both).not.toContain("never run");
   });
 
   it("spends from the same day as the runs, and stops when the day is used up", async () => {

@@ -349,6 +349,12 @@ describe("the benchmark", () => {
     const anew = await runBenchmark({ tasks: jobs, provider: new ScriptedProvider({ ...oneAgentScript(), "change_set:T-0": [cut] }), config: { developers: 2, testCommand: "node --test", models: { fast: "f", strong: "s" }, team: "sized", trial: true, commands: false } });
     expect(anew.tasks[0]).toMatchObject({ solved: true, start: { altered: [{ path: "package.json" }], before: "passed" } });
     expect(summarizeBenchmark(anew)).toMatch(/, by one agent and a reviewer, with the project's tests started another way$/m);
+    // And one whose new tests are never run.
+    expect(report.tasks[0]).not.toHaveProperty("unrun");
+    const deeper = { ...ONE_CHANGE, files: ONE_CHANGE.files.map((file) => (file.path.startsWith("test/") ? { path: "test/codes/discount.test.js", content: file.content.replace("../src/", "../../src/") } : file)) };
+    const dead = await runBenchmark({ tasks: (await fixture({ testCommand: "node --test test/*.test.js" })).tasks, provider: new ScriptedProvider({ ...oneAgentScript(), "change_set:T-0": [deeper, { taskId: "T-0", summary: "They are for the nightly job." }] }), config: { developers: 2, models: { fast: "f", strong: "s" }, team: "sized", trial: true, commands: false } });
+    expect(dead.tasks[0]).toMatchObject({ solved: true, unrun: { files: ["test/codes/discount.test.js"] } });
+    expect(summarizeBenchmark(dead)).toMatch(/, by one agent and a reviewer\. The tests that this work brings in test\/codes\/discount\.test\.js are never run by the test command$/m);
     // One that goes to the team is counted by who of the team did it. Where nobody sized the job, nothing is said.
     const { tasks } = await fixture();
     const went = await runBenchmark({

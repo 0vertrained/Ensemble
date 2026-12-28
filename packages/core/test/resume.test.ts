@@ -259,8 +259,11 @@ describe("what a continued run is given", () => {
   it("gives the team more rounds on a task that was not approved in time", async () => {
     const workspace = await tempWorkspace();
     const log: RunEvent[] = [];
-    const sendBack = { verdict: "request_changes", findings: [{ severity: "blocker", file: "src/slugify.mjs", comment: "Still not lowercase.", shows: "slugify('A') gives 'A' and should give 'a'" }] };
-    const script = { "review:T-1": [sendBack, sendBack, sendBack, { verdict: "approve", findings: [] }] };
+    const wrong = { severity: "blocker", file: "src/slugify.mjs", comment: "Still not lowercase.", shows: "slugify('A') gives 'A' and should give 'a'" };
+    const sendBack = { verdict: "request_changes", findings: [wrong] };
+    // At the last it says what in the request it goes against.
+    const atTheLast = { verdict: "request_changes", findings: [{ ...wrong, against: "request", asked: "slugify turns a title into a URL slug" }] };
+    const script = { "review:T-1": [sendBack, sendBack, atTheLast, { verdict: "approve", findings: [] }] };
     const run = (resume: boolean) =>
       runTeam({
         request: demoRequest,

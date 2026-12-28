@@ -199,12 +199,12 @@ export interface RecordedDecision {
 }
 
 /** A trial of a change as the log recorded it, and whether the change went back to its developer for it. */
-export type RecordedTrial = CommandResult & Pick<Extract<EventBody, { type: "trial.ran" }>, "before" | "asBefore" | "leftOut" | "unfinished" | "onlyOwn" | "start" | "oldStart" | "still" | "lost" | "startNeeded" | "stood"> & { sentBack?: true };
+export type RecordedTrial = CommandResult & Pick<Extract<EventBody, { type: "trial.ran" }>, "before" | "asBefore" | "leftOut" | "unfinished" | "onlyOwn" | "start" | "oldStart" | "still" | "lost" | "startNeeded" | "unrun" | "stood"> & { sentBack?: true };
 
-type RecordedStart = Pick<Extract<EventBody, { type: "command.ran" }>, "start" | "oldStart" | "still" | "lost" | "startNeeded">;
+type RecordedStart = Pick<Extract<EventBody, { type: "command.ran" }>, "start" | "oldStart" | "still" | "lost" | "startNeeded" | "unrun">;
 
 /** A run of the project's tests on what had landed, as the log recorded it. */
-export type RecordedTestRun = CommandResult & Pick<Extract<EventBody, { type: "command.ran" }>, "start" | "oldStart" | "still" | "lost" | "startNeeded" | "sinceTheRun">;
+export type RecordedTestRun = CommandResult & Pick<Extract<EventBody, { type: "command.ran" }>, "start" | "oldStart" | "still" | "lost" | "startNeeded" | "unrun" | "sinceTheRun">;
 
 /** A try of a changed test file on the project as it was, as the log recorded it. */
 export type RecordedUpdateTrial = CommandResult & Pick<Extract<EventBody, { type: "update.tried" }>, "along">;
@@ -220,13 +220,14 @@ const resultOf = (event: Extract<EventBody, { type: "trial.ran" | "update.tried"
   ...(event.stoppedFor === undefined ? {} : { stoppedFor: event.stoppedFor }),
 });
 
-/** What it says of tests that are started another way than before the run. */
-const startedOf = ({ start, oldStart, still, lost, startNeeded }: RecordedStart): RecordedStart => ({
+/** What it says of tests that are started another way than before the run, or are not run. */
+const startedOf = ({ start, oldStart, still, lost, startNeeded, unrun }: RecordedStart): RecordedStart => ({
   ...(start === undefined ? {} : { start }),
   ...(oldStart === undefined ? {} : { oldStart }),
   ...(still === undefined ? {} : { still }),
   ...(lost === undefined ? {} : { lost }),
   ...(startNeeded === undefined ? {} : { startNeeded }),
+  ...(unrun === undefined ? {} : { unrun }),
 });
 
 const keyOf = (kind: string, subject: string | undefined): string => `${kind}\u0000${subject ?? ""}`;
@@ -325,6 +326,8 @@ export class Replay {
   had: TestCount | undefined;
 
   private readonly artifacts = new Map<string, unknown[]>();
+  /** What the author of each kind of artifact was told of its replies, in the turns that came to an end. */
+  private readonly tellings = new Map<string, string[]>();
   private readonly decisions: RecordedDecision[] = [];
   private readonly commands: RecordedTestRun[] = [];
   /** The trials the log holds for each task, oldest first: how each ended, and how the tests stood before it. */
@@ -338,6 +341,8 @@ export class Replay {
     this.lastSeq = events.reduce((last, event) => Math.max(last, event.seq), 0);
     // A trial says how the tests stood before it. Until something has landed, that is how the project had them.
     let landed = false;
+    // A turn that was cut off begins anew, and what was asked in it is asked again.
+    const inTurn = new Map<string, string[]>();
     for (const event of events) {
       const id = identity(event);
       if (id !== undefined) this.unmatched.set(id, (this.unmatched.get(id) ?? 0) + 1);
@@ -345,9 +350,14 @@ export class Replay {
         case "artifact.accepted": {
           const key = keyOf(event.kind, event.subject);
           this.artifacts.set(key, [...(this.artifacts.get(key) ?? []), event.artifact]);
+          this.tellings.set(key, [...(this.tellings.get(key) ?? []), ...(inTurn.get(key) ?? [])]);
+          inTurn.delete(key);
           if (event.kind === "change_set" || event.kind === "test_suite" || event.kind === "test_update") this.touch(event.artifact);
           break;
         }
+        case "artifact.rejected":
+          inTurn.set(keyOf(event.kind, event.subject), [...(inTurn.get(keyOf(event.kind, event.subject)) ?? []), ...event.errors]);
+          break;
         case "files.written":
           for (const path of [...event.paths, ...(event.removed ?? [])]) this.touched.add(path);
           landed = true;
@@ -424,6 +434,7 @@ export class Replay {
           this.notes.push({ agent: event.agent, text: event.text });
           break;
         case "run.resumed":
+          inTurn.clear();
           if (event.note !== undefined) this.notes.push({ text: event.note });
           if (event.again !== undefined) this.setAside(event.again.kind, event.again.subject);
           break;
@@ -431,6 +442,11 @@ export class Replay {
           break;
       }
     }
+  }
+
+  /** What the author of an artifact was told of its replies, in all its turns that came to an end. */
+  told(kind: string, subject: string): readonly string[] {
+    return this.tellings.get(keyOf(kind, subject)) ?? [];
   }
 
   /** The paths an accepted change or test suite names, so that one cut off while landing is still put back. */
