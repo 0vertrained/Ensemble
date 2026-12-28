@@ -93,7 +93,7 @@ async function boot(options: Boot = {}) {
   const owner = options.signIn === true ? await Owner.open(dataDir) : undefined;
   if (owner !== undefined && !owner.configured) await owner.choose(PASSWORD);
   const open = (): Promise<UiServer> =>
-    startUiServer({ manager, chats, wiki, skills, outside, orders, notify, webRoot, commit: "abc1234", ...(owner === undefined ? {} : { owner, requireSignIn: true }), ...(options.port === undefined ? {} : { port: options.port }) });
+    startUiServer({ manager, chats, wiki, skills, outside, orders, notify, webRoot, commit: "abc1234", ...(owner === undefined ? { requireSignIn: false } : { owner }), ...(options.port === undefined ? {} : { port: options.port }) });
   let server = await open();
   closing.push(async () => {
     for (const run of await manager.list()) if (run.live) manager.stop(run.id);
@@ -119,7 +119,7 @@ async function boot(options: Boot = {}) {
     restart: async (): Promise<void> => {
       const port = Number(new URL(server.url).port);
       await server.close();
-      server = await startUiServer({ manager, chats, wiki, skills, outside, orders, notify, webRoot, commit: "def5678", port, ...(owner === undefined ? {} : { owner, requireSignIn: true }) });
+      server = await startUiServer({ manager, chats, wiki, skills, outside, orders, notify, webRoot, commit: "def5678", port, ...(owner === undefined ? { requireSignIn: false } : { owner }) });
     },
     waits: (id: string): Promise<RunSummary> => until(async () => ((await manager.summary(id)).status === "awaiting_approval" ? manager.summary(id) : undefined), "the plan"),
     over: (id: string): Promise<RunSummary> => until(async () => (!(await manager.summary(id)).live ? manager.summary(id) : undefined), "the run to end"),
@@ -811,7 +811,7 @@ describe("the terminal app against a running app", () => {
     await client.signIn(PASSWORD);
     expect(client.cookie).toMatch(/^ensemble_session=/);
     // An app with no page to read a token from cannot be changed from here, and the terminal says why.
-    const bare = await startUiServer({ manager: locked.manager });
+    const bare = await startUiServer({ requireSignIn: false, manager: locked.manager });
     closing.push(() => bare.close());
     await expect(new Client(bare.url).post("/api/runs", { source: "demo" })).rejects.toThrow("gave no page to read its token from, so nothing can be changed from here.");
   });

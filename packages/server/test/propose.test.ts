@@ -29,7 +29,7 @@ async function boot(chat: ScriptedReply[], options: { dailyTokens?: number } = {
   const manager = new RunManager({ dataDir, wiki, samples: { notes }, provider: (): ModelProvider => provider, defaultModel: "test-model", dailyTokens: () => options.dailyTokens ?? 0 });
   const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, model: () => "test-model", provider: (): ModelProvider => provider });
   manager.countAlso((since) => chats.tokensSince(since));
-  server = await startUiServer({ manager, chats, wiki, skills });
+  server = await startUiServer({ requireSignIn: false, manager, chats, wiki, skills });
   const url = server.url;
   const token = server.token;
   const post = (route: string, body: unknown = {}, headers: Record<string, string> = { "x-ensemble-token": token }) =>

@@ -81,7 +81,7 @@ What has not been tried, what has only met a stand-in, and what it cannot do. Wh
 
 ## The app
 
-- The app is for one person. On your own computer it answers that computer only and asks for nothing. On a private server it asks for one password, the owner's; there are no accounts. It does not encrypt its own traffic, so it refuses to listen anywhere but localhost or a Tailscale address.
+- The app is for one person. It asks for one password, the owner's; there are no accounts. On your own computer it answers that computer only. It does not encrypt its own traffic, so it refuses to listen anywhere but localhost or a Tailscale address.
 - The app and the monitor have been checked in Chrome, at desktop and phone sizes. They have not been tried in Safari or Firefox, or on a phone.
 - Automated accessibility checks pass on every screen. They cover only part of what the standard asks; the app has not been tested by hand with a screen reader.
 - Pages and answers are shown from a subset of Markdown: headings, lists, code, bold, links. Tables and images are shown as their text.

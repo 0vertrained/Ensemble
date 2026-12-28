@@ -96,8 +96,9 @@ const summary = async (text) => {
   if (summaryFile) await appendFile(summaryFile, `${text}\n`);
 };
 
-// The app, started as the deploy guide starts it.
-const app = spawn(process.execPath, [path.join(root, "packages", "cli", "dist", "main.js"), "ui", "--port", values.port, "--data", dataDir], { env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+// The app, started as the deploy guide starts it. It asks for no password: nobody but this script uses it.
+const env = { ...process.env, ENSEMBLE_SIGN_IN: "off" };
+const app = spawn(process.execPath, [path.join(root, "packages", "cli", "dist", "main.js"), "ui", "--port", values.port, "--data", dataDir], { env, stdio: ["ignore", "pipe", "pipe"] });
 let appLog = "";
 app.stdout.on("data", (chunk) => (appLog += chunk));
 app.stderr.on("data", (chunk) => (appLog += chunk));

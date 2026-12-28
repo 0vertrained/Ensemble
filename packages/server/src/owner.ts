@@ -1,9 +1,10 @@
 /**
- * The owner's password, for when the app listens beyond this computer.
+ * The owner's password.
  *
- * A private network decides which devices can reach the app. This decides
- * who may use it once reached, so a shared or stolen device on that network
- * is not enough on its own.
+ * A private network, or this computer alone, decides who can reach the app.
+ * This decides who may use it once reached, so a shared or stolen device on
+ * that network is not enough on its own, and neither is a program on this
+ * computer, such as the installer of a project the team works on.
  *
  *   - The password is kept only as an scrypt hash with its own salt.
  *   - Signing in gives the browser a random token in a cookie that scripts
@@ -42,6 +43,8 @@ export class Owner {
   private misses = 0;
   private lockedUntil = 0;
   private checking: Promise<unknown> = Promise.resolve();
+  /** Whoever waits for a password to be chosen. */
+  private readonly waiting: (() => void)[] = [];
 
   private constructor(
     private readonly file: string,
@@ -75,6 +78,11 @@ export class Owner {
   /** Whether a password has been chosen. Until then the first person to open the app chooses it. */
   get configured(): boolean {
     return this.saved.password !== undefined;
+  }
+
+  /** Waits until a password has been chosen, which it does not have to do where there is one. */
+  whenChosen(): Promise<void> {
+    return this.configured ? Promise.resolve() : new Promise((resolve) => this.waiting.push(resolve));
   }
 
   private async write(next: Saved): Promise<void> {
@@ -141,6 +149,7 @@ export class Owner {
     if (this.configured) throw new RunError(409, "A password has already been chosen. Sign in with it.");
     const { token, entry } = this.session();
     await this.write({ password: chosen, sessions: [entry] });
+    for (const go of this.waiting.splice(0)) go();
     return token;
   }
 

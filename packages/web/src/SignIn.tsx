@@ -5,10 +5,7 @@ import { Door } from "./Shell.js";
 
 export const MIN_PASSWORD = 10;
 
-/**
- * The screen in front of the app when it runs on a server: choose the owner's password the first time, type it
- * after that.
- */
+/** The screen in front of the app: choose the owner's password the first time, type it after that. */
 export function SignIn({ configured, onDone }: { configured: boolean; onDone: (session: Session) => void }) {
   const [password, setPassword] = useState("");
   const [again, setAgain] = useState("");
@@ -54,7 +51,7 @@ export function SignIn({ configured, onDone }: { configured: boolean; onDone: (s
           title={configured ? "Sign in" : "Choose a password"}
           seat="security"
           stance={error ? "gate" : "wait"}
-          by="Other devices can reach this app, so it asks who is there."
+          by="Other devices and programs can reach this app, so it asks who is there."
         >
           <p className="prose">
             {configured

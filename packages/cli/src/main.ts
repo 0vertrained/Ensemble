@@ -177,9 +177,10 @@ const USAGE = `ensemble <command>
         because it does not encrypt its own traffic and counts on a private
         network to do so. --allow-host (or ENSEMBLE_ALLOW_HOSTS) adds a name
         it may be addressed by, such as the name Tailscale gives this
-        machine. When the app listens beyond this computer, it asks for the
-        owner's password: the first person to open it chooses one.
-        ENSEMBLE_SIGN_IN=on asks for it here too.
+        machine. The app asks for the owner's password: the first person to
+        open it chooses one. ENSEMBLE_SIGN_IN=off asks for none, where only
+        this computer can reach the app. Any program here can use it then,
+        what a project runs to install itself among them.
 
   setup [--data <path>] [--if-needed]
         Set the app up on this computer, by answering a few questions: which
@@ -765,8 +766,9 @@ async function ui(argv: string[]): Promise<number> {
   embedding.limitBy(() => manager.mayEmbed());
   // Found before the first page is served, so the page can say how runs are isolated.
   const sandbox = await manager.sandbox();
-  const signIn = (env["ENSEMBLE_SIGN_IN"] ?? "").trim().toLowerCase();
-  if (signIn !== "" && signIn !== "on") throw new Error('ENSEMBLE_SIGN_IN can only be "on". The password cannot be switched off where the app listens beyond this computer.');
+  const signIn = (env["ENSEMBLE_SIGN_IN"] ?? "").trim().toLowerCase() || "on";
+  if (signIn !== "on" && signIn !== "off") throw new Error('ENSEMBLE_SIGN_IN can be "on", as it is where nothing is said, or "off".');
+  const owner = await Owner.open(dataDir);
   const commit = await readCommit(root);
   const server = await startUiServer({
     manager,
@@ -784,8 +786,8 @@ async function ui(argv: string[]): Promise<number> {
     github,
     discord,
     roles,
-    owner: await Owner.open(dataDir),
-    ...(signIn === "on" ? { requireSignIn: true } : {}),
+    owner,
+    requireSignIn: signIn === "on",
     defaultModel,
     allowHosts,
     ...(commit === undefined ? {} : { commit }),
@@ -799,16 +801,23 @@ async function ui(argv: string[]): Promise<number> {
   if (access.dailyTokens > 0) console.log(`All runs together may use ${access.dailyTokens.toLocaleString("en-US")} tokens a day.`);
   if (access.dailyUsd > 0) console.log(`Runs stop once the model account has used $${access.dailyUsd.toFixed(2)} in a day.`);
   const listensBeyond = !["127.0.0.1", "::1", "localhost"].includes((values.listen ?? env["ENSEMBLE_LISTEN"] ?? "127.0.0.1").trim());
-  if (listensBeyond || signIn === "on") console.log("It asks for the owner's password. The first person to open it chooses one.");
+  if (signIn === "off") console.log("It asks for no password (ENSEMBLE_SIGN_IN=off), so any program on this computer can use it, what a project runs to install itself among them.");
+  else console.log(`It asks for the owner's password.${owner.configured ? "" : " The first person to open it chooses one, and nothing starts by itself until then."}`);
   console.log(listensBeyond ? "It answers the devices on its private network. Press Ctrl+C to close it." : "It answers this computer only. Press Ctrl+C to close it.");
-  // A run that was going when the app last stopped goes on from its log: a restart costs it only the replies
-  // that were being written.
-  const picked = await manager.recover();
-  if (picked.length > 0) console.log(`Picked up ${picked.length === 1 ? "the run" : `${picked.length} runs`} that ${picked.length === 1 ? "was" : "were"} going when the app last stopped.`);
-  // Only now does anything start by itself: an order waits for the run it started, and that run is going again.
-  orders.start();
-  // The line to Discord is opened if the owner had it on. Nothing listens here: the app calls out.
-  discord.start();
+  const wake = async (): Promise<void> => {
+    // A run that was going when the app last stopped goes on from its log: a restart costs it only the replies
+    // that were being written.
+    const picked = await manager.recover();
+    if (picked.length > 0) console.log(`Picked up ${picked.length === 1 ? "the run" : `${picked.length} runs`} that ${picked.length === 1 ? "was" : "were"} going when the app last stopped.`);
+    // Only now does anything start by itself: an order waits for the run it started, and that run is going again.
+    orders.start();
+    // The line to Discord is opened if the owner had it on. Nothing listens here: the app calls out.
+    discord.start();
+  };
+  // Until there is a password, whoever asks first chooses it. So no command of a run is started before that: a
+  // project being installed could ask first.
+  if (signIn === "off" || owner.configured) await wake();
+  else void owner.whenChosen().then(wake).catch((error: unknown) => console.error(`What was going when the app last stopped was not picked up: ${error instanceof Error ? error.message : String(error)}`));
   // Whether the model service makes embeddings is found out by asking it for one. The app does not wait for the answer.
   void wiki.prepareSearch().then(
     (search) => console.log(search.meaning ? `The wiki is searched by meaning as well as by words, with ${search.model}.` : `The wiki is searched by its words. ${search.reason ?? ""}`.trim()),

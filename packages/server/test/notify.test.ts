@@ -54,7 +54,7 @@ async function boot(options: { answers?: () => Response | Error } = {}) {
   });
   manager.watchAll((heard) => notify.heard(heard));
 
-  const server: UiServer = await startUiServer({ manager, notify });
+  const server: UiServer = await startUiServer({ requireSignIn: false, manager, notify });
   closing.push(async () => {
     // Nothing is left going behind a test: every run that still is, is stopped.
     for (const run of await manager.list()) if (run.live) manager.stop(run.id);

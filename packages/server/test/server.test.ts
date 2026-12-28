@@ -128,7 +128,7 @@ async function boot(options: BootOptions = {}) {
     manager,
     access,
     ...(options.web === true ? { webRoot } : {}),
-    ...(owner === undefined ? {} : { owner, requireSignIn: true }),
+    ...(owner === undefined ? { requireSignIn: false } : { owner }),
     ...(options.commit === undefined ? {} : { commit: options.commit }),
   });
   const post = (route: string, body: unknown, headers: Record<string, string> = { "x-ensemble-token": server?.token ?? "" }) =>
@@ -356,7 +356,7 @@ describe("the UI server", () => {
         return repo === "acme/shop" ? origin : path.join(root, "nowhere");
       },
     });
-    server = await startUiServer({ manager });
+    server = await startUiServer({ requireSignIn: false, manager });
     const post = (route: string, body: unknown) =>
       fetch(`${server?.url}${route}`, { method: "POST", headers: { "content-type": "application/json", "x-ensemble-token": server?.token ?? "" }, body: JSON.stringify(body) });
 
@@ -394,11 +394,16 @@ describe("the UI server", () => {
   it("answers to a private-network name only when it has been told that name", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "ensemble-ui-test-"));
     const manager = new RunManager({ dataDir: path.join(root, "data"), demoPace: { chunkChars: 400, delayMs: 0 } });
-    server = await startUiServer({ manager, allowHosts: ["Ensemble.tail1234.ts.net"] });
+    // Such a name is how other devices reach the app, so the password stays on.
+    const allowHosts = ["Ensemble.tail1234.ts.net"];
+    await expect(startUiServer({ manager, allowHosts, requireSignIn: false })).rejects.toThrow(/cannot be switched off/);
+    const owner = await Owner.open(path.join(root, "data"));
+    const cookie = `ensemble_session=${await owner.choose("a long enough password")}`;
+    server = await startUiServer({ manager, allowHosts, owner });
     const port = Number(new URL(server.url).port);
     const ask = (host: string, method = "GET", headers: Record<string, string> = {}) =>
       new Promise<number>((resolve) => {
-        httpRequest({ host: "127.0.0.1", port, path: "/api/runs", method, headers: { host, ...headers } }, (res) => resolve(res.statusCode ?? 0)).end(method === "POST" ? "{}" : undefined);
+        httpRequest({ host: "127.0.0.1", port, path: "/api/runs", method, headers: { host, cookie, ...headers } }, (res) => resolve(res.statusCode ?? 0)).end(method === "POST" ? "{}" : undefined);
       });
 
     expect(await ask("ensemble.tail1234.ts.net")).toBe(200);
@@ -663,11 +668,35 @@ describe("the owner's password", () => {
   };
   const whoami = async (b: ReturnType<typeof browser>) => (await (await b.get("/api/session")).json()) as { required: boolean; configured: boolean; signedIn: boolean };
 
-  it("is not asked for on this computer, where only this computer can reach the app", async () => {
+  it("is asked for on this computer too, unless it is switched off here", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "ensemble-here-"));
+    const manager = new RunManager({ dataDir: dir });
+    // What a project runs to install itself has the network, so it can reach whatever listens on this computer.
+    server = await startUiServer({ manager, owner: await Owner.open(dir) });
+    const installer = browser(server.url, server.token);
+    expect(await whoami(installer)).toEqual({ required: true, configured: false, signedIn: false });
+    expect((await installer.get("/api/state")).status).toBe(401);
+    expect((await installer.post("/api/runs", { source: "demo" })).status).toBe(401);
+
+    await server.close();
     const { get, post } = await boot();
     expect(await (await get("/api/session")).json()).toEqual({ required: false, configured: false, signedIn: true });
     expect((await get("/api/state")).status).toBe(200);
     expect((await post("/api/session/setup", { password: PASSWORD })).status).toBe(404);
+  });
+
+  it("can be waited for, so that nothing starts by itself before it is chosen", async () => {
+    const owner = await Owner.open(await mkdtemp(path.join(tmpdir(), "ensemble-first-")));
+    let started = 0;
+    const waiting = owner.whenChosen().then(() => (started += 1));
+    await expect(owner.choose("too short")).rejects.toThrow(/at least/);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(started).toBe(0);
+    await owner.choose(PASSWORD);
+    await waiting;
+    expect(started).toBe(1);
+    // Where there is one already, there is nothing to wait for.
+    await owner.whenChosen();
   });
 
   it("must be chosen before anything else can be done, by the first person to open the app", async () => {
@@ -808,8 +837,9 @@ describe("the owner's password", () => {
     const manager = new RunManager({ dataDir: dir });
     // 100.64.0.1 is not an address of this machine, so the server never gets as far as listening: the point is
     // that without somewhere to keep a password it refuses before it tries.
-    await expect(startUiServer({ manager, listen: "100.64.0.1" })).rejects.toThrow(/needs the owner's password/);
-    await expect(startUiServer({ manager, listen: "100.64.0.1", owner: await Owner.open(dir) })).rejects.not.toThrow(/needs the owner's password/);
+    await expect(startUiServer({ manager, listen: "100.64.0.1" })).rejects.toThrow(/without a place to keep one/);
+    await expect(startUiServer({ manager, listen: "100.64.0.1", owner: await Owner.open(dir) })).rejects.not.toThrow(/without a place to keep one/);
+    await expect(startUiServer({ manager, listen: "100.64.0.1", owner: await Owner.open(dir), requireSignIn: false })).rejects.toThrow(/cannot be switched off/);
   });
 });
 

@@ -14,7 +14,7 @@ cd Ensemble
 - **A key is not shown as you type it.** It is put to its own service before it is kept, a key the service turns down is not kept, and it is saved in a file only your account can read. It is never printed.
 - **Then it says what the machine has.** Node, git, the sandbox, which languages a run can be made on here, where the app keeps what it knows, and whether the model service answered.
 
-Start [the app](app.md) with `ensemble ui` and open `http://localhost:4317`. Everything the setup asked can be changed in the app's **Settings**, and that is where a GitHub token and a Discord bot token go: the setup asks for neither.
+Start [the app](app.md) with `ensemble ui`, open `http://localhost:4317` and choose the password it will ask for from then on. Everything the setup asked can be changed in the app's **Settings**, and that is where a GitHub token and a Discord bot token go: the setup asks for neither.
 
 ```sh
 ensemble doctor     # check this machine again, any time; it changes nothing

@@ -69,7 +69,7 @@ async function boot(options: { envKey?: string; envServices?: SavedService[]; wo
   });
   /** The team itself is scripted, so a run can be followed to its end. What it was started with is what these tests read. */
   const manager = new RunManager({ dataDir, samples: { notes }, provider: () => new ScriptedProvider(demoScript(), { chunkChars: 400, delayMs: 0 }), defaultModel: "app-model", chosen: () => access.models, dailyTokens: () => 0 });
-  const server = await startUiServer({ manager, access, defaultModel: "app-model" });
+  const server = await startUiServer({ requireSignIn: false, manager, access, defaultModel: "app-model" });
   open.push(server);
   const url = server.url;
   const post = async (route: string, body?: unknown): Promise<Response> =>

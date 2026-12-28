@@ -21,7 +21,7 @@ async function boot(script: Record<string, ScriptedReply[]> | undefined, options
   const provider = script === undefined ? undefined : new ScriptedProvider(script, options.pace);
   const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, model: () => "test-model", ...(provider === undefined ? {} : { provider: (): ModelProvider => provider }) });
   manager.countAlso((since) => chats.tokensSince(since));
-  server = await startUiServer({ manager, chats, wiki, skills });
+  server = await startUiServer({ requireSignIn: false, manager, chats, wiki, skills });
   const url = server.url;
   const token = server.token;
   const post = (route: string, body: unknown = {}, headers: Record<string, string> = { "x-ensemble-token": token }) =>

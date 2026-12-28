@@ -11,7 +11,7 @@ npm install
 npm run ui
 ```
 
-This builds everything and opens the app at `http://localhost:4317`. Without a key, **Watch the demo** runs the scripted team so you can see the whole thing work. Add an Ollama key under **Settings** (or start the app with `OLLAMA_API_KEY` set), or add another model service there, and **Start a run** points the team at the sample project, a copy of a folder on your computer, or a copy of a public GitHub repository.
+This builds everything and opens the app at `http://localhost:4317`, where you choose its password first. Without a key, **Watch the demo** runs the scripted team so you can see the whole thing work. Add an Ollama key under **Settings** (or start the app with `OLLAMA_API_KEY` set), or add another model service there, and **Start a run** points the team at the sample project, a copy of a folder on your computer, or a copy of a public GitHub repository.
 
 ## The display
 
@@ -90,7 +90,7 @@ The display has three rules. There is one ink: things differ by being lit, half 
 - **A day has a ceiling, in dollars and in tokens.** Ollama bills per token and reports what an account has used. Settings shows that figure and what is left on the plan, and holds a daily dollar limit checked against it: once reached, no run starts and the runs that are going are stopped. It counts spending from anywhere, such as a GitHub workflow using the same account. Ollama's figures arrive late, so a daily token limit, counted here as each reply arrives, holds in the meantime: a run is given only what is left of it.
 - **The key stays put.** A key entered in Settings is checked with Ollama, kept in one file only your account can read, and never sent back to a page. No agent and no command of a run can read it.
 - **It answers this computer only.** The server listens on localhost, refuses requests addressed to any other name, and needs the page's own token for anything that changes state.
-- **A password where others can reach it.** Started with `--listen` on a private network address, the app asks for the owner's password before it answers anything. The first person to open it chooses the password. It is kept as an scrypt hash, a browser is signed in by a cookie scripts cannot read, and five wrong tries in a row lock sign-in for a growing while. `reset-password` forgets it for an owner who is locked out.
+- **It asks for a password.** The app asks for the owner's password before it answers anything, on your own computer too: what a project runs to install itself has the network, and could otherwise use the app. The first person to open it chooses the password, and nothing starts by itself before that. It is kept as an scrypt hash, a browser is signed in by a cookie scripts cannot read, and five wrong tries in a row lock sign-in for a growing while. `reset-password` forgets it for an owner who is locked out. Where only this computer can reach the app, starting it with `ENSEMBLE_SIGN_IN=off` does without a password.
 
 ## The monitor
 
@@ -118,4 +118,4 @@ The log above the keys is the chosen agent's own lines as they arrive, with how 
 
 - **Every command is on the record.** Each is written to the run's log with its time and the agent it was aimed at, and shows in the replay.
 - **A boost spends the run's own budget.** A boosted agent's calls count against the same ceilings as everyone's, and the run stops at them as it always does.
-- **The three taps hide the mode; they do not protect it.** The commands are requests to the server like any other: they need the page's token, and the owner's password where the app asks for one.
+- **The three taps hide the mode; they do not protect it.** The commands are requests to the server like any other: they need the page's token and the owner's password.

@@ -39,7 +39,7 @@ async function boot(provider: () => ModelProvider) {
   const root = await mkdtemp(path.join(tmpdir(), "ensemble-project-"));
   const dataDir = path.join(root, "data");
   const manager = new RunManager({ dataDir, demoPace: { chunkChars: 400, delayMs: 0 }, dailyTokens: () => 0, provider });
-  server = await startUiServer({ manager });
+  server = await startUiServer({ requireSignIn: false, manager });
   const url = server.url;
   const token = server.token;
   const post = (route: string, body: unknown = {}) => fetch(`${url}${route}`, { method: "POST", headers: { "content-type": "application/json", "x-ensemble-token": token }, body: JSON.stringify(body) });

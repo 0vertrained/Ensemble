@@ -543,7 +543,7 @@ export function Settings() {
 
           {session?.required && (
             <Panel title="Password">
-              <p className="prose">This app runs where other devices can reach it, so it asks for a password. This browser is signed in for thirty days.</p>
+              <p className="prose">This app asks who is there, since other devices and programs can reach it. This browser is signed in for thirty days.</p>
               <form onSubmit={(event) => void submitPassword(event)} noValidate>
                 <input type="text" name="username" autoComplete="username" value="owner" readOnly hidden />
                 <div className="fld">

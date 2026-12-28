@@ -107,7 +107,7 @@ async function boot() {
   await mkdir(webRoot, { recursive: true });
   await writeFile(path.join(webRoot, "index.html"), '<meta name="ensemble-token" content="__ENSEMBLE_TOKEN__"><div id="root"></div>');
   const manager = managerOf(root, await detectSandbox({ mode: "off" }));
-  const server = await startUiServer({ manager, webRoot });
+  const server = await startUiServer({ requireSignIn: false, manager, webRoot });
   closing.push(() => server.close());
   const here = path.join(root, "here");
   await mkdir(here);

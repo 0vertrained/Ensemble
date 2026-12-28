@@ -89,7 +89,7 @@ async function boot(options: Boot = {}) {
     }) as unknown as typeof fetch,
   });
 
-  const server: UiServer = await startUiServer({ manager, orders, notify });
+  const server: UiServer = await startUiServer({ requireSignIn: false, manager, orders, notify });
   closing.push(async () => {
     orders.close();
     // Nothing is left going behind a test: every run that still is, is stopped.

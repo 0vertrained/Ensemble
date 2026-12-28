@@ -83,7 +83,7 @@ async function boot(options: Boot = {}) {
   const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, outside, model: () => "test-model", provider: () => aide });
   const bot = new DiscordBot({ store, runs: manager, chats, api: discord.api, retryMs: 20, random: () => 0.1 });
   manager.watchAll((heard) => bot.heard(heard));
-  const server = await startUiServer({ manager, chats, wiki, skills, outside, discord: bot });
+  const server = await startUiServer({ requireSignIn: false, manager, chats, wiki, skills, outside, discord: bot });
   closing.push(async () => {
     bot.close();
     for (const run of await manager.list()) if (run.live) manager.stop(run.id);
