@@ -73,10 +73,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22
           cache: npm
@@ -95,7 +95,7 @@ jobs:
       - name: Say which languages a run can be made on here
         run: node packages/cli/dist/main.js doctor --offline || true
       - name: Get the project
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: ${{ inputs.repository }}
           path: target
@@ -174,7 +174,7 @@ jobs:
           echo "${REPOSITORY} at $(cat commit.txt)" > result/.ensemble/project.txt
       - name: Keep the log and the diff
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: ensemble-run
           path: ${{ runner.temp }}/result
@@ -192,7 +192,7 @@ jobs:
       contents: write
     concurrency: live-runs-branch
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ensemble-run
           path: out
