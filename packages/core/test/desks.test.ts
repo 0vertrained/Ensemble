@@ -214,6 +214,51 @@ describe("a command an agent runs", () => {
   });
 });
 
+describe("what an agent is told of the project as it was", () => {
+  const ran = { exitCode: 0, timedOut: false, durationMs: 5, outputTail: "ok", sandbox: "bubblewrap" as const };
+  const box = (remembers: () => boolean, reviews = false, strayed?: { files: string[]; aside: boolean }): CommandTools =>
+    new CommandTools({
+      timeoutMs: 1_000,
+      remembers,
+      ...(reviews ? { reviews: true as const } : {}),
+      desk: async () => ({ isolated: true, run: async () => ran, remembers: remembers(), ...(strayed === undefined ? {} : { strayed: async () => strayed }) }),
+    });
+  const asks = { tool: "run" as const, command: "git stash" };
+
+  it("is how to put the change aside, for its author and for its reviewer, and nothing where it is not there", () => {
+    expect(box(() => true).describe()).toContain("It is a git repository whose last commit is the project as it was before your change: `git diff` shows what you changed, `git stash` puts it aside, and `git stash pop` brings it back. New files stay where they are, tests added to a file that was there are put aside with the rest, and what was built has to be built again.");
+    expect(box(() => true, true).describe()).toContain("It is a git repository whose last commit is the project as it was before this change: to see what the code did before, put the change aside with `git stash`, run the same thing, and `git stash pop` brings it back.");
+    for (const reviews of [true, false]) expect(box(() => false, reviews).describe()).not.toContain("git");
+  });
+
+  it("is taken back beside the first output where that could not be had after all, since git can fail without a word", async () => {
+    let can = true;
+    const tools = box(() => can);
+    tools.describe();
+    expect((await tools.run(asks)).output).toBe("ok\n[exit code 0]");
+    can = false;
+    expect((await tools.run(asks)).output).toBe("ok\n[exit code 0]\n[there is no git repository at this desk after all: git shows and puts aside nothing here]");
+    // It is said of this desk alone: where another could not be made one, this may be all the same.
+    const mine = new CommandTools({ timeoutMs: 1_000, remembers: () => can, desk: async () => ({ isolated: true, run: async () => ran, remembers: true }) });
+    can = true;
+    mine.describe();
+    can = false;
+    expect((await mine.run(asks)).output).toBe("ok\n[exit code 0]");
+    // One who was never told of it is told nothing.
+    tools.describe();
+    expect((await tools.run(asks)).output).toBe("ok\n[exit code 0]");
+  });
+
+  it("comes with a word beside every output while the change is not all there, and with how to have it back where it is put aside", async () => {
+    const said = async (reviews: boolean, strayed: { files: string[]; aside: boolean }): Promise<string> => (await box(() => true, reviews, strayed).run(asks)).output;
+    expect(await said(true, { files: ["src/cart.js"], aside: true })).toBe("ok\n[exit code 0]\n[not as the change has it at this desk now: src/cart.js. What you run here goes by what is here, and `git stash pop` brings back what is put aside, or says which files are in its way]");
+    expect(await said(false, { files: ["a", "b"], aside: false })).toBe("ok\n[exit code 0]\n[not as your change has them at this desk now: a, b. What you run here goes by what is here]");
+    expect(await said(true, { files: ["a", "b", "c", "d", "e", "f", "g"], aside: false })).toContain("now: a, b, c, d, e and 2 more. What");
+    // What is put aside and is of no matter to the change needs no word.
+    expect(await said(true, { files: [], aside: true })).toBe("ok\n[exit code 0]");
+  });
+});
+
 describe("a change that removes a file", () => {
   const base = new Map([
     ["src/cart.js", CART],
@@ -308,7 +353,7 @@ describe("a change tried at a desk before review", () => {
 
     const review = prompts(provider, "review", "T-2")[0] ?? "";
     expect(review).toContain("## What the harness found when it tried the change");
-    expect(review).toContain("The tests pass with it, as they did before it.");
+    expect(review).toContain("The tests pass with it. Those the project had passed before it as well.");
     expect(review).toContain("The harness has run the project's tests with this change applied, and what it found is shown.");
     expect(review).not.toContain("What the tests printed");
     // The developer was told a trial was coming.

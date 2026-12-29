@@ -255,7 +255,23 @@ export function runDigest(events: readonly RunEvent[]): string {
   const started = events.find((e) => e.type === "run.started");
   if (started?.type === "run.started" && started.request.body !== "") lines.push(`\n## The request\n${started.request.body}`);
   const latest = new Map<string, unknown>();
-  for (const event of events) if (event.type === "artifact.accepted") latest.set(event.subject === undefined ? event.kind : `${event.kind} ${event.subject}`, event.artifact);
+  // Every draft of each task, and the tasks whose work went on as an earlier one had it.
+  const drafts = new Map<string, unknown[]>();
+  const backTo = new Map<string, Extract<RunEvent, { type: "draft.kept" }>>();
+  const oneMore = (taskId: string, draft: unknown): void => void drafts.set(taskId, [...(drafts.get(taskId) ?? []), draft]);
+  for (const event of events) {
+    if (event.type === "artifact.accepted") {
+      latest.set(event.subject === undefined ? event.kind : `${event.kind} ${event.subject}`, event.artifact);
+      if (event.kind !== "change_set" || event.subject === undefined) continue;
+      oneMore(event.subject, event.artifact);
+      backTo.delete(event.subject);
+    } else if (event.type === "draft.kept") {
+      const draft = drafts.get(event.taskId)?.[event.draft - 1];
+      latest.set(`change_set ${event.taskId}`, draft);
+      oneMore(event.taskId, draft);
+      backTo.set(event.taskId, event);
+    }
+  }
   const prd = latest.get("prd") as { problem?: string; acceptanceCriteria?: { id: string; statement: string }[]; cannotDo?: { asked: string; why: string }[] } | undefined;
   if (prd !== undefined) lines.push(`\n## Requirements\n${prd.problem ?? ""}\n${(prd.acceptanceCriteria ?? []).map((c) => `- ${c.id}: ${c.statement}`).join("\n")}`);
   // What the team said it could not do comes straight after what it took on, so the aide never tells the owner that all of it was done.
@@ -292,6 +308,7 @@ export function runDigest(events: readonly RunEvent[]): string {
   if (plan !== undefined) lines.push(`\n## Plan\n${(plan.tasks ?? []).map((t) => `- ${t.id} ${t.title} (${t.files.join(", ")})`).join("\n")}`);
   const rework = events.filter((e) => e.type === "rework.requested");
   if (rework.length > 0) lines.push(`\n## What was sent back\n${rework.map((e) => (e.type === "rework.requested" ? `- ${e.taskId === PROJECT_TESTS ? "The change to the project's own tests" : e.taskId === ONE_AGENT_TASK ? "The one agent's change" : e.taskId}, by the ${e.source === "tests" ? "tests" : e.source === "trial" ? "harness, which tried it" : "reviewer"}: ${e.reasons.join(" ")}` : "")).join("\n")}`);
+  if (backTo.size > 0) lines.push(`\n## What went on as an earlier draft had it\nThe harness went back to a draft that had passed.\n${[...backTo.values()].map((one) => `- ${one.taskId === ONE_AGENT_TASK ? "The one agent's change" : one.taskId}, draft ${one.draft}: ${one.why}`).join("\n")}`);
   // Work that finished passed every test. What its reviewer still had against it is for the owner to judge, so the aide has it to tell.
   const remarks = view.status === "succeeded" ? remarksIn(events) : [];
   if (remarks.length > 0) {
@@ -309,7 +326,7 @@ export function runDigest(events: readonly RunEvent[]): string {
         oldWaySaid(ended.start),
     );
   }
-  if (ended?.type === "run.finished" && ended.unrun !== undefined) lines.push(`\n## Tests that are never run\n${unrunTold(ended.unrun)}`);
+  if (ended?.type === "run.finished" && ended.unrun !== undefined) lines.push(`\n## ${ended.unrun.passes === true ? "Tests that hold nothing new" : "Tests that are never run"}\n${unrunTold(ended.unrun)}`);
   if (view.testRuns.length > 0) lines.push(`\n## Test runs\n${view.testRuns.map((t, i) => `- run ${i + 1}: ${t.startedAsBefore === "failed" ? "passed as the work has the tests started, and failed as they were started before" : t.passed ? "passed" : t.still === undefined ? "failed" : `passed, and did not count. ${stillSaid(t.still, "the project had")}`}`).join("\n")}`);
   if (view.filesWritten.length > 0) lines.push(`\n## Files written\n${view.filesWritten.map((f) => `- ${f}`).join("\n")}`);
   // Nobody writes a release note for the job of one agent, so its own account of the change is what there is to tell.

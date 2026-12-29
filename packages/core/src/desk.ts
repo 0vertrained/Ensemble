@@ -8,10 +8,15 @@
  *
  * A desk is thrown away. What a command writes on it goes with it: the only way a change reaches the project is
  * as a change set, through review.
+ *
+ * It can hold the project as it was as well, as the last commit of a git repository, so that whoever has the desk can run
+ * the same thing with the change and without.
  */
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { lstat, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { AsItWas } from "./as-it-was.js";
 import type { FileWrite } from "./artifacts.js";
 import type { CommandResult, RunCommandOptions, Workspace } from "./workspace.js";
 
@@ -20,6 +25,15 @@ export interface DeskChange {
   files: readonly FileWrite[];
   deletes?: readonly string[] | undefined;
 }
+
+/** For the commands of whoever puts a change aside there and brings it back within a second: Python is to keep nothing of what it compiles, which it would take for that of the other version. */
+export const BACK_AND_FORTH = { PYTHONDONTWRITEBYTECODE: "1" };
+/** Where git keeps what is put aside. */
+const PUT_ASIDE = path.join(".git", "refs", "stash");
+
+let gitIsHere: Promise<boolean> | undefined;
+/** Whether this machine has git, which a desk needs to hold the project as it was. Looked up once. */
+export const hasGit = (): Promise<boolean> => (gitIsHere ??= new Promise((resolve) => execFile("git", ["--version"], { timeout: 10_000 }, (error) => resolve(error === null))));
 
 const nothing = (): void => undefined;
 /** Folders that builds put what they make in, beside those that are no part of a project's files, and what only a compiler writes. */
@@ -55,6 +69,9 @@ export class Still {
 
 export class Desk {
   private gone = false;
+  private remembered: Promise<boolean> | undefined;
+  /** The project as it was when this was copied, for whoever runs commands here to compare with. */
+  private was: AsItWas | undefined;
 
   private constructor(
     private readonly dir: string,
@@ -75,10 +92,58 @@ export class Desk {
     }
   }
 
+  /** Give it the project as it was when this was copied. */
+  compareWith(was: AsItWas | undefined): this {
+    this.was = was?.hold();
+    return this;
+  }
+
   /** Put a change on the desk: write its files, remove what it removes. */
   async put(change: DeskChange): Promise<void> {
     await this.workspace.remove(change.deletes ?? []);
     await this.workspace.write(change.files);
+    await this.forgetCompiled(change.files.map((file) => file.path));
+  }
+
+  /** Take away what Python compiled of these files. It would go by that again for another file of the same size that was written in the same second, and with one letter for another a change is just that. */
+  private async forgetCompiled(paths: readonly string[]): Promise<void> {
+    for (const one of paths.filter((one) => one.endsWith(".py"))) {
+      const kept = path.posix.join(path.posix.dirname(one), "__pycache__");
+      const names = await readdir(path.join(this.dir, "project", kept)).catch(() => []);
+      const its = names.filter((name) => name.startsWith(`${path.posix.basename(one, ".py")}.`));
+      await this.workspace.remove(its.map((name) => `${kept}/${name}`)).catch(nothing);
+    }
+  }
+
+  /**
+   * Have the desk be a git repository whose last commit is the project as it was when this was copied, with the change on top
+   * of it, as that is at the desk. `paths` are the files of the change. To be asked for before anybody's first command here,
+   * and done once. Gives back whether it is one now.
+   */
+  remember(paths: readonly string[]): Promise<boolean> {
+    return (this.remembered ??= this.takeWhatWas(paths).catch(() => false));
+  }
+
+  private async takeWhatWas(paths: readonly string[]): Promise<boolean> {
+    if (this.was === undefined) return false;
+    await this.was.putIn(path.join(this.dir, "project"));
+    await this.forgetCompiled(paths);
+    return true;
+  }
+
+  /** The files of a change that are not on the desk as it has them, and whether something is put aside there. */
+  async strayed(change: DeskChange): Promise<{ files: string[]; aside: boolean }> {
+    const isThere = async (path: string, content: string | null): Promise<boolean> => {
+      const bytes = await this.workspace.readBytes(path).catch(() => undefined);
+      return content === null ? bytes === null : bytes?.equals(Buffer.from(content, "utf8")) === true;
+    };
+    const all = [...change.files.map(({ path, content }) => ({ path, content })), ...(change.deletes ?? []).map((path) => ({ path, content: null }))];
+    const there = await Promise.all(all.map(({ path, content }) => isThere(path, content)));
+    const aside = await lstat(path.join(this.dir, "project", PUT_ASIDE)).then(
+      () => true,
+      () => false,
+    );
+    return { files: all.filter((_, at) => there[at] === false).map((one) => one.path), aside };
   }
 
   /**
@@ -112,6 +177,7 @@ export class Desk {
   async dispose(): Promise<void> {
     if (this.gone) return;
     this.gone = true;
+    await this.was?.letGo();
     await this.workspace.dispose();
     await rm(this.dir, { recursive: true, force: true });
   }

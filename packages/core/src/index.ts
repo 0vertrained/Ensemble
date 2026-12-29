@@ -1,4 +1,5 @@
 export * from "./artifacts.js";
+export * from "./as-it-was.js";
 export * from "./agent.js";
 export * from "./replies.js";
 export * from "./budget.js";
@@ -40,6 +41,7 @@ export * from "./providers/services.js";
 export * from "./providers/backup.js";
 export * from "./calls.js";
 export * from "./review-rule.js";
+export * from "./old-code.js";
 export * from "./still-run.js";
 export * from "./test-break.js";
 export * from "./test-count.js";

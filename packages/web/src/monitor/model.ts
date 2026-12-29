@@ -343,6 +343,9 @@ export function buildMonitor(events: readonly RunEvent[], options: { interrupted
         if (dev !== undefined) say(dev, `[fail] ${event.taskId === ONE_TASK ? "change" : event.taskId} back from ${event.source}`);
         break;
       }
+      case "draft.kept":
+        say(event.agent, `[ok] back to draft ${event.draft}`);
+        break;
       case "files.written":
         say(event.agent, `$ wrote ${event.paths.length} file${event.paths.length === 1 ? "" : "s"}`);
         break;

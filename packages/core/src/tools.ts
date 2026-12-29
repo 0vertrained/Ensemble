@@ -574,14 +574,29 @@ export class WebLookup implements ToolBox {
 /** How much of what a command printed is handed back. The end is kept: that is where a failure says why. */
 const COMMAND_OUTPUT_CHARS = 8_000;
 
+/** A desk, as a command finds it. */
+export interface DeskAt extends Pick<Workspace, "run" | "isolated"> {
+  /** Whether it is a git repository that holds the project as it was before the change. */
+  remembers?: boolean;
+  /** The files of the change that are not on it as the change has them, and whether something is put aside there. */
+  strayed?: () => Promise<{ files: readonly string[]; aside: boolean }>;
+}
+
 /** Where an agent's commands run, and how long one may take. */
 export interface CommandToolsOptions {
   /** The desk to run at. Asked for each time, so that a desk made after the last change is the one used. */
-  desk: () => Promise<Pick<Workspace, "run" | "isolated">>;
+  desk: () => Promise<DeskAt>;
   timeoutMs: number;
   /** Set for a reviewer, whose desk has somebody else's change on it: the one it reads. */
   reviews?: true;
+  /** Whether a desk is to be such a repository, as far as anybody knows before it is asked for. */
+  remembers?: () => boolean;
 }
+
+/** What is said beside the output of a command at a desk that was to be a git repository and could not be made one. What git is asked there fails, and with its output thrown away nobody sees it. */
+const NO_GIT = "[there is no git repository at this desk after all: git shows and puts aside nothing here]";
+/** How many files are named that are not as the change has them. */
+const STRAYED_SAID = 5;
 
 /**
  * Running a command, for an agent that has a desk: a copy of the project that holds its own latest change, or for a
@@ -605,6 +620,8 @@ export class CommandTools implements ToolBox {
 
   /** Whether anything was run. What was refused, or could not be started, was not. */
   ran = false;
+  /** Whether its agent has been told that the desk is a repository. */
+  private promised = false;
 
   constructor(private readonly options: CommandToolsOptions) {}
 
@@ -614,15 +631,19 @@ export class CommandTools implements ToolBox {
 
   describe(): string {
     const says = `- {"tool": "run", "command": "node --test test/"} runs a shell command at your desk and returns what it printed and its exit code. `;
+    this.promised = this.options.remembers?.() === true;
+    const old = (change: string, how: string): string => (this.promised ? `It is a git repository whose last commit is the project as it was before ${change}: ${how} \`git stash pop\` brings it back. New files stay where they are, tests added to a file that was there are put aside with the rest, and what was built has to be built again. ` : "");
     if (this.options.reviews === true) {
       return (
         `${says}Your desk is a copy of the project with the change under review on it, shut in a sandbox with no network. ` +
+        `${old("this change", "to see what the code did before, put the change aside with `git stash`, run the same thing, and")}` +
         `Use it to try what you would say of the change: one input, with a short script, or one test. ` +
         `What a command writes is thrown away with the desk.`
       );
     }
     return (
       `${says}Your desk is a copy of the project that holds your own latest change, shut in a sandbox with no network. ` +
+      `${old("your change", "`git diff` shows what you changed, `git stash` puts it aside, and")}` +
       `Use it to run the tests, to try the code, or to look around. What a command writes is thrown away with the desk: ` +
       `to change a file, put it in your change.`
     );
@@ -638,10 +659,19 @@ export class CommandTools implements ToolBox {
       this.ran = true;
       const said = result.outputTail.trimEnd().slice(-COMMAND_OUTPUT_CHARS);
       const how = result.stoppedFor === "disk" ? "stopped by the harness: the disk was nearly full" : result.timedOut ? `stopped after ${Math.round(this.options.timeoutMs / 1000)} seconds` : `exit code ${result.exitCode}`;
-      return { ok: result.exitCode === 0 && !result.timedOut, output: `${said === "" ? "(it printed nothing)" : said}\n[${how}]` };
+      const beside = [`[${how}]`, ...(this.promised && desk.remembers !== true ? [NO_GIT] : []), ...(await this.strayed(desk))];
+      return { ok: result.exitCode === 0 && !result.timedOut, output: `${said === "" ? "(it printed nothing)" : said}\n${beside.join("\n")}` };
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  /** What is said where the change is not all there any more, as while it is put aside. Whoever goes on without knowing takes what the old code does for what the change does. */
+  private async strayed(desk: DeskAt): Promise<string[]> {
+    const { files, aside } = (await desk.strayed?.().catch(() => undefined)) ?? { files: [], aside: false };
+    if (files.length === 0) return [];
+    const named = `${files.slice(0, STRAYED_SAID).join(", ")}${files.length > STRAYED_SAID ? ` and ${files.length - STRAYED_SAID} more` : ""}`;
+    return [`[not as ${this.options.reviews === true ? "the" : "your"} change has ${files.length === 1 ? "it" : "them"} at this desk now: ${named}. What you run here goes by what is here${aside ? ", and \`git stash pop\` brings back what is put aside, or says which files are in its way" : ""}]`];
   }
 }
 

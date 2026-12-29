@@ -1,4 +1,4 @@
-import { isWorse, ROLES, stillSaid, unrunSaid, type AlteredStart, type RunEvent, type RunView, type StillRun, type Unrun } from "@ensemble/core";
+import { heldSaid, isWorse, ROLES, stillSaid, unrunSaid, type AlteredStart, type OnOldCode, type RunEvent, type RunView, type StillRun, type Unrun } from "@ensemble/core";
 
 /** Names joined as a sentence would join them: "a", "a and b", "a, b and c". */
 const listed = (names: readonly string[]): string => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
@@ -14,8 +14,8 @@ const TOOL_VERBS: Record<string, string> = {
 const asBefore = (one: { exitCode: number | null }, needed?: true): string => `; started as before they end with exit ${one.exitCode}${needed === true ? ", which hides none of them" : ""}`;
 /** What a count says of the tests the project had, where not all of them are run any more, or one that fails does not count. */
 const stillIn = (still: StillRun | undefined): string => (still === undefined || !isWorse(still) ? "" : `. ${stillSaid(still, "the project had").slice(0, -1)}`);
-/** What is said of tests that the work brings and that are not run. */
-const unrunIn = (unrun: Unrun | undefined): string => (unrun === undefined ? "" : `. ${unrunSaid(unrun).slice(0, -1)}`);
+/** What is said of the tests that the work brings: they prove nothing, or some of them fail without it, as it should be. */
+const ownIn = ({ unrun, oldCode }: { unrun?: Unrun; oldCode?: OnOldCode }): string => (unrun !== undefined ? `. ${unrunSaid(unrun).slice(0, -1)}` : oldCode !== undefined ? `. ${heldSaid(oldCode).slice(0, -1)}` : "");
 /** Most files named that have them started another way: a project of many packages may have one in every package. */
 const ALTERED_NAMED = 6;
 const alteredIn = (start: readonly AlteredStart[]): string =>
@@ -48,10 +48,12 @@ export function describe(event: RunEvent): string | null {
       return `  GATE ${event.gate}${subject(event.subject)}: ${event.passed ? "pass" : "FAIL"} (${event.detail})`;
     case "rework.requested":
       return `  REWORK ${event.taskId} round ${event.round}, from ${event.source}: ${event.reasons.join(" | ")}`;
+    case "draft.kept":
+      return `  KEPT   ${event.taskId} goes on as draft ${event.draft} had it, which had passed: ${event.why}`;
     case "files.written":
       return `  ${event.agent} wrote ${event.paths.join(", ") || "nothing"}${(event.removed ?? []).length > 0 ? `, removed ${(event.removed ?? []).join(", ")}` : ""}`;
     case "trial.ran":
-      return `  TRIED  ${event.taskId} at a desk: \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms (${event.before} before the change${(event.asBefore ?? []).length > 0 ? `, with ${(event.asBefore ?? []).join(", ")} as before the run` : ""}${(event.leftOut ?? []).length > 0 ? `, without ${(event.leftOut ?? []).join(", ")}, which waits for another task` : ""}${(event.unfinished ?? []).length > 0 ? `, and ${(event.unfinished ?? []).join(", ")} waits for another task` : ""}${(event.onlyOwn ?? []).length > 0 ? `, and fails only for its own test files: ${(event.onlyOwn ?? []).join(", ")}` : ""}${(event.start ?? []).length > 0 ? `, ${(event.start ?? []).every((one) => one.landed === true) ? "with the project's tests started another way by earlier work" : "and starts the project's tests another way"}: ${alteredIn(event.start ?? [])}${event.oldStart === undefined ? "" : asBefore(event.oldStart, event.startNeeded)}` : ""}${stillIn(event.still)}${unrunIn(event.unrun)})`;
+      return `  TRIED  ${event.taskId} at a desk: \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms (${event.before} before the change${(event.asBefore ?? []).length > 0 ? `, with ${(event.asBefore ?? []).join(", ")} as before the run` : ""}${(event.leftOut ?? []).length > 0 ? `, without ${(event.leftOut ?? []).join(", ")}, which waits for another task` : ""}${(event.unfinished ?? []).length > 0 ? `, and ${(event.unfinished ?? []).join(", ")} waits for another task` : ""}${(event.onlyOwn ?? []).length > 0 ? `, and fails only for its own test files: ${(event.onlyOwn ?? []).join(", ")}` : ""}${(event.start ?? []).length > 0 ? `, ${(event.start ?? []).every((one) => one.landed === true) ? "with the project's tests started another way by earlier work" : "and starts the project's tests another way"}: ${alteredIn(event.start ?? [])}${event.oldStart === undefined ? "" : asBefore(event.oldStart, event.startNeeded)}` : ""}${stillIn(event.still)}${ownIn(event)})`;
     case "update.tried":
       return `  TRIED  ${event.file} as QA changed it, on the project as it was: \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.exitCode === 0 ? " (it shows nothing new)" : event.timedOut || event.exitCode === null ? "" : " (as it should)"}`;
     case "commit.made":
@@ -65,7 +67,7 @@ export function describe(event: RunEvent): string | null {
     case "pull_request.updated":
       return `PUSHED ${event.commits} commit(s) to ${event.repo}#${event.number}, on ${event.branch}`;
     case "command.ran":
-      return `  RAN \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.sandbox === undefined ? "" : event.sandbox === "none" ? " (not isolated)" : " (isolated)"}${event.oldStart === undefined ? "" : asBefore(event.oldStart, event.startNeeded)}${stillIn(event.still)}${unrunIn(event.unrun)}`;
+      return `  RAN \`${event.command}\` -> exit ${event.exitCode} in ${event.durationMs} ms${event.sandbox === undefined ? "" : event.sandbox === "none" ? " (not isolated)" : " (isolated)"}${event.oldStart === undefined ? "" : asBefore(event.oldStart, event.startNeeded)}${stillIn(event.still)}${ownIn(event)}`;
     case "project.read":
       return `READ   ${event.stack ?? "a project nothing was recognised in"}: tests \`${event.test.command}\` (${event.test.from})${event.rules === undefined ? "" : event.rules.path === "" ? `, rules in ${event.rules.more} of its folders` : `, rules from ${event.rules.path}`}`;
     case "project.built":
@@ -85,7 +87,7 @@ export function describe(event: RunEvent): string | null {
     case "approval.resolved":
       return `  ${event.approved ? "APPROVED" : "DECLINED"} by ${event.by}${event.via === undefined ? "" : ` (${event.via})`}`;
     case "run.finished":
-      return `DONE   ${event.status}${event.reason === undefined ? "" : `: ${event.reason}`}${(event.cannotDo ?? 0) > 0 ? `, with ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for not done` : ""}${(event.testsChanged ?? 0) > 0 ? `, with ${event.testsChanged === 1 ? "one test file" : `${event.testsChanged} test files`} the project had changed for it` : ""}${(event.remarks ?? 0) > 0 ? `, with ${event.remarks === 1 ? "one remark" : `${event.remarks} remarks`} of the reviewer's to judge` : ""}${event.start === undefined ? "" : `, ${event.start.altered.length === 0 ? "and not all of the project's tests count with it" : `with the project's tests started another way than before: ${alteredIn(event.start.altered)}`}${event.start.before === undefined ? "" : `. Started as before, ${event.start.before === "passed" ? "they pass as well" : event.start.before === "needed" ? "the command fails, which hides none of them" : "they fail"}`}${stillIn(event.start.still)}`}${unrunIn(event.unrun)}`;
+      return `DONE   ${event.status}${event.reason === undefined ? "" : `: ${event.reason}`}${(event.cannotDo ?? 0) > 0 ? `, with ${event.cannotDo === 1 ? "one thing" : `${event.cannotDo} things`} that was asked for not done` : ""}${(event.testsChanged ?? 0) > 0 ? `, with ${event.testsChanged === 1 ? "one test file" : `${event.testsChanged} test files`} the project had changed for it` : ""}${(event.remarks ?? 0) > 0 ? `, with ${event.remarks === 1 ? "one remark" : `${event.remarks} remarks`} of the reviewer's to judge` : ""}${event.start === undefined ? "" : `, ${event.start.altered.length === 0 ? "and not all of the project's tests count with it" : `with the project's tests started another way than before: ${alteredIn(event.start.altered)}`}${event.start.before === undefined ? "" : `. Started as before, ${event.start.before === "passed" ? "they pass as well" : event.start.before === "needed" ? "the command fails, which hides none of them" : "they fail"}`}${stillIn(event.start.still)}`}${ownIn(event)}`;
     default:
       return null;
   }

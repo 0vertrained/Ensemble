@@ -34,7 +34,7 @@ describe("a change whose own tests are never run", () => {
     expect(second).not.toHaveProperty("unrun");
     expect(ofType(result.events, "rework.requested")).toMatchObject([{ taskId: "T-0", source: "trial", round: 1, reasons: [`the tests that this work brings in ${AWAY} are never run by the test command`] }]);
     const told = prompts(provider, "developer")[1] ?? "";
-    expect(told).toContain(`The tests pass with it, as they did before it. ${SAID}\nA test that is never run proves nothing. Put yours where the test command finds them: the project's own are in test/.`);
+    expect(told).toContain(`The tests pass with it. Those the project had passed before it as well. ${SAID}\nA test that is never run proves nothing. Put yours where the test command finds them: the project's own are in test/.`);
     expect(told).toContain("To move a file, name the old one in deletes and put it in files under its new name.");
     expect(told).toContain("Only where they are there for another command, as tests that need a browser are, leave your change as it is: send no files, edits or deletes, and say why in the summary.");
     // Its reviewer reads the version whose tests are run, and there is nothing to tell its owner.
@@ -51,12 +51,20 @@ describe("a change whose own tests are never run", () => {
     expect(ofType(result.events, "trial.ran").map((event) => event.unrun)).toEqual([TWO, TWO]);
     expect(ofType(result.events, "rework.requested")).toHaveLength(1);
     const [asked] = prompts(provider, "reviewer") as [string];
-    expect(asked).toContain(`${SAID} They prove nothing that way. Its author was shown this and left the change as it is: read in its summary why. That is a major finding about \`tests\`, unless they are there for another command.`);
+    expect(asked).toContain(`${SAID} They prove nothing that way. Its author was shown this and left the change as it is. That is a major finding about \`tests\`, unless they are there for another command.`);
     // It is told and held against nothing: what the project's own tests hold is as it was.
     expect(ofType(result.events, "gate.evaluated").map((event) => [event.gate, event.passed])).toEqual([["review", true], ["tests", true]]);
     expect(ofType(result.events, "command.ran")[0]?.unrun).toEqual(TWO);
     expect(ofType(result.events, "run.finished")[0]).toMatchObject({ status: "succeeded", unrun: TWO });
     expect(result.pullRequest?.body).toContain(`- ${SAID} They prove nothing yet.`);
+  });
+
+  it("is told that one file of them is never run, and nothing yet of what the others hold", async () => {
+    // Those at home are run, and fail without the change. That is found out once all of them are run.
+    const both = { ...away, files: [...away.files, { path: HOME, content: DISCOUNT_TESTS }] };
+    const { result } = await runOnly({ "change_set:T-0": [both, { ...home, files: [] }], "review:T-0": [approve] }, undefined, config);
+    expect(result.reason).toBeUndefined();
+    expect(ofType(result.events, "trial.ran").map((event) => [event.unrun, event.oldCode?.files])).toEqual([[TWO, undefined], [undefined, [HOME]]]);
   });
 
   it("goes to its reviewer with that where no round is left for what a trial found, and back again for what the reviewer makes of it", async () => {
@@ -121,9 +129,15 @@ describe("a run with such a change, cut off at any point and continued", () => {
   // What the shop's tests would say, read off its files, so that a run cut at every event starts no processes.
   const tests: Tests = async (at: Workspace) => {
     const files = (await at.list(100)).filter((path) => /^test\/[^/]+\.test\.js$/.test(path));
-    let passed = 0;
-    for (const path of files) passed += ((await at.read(path)) ?? "").match(/^test\(/gm)?.length ?? 0;
-    return { exitCode: 0, outputTail: `ℹ tests ${passed}\nℹ pass ${passed}\nℹ fail 0`, tests: { passed, failed: 0 } };
+    const has = (await at.read("src/discount.js")) !== null;
+    let [passed, failed] = [0, 0];
+    for (const path of files) {
+      const text = (await at.read(path)) ?? "";
+      // A file that asks for one that is not there breaks off as a whole.
+      if (text.includes("SAVE10") && !has) failed += 1;
+      else passed += text.match(/^test\(/gm)?.length ?? 0;
+    }
+    return { exitCode: failed > 0 ? 1 : 0, outputTail: `ℹ tests ${passed + failed}\nℹ pass ${passed}\nℹ fail ${failed}`, tests: { passed, failed } };
   };
   const team = { developers: 2, models: { fast: "f", strong: "s" }, team: "sized", commands: false, ...config } as const;
   const scenario = { request: { title: "Add discount codes", body: "total should accept a discount code. SAVE10 takes 10% off." }, workspace: shop, tests, config: team };

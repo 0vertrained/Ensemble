@@ -1009,6 +1009,12 @@ export function calledThrough(command: string, there: readonly string[], texts: 
   return ["", ...[...folders].filter((word) => word !== "" && word !== ".").map((word) => `${word}/`)].flatMap((folder) => CALLED_THROUGH.map((name) => `${folder}${name}`).filter((path) => has.has(path)));
 }
 
+/**
+ * Whether a file is known for having a say in how tests are started, whatever else is in it. A package's `__init__.py` can
+ * have one as well, and is code before that.
+ */
+export const isForStarting = (path: string): boolean => kindOf(path) !== undefined && nameOf(path) !== "__init__.py";
+
 /** Whether a file was one of tests, by what it is called or by what it held. */
 const isTestFile = ({ path, was }: TouchedFile): boolean => calledATest(path) || testsIn(was ?? "").length > 0;
 

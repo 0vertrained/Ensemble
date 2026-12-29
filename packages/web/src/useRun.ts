@@ -124,6 +124,8 @@ function describe(event: RunEvent | undefined): string {
       const work = workWords(event.taskId);
       return `${work.charAt(0).toUpperCase()}${work.slice(1)} is sent back by the ${event.source === "trial" ? "harness, which tried it" : event.source === "tests" ? "tests" : "reviewer"}`;
     }
+    case "draft.kept":
+      return `The harness goes back to draft ${event.draft} of ${workWords(event.taskId)}, which had passed`;
     case "trial.ran":
       return `The harness tries ${workWords(event.taskId)} at a desk: ${(event.onlyOwn ?? []).length > 0 ? "the tests fail, and only for its own test files" : `the tests ${event.exitCode === 0 && !event.timedOut ? "pass" : "fail"}${oldWay(event)}`}`;
     case "update.tried":
@@ -199,6 +201,7 @@ export function anchorOf(event: RunEvent | undefined): string | undefined {
     case "artifact.accepted":
       return event.kind === "change_set" || event.kind === "review" ? work(event.subject) : byKind[event.kind];
     case "rework.requested":
+    case "draft.kept":
     case "trial.ran":
       return work(event.taskId);
     case "update.tried":

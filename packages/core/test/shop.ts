@@ -188,8 +188,8 @@ export async function runShop(
   given?: Workspace,
   /** What this run is configured with beyond the usual. */
   config: TeamConfigInput = {},
-  /** What else the run is given: what the roles are told, for one. */
-  more: Partial<Pick<RunOptions, "instructions">> = {},
+  /** What else the run is given: what the roles are told, or when it is stopped, for two. */
+  more: Partial<RunOptions> = {},
 ): Promise<{ result: RunResult; provider: ScriptedProvider; workspace: Workspace }> {
   const workspace = given ?? (await shop());
   const provider = new ScriptedProvider({ ...shopScript(), ...script });

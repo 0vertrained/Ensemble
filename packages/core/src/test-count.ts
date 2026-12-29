@@ -3,7 +3,7 @@
  * that were not in it, and how many there were does: with as many as before, none was left out, whatever else became of
  * the way they are started.
  */
-import type { StartedNow, StillRun, Unrun } from "./events.js";
+import type { OnOldCode, StartedNow, StillRun, Unrun } from "./events.js";
 
 /** What the runners of a run say of it, all of them taken together. */
 export interface TestCount {
@@ -37,14 +37,17 @@ export const stillSaid = (still: StillRun, whose: string): string => `${stillInS
 const whereItIs = ({ unfelt, files = 1, short }: StillRun): string =>
   short !== undefined ? ` ${short.files.length === 1 ? "It is" : "They are"} ${short.files.slice(0, 3).join(", ")}${short.files.length > 3 ? ` and ${short.files.length - 3} more` : ""}.` : unfelt === undefined ? "" : ` The harness made one in ${unfelt}${files === 1 ? "" : `, and one in ${files === 2 ? "another file" : `each of ${files - 1} other files`},`} fail on purpose, and the test command passed all the same.`;
 
-/** What is said of tests that the work brings and that are not run. `named` has it name the files, which are the project's. */
-export function unrunSaid({ files }: Unrun, named = true): string {
-  const where = named ? `${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more files` : ""}` : files.length === 1 ? "a file of its own" : `${files.length} files of its own`;
-  return `The tests that this work brings in ${where} are never run by the test command.`;
-}
+const testsIt = (files: readonly string[], named: boolean): string =>
+  `The tests that this work brings in ${named ? `${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more files` : ""}` : files.length === 1 ? "a file of its own" : `${files.length} files of its own`}`;
+
+/** What is said of tests that the work brings and that prove nothing. `named` has it name the files, which are the project's. */
+export const unrunSaid = ({ files, passes }: Unrun, named = true): string => `${testsIt(files, named)} ${passes === true ? "pass without it as well" : "are never run by the test command"}.`;
+
+/** What is said of them where something would notice if the work were taken out again. Which of them do, a run of all of them does not tell. */
+export const heldSaid = ({ files }: Pick<OnOldCode, "files">, named = true): string => `At least one of the ${testsIt(files, named).slice("The ".length)} fails without it, as it should be.`;
 
 /** The same for whoever has the work in the end, with what that means. */
-export const unrunTold = (unrun: Unrun): string => `${unrunSaid(unrun)} They prove nothing yet.`;
+export const unrunTold = (unrun: Unrun): string => `${unrunSaid(unrun)} ${unrun.passes === true ? "They hold nothing that is new." : "They prove nothing yet."}`;
 
 /** What the work does to how a project's tests are run, before it is said what: something that is known to have them started another way, or not. */
 export const startedSaid = ({ altered }: Pick<StartedNow, "altered">, whose: string): string => (altered.length > 0 ? `This work has ${whose} tests started another way than before.` : `Not all of ${whose} tests count with this work.`);

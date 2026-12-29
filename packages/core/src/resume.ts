@@ -199,12 +199,12 @@ export interface RecordedDecision {
 }
 
 /** A trial of a change as the log recorded it, and whether the change went back to its developer for it. */
-export type RecordedTrial = CommandResult & Pick<Extract<EventBody, { type: "trial.ran" }>, "before" | "asBefore" | "leftOut" | "unfinished" | "onlyOwn" | "start" | "oldStart" | "still" | "lost" | "startNeeded" | "unrun" | "stood"> & { sentBack?: true };
+export type RecordedTrial = CommandResult & Pick<Extract<EventBody, { type: "trial.ran" }>, "before" | "asBefore" | "leftOut" | "unfinished" | "onlyOwn" | "start" | "oldStart" | "still" | "lost" | "startNeeded" | "unrun" | "oldCode" | "stood"> & { sentBack?: true };
 
-type RecordedStart = Pick<Extract<EventBody, { type: "command.ran" }>, "start" | "oldStart" | "still" | "lost" | "startNeeded" | "unrun">;
+type RecordedStart = Pick<Extract<EventBody, { type: "command.ran" }>, "start" | "oldStart" | "still" | "lost" | "startNeeded" | "unrun" | "oldCode">;
 
 /** A run of the project's tests on what had landed, as the log recorded it. */
-export type RecordedTestRun = CommandResult & Pick<Extract<EventBody, { type: "command.ran" }>, "start" | "oldStart" | "still" | "lost" | "startNeeded" | "unrun" | "sinceTheRun">;
+export type RecordedTestRun = CommandResult & Pick<Extract<EventBody, { type: "command.ran" }>, "start" | "oldStart" | "still" | "lost" | "startNeeded" | "unrun" | "oldCode" | "sinceTheRun">;
 
 /** A try of a changed test file on the project as it was, as the log recorded it. */
 export type RecordedUpdateTrial = CommandResult & Pick<Extract<EventBody, { type: "update.tried" }>, "along">;
@@ -220,14 +220,15 @@ const resultOf = (event: Extract<EventBody, { type: "trial.ran" | "update.tried"
   ...(event.stoppedFor === undefined ? {} : { stoppedFor: event.stoppedFor }),
 });
 
-/** What it says of tests that are started another way than before the run, or are not run. */
-const startedOf = ({ start, oldStart, still, lost, startNeeded, unrun }: RecordedStart): RecordedStart => ({
+/** What it says of tests that are started another way than before the run, and of those that came with the work. */
+const startedOf = ({ start, oldStart, still, lost, startNeeded, unrun, oldCode }: RecordedStart): RecordedStart => ({
   ...(start === undefined ? {} : { start }),
   ...(oldStart === undefined ? {} : { oldStart }),
   ...(still === undefined ? {} : { still }),
   ...(lost === undefined ? {} : { lost }),
   ...(startNeeded === undefined ? {} : { startNeeded }),
   ...(unrun === undefined ? {} : { unrun }),
+  ...(oldCode === undefined ? {} : { oldCode }),
 });
 
 const keyOf = (kind: string, subject: string | undefined): string => `${kind}\u0000${subject ?? ""}`;
@@ -250,6 +251,8 @@ function identity(body: EventBody): string | undefined {
       return `${body.type}|${body.gate}|${body.subject ?? ""}|${body.passed}`;
     case "rework.requested":
       return `${body.type}|${body.taskId}|${body.source}|${body.round}`;
+    case "draft.kept":
+      return `${body.type}|${body.taskId}|${body.draft}`;
     case "files.written":
       return `${body.type}|${body.agent}|${body.paths.join("\n")}|${(body.removed ?? []).join("\n")}`;
     case "trial.ran":
@@ -316,6 +319,8 @@ export class Replay {
   private readonly reviews = new Map<string, boolean[]>();
   /** Whether that agent's turn ended with the job going to the team. */
   handedOver = false;
+  /** Why the harness went back to an earlier draft of a task, each time it did, oldest first, and after how many of its author's answers. */
+  private readonly kept = new Map<string, { why: string; after: number }[]>();
   /** What the person running the team told each role, as the run was given it when it began. */
   instructed: Partial<Record<RoleId, string>> = {};
   /** True when the design was finished: a job is sized before that, so one the log does not size went to the whole team. */
@@ -326,6 +331,8 @@ export class Replay {
   had: TestCount | undefined;
 
   private readonly artifacts = new Map<string, unknown[]>();
+  /** How many of them have been handed out again. */
+  private readonly handed = new Map<string, number>();
   /** What the author of each kind of artifact was told of its replies, in the turns that came to an end. */
   private readonly tellings = new Map<string, string[]>();
   private readonly decisions: RecordedDecision[] = [];
@@ -406,6 +413,14 @@ export class Replay {
         case "handed.over":
           this.handedOver = true;
           break;
+        case "draft.kept": {
+          // Its author's turn is over with that, whatever had come of it.
+          const key = keyOf("change_set", event.taskId);
+          this.tellings.set(key, [...(this.tellings.get(key) ?? []), ...(inTurn.get(key) ?? [])]);
+          inTurn.delete(key);
+          this.kept.set(event.taskId, [...(this.kept.get(event.taskId) ?? []), { why: event.why, after: this.artifacts.get(key)?.length ?? 0 }]);
+          break;
+        }
         case "roles.instructed":
           this.instructed = event.roles;
           break;
@@ -464,6 +479,12 @@ export class Replay {
     if (Array.isArray(deletes)) for (const path of deletes) if (typeof path === "string") this.touched.add(path);
   }
 
+  /** Why the log goes on with an earlier draft of a task now, where it does: with nothing more from its author, whatever comes from it later. */
+  wentBack(taskId: string): string | undefined {
+    const next = this.kept.get(taskId)?.[0];
+    return next?.after === (this.handed.get(keyOf("change_set", taskId)) ?? 0) ? next.why : undefined;
+  }
+
   /** Drop the newest answer of a kind, so that it is asked for again. */
   setAside(kind: ArtifactKind, subject?: string): void {
     this.artifacts.get(keyOf(kind, subject))?.pop();
@@ -471,7 +492,9 @@ export class Replay {
 
   /** The next answer the log holds for this kind of work, or undefined when the log has run out of them. */
   artifact(kind: ArtifactKind, subject: string | undefined): unknown {
-    return this.artifacts.get(keyOf(kind, subject))?.shift();
+    const key = keyOf(kind, subject);
+    if ((this.artifacts.get(key) ?? []).length > 0) this.handed.set(key, (this.handed.get(key) ?? 0) + 1);
+    return this.artifacts.get(key)?.shift();
   }
 
   /** Whether the log holds another answer for this kind of work. It is left where it is. */
@@ -516,6 +539,7 @@ export class Replay {
     if (id === undefined) return false;
     const left = this.unmatched.get(id) ?? 0;
     if (left === 0) return false;
+    if (body.type === "draft.kept") this.kept.get(body.taskId)?.shift();
     this.unmatched.set(id, left - 1);
     return true;
   }
@@ -536,6 +560,10 @@ export function repliesUsed(events: readonly RunEvent[]): Map<string, { kind: Ar
     } else if (event.type === "artifact.accepted") {
       const key = keyOf(event.kind, event.subject);
       used.set(key, { kind: event.kind, ...(event.subject === undefined ? {} : { subject: event.subject }), replies: called.get(key) ?? 0 });
+    } else if (event.type === "draft.kept") {
+      // Its author came to nothing more, and is not asked for that again.
+      const key = keyOf("change_set", event.taskId);
+      used.set(key, { kind: "change_set", subject: event.taskId, replies: called.get(key) ?? 0 });
     }
   }
   return used;

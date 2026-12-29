@@ -54,18 +54,20 @@ import {
   type UpdateTrial,
 } from "./calls.js";
 import { quoted, unheldValues, unprovenValues } from "./coverage.js";
-import { Desk, Still, type DeskChange } from "./desk.js";
+import { AsItWas } from "./as-it-was.js";
+import { BACK_AND_FORTH, Desk, hasGit, Still, type DeskChange } from "./desk.js";
 import { renderChange } from "./diff.js";
 import { resolveChange } from "./edits.js";
 import { RunStopped } from "./errors.js";
-import { MemoryEventStore, Recorder, type AlteredStart, type EndCause, type EventBody, type EventStore, type RunEvent, type RunStatus, type StageName, type StartedBefore, type Unrun, type StillRun } from "./events.js";
+import { MemoryEventStore, Recorder, type AlteredStart, type EndCause, type EventBody, type EventStore, type OnOldCode, type RunEvent, type RunStatus, type StageName, type StartedBefore, type Unrun, type StillRun } from "./events.js";
 import { CodeMap } from "./codemap.js";
+import { onOldCode } from "./old-code.js";
 import { holding, letGo, notAskedFor, questionsFor, itsTests, toAuthor, type ReviewRule } from "./review-rule.js";
 import { filesNamedIn, isCode, missingTests, nameInFile, onlyTakesAway, renderTestFile, switchedOff, testsIn, testsTouched } from "./outdated.js";
 import { calledAfter, nearestTests, sentencesOf, showNearest, testsMeant, type ShownTests } from "./nearest.js";
 import { movedTests, testsRun, type Copies, type Put } from "./still-run.js";
-import { isWorse, oldWaySaid, ranIn, startedSaid, stillSaid, unrunSaid, unrunTold, type TestCount } from "./test-count.js";
-import { calledATest, calledThrough, startChanges, touchesWhatStarts, type StartChange, type TouchedFile } from "./test-start.js";
+import { heldSaid, isWorse, oldWaySaid, ranIn, startedSaid, stillSaid, unrunSaid, unrunTold, type TestCount } from "./test-count.js";
+import { calledATest, calledThrough, namedBy, startChanges, touchesWhatStarts, type StartChange, type TouchedFile } from "./test-start.js";
 import { askedAlready, HAND_OVER, isAllOfThat, ONE_AGENT_FRAMING, ONE_AGENT_LOOKS, ONE_AGENT_TASK, oneAgentInstructions, sizeOf, SMALL_LINES, sureToHandOver } from "./one-agent.js";
 import { computeWaves, planProblems } from "./plan.js";
 import type { Embedder } from "./retrieval.js";
@@ -76,9 +78,9 @@ import type { Ledger } from "./ledger.js";
 import type { ModelProvider } from "./provider.js";
 import { Replay, resumeTerms, type RecordedTestRun, type RecordedTrial, type RecordedUpdateTrial, type ResumeOptions, type ResumeTerms } from "./resume.js";
 import { can, cleanInstructions, ROLES, teamOf, type Capability, type ModelTier, type RoleId, type RoleInstructions, type TeamMember } from "./roles.js";
-import { CommandTools, readAtOnce, RepoTools, Toolkit, WikiLookup, type ToolBox } from "./tools.js";
+import { CommandTools, readAtOnce, RepoTools, Toolkit, WikiLookup, type DeskAt, type ToolBox } from "./tools.js";
 import type { Wiki } from "./wiki.js";
-import { TEXT_BYTES, isSensitivePath, type CommandResult, type Workspace } from "./workspace.js";
+import { TEXT_BYTES, isSensitivePath, type CommandResult, type RunCommandOptions, type Workspace } from "./workspace.js";
 
 /** Who works on a job. What each stands for is said at the setting itself. */
 export const TEAM_CHOICES = ["sized", "planned", "whole", "short"] as const;
@@ -289,6 +291,8 @@ export interface RunControls {
 
 /** What a trial of a change found: how the project's tests ended with it applied, and how they stood before it. */
 export interface Trial {
+  /** Set where the project had no tests before the run, as far as anybody can tell. */
+  first?: true;
   passed: boolean;
   before: "passed" | "failed";
   outputTail: string;
@@ -319,8 +323,10 @@ export interface Trial {
   lost?: true;
   /** Set where they fail as they were started before, and that hides nothing: all of them are run as the change has them started, and one that fails counts. */
   needed?: true;
-  /** Tests that the work brings and that are not run with the change. */
+  /** Tests that the change brings and that prove nothing. */
   unrun?: Unrun;
+  /** How its tests ended on the code as it was before it, where they do not pass there, as it should be. */
+  oldCode?: OnOldCode;
   /** Set on a trial from the log of a run that is being continued, where the change went back to its developer for it. */
   sentBack?: true;
   /** Set once a reviewer has read what failed: what sends the change back now, its findings, or only the tests that fail. */
@@ -336,8 +342,18 @@ const failsTheOldWay = (trial: Trial | undefined): boolean => trial?.oldStart?.p
  */
 const onlyTheNewWay = (trial: Trial | undefined): boolean => trial?.passed === true && (trial.lost === true || failsTheOldWay(trial));
 
-/** Whether a change that passes its trial brings tests that are never run. It goes back for that once, and after that whoever reads it is told. */
+/** Whether a change that passes its trial brings tests that prove nothing. It goes back for that once, and after that whoever reads it is told. */
 const bringsUnrun = (trial: Trial | undefined): trial is Trial & { unrun: Unrun } => trial?.passed === true && !onlyTheNewWay(trial) && trial.unrun !== undefined;
+
+/** A draft that passed its trial and went back to its author for no more than what its tests hold. What comes of that does not cost the work. */
+interface Passed {
+  /** Which of the task's drafts it is, from one. */
+  draft: number;
+  change: Change;
+  trial: Trial;
+  /** The last that came after it and failed its trial. */
+  later?: { change: Change; trial: Trial };
+}
 
 /** Whether an author that is shown a trial may answer that its change stays as it is. Where only its own tests fail, or its reviewer has judged already, it is not told that it may. */
 const mayStandBy = (shown: Trial | undefined): boolean => shown !== undefined && shown.onlyOwn === undefined && shown.judged === undefined;
@@ -360,6 +376,10 @@ const alteredStart = (start: readonly AlteredStart[]): string =>
     .slice(0, START_FILES_SAID)
     .map(({ path, said }) => `${path} ${said}`)
     .join("; ")}${start.length > START_FILES_SAID ? `; and ${start.length - START_FILES_SAID} more` : ""}`;
+
+/** What a change writes, by path. Null is a file that it takes away. */
+const writtenBy = ({ files, deletes = [] }: DeskChange): Map<string, string | null> =>
+  new Map<string, string | null>([...files.map(({ path, content }) => [path, content] as const), ...deletes.map((path) => [path, null] as const)]);
 
 /** The files that is altered in. */
 const filesOf = (start: readonly AlteredStart[]): string => `${start.slice(0, START_FILES_SAID).map(({ path }) => path).join(", ")}${start.length > START_FILES_SAID ? ` and ${start.length - START_FILES_SAID} more` : ""}`;
@@ -398,11 +418,42 @@ function leftEmpty(files: readonly FileWrite[], had: ReadonlyMap<string, string>
   });
 }
 
-/** What a reviewer is told beside that where the change brings tests that are not run, though its author was told of it. */
-const saidOfUnrun = (trial: Trial, standsBy: boolean): string =>
+/** Why the work goes on as an earlier draft had it, where what came after that failed its trial. */
+const failedSince = (trial: Trial): string => `what came after it failed its trial, since ${whatFailed(trial)}`;
+
+/** The same where its author has run out of attempts, or gives the job away. Whatever else ended its turn is no matter of drafts, and is thrown on. */
+function whyNothingCame(passed: Passed | undefined, agent: string, error: unknown): string {
+  if (passed !== undefined && error instanceof HandedOver) return `its author gave the job away after it: ${error.message}`;
+  if (passed !== undefined && error instanceof RunStopped && error.why?.kind === "attempts" && error.why.agent === agent) return "its author came to no other change that the harness could take";
+  throw error;
+}
+
+/**
+ * What came after the draft that the harness went back to, for its reviewer: why it did, and where a trial failed since, the
+ * tests as they were then and what they printed. One that its author wrote then may fail because the code is wrong, in this
+ * draft as well, and nobody but its reviewer can tell.
+ */
+function cameAfter(why: string, { change, later }: Passed, isTest: (path: string) => boolean): { why: string; failed?: string } {
+  if (later === undefined) return { why };
+  const had = new Map(change.files.map((file) => [file.path, file.content]));
+  const tests = later.change.files.filter((file) => isTest(file.path) && file.content !== had.get(file.path));
+  const asTheyWere = tests.length === 0 ? "" : `The tests as they were in what came after it:\n${theStartOf(renderChange(tests, had))}\n\n`;
+  return { why, failed: `${asTheyWere}What the tests printed with that, from the end:\n${printedBy(later.trial)}` };
+}
+
+/** What a reviewer is told beside that where the change brings tests that prove nothing, though its author was told of it. `settled` is one whose author tried to put that right and could not. */
+const saidOfUnrun = (trial: Trial, standsBy: boolean, settled: boolean): string =>
   !bringsUnrun(trial)
     ? ""
-    : ` They prove nothing that way.${standsBy ? " Its author was shown this and left the change as it is: read in its summary why." : ""} That is a major finding about \`tests\`, unless they are there for another command.`;
+    : ` They ${trial.unrun.passes === true ? "hold nothing of what is new" : "prove nothing that way"}.` +
+      (settled
+        ? ` Its author was shown this, and nothing better came of it. It does not go back for its tests again: what you find of them is a remark for its owner.`
+        : `${standsBy ? " Its author was shown this and left the change as it is." : ""} ` +
+          `That is a major finding about \`tests\`, unless ${trial.unrun.passes === true ? "there is nothing in the change that a test could hold" : "they are there for another command"}.`);
+
+/** How long the tests that came with work may take on the code as it was: this, or so many times as long as they took with the work. What hangs there is often what the work is for. */
+const OLD_CODE_MS = 60_000;
+const OLD_CODE_TIMES = 5;
 
 /** The heading of a pull request's part on what its reviewer still had against the work. */
 export const REMARKS = "What the reviewer would still change";
@@ -433,6 +484,7 @@ const START_FILES_SAID = 6;
 /** How much of a trial's output is put in front of a developer or a reviewer. The end is kept: a failure says why there. */
 const TRIAL_OUTPUT_CHARS = 4_000;
 const theEndOf = (output: string): string => output.trimEnd().slice(-TRIAL_OUTPUT_CHARS);
+const theStartOf = (text: string): string => (text.length <= TRIAL_OUTPUT_CHARS ? text : `${text.slice(0, TRIAL_OUTPUT_CHARS)}\n[the rest is left out]`);
 /** What the tests that failed in a trial printed, from the end. */
 const printedBy = (trial: Trial): string => theEndOf(trial.passed && failsTheOldWay(trial) ? (trial.oldStart?.outputTail ?? trial.outputTail) : trial.outputTail);
 
@@ -468,8 +520,16 @@ export function trialSaid(trial: Trial, command: string, bare = false): string {
         (trial.oldStart === undefined
           ? ""
           : ` So the harness put that back as it was, left the tests out that came with the work, and ran the others once more on another copy: ${trial.oldStart.passed ? "they pass that way as well" : trial.needed === true ? "the command fails. That hides nothing, since all of them are run the new way and one that fails counts, but it says that the work needs the new way" : "they fail"}.`);
-  const unrun = trial.unrun === undefined ? "" : ` ${unrunSaid(trial.unrun)}`;
-  if (trial.passed) return `${ran} ${trial.before === "passed" ? "The tests pass with it, as they did before it." : "The tests were failing before the change, and pass with it."}${more.join("")}${starts}${unrun}`;
+  const { unrun, oldCode } = trial;
+  const ofItsOwn =
+    (unrun?.passes === true || oldCode !== undefined ? " The harness then put the code back as it was before the change, kept the change's tests, and ran all of them once more." : "") +
+    (unrun !== undefined
+      ? ` ${unrunSaid(unrun)}`
+      : oldCode !== undefined
+        ? ` ${heldSaid(oldCode)}${oldCode.timedOut === true ? " They were stopped there, since they did not come to an end." : ""} What they printed there is shown, from the end: one of the change's tests that passes there as well holds nothing of it.`
+        : "");
+  // Whose tests passed before it is said in so many words. A real reviewer read it of the change's own, and held it up for tests that hold nothing.
+  if (trial.passed) return `${ran} ${trial.first === true ? "The tests pass with it. The harness found none in the project before it." : trial.before === "failed" ? "The tests were failing before the change, and pass with it." : "The tests pass with it. Those the project had passed before it as well."}${more.join("")}${starts}${ofItsOwn}`;
   if (trial.onlyOwn !== undefined) {
     const files = trial.onlyOwn.join(", ");
     // An agent of a real run took its code back in the end and left its tests. That nothing else fails says nothing then.
@@ -798,8 +858,15 @@ class TeamRun {
   private readonly approved = new Map<string, Change>();
   /** The desk each task's developer has: a copy of the project holding its latest change. Thrown away when the task lands. */
   private readonly desks = new Map<string, Desk>();
-  /** How many trials each task has had in this run. */
+  /** Whether a desk at which agents run commands holds the project as it was before the change as well, as far as anybody knows. */
+  private remembers = false;
+  /** That project, as it stands since work landed last. */
+  private stoodAs: { landings: number; was: Promise<AsItWas | undefined> } | undefined;
+  /** How many trials each task has had in this run, and how many drafts it has come to. */
   private readonly trialsOf = new Map<string, number>();
+  private readonly draftsOf = new Map<string, number>();
+  /** The tasks whose work goes on as an earlier draft had it, and why. */
+  private readonly backTo = new Map<string, string>();
   /** How many times work has landed. What the project's tests do with nothing new applied is asked once for each. */
   private landings = 0;
   private stands: (Standing & { landings: number }) | undefined;
@@ -854,6 +921,8 @@ class TeamRun {
   private stillAtEnd: StillRun | undefined;
   /** Tests that the work brought and that are not run on what has landed. */
   private unrunAtEnd: Unrun | undefined;
+  /** How the tests that came with the work ended on the code as it was before the run, where they did not pass there. */
+  private heldAtEnd: OnOldCode | undefined;
   /** What the last review of each piece of work still had against it when it was let through, for the owner to judge. */
   private readonly remarks = new Map<string, readonly ReviewFinding[]>();
   /** Criteria that work landed without, by their names, with the finding that says so: its reviewer found that nobody had asked for them. */
@@ -990,8 +1059,9 @@ class TeamRun {
       }
     }
     this.over = true;
-    // No desk outlives the run, however it ended.
+    // No desk outlives the run, however it ended, nor does what they were to be compared with.
     await Promise.all([...this.desks.keys()].map((taskId) => this.clearDesk(taskId)));
+    await (await this.stoodAs?.was)?.letGo();
     // Work that landed while the ledger was out of step with it, as when the app stopped between a landing and
     // its commit, is recorded now. Nothing is recorded when the branch already has it all.
     if (this.landed.written.size + this.landed.removed.size > 0) await this.record("Work the record had missed", [...this.landed.written], [...this.landed.removed]);
@@ -1099,6 +1169,7 @@ class TeamRun {
   }
 
   private async pipeline(): Promise<void> {
+    this.remembers = this.config.commands && this.workspace.isolated && (await hasGit());
     const resume = this.options.resume;
     if (resume !== undefined && this.replay !== undefined) {
       await this.rewind(resume.before, this.replay.touched);
@@ -1420,6 +1491,10 @@ class TeamRun {
     let trialRound = 0;
     // How many of its tries failed the project's tests, and not only its own.
     let broke = 0;
+    let passed: Passed | undefined;
+    let settled = false;
+    // Set where the next thing is that draft, and nothing more of its author's: why that is.
+    let back: string | undefined;
     try {
       for (;;) {
         const context: ContextSection[] = [this.requestSection(), ...this.projectRules, ...this.wikiPages, await this.repoSection(), ...(await this.mapSection(`${title}\n${body}`))];
@@ -1445,7 +1520,10 @@ class TeamRun {
           }
         };
         const looks = this.startFiles.length === 0 && own.now.size === 0 ? undefined : new RepoTools(this.workspace, { own: own.now, map: this.codeMap });
-        const submitted = await this.agents.produce({
+        // Why it goes on as a draft that passed had it, where what came after that is no good.
+        let instead = back ?? this.wentBack(passed, task);
+        back = undefined;
+        const submitted = instead !== undefined ? undefined : await this.agents.produce({
           role: "developer",
           agent,
           kind: "change_set",
@@ -1514,35 +1592,63 @@ class TeamRun {
           // What it makes of one of them can come to more than a job for one has, or be a file with nothing in it.
           insists: 2,
           ...this.kit("developer", looks, commands),
+        }).catch((error: unknown) => {
+          instead = whyNothingCame(passed, agent, error);
+          return undefined;
         });
-        await readBase(namedIn(submitted));
-        const resolved = resolveChange(submitted, base);
-        if (!resolved.ok) throw new Error(`a change passed validation but could not be applied: ${resolved.problems.join("; ")}`);
-        for (const path of namedIn(submitted)) {
-          if (own.now.has(path)) continue;
-          const was = await this.workspace.read(path);
-          if (was !== null) own.before.set(path, was);
+        if (submitted !== undefined) {
+          this.countDraft(task);
+          this.backTo.delete(task.id);
+          await readBase(namedIn(submitted));
+          const resolved = resolveChange(submitted, base);
+          if (!resolved.ok) throw new Error(`a change passed validation but could not be applied: ${resolved.problems.join("; ")}`);
+          for (const path of namedIn(submitted)) {
+            if (own.now.has(path)) continue;
+            const was = await this.workspace.read(path);
+            if (was !== null) own.before.set(path, was);
+          }
+          for (const file of resolved.change.files) own.now.set(file.path, file.content);
+          for (const path of resolved.change.deletes ?? []) {
+            // A file it made and took away again is no part of its change, unless it is in the project by now.
+            if (own.before.has(path) || own.landed?.has(path) === true) own.now.set(path, null);
+            else own.now.delete(path);
+          }
+          own.summary = resolved.change.summary;
         }
-        for (const file of resolved.change.files) own.now.set(file.path, file.content);
-        for (const path of resolved.change.deletes ?? []) {
-          // A file it made and took away again is no part of its change, unless it is in the project by now.
-          if (own.before.has(path) || own.landed?.has(path) === true) own.now.set(path, null);
-          else own.now.delete(path);
+        const latest = soFar();
+        const { lines, files } = sizeOf(latest, own.before, isTest);
+        if (submitted !== undefined && own.landed === undefined && lines > SMALL_LINES) {
+          const comesTo = `${lines} lines in ${files === 1 ? "one file" : `${files} files`}, tests not counted, and a job for one agent has ${SMALL_LINES} at most`;
+          if (passed === undefined) throw new HandedOver(`its change came to ${comesTo}`, "harness");
+          instead = `what came after it has ${comesTo}`;
         }
-        own.summary = resolved.change.summary;
-        const change = soFar();
-        const { lines, files } = sizeOf(change, own.before, isTest);
-        if (own.landed === undefined && lines > SMALL_LINES) throw new HandedOver(`its change came to ${lines} lines in ${files === 1 ? "one file" : `${files} files`}, tests not counted, and a job for one agent has ${SMALL_LINES} at most`, "harness");
 
-        const trial = await this.tryChange(task, agent, change);
-        // The desk holds what was tried last. Where nothing was, the next one is to hold this.
-        if (trial === undefined) await this.clearDesk(task.id);
-        const failedIt = trial !== undefined && (onlyTheNewWay(trial) || (!trial.passed && (trial.before === "passed" || failed !== undefined)));
-        if (failedIt && trial.onlyOwn === undefined) broke += 1;
+        const itsTrial = instead === undefined ? await this.tryChange(task, agent, latest) : undefined;
+        // Where they failed before as well, as with a project that has none, a draft of its own that passed says that they need not.
+        const fails = (one: Trial): boolean => onlyTheNewWay(one) || (!one.passed && (one.before === "passed" || failed !== undefined || passed?.trial.before === one.before));
         // One who has seen what the tests said and sends the same change again stands by it, and its reviewer judges.
         // Where only its own tests fail, or its reviewer has judged already, nobody told it that it may.
-        const standsBy = mayStandBy(fromTrial) && tried !== undefined && sameWork(tried, change);
-        if (trial !== undefined && failedIt && (!standsBy || trial.sentBack === true)) {
+        const standsBy = submitted !== undefined && mayStandBy(fromTrial) && tried !== undefined && sameWork(tried, latest);
+        if (passed !== undefined && itsTrial !== undefined && fails(itsTrial)) {
+          passed.later = { change: latest, trial: itsTrial };
+          // One who stands by what fails says that it is not its doing, and that is for its reviewer to judge.
+          if (!standsBy && itsTrial.sentBack !== true && trialRound >= this.config.limits.trialRounds) instead = failedSince(itsTrial);
+        }
+        const kept = instead !== undefined && (await this.goesOnWith(passed, task, agent, instead)) ? passed : undefined;
+        if (kept !== undefined) {
+          own.now.clear();
+          for (const [path, content] of writtenBy(kept.change)) own.now.set(path, content);
+          own.summary = kept.change.summary;
+          settled = true;
+        }
+        // Such a draft is tried once more: its reviewer is to have a desk with what the tests build of it, and to know how it stands by now.
+        const trial = kept === undefined ? itsTrial : ((await this.tryChange(task, agent, kept.change)) ?? kept.trial);
+        // The desk holds what was tried last. Where nothing was, the next one is to hold this.
+        if (trial === undefined) await this.clearDesk(task.id);
+        const change = kept?.change ?? latest;
+        const failedIt = trial !== undefined && fails(trial);
+        if (failedIt && kept === undefined && trial.onlyOwn === undefined) broke += 1;
+        if (trial !== undefined && failedIt && kept === undefined && (!standsBy || trial.sentBack === true)) {
           if (trialRound < this.config.limits.trialRounds) {
             trialRound += 1;
             fromTrial = trial;
@@ -1567,10 +1673,13 @@ class TeamRun {
           trialRound += 1;
           fromTrial = trial;
           tried = change;
+          passed = { draft: this.draftsOf.get(task.id) ?? 1, change, trial };
           this.emit({ type: "rework.requested", taskId: task.id, source: "trial", round: trialRound, reasons: [whatFailed(trial)] });
           continue;
         }
         fromTrial = undefined;
+        // Once a later one passes as well, nobody goes back any more: what its reviewer finds wrong with that may have been wrong before.
+        if (!failedIt || kept !== undefined) passed = undefined;
 
         const lookedUp = this.lookedUpOutside();
         const tests = itsTests(change, own.before, isTest);
@@ -1578,7 +1687,7 @@ class TeamRun {
         const desk = this.toReview(task, change, trial !== undefined);
         // Where the project's own tests fail, that shows by itself what is wrong with the change.
         const canTry = desk.ran === undefined || (failedIt && trial.onlyOwn === undefined) ? {} : { desk: { ran: desk.ran, pass: trial?.passed === true } };
-        const rule: ReviewRule = { shown: this.onlyShown, broken: failedIt, last, tests, ...canTry, oldStartFails: onlyTheNewWay(trial), ...(failsTheOldWay(trial) ? {} : { lost: onlyTheNewWay(trial) }), request: this.requestText() };
+        const rule: ReviewRule = { shown: this.onlyShown, broken: failedIt, last, tests, settled, ...canTry, oldStartFails: onlyTheNewWay(trial), ...(failsTheOldWay(trial) ? {} : { lost: onlyTheNewWay(trial) }), request: this.requestText() };
         const asking = this.agents.produce({
           ...oneAgentReviewCall({ title, body }, task.id, change, tests, {
             inRepository: this.tools !== undefined,
@@ -1591,8 +1700,10 @@ class TeamRun {
               ? {}
               : {
                   trial: {
-                    said: `${trialSaid(trial, this.config.testCommand, this.projectTests().length === 0)}${failedIt && standsBy ? " Its author was shown this and sent the same change again, which says that what fails is not its doing. Judge whether that is so." : saidOfUnrun(trial, standsBy)}`,
+                    said: `${trialSaid(trial, this.config.testCommand, this.projectTests().length === 0)}${failedIt && standsBy ? " Its author was shown this and sent the same change again, which says that what fails is not its doing. Judge whether that is so." : saidOfUnrun(trial, standsBy, settled)}`,
                     ...(trial.passed && !onlyTheNewWay(trial) ? {} : { output: printedBy(trial) }),
+                    ...(trial.oldCode === undefined ? {} : { onOldCode: theEndOf(trial.oldCode.outputTail) }),
+                    ...(kept === undefined || instead === undefined ? {} : { later: cameAfter(instead, kept, isTest) }),
                     ...(trial.onlyOwn === undefined ? {} : { onlyOwn: trial.onlyOwn }),
                     ...(trial.start === undefined && trial.lost !== true ? {} : { startsAnew: (trial.start ?? []).every((one) => one.landed === true) && trial.lost !== true ? ("before it" as const) : ("by it" as const) }),
                   },
@@ -1617,6 +1728,10 @@ class TeamRun {
           });
           own.landed = new Set([...(own.landed ?? []), ...change.files.map((file) => file.path)]);
           return;
+        }
+        if (last && passed !== undefined) {
+          back = "its reviewer turned down what came after it";
+          continue;
         }
         if (last) {
           if (own.landed === undefined) throw new HandedOver(by === "review" ? `its reviewer still asked for changes after ${reviewRound + 1} rounds` : "the tests still failed for its own test files when its rounds had run out", "harness");
@@ -1939,8 +2054,8 @@ class TeamRun {
    * run without it, or whatever else the work broke would be put down to it. `stand` is how far the work was when
    * the desk was copied. The desk is left with the tests as the project has them now.
    */
-  private async testAt(desk: Desk, { waiting, begun }: Stand): Promise<AtDesk> {
-    const run = (): Promise<CommandResult> => desk.run(this.config.testCommand, this.config.testTimeoutMs);
+  private async testAt(desk: Desk, { waiting, begun }: Stand, timeoutMs = this.config.testTimeoutMs, options: RunCommandOptions = {}): Promise<AtDesk> {
+    const run = (): Promise<CommandResult> => desk.run(this.config.testCommand, timeoutMs, options);
     const putBack = (paths: readonly string[]): Promise<void> => desk.put({ files: paths.map((path) => ({ path, content: this.updated.get(path) ?? "" })) });
     if (waiting.length > 0) await putBack(waiting);
     let found: AtDesk = { result: await run(), asBefore: waiting, leftOut: [], unfinished: [] };
@@ -2011,7 +2126,7 @@ class TeamRun {
           const altered = this.startHeld ? await this.startAltered("last let through", change) : [];
           const looks = altered.length > 0 || (this.startHeld && touchesWhatStarts(this.config.testCommand, await this.filesOfIts(change)));
           const [desk, kept] = await Promise.allSettled([
-            Desk.open(this.workspace, { files: change.files, deletes: change.deletes }),
+            this.openDesk(change),
             // Where the tests will be run more than once, all of those runs are of the project at this moment, whatever lands meanwhile.
             looks ? Desk.open(this.workspace) : undefined,
             copied,
@@ -2032,11 +2147,18 @@ class TeamRun {
         // One that ran out of time is not run again: what hangs would most likely hang once more.
         const own = this.onlyShown && before === "passed" && !passes(result) && !result.timedOut && (await this.onlyItsOwnTests(opened.desk, change));
         const { altered, base } = opened;
-        const stood = this.startHeld && before === "passed" ? await this.testsItHad().catch(() => undefined) : undefined;
+        const stood = this.startHeld ? await this.testsItHad().catch(() => undefined) : undefined;
         // What lands meanwhile would be in some of those runs and not in others. At the end all of it is looked into once more.
         const isSame = (): boolean => base !== undefined || opened.landings === this.landings;
         const looked = this.startHeld && before === "passed" && passes(result) && isSame() ? await this.lookInto({ change, from: base?.workspace ?? this.workspace }, ran, stand, stood, altered) : undefined;
-        const { told, oldStart, still, needed, unrun } = looked !== undefined && isSame() ? looked : { told: altered };
+        const { told, oldStart, still, needed, unrun: neverRun } = looked !== undefined && isSame() ? looked : { told: altered };
+        // Its tests are held to the old code once nothing else sends it back, since that takes one more run. Where tests failed before it, they would fail there for that alone, but not where there were none.
+        const isClean =
+          before === "passed"
+            ? looked !== undefined && neverRun === undefined && !(still !== undefined && this.isLost(still)) && (oldStart === undefined || passes(oldStart) || needed === true)
+            : this.startHeld && passes(result) && isSame() && (await this.hadNone());
+        const { unrun = neverRun, oldCode } = isClean ? await this.onOldCode({ change, from: base?.workspace ?? this.workspace }, result) : {};
+        if (passes(result)) this.unlessStopped();
         const start = opened.start.filter(({ path }) => told.some((one) => one.path === path));
         found = {
           ...result,
@@ -2050,6 +2172,7 @@ class TeamRun {
           ...(oldStart === undefined ? {} : { oldStart, ...(needed === undefined ? {} : { startNeeded: needed }) }),
           ...(still === undefined ? {} : { still, ...(this.isLost(still) ? { lost: true as const } : {}) }),
           ...(unrun === undefined ? {} : { unrun }),
+          ...(oldCode === undefined ? {} : { oldCode }),
         };
       } catch {
         // Nobody can say what is on it by now.
@@ -2064,6 +2187,7 @@ class TeamRun {
     const { asBefore = [], leftOut = [], unfinished = [] } = found;
     return {
       ...(sentBack === undefined ? {} : { sentBack }),
+      ...((await this.hadNone()) ? { first: true as const } : {}),
       passed: passes(found),
       before: found.before,
       outputTail: found.outputTail,
@@ -2073,6 +2197,7 @@ class TeamRun {
       ...(found.startNeeded === undefined ? {} : { needed: found.startNeeded }),
       ...(found.still === undefined ? {} : { still: found.still, ...(found.lost === undefined ? {} : { lost: found.lost }) }),
       ...(found.unrun === undefined ? {} : { unrun: found.unrun }),
+      ...(found.oldCode === undefined ? {} : { oldCode: found.oldCode }),
       ...(this.updated.size > 0 ? { updated: { owed: mine(stand.due), asBefore, leftOut, unfinished, open: stand.open } } : {}),
     };
   }
@@ -2096,6 +2221,42 @@ class TeamRun {
     const rest = await desk.run(this.config.testCommand, this.config.testTimeoutMs);
     await desk.put({ files, deletes: removed });
     return passes(rest) && own;
+  }
+
+  /**
+   * How the tests that come with work end on the project as it was before it: see old-code.ts. For a change that is the
+   * project as it stands, and for all that has landed, with no change, the project before the run. `ran` is how the tests
+   * ended with the work. Nothing once tests of the project's own have been brought up to date in this run: those are held to
+   * the old code in a way of their own.
+   */
+  private async onOldCode({ change, from }: Tried, ran: CommandResult): Promise<{ unrun?: Unrun; oldCode?: OnOldCode }> {
+    if (this.updated.size > 0) return {};
+    try {
+      const written = writtenBy(change);
+      const since = (await this.touchedFiles(change, from)).sort((a, b) => (a.path < b.path ? -1 : 1));
+      const touched = written.size === 0 ? since : await Promise.all([...written].map(async ([path, now]): Promise<TouchedFile> => ({ path, was: await from.read(path), now })));
+      const timeoutMs = Math.min(this.config.testTimeoutMs, Math.max(OLD_CODE_MS, OLD_CODE_TIMES * ran.durationMs));
+      return await onOldCode({
+        touched,
+        ran,
+        isTest: (path) => this.isTest(path),
+        isNamed: namedBy(this.config.testCommand, await this.filesOfIts(change)),
+        // By all that differs from the project as it was before the run then. So what a job of one task was tried with is known at its end.
+        run: (put) => {
+          const back = new Map(put);
+          return this.asItWasBut(
+            since.flatMap(({ path, was: first, now }) => {
+              const is = back.has(path) ? (back.get(path) ?? null) : now;
+              return is === first ? [] : [[path, is] as const];
+            }),
+            from,
+            timeoutMs,
+          );
+        },
+      });
+    } catch {
+      return {};
+    }
   }
 
   /**
@@ -2131,6 +2292,13 @@ class TeamRun {
     return this.startFiles.some((path) => path.startsWith(folder) && (isTestPath(this.tests, path) || calledATest(path) || path.endsWith(".rs")));
   }
 
+  /** Whether it had none, as far as anybody can tell: a runner that counts them finds those that are in the code as well. */
+  private async hadNone(): Promise<boolean> {
+    if (this.hadTests()) return false;
+    const had = await this.testsItHad().catch(() => undefined);
+    return had === undefined || ranIn(had) === 0;
+  }
+
   /** What is altered of how the tests are started, for the log of a trial: each with whether it was so before the change, and not by an earlier version of it that landed. */
   private async whoseDoing(altered: readonly StartChange[], task: Task): Promise<AlteredStart[]> {
     if (altered.length === 0) return [];
@@ -2142,7 +2310,7 @@ class TeamRun {
 
   /** Every file the run has touched, `change` included, as it was before the run and as it is with that change. */
   private async touchedFiles(change: DeskChange, from: Workspace = this.workspace): Promise<TouchedFile[]> {
-    const written = new Map<string, string | null>([...change.files.map((file) => [file.path, file.content] as const), ...(change.deletes ?? []).map((path) => [path, null] as const)]);
+    const written = writtenBy(change);
     const suite = new Set((this.suite?.files ?? []).map((file) => file.path));
     const files: TouchedFile[] = [];
     for (const path of new Set([...written.keys(), ...this.beforeRun.keys(), ...this.updated.keys(), ...suite])) {
@@ -2190,14 +2358,25 @@ class TeamRun {
     return passes(all) || moved.size > 0 ? undefined : endedAs(result);
   }
 
-  /** The project's tests, run at a desk of their own with `put` on `change`. Whoever stops the run waits for no more of these. */
-  private async testsWith({ change, from }: Tried, put: Put, stand: Stand): Promise<AtDesk> {
-    this.options.signal?.throwIfAborted();
+  /** The project's tests on the project as it was before the run, but for these files. That stays what it was, and is asked the same more than once. */
+  private asItWasBut(put: Put, from: Workspace, timeoutMs?: number): Promise<CommandResult> {
+    const asked = JSON.stringify(put);
+    const known = this.asItWasWith.get(asked) ?? this.testsWith({ change: this.asItWas(), from }, put, NOTHING_WAITS, timeoutMs).then(({ result }) => result);
+    this.asItWasWith.set(asked, known);
+    // What could not be copied once may be the next time.
+    known.catch(() => this.asItWasWith.delete(asked));
+    return known;
+  }
+
+  /** The project's tests, run at a desk of their own with `put` on `change`. Whoever stops the run waits for none of these, not even for one that has begun. */
+  private async testsWith({ change, from }: Tried, put: Put, stand: Stand, timeoutMs?: number): Promise<AtDesk> {
+    const { signal } = this.options;
+    signal?.throwIfAborted();
     const desk = await this.still.copy(() => Desk.open(from, withThese(change, put)));
     try {
       // What an earlier run of them made of a test that is not to be there now would be run in its place.
       await desk.clearOutputsOf(put.flatMap(([path, content]) => (content === null ? [path] : [])));
-      return await this.testAt(desk, stand);
+      return await this.testAt(desk, stand, timeoutMs, signal === undefined ? {} : { signal });
     } finally {
       await desk.dispose();
     }
@@ -2231,18 +2410,14 @@ class TeamRun {
     const { change, from } = tried;
     const toStart = await this.filesOfIts(change);
     const isAtTheEnd = change.files.length + (change.deletes ?? []).length === 0;
-    const written = new Map<string, string | null>([...change.files.map((file) => [file.path, file.content] as const), ...(change.deletes ?? []).map((path) => [path, null] as const)]);
+    const written = writtenBy(change);
     const copies: Copies = {
       files: this.startFiles,
       isTest: (path) => this.isTest(path),
       read: async (path) => written.get(path) ?? (written.has(path) ? null : from.read(path)),
       run: async (on, put) => {
         if (on === "the work") return (await this.testsWith(tried, put, NOTHING_WAITS)).result;
-        // The project as it was stays what it was, and is asked the same more than once.
-        const asked = JSON.stringify(put);
-        const known = this.asItWasWith.get(asked) ?? this.testsWith({ change: this.asItWas(), from }, put, NOTHING_WAITS).then(({ result }) => result);
-        this.asItWasWith.set(asked, known);
-        return known;
+        return this.asItWasBut(put, from);
       },
     };
     return testsRun(copies, {
@@ -2286,6 +2461,17 @@ class TeamRun {
     const own = trial.onlyOwn !== undefined;
     const anew = onlyTheNewWay(trial);
     const bare = this.projectTests().length === 0;
+    if (bringsUnrun(trial) && trial.judged === undefined && trial.unrun.passes === true) {
+      return {
+        title: "What happened when the harness tried your change",
+        body:
+          `${trialSaid(trial, this.config.testCommand, bare)}\nSo nothing would notice if your change were taken out again. Find out why your tests do not: ` +
+          `one that is skipped here, or that never gets to what you changed, holds nothing of it. Then change them, or add one, so that a test fails without your change and passes with it. ` +
+          `Only where there is nothing in your change that a test could hold, ${LEAVE_IT}\n\n` +
+          `What the tests printed with your change, from the end:\n${printedBy(trial)}`,
+        untrusted: true,
+      };
+    }
     if (bringsUnrun(trial) && trial.judged === undefined) {
       const near = this.foldersOfTestsLike(trial.unrun.files[0] ?? "").slice(0, 3);
       return {
@@ -2322,15 +2508,58 @@ class TeamRun {
     if (!this.config.commands || !this.workspace.isolated) return undefined;
     return new CommandTools({
       timeoutMs: this.config.commandTimeoutMs,
+      remembers: () => this.remembers,
       desk: async () => {
         let desk = this.desks.get(task.id);
         if (desk === undefined) {
-          desk = await this.still.copy(() => Desk.open(this.workspace, soFar()));
+          desk = await this.still.copy(() => this.openDesk(soFar()));
           this.desks.set(task.id, desk);
         }
-        return desk.workspace;
+        return this.forCommands(desk, soFar());
       },
     });
+  }
+
+  /**
+   * The project as it stands, for a desk that is copied from it before anything else lands, with every file that `change`
+   * touches. Only to be asked for where nothing lands until that is made. Whoever has it lets go of it.
+   */
+  private async asItStands(change: DeskChange): Promise<AsItWas | undefined> {
+    if (!this.remembers) return undefined;
+    const paths = [...writtenBy(change).keys()];
+    const record = async (): Promise<AsItWas | undefined> => {
+      const last = this.stoodAs;
+      const was = AsItWas.of(this.workspace, paths, this.options.signal);
+      this.stoodAs = { landings: this.landings, was };
+      await (await last?.was)?.letGo();
+      return (await was)?.hold();
+    };
+    let was = this.stoodAs?.landings === this.landings ? (await this.stoodAs.was)?.hold() : await record();
+    // It may have been made for a change that did not touch a file which the project leaves out, and this one does.
+    if (was !== undefined && (await this.existingFiles(was.lacks(paths))).length > 0) {
+      await was.letGo();
+      was = await record();
+    }
+    // Where it cannot be had once, nobody is told of it any more.
+    if (was === undefined) this.remembers = false;
+    return was;
+  }
+
+  /** A desk with `change` on it for somebody who runs commands there: the project as it stands, and that beside it to compare with. Nothing may land until it is copied. */
+  private async openDesk(change: DeskChange): Promise<Desk> {
+    const [desk, as] = await Promise.allSettled([Desk.open(this.workspace, change), this.asItStands(change)]);
+    const was = as.status === "fulfilled" ? as.value : undefined;
+    if (desk.status === "fulfilled") desk.value.compareWith(was);
+    await was?.letGo();
+    if (desk.status === "rejected") throw desk.reason;
+    return desk.value;
+  }
+
+  /** A desk with `change` on it as an agent's commands find it. */
+  private async forCommands(desk: Desk, change: DeskChange): Promise<DeskAt> {
+    const remembers = await desk.remember([...writtenBy(change).keys()]);
+    const { workspace } = desk;
+    return { isolated: workspace.isolated, run: (command, timeoutMs) => workspace.run(command, timeoutMs, { env: BACK_AND_FORTH }), remembers, strayed: () => desk.strayed(change) };
   }
 
   /**
@@ -2345,16 +2574,17 @@ class TeamRun {
     const commands = new CommandTools({
       timeoutMs: this.config.commandTimeoutMs,
       reviews: true,
+      remembers: () => this.remembers,
       desk: async () => {
         // What is on the desk of a change that was not tried is whatever its author last ran something on.
         if (!used && !tried) await this.clearDesk(task.id);
         used = true;
         let desk = this.desks.get(task.id);
         if (desk === undefined) {
-          desk = await this.still.copy(() => Desk.open(this.workspace, { files: change.files, ...(change.deletes === undefined ? {} : { deletes: change.deletes }) }));
+          desk = await this.still.copy(() => this.openDesk(change));
           this.desks.set(task.id, desk);
         }
-        return desk.workspace;
+        return this.forCommands(desk, change);
       },
     });
     return {
@@ -2673,6 +2903,9 @@ class TeamRun {
     const wasThere = before;
     // What its developer has been asked about once: tests that were there before the run, and values no test has.
     const asked = new Set<string>();
+    let passed: (Passed & { base: ReadonlyMap<string, string> }) | undefined;
+    let settled = false;
+    let back: string | undefined;
 
     try {
       for (;;) {
@@ -2722,7 +2955,9 @@ class TeamRun {
         }
 
         const missing = task.files.filter((f) => !base.has(f));
-        const submitted = await this.agents.produce({
+        let instead = back ?? this.wentBack(passed, task);
+        back = undefined;
+        const submitted = instead !== undefined ? undefined : await this.agents.produce({
           role: "developer",
           agent,
           kind: "change_set",
@@ -2782,31 +3017,56 @@ class TeamRun {
             ];
           },
           ...this.kit("developer", this.tools, commands),
+        }).catch((error: unknown) => {
+          instead = whyNothingCame(passed, agent, error);
+          return undefined;
         });
-        const resolved = resolveChange(submitted, base);
-        if (!resolved.ok) throw new Error(`a change passed validation but could not be applied: ${resolved.problems.join("; ")}`);
-        for (const file of resolved.change.files) {
-          base.set(file.path, file.content);
-          pending.set(file.path, file.content);
-          removed.delete(file.path);
+        if (submitted !== undefined) {
+          this.countDraft(task);
+          this.backTo.delete(task.id);
+          const resolved = resolveChange(submitted, base);
+          if (!resolved.ok) throw new Error(`a change passed validation but could not be applied: ${resolved.problems.join("; ")}`);
+          for (const file of resolved.change.files) {
+            base.set(file.path, file.content);
+            pending.set(file.path, file.content);
+            removed.delete(file.path);
+          }
+          for (const path of resolved.change.deletes ?? []) {
+            base.delete(path);
+            pending.delete(path);
+            removed.add(path);
+          }
         }
-        for (const path of resolved.change.deletes ?? []) {
-          base.delete(path);
-          pending.delete(path);
-          removed.add(path);
-        }
-        const change: Change = { taskId: resolved.change.taskId, summary: resolved.change.summary, files: [...pending].map(([path, content]) => ({ path, content })) };
-        if (removed.size > 0) change.deletes = [...removed];
+        const latest: Change = { taskId: task.id, summary: submitted?.summary ?? "", files: [...pending].map(([path, content]) => ({ path, content })) };
+        if (removed.size > 0) latest.deletes = [...removed];
 
         // A reopened task is there to make failing tests pass, so for it a trial that still fails is its own
         // failure. For any other, only tests the change itself broke are, and not what waits for another task.
-        const trial = await this.tryChange(task, agent, change);
-        const failedIt = trial !== undefined && (onlyTheNewWay(trial) || (!trial.passed && (trial.updated?.unfinished ?? []).length === 0 && (trial.before === "passed" || reopenedFor.length > 0)));
+        const itsTrial = submitted === undefined ? undefined : await this.tryChange(task, agent, latest);
+        // Where they failed before it as well, as in a project that has none, a draft of its own that passed says that they need not.
+        const fails = (one: Trial): boolean => onlyTheNewWay(one) || (!one.passed && (one.updated?.unfinished ?? []).length === 0 && (one.before === "passed" || reopenedFor.length > 0 || passed?.trial.before === one.before));
         // A developer who has seen what the tests said and sends the same change again stands by it, as it is told
         // to where a failure is not its doing. Asked once more it would only say so again, so now its reviewer
         // judges. A run that is continued goes as its log says it went.
-        const standsBy = mayStandBy(fromTrial) && tried !== undefined && sameWork(tried, change);
-        if (trial !== undefined && failedIt && trialRound < this.config.limits.trialRounds && (!standsBy || trial.sentBack === true)) {
+        const standsBy = submitted !== undefined && mayStandBy(fromTrial) && tried !== undefined && sameWork(tried, latest);
+        if (passed !== undefined && itsTrial !== undefined && fails(itsTrial)) {
+          passed.later = { change: latest, trial: itsTrial };
+          // One who stands by what fails says that it is not its doing, and that is for its reviewer to judge.
+          if (!standsBy && itsTrial.sentBack !== true && trialRound >= this.config.limits.trialRounds) instead = failedSince(itsTrial);
+        }
+        const kept = instead !== undefined && (await this.goesOnWith(passed, task, agent, instead)) ? passed : undefined;
+        if (kept !== undefined) {
+          for (const map of [base, pending]) map.clear();
+          for (const [path, content] of kept.base) base.set(path, content);
+          for (const { path, content } of kept.change.files) pending.set(path, content);
+          removed.clear();
+          for (const path of kept.change.deletes ?? []) removed.add(path);
+          settled = true;
+        }
+        const trial = kept === undefined ? itsTrial : ((await this.tryChange(task, agent, kept.change)) ?? kept.trial);
+        const change = kept?.change ?? latest;
+        const failedIt = trial !== undefined && fails(trial);
+        if (trial !== undefined && failedIt && kept === undefined && trialRound < this.config.limits.trialRounds && (!standsBy || trial.sentBack === true)) {
           trialRound += 1;
           fromTrial = trial;
           tried = change;
@@ -2824,11 +3084,14 @@ class TeamRun {
           trialRound += 1;
           fromTrial = trial;
           tried = change;
+          passed = { draft: this.draftsOf.get(task.id) ?? 1, change, trial, base: new Map(base) };
           reworking = true;
           this.emit({ type: "rework.requested", taskId: task.id, source: "trial", round: trialRound, reasons: [whatFailed(trial)] });
           continue;
         }
         fromTrial = undefined;
+        // Once a later one passes as well, nobody goes back any more: what its reviewer finds wrong with that may have been wrong before.
+        if (!failedIt || kept !== undefined) passed = undefined;
 
         const landIt = async (): Promise<void> => {
           await this.land("developer", agent, "workspace.write", change.files, {
@@ -2846,7 +3109,7 @@ class TeamRun {
         const last = reviewRound >= this.config.limits.reviewRounds;
         const desk = this.toReview(task, change, trial !== undefined);
         const canTry = desk.ran === undefined || (failedIt && trial.onlyOwn === undefined) ? {} : { desk: { ran: desk.ran, pass: trial?.passed === true } };
-        const rule: ReviewRule = { shown: this.onlyShown, broken: failedIt, last, ...(tests === undefined ? {} : { tests }), ...canTry, oldStartFails: onlyTheNewWay(trial), ...(failsTheOldWay(trial) ? {} : { lost: onlyTheNewWay(trial) }), request: this.requestText() };
+        const rule: ReviewRule = { shown: this.onlyShown, broken: failedIt, last, settled, ...(tests === undefined ? {} : { tests }), ...canTry, oldStartFails: onlyTheNewWay(trial), ...(failsTheOldWay(trial) ? {} : { lost: onlyTheNewWay(trial) }), request: this.requestText() };
         const asking = this.agents.produce({
           ...reviewCall(this.spec(task), task, change, plan.tasks.filter((t) => t.id !== task.id), {
             inRepository: this.tools !== undefined,
@@ -2861,8 +3124,10 @@ class TeamRun {
               ? {}
               : {
                   trial: {
-                    said: `${trialSaid(trial, this.config.testCommand, this.projectTests().length === 0)}${failedIt && standsBy ? " Its developer was shown this and sent the same change again, which says that what fails is not this task's doing. Judge whether that is so." : saidOfUnrun(trial, standsBy)}`,
+                    said: `${trialSaid(trial, this.config.testCommand, this.projectTests().length === 0)}${failedIt && standsBy ? " Its developer was shown this and sent the same change again, which says that what fails is not this task's doing. Judge whether that is so." : saidOfUnrun(trial, standsBy, settled)}`,
                     ...(trial.passed && !onlyTheNewWay(trial) ? {} : { output: printedBy(trial) }),
+                    ...(trial.oldCode === undefined ? {} : { onOldCode: theEndOf(trial.oldCode.outputTail) }),
+                    ...(kept === undefined || instead === undefined ? {} : { later: cameAfter(instead, kept, isTest) }),
                     ...(trial.onlyOwn === undefined ? {} : { onlyOwn: trial.onlyOwn }),
                     ...(trial.start === undefined && trial.lost !== true ? {} : { startsAnew: (trial.start ?? []).every((one) => one.landed === true) && trial.lost !== true ? ("before it" as const) : ("by it" as const) }),
                   },
@@ -2878,6 +3143,10 @@ class TeamRun {
         if (lands) {
           await this.letThrough(trial, change);
           return await landIt();
+        }
+        if (last && passed !== undefined) {
+          back = "its reviewer turned down what came after it";
+          continue;
         }
         if (last) {
           throw new RunStopped("escalated", by === "review" ? `${task.id} was still not approved after ${reviewRound} rework round(s)` : `the tests still failed for the test files of ${task.id} after ${reviewRound} rework round(s)`, {
@@ -2900,14 +3169,39 @@ class TeamRun {
   }
 
   /**
-   * Whether a change goes back to its author for the tests it brings that are never run. It does once for each task, while
-   * there is a round left for what a trial found.
+   * Whether a change goes back to its author for the tests it brings that prove nothing. It does once for each task and each
+   * reason for that, while there is a round left for what a trial found.
    */
   private goesBackUnrun(trial: Trial | undefined, asked: Set<string>, round: number): trial is Trial & { unrun: Unrun } {
     if (!bringsUnrun(trial)) return false;
-    const isFirst = !asked.has("unrun");
-    asked.add("unrun");
+    const why = trial.unrun.passes === true ? "passes without it" : "unrun";
+    const isFirst = !asked.has(why);
+    asked.add(why);
     return isFirst && round < this.config.limits.trialRounds;
+  }
+
+  /** One more draft of a task. */
+  private countDraft(task: Task): void {
+    this.draftsOf.set(task.id, (this.draftsOf.get(task.id) ?? 0) + 1);
+  }
+
+  /** Why the log that is being followed goes on with a draft that passed now, with nothing more from its author. */
+  private wentBack(passed: Passed | undefined, task: Task): string | undefined {
+    return passed === undefined ? undefined : this.replay?.wentBack(task.id);
+  }
+
+  /**
+   * Go on with a draft that passed, since what came after it is no good. A run that is continued goes as its log says it
+   * went: one that an earlier version wrote may have had its reviewer read the later draft.
+   */
+  private async goesOnWith(passed: Passed | undefined, task: Task, agent: string, why: string): Promise<boolean> {
+    if (passed === undefined) return false;
+    if (this.replay?.answered("review", task.id) === true && this.replay.wentBack(task.id) === undefined) return false;
+    this.emit({ type: "draft.kept", taskId: task.id, agent, draft: passed.draft, why });
+    this.backTo.set(task.id, why);
+    // Whoever reads the run has it as one more draft.
+    this.countDraft(task);
+    return true;
   }
 
   /** Where the project keeps its own tests of the same kind as a file, those nearest to it first: in a folder of the same name, or not far from it. */
@@ -3674,7 +3968,7 @@ class TeamRun {
     // A test run the log already holds is not run again: what it found is what the run went on from.
     const found = this.replay?.command() ?? (await this.testsAsLanded());
     this.emit({ type: "command.ran", command: this.config.testCommand, ...found });
-    const { start = [], oldStart, still, lost, startNeeded, sinceTheRun, unrun, ...result } = found;
+    const { start = [], oldStart, still, lost, startNeeded, sinceTheRun, unrun, oldCode, ...result } = found;
     // The tests the project had are held to the way they were started, or to the one that a reviewer let through.
     const fails = oldStart !== undefined && !passes(oldStart) && startNeeded !== true;
     // What was let through has them started otherwise already, so what is told of before the run is what was tried for that.
@@ -3682,6 +3976,7 @@ class TeamRun {
     this.asBefore = before === undefined ? undefined : passes(before) ? "passed" : before === oldStart && startNeeded === true ? "needed" : "failed";
     this.stillAtEnd = still;
     this.unrunAtEnd = unrun;
+    this.heldAtEnd = oldCode;
     if (lost === true) this.lostAtEnd = true;
     this.testReport = fails
       ? { ...result, ...oldStart, passed: false, startedAsBefore: start }
@@ -3694,24 +3989,40 @@ class TeamRun {
    * them started another way and no count says that they are, they are run once more as they were started before.
    */
   private async testsAsLanded(): Promise<RecordedTestRun> {
-    const result = await this.workspace.run(this.config.testCommand, this.config.testTimeoutMs);
-    if (!this.startHeld) return result;
+    const landed: Tried = { change: { files: [] }, from: this.workspace };
+    // On a copy, as each change is tried. In the project itself a build would leave what it makes of the work, and whoever looks at the code as it was would have that run in its place from then on.
+    const atDesk = this.config.trial ? await this.testsWith(landed, [], NOTHING_WAITS).catch(() => undefined) : undefined;
+    this.unlessStopped();
+    const result = atDesk?.result ?? (await this.workspace.run(this.config.testCommand, this.config.testTimeoutMs));
+    const found = this.startHeld ? await this.lookIntoLanded(landed, result) : {};
+    this.unlessStopped();
+    return { ...result, ...found };
+  }
+
+  /** What was cut short by a stop would be missing in the log, and nobody would look for it again. So nothing of that is kept, and all of it is done once more when the run goes on. */
+  private unlessStopped(): void {
+    if (this.agents.stoppedFor !== undefined) throw this.agents.stoppedFor;
+  }
+
+  /** What is to be said of the tests on what has landed besides how they ended there, which was as `result` says. */
+  private async lookIntoLanded(landed: Tried, result: CommandResult): Promise<Omit<RecordedTestRun, keyof CommandResult>> {
     const altered = await this.startAltered("last let through");
     const told = (some: readonly StartChange[]): Pick<RecordedTestRun, "start"> => (some.length === 0 ? {} : { start: some.map(({ path, said }) => ({ path, said })) });
-    // The rest takes copies of the project, so it is not done on a run that makes none. And tests that failed before the run say nothing of the work.
-    if (!passes(result) || !this.config.trial || !(await this.stoodAtStart().passed.catch(() => false))) return { ...result, ...told(altered) };
-    const landed: Tried = { change: { files: [] }, from: this.workspace };
+    // The rest takes copies of the project, so it is not done on a run that makes none. And tests that failed before the run say nothing of the work, but for the first ones that a project has.
+    if (!passes(result) || !this.config.trial) return told(altered);
+    if (!(await this.stoodAtStart().passed.catch(() => false))) return { ...told(altered), ...((await this.hadNone()) ? await this.onOldCode(landed, result) : {}) };
     const stood = await this.testsItHad().catch(() => undefined);
-    const { told: start, oldStart, still, needed, unrun } = await this.lookInto(landed, { result, asBefore: [], leftOut: [], unfinished: [] }, NOTHING_WAITS, stood, altered);
+    const { told: start, oldStart, still, needed, unrun: neverRun } = await this.lookInto(landed, { result, asBefore: [], leftOut: [], unfinished: [] }, NOTHING_WAITS, stood, altered);
+    const { unrun = neverRun, oldCode } = neverRun === undefined ? await this.onOldCode(landed, result) : {};
     // What a reviewer let through is held against nothing here, and whoever has the work is told how it stands with it now.
     const since = this.startGiven.size > 0 ? await this.startAltered("the run") : [];
     const sinceTheRun = since.length === 0 ? undefined : await this.startedAsBefore(since, landed, NOTHING_WAITS, stood).catch(() => undefined);
     return {
-      ...result,
       ...told(start),
       ...(oldStart === undefined ? {} : { oldStart, ...(needed === undefined ? {} : { startNeeded: needed }) }),
       ...(still === undefined ? {} : { still, ...(this.isLost(still) ? { lost: true as const } : {}) }),
       ...(unrun === undefined ? {} : { unrun }),
+      ...(oldCode === undefined ? {} : { oldCode }),
       ...(sinceTheRun === undefined ? {} : { sinceTheRun }),
     };
   }
@@ -3857,6 +4168,11 @@ class TeamRun {
           ]
         : this.suite.covers.map((c) => `- ${c.criterion}: ${c.test}`)),
       ...(this.unrunAtEnd === undefined ? [] : [`- ${unrunTold(this.unrunAtEnd)}`]),
+      ...(this.heldAtEnd === undefined ? [] : [`- ${heldSaid(this.heldAtEnd)} The harness ran them on the project as it was before.`]),
+      // What came after it may be what shows that the work is wrong, and its reviewer may not have seen that.
+      ...[...this.backTo]
+        .filter(([id]) => this.approved.has(id))
+        .map(([id, why]) => `- The harness went back to an earlier draft${id === ONE_AGENT_TASK ? "" : ` of ${id}`}, which had passed: ${why}.${this.lacks("reviewer") ? "" : " Its reviewer was shown that."}`),
     ];
     // Passing tests say less where they are started another way by now: some of them may not be run any more.
     if (start !== undefined) lines.push("", `## ${TESTS_STARTED}`, `${startedSaid(start, "the project's")} Check that no test you count on is left out.`, ...this.startLines(start));

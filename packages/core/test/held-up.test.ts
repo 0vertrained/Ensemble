@@ -363,6 +363,17 @@ describe("what a reviewer may hold a change up for", () => {
     expect(ends(loose.result.events)).toMatchObject({ remarks: 1 });
   });
 
+  it("is not asked about what the tests do not hold where it approves with no round left, and the owner reads that as it is", async () => {
+    // As a real reviewer had it: asked whether it meant that, it made it minor, and nobody was told.
+    const cover = { severity: "major", file: "test/discount.test.js", comment: "No test has two codes.", about: "tests", shows: "two codes could both count with every test still passing" };
+    const { result, provider } = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [{ verdict: "approve", findings: [cover] }] }, undefined, { limits: { reviewRounds: 0 } });
+    expect(result.reason).toBeUndefined();
+    expect(asked(result.events)).toEqual([]);
+    expect(prompts(provider, "reviewer")).toHaveLength(1);
+    expect(ends(result.events)).toMatchObject({ remarks: 1 });
+    expect(result.pullRequest?.body).toContain("No test has two codes.");
+  });
+
   it("is asked once where it says itself that it has not found it out, and is believed when it says it again", async () => {
     const signature = { ...letters, comment: "Anybody can make a code.", shows: "a code that nobody signed is taken: its signature is not verified. It should be refused" };
     const { result } = await runOnly({ "change_set:T-0": [ONE_CHANGE, anyLetters], "review:T-0": [no(signature), no(signature), approve] });

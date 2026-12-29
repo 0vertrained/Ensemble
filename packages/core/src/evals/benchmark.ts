@@ -199,7 +199,7 @@ export interface BenchmarkTaskResult {
   remarks?: number;
   /** What the work altered of how the project's tests are started, and how they end started as before. Absent where nothing was. */
   start?: StartedNow;
-  /** Tests that the work brought and that are never run. */
+  /** Tests that the work brought and that prove nothing. */
   unrun?: Unrun;
 }
 

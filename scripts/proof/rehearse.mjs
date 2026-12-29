@@ -14,7 +14,7 @@ import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { answersAtOnce, cutsTheTests, givesItAway, guesses, losesItsTest, putRight, rewords, saysNothing, startStandIn, takesItBack, wrongTest } from "./stand-in-model.mjs";
+import { answersAtOnce, cutsTheTests, givesItAway, guesses, losesItsTest, putRight, rewords, saysNothing, startStandIn, takesItBack, testsNothing, wrongTest } from "./stand-in-model.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let failed = false;
@@ -248,7 +248,7 @@ check(
 // and the team what it gives away. Without, the command asks before it writes to the folder it works in, so the team
 // plans first: there is nobody here to answer, and the run ends at its plan with nothing written.
 const about = ["--title", "Add an about command", "--body", "`about` prints one line that names the app."];
-const [oneDid, gaveAway, unasked, doubted, cut, tookBack, lost] = await Promise.all([
+const [oneDid, gaveAway, unasked, doubted, cut, tookBack, lost, hollow] = await Promise.all([
   onSample({}, [...about, "--yes"]),
   onSample({ one: givesItAway, prd: answersAtOnce }, [...about, "--yes"]),
   onSample({ prd: answersAtOnce }, about),
@@ -256,6 +256,7 @@ const [oneDid, gaveAway, unasked, doubted, cut, tookBack, lost] = await Promise.
   onSample(cutsTheTests, [...about, "--yes"]),
   onSample(takesItBack, [...about, "--yes"]),
   onSample(losesItsTest, [...about, "--yes"]),
+  onSample(testsNothing, [...about, "--yes"]),
 ]);
 check(
   "a small job is done by one agent and read by a reviewer, from the command to the files, with no plan to approve",
@@ -343,9 +344,27 @@ check(
     !oneDid.said.includes("never run by the test command"),
   `${lost.asked.join(" ")}\n${lost.said.slice(-2500)}`,
 );
+// It reads well, and it is run. What it says is found out by running it without the change.
+check(
+  "a test of its own that passes without its change sends that back, and one that does not is told of as it should be",
+  hollow.code === 0 &&
+    hollow.of("trial.ran").map((trial) => `${trial.exitCode} ${trial.unrun?.passes} ${trial.oldCode?.exitCode}`).join() === "0 true undefined,0 undefined 1" &&
+    hollow.of("rework.requested").map((sent) => `${sent.source}: ${sent.reasons[0]}`).join() === "trial: the tests that this work brings in test/about.test.js pass without it as well" &&
+    hollow.said.includes("- At least one of the tests that this work brings in test/about.test.js fails without it, as it should be. The harness ran them on the project as it was before.") &&
+    !hollow.said.includes("They hold nothing that is new."),
+  `${hollow.asked.join(" ")}\n${hollow.said.slice(-2500)}`,
+);
 // Where commands are not shut in, no agent is given any, and a reviewer has only the files to go by.
 if (tookBack.of("trial.ran")[0]?.sandbox === "none") console.log("     (no sandbox on this machine, so a reviewer cannot run anything here, and that is not rehearsed)");
 else {
+  check(
+    "a reviewer that puts the change aside with git sees what the code did before it, and lets it through",
+    hollow.asked.filter((kind) => kind === "review").length === 2 &&
+      hollow.of("tool.used").some((used) => used.role === "reviewer" && used.tool === "run" && used.target.startsWith("git stash") && used.ok) &&
+      hollow.of("gate.evaluated").filter((gate) => gate.gate === "review").every((gate) => gate.passed) &&
+      hollow.of("run.finished")[0]?.remarks === undefined,
+    `${hollow.asked.join(" ")}\n${hollow.said.slice(-2500)}`,
+  );
   check(
     "a reviewer that says what is not so is asked to try it, does so on a copy of the project, and takes it back",
     tookBack.code === 0 &&

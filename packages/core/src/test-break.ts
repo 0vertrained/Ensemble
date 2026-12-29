@@ -68,8 +68,11 @@ export function ignoring(content: string, these: ReadonlySet<string>): string {
   return lines.flatMap((line, n) => (others.has(n) ? [`${indentOf(line)}#[ignore]${line.endsWith("\r") ? "\r" : ""}`, line] : [line])).join("\n");
 }
 
-/** `content` with the first of its tests that is run made to fail, or with one beside it that does. Undefined where nobody can say how, as in a language that is not known here. */
-export function madeToFail(path: string, content: string): string | undefined {
+/**
+ * `content` with the first of its tests that is run made to fail, or with one beside it that does. `among` are the names of
+ * those it may be. Undefined where nobody can say how, as in a language that is not known here.
+ */
+export function madeToFail(path: string, content: string, among?: ReadonlySet<string>): string | undefined {
   const way = WAYS.find(({ file }) => file.test(path));
   if (way === undefined) return undefined;
   const lines = content.split("\n");
@@ -80,6 +83,7 @@ export function madeToFail(path: string, content: string): string | undefined {
   const cr = content.includes("\r\n") ? "\r" : "";
   const why = `${quote}${WHY}${quote}`;
   for (const { name, line } of testsOn(content)) {
+    if (among?.has(name) === false) continue;
     const own = lines[line] as string;
     const call = JS.test(path) ? CALL.exec(own) : null;
     if (call !== null) {

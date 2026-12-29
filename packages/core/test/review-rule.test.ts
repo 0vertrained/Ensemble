@@ -108,6 +108,26 @@ describe("what a reviewer is asked before its review is taken", () => {
     }
   });
 
+  it("is nothing, when it approves with no round left, of what the change's tests do not hold: that sends nothing back, and is a remark for the owner as it is", () => {
+    const last: ReviewRule = { shown: true, last: true, tests };
+    const { shows: _, ...bare } = cover;
+    for (const one of [cover, bare]) expect(asks(yes(one), last)).toEqual([]);
+    // Of the code, of a test that was there, and in any round before the last it is asked about as ever.
+    expect(asks(yes(cover, code), last)).toEqual([expect.stringContaining("You approve this change with a finding above minor")]);
+    expect(asks(yes(old), last)).toEqual([expect.stringContaining("You approve this change with a finding above minor")]);
+    // One that is filed under a test and does not say what it is about may be of what the code does, as that test shows it.
+    const { about: __, ...filed } = { ...cover, comment: "The test shows that an empty name is let through.", shows: "f('') gives 'ok'" };
+    expect(asks(yes(filed), last)).toEqual([expect.stringContaining("You approve this change with a finding above minor")]);
+    // Once its author has tried to have its tests hold more, the same goes for every round.
+    const settled: ReviewRule = { shown: true, settled: true, tests };
+    expect([asks(yes(cover), settled), held(no(cover, code), settled)]).toEqual([[], ["code"]]);
+    expect(asks(yes(filed), settled)).toEqual([expect.stringContaining("You approve this change with a finding above minor")]);
+    expect(asks(yes(cover), { ...last, last: false })).toEqual([expect.stringContaining("You approve this change with a finding above minor")]);
+    // What a change that breaks tests is approved with holds it up, and so does code that comes with no test at all.
+    expect(asks(yes(cover), { ...last, broken: true })).toEqual([expect.stringContaining("You approve this change with a finding above minor")]);
+    expect(asks(yes(bare), { ...last, tests: none })).toEqual([expect.stringContaining("You approve this change with a finding above minor")]);
+  });
+
   it("is, when no round is left, whether what it has is only about tests", () => {
     const last: ReviewRule = { ...rule, last: true };
     const altered: ReviewRule = { ...last, tests: { ...tests, altered: ["test/old.test.js"] } };

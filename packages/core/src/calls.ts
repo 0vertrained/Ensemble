@@ -88,10 +88,11 @@ interface UnderReview {
   /** The reviewer's own blocking findings from earlier rounds on this task, oldest first. */
   earlierFindings?: readonly (readonly string[])[];
   /**
-   * What the harness found when it tried the change before this review: in a sentence, and what the tests
-   * printed when they did not pass.
+   * What the harness found when it tried the change before this review: in a sentence, what the tests printed when
+   * they did not pass, what its own printed on the code as it was, where they have to fail, and where the harness went
+   * back to it, why, and what failed in what came after it.
    */
-  trial?: { said: string; output?: string; onlyOwn?: readonly string[]; startsAnew?: "by it" | "before it" };
+  trial?: { said: string; output?: string; onlyOwn?: readonly string[]; startsAnew?: "by it" | "before it"; onOldCode?: string; later?: { why: string; failed?: string } };
   /** The reviewer has a desk with the change on it, and can run commands there. */
   desk?: boolean;
   /** The project's own instructions for agents, when it has them: the reviewer holds the change to them. */
@@ -127,7 +128,12 @@ function underReview(change: Pick<Change, "files" | "deletes">, options: UnderRe
     // A fact the harness found by running the tests, and not anyone's account of the change.
     context.push({
       title: "What the harness found when it tried the change",
-      body: trial.output === undefined ? trial.said : `${trial.said}\n\nWhat the tests printed, from the end:\n${trial.output}`,
+      body: [
+        trial.said,
+        ...(trial.output === undefined ? [] : [`What the tests printed, from the end:\n${trial.output}`]),
+        ...(trial.onOldCode === undefined ? [] : [`What the tests printed on the code as it was before the change, from the end:\n${trial.onOldCode}`]),
+        ...(trial.later === undefined ? [] : [`The harness went back to this draft: ${trial.later.why}.`, ...(trial.later.failed === undefined ? [] : [trial.later.failed])]),
+      ].join("\n\n"),
       untrusted: true,
     });
   }
@@ -159,6 +165,11 @@ const OWN_TESTS_FAIL =
   ` Here they fail only for what the change does in its own test files, and it cannot land while they do. Find out which is wrong, ` +
   `the test or the code, and say what to change: read what the tests use of the project, and how the tests beside ` +
   `them do the same.`;
+
+/** What a reviewer is asked for where the harness went back to the draft it reads, and a test failed with what came after it. */
+const FAILED_LATER =
+  ` The harness went back to this draft from a later one that failed its trial, and what failed then is shown. Find out whether ` +
+  `that is because the code is wrong, in this draft as well. If so, that is a finding about \`code\`, and what failed shows it.`;
 
 /** What a reviewer is told where the project's tests are started another way than before, which can leave some of them out. */
 const startsAnew = (trial: UnderReview["trial"], calls: string): string =>
@@ -274,6 +285,7 @@ export function reviewCall(
           `the change turned from passing to failing are a defect of the change, unless they test what this task ` +
           `is meant to change or something another task owns.` +
           (options.trial.onlyOwn === undefined ? "" : OWN_TESTS_FAIL) +
+          (options.trial.later?.failed === undefined ? "" : FAILED_LATER) +
           startsAnew(options.trial, "an acceptance criterion calls")
         : "") +
       (options.tests === undefined
@@ -342,6 +354,7 @@ export function oneAgentReviewCall(
         ? ` The harness has run the project's tests with this change applied, and what it found is shown. Tests ` +
           `the change turned from passing to failing are a defect of the change.` +
           (options.trial.onlyOwn === undefined ? "" : OWN_TESTS_FAIL) +
+          (options.trial.later?.failed === undefined ? "" : FAILED_LATER) +
           startsAnew(options.trial, "the request calls")
         : "") +
       (tests.brought.length === 0

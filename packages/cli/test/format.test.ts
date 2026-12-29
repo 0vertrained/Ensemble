@@ -56,6 +56,15 @@ describe("tests the project had, on the command line", () => {
     expect(line(event({ type: "run.finished", status: "succeeded", unrun }))).toBe(`DONE   succeeded. ${said}`);
   });
 
+  it("says whether tests that the work brings pass without it", () => {
+    const files = ["spec/a.test.js"];
+    const [ran, held] = [{ type: "command.ran", command: "npm test", exitCode: 0, timedOut: false, durationMs: 90, outputTail: "" }, { files, exitCode: 1, outputTail: "not ok" }];
+    expect(line(event({ ...ran, unrun: { files, passes: true } }))).toBe("  RAN `npm test` -> exit 0 in 90 ms. The tests that this work brings in spec/a.test.js pass without it as well");
+    expect(line(event({ ...ran, oldCode: held }))).toBe("  RAN `npm test` -> exit 0 in 90 ms. At least one of the tests that this work brings in spec/a.test.js fails without it, as it should be");
+    expect(line(event({ type: "draft.kept", taskId: "T-2", agent: "developer-1", draft: 1, why: "the tests fail with what came after it" }))).toBe("  KEPT   T-2 goes on as draft 1 had it, which had passed: the tests fail with what came after it");
+    expect(line(event({ ...ran, type: "trial.ran", taskId: "T-2", agent: "developer-1", round: 1, before: "passed", oldCode: held }))).toContain("(passed before the change. At least one of the tests that this work brings in spec/a.test.js fails without it, as it should be)");
+  });
+
   it("says how many of the tests the project had are run, where that is not all, or one that fails does not count", () => {
     const [fewer, unfelt, all] = [{ had: 12, runs: 10 }, { had: 12, runs: 12, unfelt: "test/a.test.js" }, { had: 12, runs: 12 }];
     const ran = { exitCode: 0, timedOut: false, durationMs: 90, outputTail: "" };

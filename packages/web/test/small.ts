@@ -68,5 +68,18 @@ export const startedAnewEvents = (): Promise<RunEvent[]> => {
   const cut = { ...ONE, edits: [{ path: "package.json", find: "node --test", replace: "node --test test/slug.test.mjs" }] };
   return events({ "change_set:T-0": [cut, { ...ONE, summary: "Titles are lowercased now, as was asked for.", files: ONE.files.slice(0, 1) }], "review:T-0": [approve] }, { team: "sized", trial: true, testCommand: "npm test" }, had);
 };
+/**
+ * A job whose one agent wrote a test that holds nothing, and broke a test that was there twice in trying to do better. The
+ * harness went back to its first draft, which had passed, and that landed.
+ */
+export const keptEvents = (): Promise<RunEvent[]> => {
+  const had = [
+    { path: "src/slug.mjs", content: "export const slugify = (text) => text;\n" },
+    { path: "test/old.test.mjs", content: 'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { slugify } from "../src/slug.mjs";\n\ntest("leaves a word as it is", () => {\n  assert.equal(slugify("hello"), "hello");\n});\n' },
+  ];
+  const hollow = { ...ONE, files: [...ONE.files.slice(0, 1), { path: "test/slug.test.mjs", content: 'import { test } from "node:test";\n\ntest("lowercases and joins with dashes", () => {});\n' }] };
+  const breaks = (word: string): ScriptedReply => ({ taskId: "T-0", summary: `Every slug is ${word}.`, files: [{ path: "src/slug.mjs", content: `export const slugify = () => "${word}";\n` }] });
+  return events({ "change_set:T-0": [hollow, breaks("one"), breaks("two")], "review:T-0": [approve] }, { team: "sized", trial: true, limits: { trialRounds: 2 } }, had);
+};
 /** A job whose one agent sent a change that its reviewer turned down for as many rounds as there are, so that it went to the team. */
 export const handedOverEvents = (): Promise<RunEvent[]> => events({ ...TEAM, "change_set:T-0": [ONE, SAID], "review:T-0": [ASKS] }, { team: "sized", limits: { reviewRounds: 1 } });

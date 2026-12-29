@@ -5,7 +5,7 @@
  * makes replay work: the page at any moment of a run is this function
  * applied to the events before that moment.
  */
-import type { AlteredStart, EndCause, RoleId, RunEvent, StartedBefore, StartedNow, StillRun, Unrun } from "@ensemble/core";
+import type { AlteredStart, EndCause, OnOldCode, RoleId, RunEvent, StartedBefore, StartedNow, StillRun, Unrun } from "@ensemble/core";
 import { isWorse, stillInShort, unrunSaid } from "@ensemble/core/test-count";
 
 export type Ink = "po" | "ar" | "de" | "tl" | "d1" | "d2" | "rv" | "qa" | "se" | "re";
@@ -84,8 +84,10 @@ export interface DraftTrial {
   unfinished?: string[];
   /** Set where the draft has the project's tests started another way than before the run. */
   start?: StartedAnew;
-  /** Tests that the draft brings and that the test command does not run. */
+  /** Tests that the draft brings and that prove nothing: they are never run, or pass without it as well. */
   unrun?: Unrun;
+  /** Tests that it brings, where some of them fail without it, as it should be. */
+  held?: Pick<OnOldCode, "files">;
 }
 
 export interface Draft {
@@ -108,6 +110,8 @@ export interface Draft {
   /** Set once the harness has tried the draft. */
   trial?: DraftTrial;
   findings: Finding[];
+  /** Set on one that is an earlier draft once more, which had passed: which of them, and why the harness went back to it. */
+  again?: { draft: number; why: string };
 }
 
 export interface TaskView {
@@ -187,8 +191,10 @@ export interface TestRun {
   isolated?: boolean;
   /** Set where the work has the project's tests started another way than before the run. */
   start?: StartedAnew;
-  /** Tests that the work brought and that were not run. */
+  /** Tests that the work brought and that prove nothing. */
   unrun?: Unrun;
+  /** Tests that it brought, where some of them fail without it. */
+  held?: Pick<OnOldCode, "files">;
 }
 
 export interface SentBack {
@@ -336,7 +342,7 @@ export interface RunDocument {
   remarks?: number;
   /** What finished work alters of how the project's tests are started, and how those it had end once they are started as before. */
   start?: StartedNow;
-  /** Tests that finished work brings and that are never run. */
+  /** Tests that finished work brings and that prove nothing. */
   unrun?: Unrun;
   security?: { verdict: "pass" | "block"; findings: Finding[] };
   release?: { title: string; summary: string; changes: string[]; risks: string[] };
@@ -637,6 +643,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
           ...(event.onlyOwn === undefined || event.onlyOwn.length === 0 ? {} : { onlyOwn: event.onlyOwn }),
           ...startedAnew(event),
           ...(event.unrun === undefined ? {} : { unrun: event.unrun }),
+          ...(event.oldCode === undefined ? {} : { held: { files: event.oldCode.files } }),
         };
         if (t.state === "in_trial") t.state = "in_review";
         break;
@@ -674,6 +681,17 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
           }
         }
         t.state = "reworking";
+        break;
+      }
+      case "draft.kept": {
+        const t = task(event.taskId);
+        const from = t?.drafts[event.draft - 1];
+        if (t === undefined || from === undefined) break;
+        const { summary, edits, files, deletes, trial } = from;
+        const last = t.drafts.at(-1);
+        if (last !== undefined && last.verdict === undefined) Object.assign(last, { verdict: "sent_back", sentBackBy: "harness" });
+        t.drafts.push({ n: t.drafts.length + 1, seq: event.seq, summary, edits, files, deletes, findings: [], ...(trial === undefined ? {} : { trial }), again: { draft: from.n, why: event.why } });
+        t.state = "in_review";
         break;
       }
       case "files.written": {
@@ -715,6 +733,7 @@ export function buildDocument(events: readonly RunEvent[]): RunDocument {
           ...(event.sandbox === undefined ? {} : { isolated: event.sandbox !== "none" }),
           ...startedAnew(event),
           ...(event.unrun === undefined ? {} : { unrun: event.unrun }),
+          ...(event.oldCode === undefined ? {} : { held: { files: event.oldCode.files } }),
         });
         break;
       case "wiki.consulted":
@@ -853,6 +872,8 @@ export const changesNothing = ({ edits, files = [], deletes }: Pick<Draft, "edit
  * something left to say of it. Which of its findings a remark on the later one repeats is for whoever reads both.
  */
 export function outcomeOf(draft: Pick<Draft, "n" | "sentBackBy" | "trial">, drafts: readonly (Draft | UpdateDraft)[]): string | undefined {
+  const taken = drafts.find((one): one is Draft => one.n > draft.n && "again" in one && one.again !== undefined && one.again.draft < draft.n);
+  if (taken?.again !== undefined) return `Dropped for draft ${taken.again.draft}, which had passed`;
   const later = drafts.filter((one) => one.n > draft.n);
   const at = later.findIndex((one) => one.verdict === "approved");
   const landed = later[at];
@@ -860,7 +881,8 @@ export function outcomeOf(draft: Pick<Draft, "n" | "sentBackBy" | "trial">, draf
   if (later.slice(0, at + 1).every(changesNothing)) return "Let through as it was";
   const { remarks = 0, trial } = "summary" in landed ? landed : {};
   if (draft.sentBackBy === "reviewer" && remarks > 0) return `Let through later, with ${remarks === 1 ? "a remark" : `${remarks} remarks`}`;
-  return draft.sentBackBy === "harness" && draft.trial?.unrun !== undefined && trial?.unrun !== undefined ? "Let through later all the same" : "Put right by a later draft";
+  const [had, has] = [draft.trial?.unrun, trial?.unrun];
+  return draft.sentBackBy === "harness" && had !== undefined && has !== undefined && had.passes === has.passes ? "Let through later all the same" : "Put right by a later draft";
 }
 
 /** One line on where the run stands, for the header and for screen readers. */

@@ -183,6 +183,32 @@ export const takesItBack = {
 };
 
 /**
+ * One agent whose code is right and whose test holds nothing of it: it only asks whether there is a program. Told that the
+ * test passes without the change as well, it has the test read the line. Its reviewer goes about it as a real one did: it
+ * puts the change aside with git, with whatever git says thrown away, runs the command, brings the change back and runs it
+ * again. Where both print the same it takes that for the old code doing what the new one does, and holds the work up.
+ */
+const ABOUT_LINE = "node --input-type=module -e \"import { run } from './src/cli.js'; console.log(run(['about']).split('\\n')[0])\"";
+export const testsNothing = {
+  one: (prompt) => {
+    if (prompt.includes("pass without it as well")) return json({ taskId: "T-0", summary: "`about` prints one line that names the app, and its test reads that line.", files: JSON.parse(SEATS.test_suite()).files });
+    const reply = JSON.parse(one(prompt));
+    const content = ['import assert from "node:assert/strict";', 'import { test } from "node:test";', 'import { run } from "../src/cli.js";', "", 'test("about prints one line", () => {', '  assert.equal(typeof run, "function");', "});", ""].join("\n");
+    return json({ ...reply, ...(reply.files === undefined ? {} : { files: reply.files.map((file) => ({ ...file, content })) }) });
+  },
+  review: (prompt) => {
+    if (!prompt.includes('"tool": "run"')) return json({ verdict: "approve", findings: [] });
+    const [, before, after] = /BEFORE\n([\s\S]*?)\nAFTER\n(.*)\n/.exec(prompt) ?? [];
+    if (before === undefined) return json({ use_tools: [{ tool: "run", command: `git stash >/dev/null 2>&1; echo BEFORE; ${ABOUT_LINE}; git stash pop >/dev/null 2>&1; echo AFTER; ${ABOUT_LINE}` }] });
+    return json(
+      before !== after && after === "TaskList keeps a list of tasks."
+        ? { verdict: "approve", findings: [] }
+        : { verdict: "request_changes", findings: [{ severity: "major", file: "test/about.test.js", about: "tests", comment: "The new test passes on the original code.", shows: `with the change put aside the command prints the same: ${before}` }] },
+    );
+  },
+};
+
+/**
  * One agent that asks for a tool the way it would elsewhere, in tags, and then leaves behind nothing but a placeholder for
  * one, as a real model did one time in fifteen. Its test is in a folder where the project keeps none and that the test
  * command does not look in. Asked for a test, and told that this one is never run, it leaves it there and says why.

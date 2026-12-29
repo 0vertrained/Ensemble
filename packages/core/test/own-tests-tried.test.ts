@@ -190,7 +190,7 @@ describe("a test that two tasks have to make pass", () => {
       ["T-2", "passes", "passed before"],
     ]);
     expect(ofType(events, "rework.requested")).toEqual([]);
-    expect(asked(provider, "review", "T-1").prompt).toContain("The tests pass with it, as they did before it. test/cart.test.js was left out of this run, because it cannot pass before another task has done its part.");
+    expect(asked(provider, "review", "T-1").prompt).toContain("The tests pass with it. Those the project had passed before it as well. test/cart.test.js was left out of this run, because it cannot pass before another task has done its part.");
     expect(asked(provider, "review", "T-2").prompt).toContain("test/cart.test.js was brought up to date for this work, and passes with this change.");
   });
 

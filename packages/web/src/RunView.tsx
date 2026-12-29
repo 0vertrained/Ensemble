@@ -28,7 +28,7 @@ import {
   type RunSummary,
   type SaidOnDraft,
 } from "./data.js";
-import { oldWaySaid, startedSaid, stillSaid, unrunSaid, unrunTold } from "@ensemble/core/test-count";
+import { heldSaid, oldWaySaid, startedSaid, stillSaid, unrunSaid, unrunTold } from "@ensemble/core/test-count";
 import { stopChoices } from "./model/stopped.js";
 import { AskFirst, Key, Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
 import {
@@ -327,9 +327,14 @@ function FileBody({ path, content }: { path: string; content: string }) {
   );
 }
 
-function DraftBody({ draft }: { draft: Pick<Draft, "edits" | "files" | "deletes"> }) {
+function DraftBody({ draft }: { draft: Pick<Draft, "edits" | "files" | "deletes" | "again"> }) {
   return (
     <>
+      {draft.again !== undefined && (
+        <p className="pnl-by">
+          The harness went back to draft {draft.again.draft}, which had passed: {draft.again.why}.
+        </p>
+      )}
       {draft.edits.map((edit, i) => (
         <figure className="file" key={`e${i}`}>
           <figcaption>
@@ -439,6 +444,7 @@ function Trial({ trial, n }: { trial: DraftTrial; n: number }) {
         {trial.unfinished !== undefined && `. Part of what ${trial.unfinished.join(", ")} ${trial.unfinished.length === 1 ? "expects" : "expect"} now is for another task to do, so this is held against nobody yet`}
         {trial.start !== undefined && <Anew start={trial.start} />}
         {trial.unrun !== undefined && `${trial.start === undefined ? "." : ""} ${unrunSaid(trial.unrun)}`}
+        {trial.held !== undefined && `${trial.start === undefined ? "." : ""} ${heldSaid(trial.held)}`}
       </span>
       {!trial.passed && (
         <details className="more">
@@ -819,6 +825,7 @@ function Seal({ run, n }: { run: TestRun; n: number }) {
         {run.isolated === undefined ? "" : run.isolated ? ", shut in a sandbox with no network" : ", not isolated from this machine"}
         {run.start !== undefined && <Anew start={run.start} />}
         {run.unrun !== undefined && `${run.start === undefined ? "." : ""} ${unrunSaid(run.unrun)}`}
+        {run.held !== undefined && `${run.start === undefined ? "." : ""} ${heldSaid(run.held)}`}
       </span>
       {held && (
         <details className="more">
@@ -2539,7 +2546,7 @@ export function RunView({ id }: { id: string }) {
               </p>
             )}
             {doc.status === "succeeded" && doc.unrun !== undefined && (
-              // Every test that ran passed, and these were not among them.
+              // Every test that ran passed, and these say nothing of the work.
               <p className="notice">
                 <span>{unrunTold(doc.unrun)}</span>
               </p>

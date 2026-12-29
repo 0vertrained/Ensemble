@@ -90,9 +90,9 @@ describe("a test the design says is out of date", () => {
     expect(asked(provider, "change_set", "T-2").prompt).toContain("By the plan, your change is what has to make test/cart.test.js pass.\n");
     // And each reviewer of code is told which version the harness tried it with.
     expect(asked(provider, "review", "T-1").prompt).toContain(
-      "The tests pass with it, as they did before it. test/cart.test.js was brought up to date for this work, and for this it was put back as before, because what it expects now is not all done yet.",
+      "The tests pass with it. Those the project had passed before it as well. test/cart.test.js was brought up to date for this work, and for this it was put back as before, because what it expects now is not all done yet.",
     );
-    expect(asked(provider, "review", "T-2").prompt).toContain("The tests pass with it, as they did before it. test/cart.test.js was brought up to date for this work, and passes with this change.");
+    expect(asked(provider, "review", "T-2").prompt).toContain("The tests pass with it. Those the project had passed before it as well. test/cart.test.js was brought up to date for this work, and passes with this change.");
     expect(asked(provider, "release_note").prompt).toContain('Where there is a section "Existing tests that were changed", say in the summary that tests the project had were changed for this work, and why.');
     expect(asked(provider, "security_review").prompt).toContain('+  assert.equal(total(ITEMS), "6.00");');
   });

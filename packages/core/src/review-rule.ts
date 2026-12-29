@@ -4,7 +4,8 @@
  * above minor has to show something, and work is not given up for what its own tests might hold besides. What is left
  * then is told to the owner, who can judge it.
  */
-import type { Change, Review, ReviewFinding } from "./artifacts.js";
+import type { Review, ReviewFinding } from "./artifacts.js";
+import type { DeskChange } from "./desk.js";
 import { isCode, switchedOff, testsTouched } from "./outdated.js";
 
 /** What a change does to tests, by the files. */
@@ -20,7 +21,7 @@ export interface ItsTests {
 /** Whether a file of code says nothing: it is empty, or all comments. */
 const saysNothing = (content: string): boolean => content.split("\n").every((line) => /^\s*(?:$|\/\/|\/?\*|#|--|;)/.test(line));
 
-export function itsTests(change: Pick<Change, "files" | "deletes">, before: ReadonlyMap<string, string>, isTest: (path: string) => boolean): ItsTests {
+export function itsTests(change: DeskChange, before: ReadonlyMap<string, string>, isTest: (path: string) => boolean): ItsTests {
   const brought: string[] = [];
   const altered: string[] = [];
   for (const { path, content } of change.files) {
@@ -47,6 +48,8 @@ export interface ReviewRule {
   last?: boolean;
   /** What the change does to tests. Left out where its author may not write any, and could put nothing right that is said of them. */
   tests?: ItsTests;
+  /** Its author has tried to have its tests hold more, and what came of that was no good. What they do not hold is a remark from then on. */
+  settled?: boolean;
   /**
    * Set where its reviewer has a desk with the change on it, and what it says of the code can be tried there: whether
    * it ran anything, and whether the project's tests passed when the harness ran them with the change.
@@ -160,6 +163,9 @@ function aboutOf(finding: ReviewFinding, { tests }: ReviewRule, isTest: (path: s
   return tests?.altered.some((path) => file.includes(path)) === true ? "old_tests" : "tests";
 }
 
+/** Whether a change to code comes with no test at all. */
+const comesWithNone = ({ tests }: ReviewRule): boolean => tests !== undefined && tests.brought.length === 0 && tests.code;
+
 /** The findings that hold a change up. Where there are none, its reviewer lets it through, whatever else it says. */
 export function holding(review: Review, rule: ReviewRule, isTest: (path: string) => boolean): ReviewFinding[] {
   const serious = aboveMinor(review);
@@ -173,7 +179,7 @@ export function holding(review: Review, rule: ReviewRule, isTest: (path: string)
     if (about !== "tests") return finding.shows !== undefined;
     if (rule.tests === undefined) return false;
     // That code comes with no test at all is plain to see, and it is not let through at the end either.
-    return (rule.tests.brought.length === 0 && rule.tests.code) || (finding.shows !== undefined && rule.last !== true);
+    return comesWithNone(rule) || (finding.shows !== undefined && rule.last !== true && rule.settled !== true);
   });
 }
 
@@ -232,10 +238,13 @@ export function questionsFor(review: Review, rule: ReviewRule, isTest: (path: st
   const anew = rule.oldStartFails === true && (review.verdict === "approve" || holding(review, rule, isTest).length === 0) ? [rule.lost === true ? NOT_ALL_OF_THEM : ONLY_THE_NEW_WAY] : [];
   if (serious.length === 0) return anew;
   if (review.verdict === "approve") {
-    if (counts.length === 0) return anew;
+    // With no round left, what tests do not hold sends nothing back, but for code that has none. It is a remark for the owner as it is, and asked about it a reviewer made it minor, and nobody was told. Only its own word says that a finding is about that: one that names a test file may show with it what the code does.
+    const remarks = (last === true || rule.settled === true) && rule.broken !== true && !comesWithNone(rule);
+    const open = remarks ? counts.filter((finding) => finding.about !== "tests") : counts;
+    if (open.length === 0) return anew;
     return [
       ...anew,
-      `You approve this change with ${count(counts.length, "a finding", "findings")} above minor, and what is above minor holds a change up. If you can show it, ask for changes and say in \`shows\` what shows it. If you cannot, make it minor.`,
+      `You approve this change with ${count(open.length, "a finding", "findings")} above minor, and what is above minor holds a change up. If you can show it, ask for changes and say in \`shows\` what shows it. If you cannot, make it minor.`,
       ...worth,
     ];
   }

@@ -3,8 +3,10 @@
  * change on it, shut in as a developer's is. Where there is no sandbox nobody is given commands, and these tests say
  * nothing. The replies are scripted. The files, the commands, the tests and the log are real.
  */
+import { readdir } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { type RunEvent, type ScriptedProvider, type ScriptedReply, type Workspace } from "../src/index.js";
+import { tempWorkspace } from "./helpers.js";
 import { CART_EDITS, DISCOUNT_TESTS, ONE_CHANGE, runOnly, runShop, shop, shopScript, smallShopScript } from "./shop.js";
 
 const ofType = <T extends RunEvent["type"]>(events: readonly RunEvent[], type: T) => events.filter((event): event is Extract<RunEvent, { type: T }> => event.type === type);
@@ -82,6 +84,99 @@ describe.skipIf(!isolated)("a reviewer with a desk", () => {
     expect(author).not.toContain("left.txt");
     expect(ran(result.events).map(([role]) => role)).toEqual(["reviewer", "developer"]);
     expect(await workspace.read("left.txt")).toBeNull();
+  });
+
+  it("leaves nothing in the machine's own folder for that either: no desk, and no record of the project as it was", async () => {
+    const [here, given] = [await tempWorkspace(), await shop()];
+    const usual = process.env["TMPDIR"];
+    process.env["TMPDIR"] = here.root;
+    try {
+      // What lands has the project recorded once more, for a task that comes after it.
+      const { result } = await runShop({ "change_set:T-2": [run("git log --format=%s"), (shopScript()["change_set:T-2"] ?? []).at(-1) as ScriptedReply], "review:T-1": [run("git stash; ls; git stash pop"), approve] }, given, config);
+      expect(result.reason).toBeUndefined();
+      expect(ran(result.events).map(([role]) => role).sort()).toEqual(["developer", "reviewer"]);
+    } finally {
+      if (usual === undefined) delete process.env["TMPDIR"];
+      else process.env["TMPDIR"] = usual;
+    }
+    // The home its commands had goes with the project's own workspace.
+    await given.dispose();
+    expect(await readdir(here.root)).toEqual([]);
+  });
+
+  it("can run the same thing on the code as it was, and on a job for a team that is the code before its task", async () => {
+    // The very way a real reviewer tried to, at a desk that had no git: both times it ran the changed code, and it said that the tests pass without the change.
+    const both = `git stash >/dev/null 2>&1; echo BEFORE; ${price("SAVE10")}; git stash pop >/dev/null 2>&1; echo AFTER; ${price("SAVE10")}`;
+    const { result, provider } = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [run(both), approve] }, undefined, config);
+    expect(result.reason).toBeUndefined();
+    expect(prompts(provider, "reviewer")[0]).toContain("It is a git repository whose last commit is the project as it was before this change");
+    expect(prompts(provider, "reviewer")[1]).toContain("BEFORE\ntotal 1000\nAFTER\ntotal 900\n[exit code 0]");
+    // The second task of a team builds on the first, which has landed by then.
+    const whole = await runShop({ ...shopScript(), "review:T-2": [run("git log --format=%s; git show HEAD:src/discount.js | head -n 1; git diff --stat | tail -n 1"), approve] }, undefined, { ...config, team: "whole" });
+    expect(whole.result.reason).toBeUndefined();
+    expect(prompts(whole.provider, "reviewer", "T-2")[1]).toMatch(/The project as it was before this change\nconst CODES = [^\n]*\n 1 file changed, /);
+  });
+
+  it("can do so with a file that the project itself leaves out as well, though it was recorded for its author before there was a change", async () => {
+    const left = await shop();
+    await left.write([{ path: ".gitignore", content: "local.js\n" }, { path: "config/local.js", content: "export const RATE = 1;\n" }]);
+    left.configure({ ignore: ["local.js"] });
+    const change = { ...ONE_CHANGE, edits: [...CART_EDITS, { path: "config/local.js", find: "RATE = 1", replace: "RATE = 2" }] } as ScriptedReply;
+    const { result, provider } = await runOnly({ "change_set:T-0": [run("git ls-files config"), change], "review:T-0": [run("git stash -q; cat config/local.js; git stash pop -q; cat config/local.js"), approve] }, left, config);
+    expect(result.reason).toBeUndefined();
+    expect(prompts(provider, "developer")[1]).toContain("### run `git ls-files config`\n(it printed nothing)\n[exit code 0]");
+    expect(prompts(provider, "reviewer")[1]).toContain("export const RATE = 1;\nexport const RATE = 2;\n[exit code 0]\n");
+  });
+
+  it("has it beside another desk that is made at the same time, for a change to a file that was not recorded for that one", async () => {
+    // Two developers at once, and only one of them changes a file that the project leaves out.
+    const plan = structuredClone((shopScript()["task_plan"] ?? [])[0]) as { tasks: { files: string[]; dependsOn: string[] }[] };
+    plan.tasks = plan.tasks.map((task, n) => ({ ...task, dependsOn: [], files: n === 0 ? ["src/discount.js", "src/cart.js", "src/local.js"] : ["src/other.js"] }));
+    const first = { taskId: "T-1", summary: "All of it.", files: [ONE_CHANGE.files[0], { path: "src/local.js", content: "export const RATE = 2;\n" }], edits: CART_EDITS } as ScriptedReply;
+    const second = { taskId: "T-2", summary: "Another file.", files: [{ path: "src/other.js", content: "export const other = 1;\n" }] } as ScriptedReply;
+    for (let n = 0; n < 4; n++) {
+      const left = await shop();
+      await left.write([{ path: ".gitignore", content: "local.js\n" }, { path: "src/local.js", content: "export const RATE = 1;\n" }]);
+      left.configure({ ignore: ["local.js"] });
+      const script = { task_plan: [plan as unknown as ScriptedReply], "change_set:T-1": [first], "change_set:T-2": [second], "review:T-1": [run("git stash -q; cat src/local.js; git stash pop -q"), approve], "review:T-2": [run("git log --format=%s"), approve] };
+      const { result, provider } = await runShop(script, left, { ...config, team: "whole", developers: 2 });
+      expect(result.reason).toBeUndefined();
+      expect(prompts(provider, "reviewer", "T-1")[1]).toContain("export const RATE = 1;\n[exit code 0]\n");
+      expect(prompts(provider, "reviewer", "T-2")[1]).toContain("The project as it was before this change\n[exit code 0]\n");
+    }
+  }, 60_000);
+
+  it("is told while the change is put aside, however many commands ago that was, and not once it is back", async () => {
+    const { result, provider } = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [run("git stash -q; sleep 30; git stash pop"), run(price("SAVE10")), run(`git stash pop -q; ${price("SAVE10")}`), approve] }, undefined, { ...config, commandTimeoutMs: 1_000 });
+    expect(result.reason).toBeUndefined();
+    const outputs = prompts(provider, "reviewer").slice(1).map((prompt) => prompt.slice(prompt.lastIndexOf("### run")));
+    const aside = "[not as the change has it at this desk now: src/cart.js. What you run here goes by what is here, and `git stash pop` brings back what is put aside, or says which files are in its way]";
+    // The first was cut off with the change put aside, and the second would have said that the change does nothing.
+    expect(outputs[0]).toContain(`[stopped after 1 seconds]\n${aside}`);
+    expect(outputs[1]).toContain(`total 1000\n[exit code 0]\n${aside}`);
+    expect(outputs[2]).toContain("total 900\n[exit code 0]\n");
+    expect(outputs[2]).not.toContain("not as the change has it");
+  });
+
+  it("runs what a file of Python holds and not what another version of it was compiled to, though one letter is all that changed, and that a moment ago", async () => {
+    const made = await tempWorkspace();
+    const [cart, test] = ["def due(cents):\n    return cents > 0\n", "import unittest\n\nfrom cart import due\n\n\nclass TestDue(unittest.TestCase):\n    def test_nothing(self):\n        self.assertFalse(due(0))\n"];
+    await made.write([{ path: "cart.py", content: cart }, { path: "test_cart.py", content: test }]);
+    const less = { taskId: "T-0", summary: "Owed is below nought.", edits: [{ path: "cart.py", find: ">", replace: "<" }], files: [{ path: "test_owed.py", content: test.replace("nothing", "owed").replace("assertFalse(due(0))", "assertTrue(due(-1))") }] };
+    const say = "python3 -c 'from cart import due; print(due(-1))'";
+    const back = `for n in 1 2 3; do git stash -q; ${say}; git stash pop -q; ${say}; done`;
+    const { result, provider } = await runOnly({ "change_set:T-0": [less], "review:T-0": [run(back), approve] }, made, { ...config, testCommand: "python3 -m unittest" });
+    expect(result.reason).toBeUndefined();
+    expect(prompts(provider, "reviewer")[1]).toContain("False\nTrue\nFalse\nTrue\nFalse\nTrue\n[exit code 0]");
+  });
+
+  it("shows its author what it has changed so far, and before it has changed anything the project alone", async () => {
+    const look = run("echo FROM; git status --short; git show HEAD:src/cart.js | head -n 1");
+    const { result, provider } = await runOnly({ "change_set:T-0": [look, ONE_CHANGE, look, anyLetters], "review:T-0": [no(letters), no(letters), approve] }, undefined, config);
+    expect(result.reason).toBeUndefined();
+    const said = prompts(provider, "developer").map((prompt) => /^FROM\n([\s\S]*?)\n\[exit code 0\]/m.exec(prompt)?.[1]);
+    expect(said[1]).toBe("export function total(items) {");
+    expect(said[3]?.split("\n").sort()).toEqual([" M src/cart.js", "?? src/discount.js", "?? test/discount.test.js", "export function total(items) {"]);
   });
 
   it("is asked to try what it says of the code where it tried nothing, and takes it back when it is not so", async () => {

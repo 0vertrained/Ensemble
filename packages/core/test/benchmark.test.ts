@@ -355,6 +355,11 @@ describe("the benchmark", () => {
     const dead = await runBenchmark({ tasks: (await fixture({ testCommand: "node --test test/*.test.js" })).tasks, provider: new ScriptedProvider({ ...oneAgentScript(), "change_set:T-0": [deeper, { taskId: "T-0", summary: "They are for the nightly job." }] }), config: { developers: 2, models: { fast: "f", strong: "s" }, team: "sized", trial: true, commands: false } });
     expect(dead.tasks[0]).toMatchObject({ solved: true, unrun: { files: ["test/codes/discount.test.js"] } });
     expect(summarizeBenchmark(dead)).toMatch(/, by one agent and a reviewer\. The tests that this work brings in test\/codes\/discount\.test\.js are never run by the test command$/m);
+    // Nor one whose new tests would not notice if the work were taken out again.
+    const hollow = { ...ONE_CHANGE, files: ONE_CHANGE.files.map((file) => (file.path.startsWith("test/") ? { ...file, content: 'import { test } from "node:test";\n\ntest("SAVE10 takes ten percent off", () => {});\n' } : file)) };
+    const empty = await runBenchmark({ tasks: (await fixture()).tasks, provider: new ScriptedProvider({ ...oneAgentScript(), "change_set:T-0": [hollow, { taskId: "T-0", summary: "It is only laid out anew." }] }), config: { developers: 2, testCommand: "node --test", models: { fast: "f", strong: "s" }, team: "sized", trial: true, commands: false } });
+    expect(empty.tasks[0]).toMatchObject({ solved: true, unrun: { files: ["test/discount.test.js"], passes: true } });
+    expect(summarizeBenchmark(empty)).toMatch(/\. The tests that this work brings in test\/discount\.test\.js pass without it as well$/m);
     // One that goes to the team is counted by who of the team did it. Where nobody sized the job, nothing is said.
     const { tasks } = await fixture();
     const went = await runBenchmark({

@@ -71,7 +71,7 @@ const NOT_ONE_EACH = /#\[\s*(?:\w+::)*(?:rstest|test_case|case)\b|#\[\s*cfg\s*\(
 /** What may keep a test from being run where it is run. */
 const MAY_NOT_RUN = /skip|todo|\bonly\b|\benv\b|environ|platform|importorskip|assume|disabled/i;
 /** The same in code alone, and not in a name such as "skips a blank line": a file with that in it says itself that not all of it is run. */
-const KEPT_OUT =
+export const KEPT_OUT =
   /\b[sS]kip\w*\s*[(:=]|[.@]\w*[sS]kip\w*\b|\btodo\s*[(:]|\.only\b|\bx(?:it|describe|test|specify)\s*\(|\benv\b\s*(?:[.[(]|::)|\benviron\b|\bplatform\b|importorskip|\b[aA]ssume\w*\s*[.(]|\bDisabled\w*\b|\bPending\b|\bIgnore\b|#\[\s*(?:ignore|cfg\s*\((?!\s*test\s*\)))|\/\/\s*(?:go:build|\+build)|\brunIf\b/;
 /** Of how many files that the work brings it is found out for each whether its tests are run, and how many of the project's own that are like one are tried. */
 const FILES_APART = 4;

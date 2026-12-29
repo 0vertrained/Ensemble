@@ -242,6 +242,21 @@ describe("talking with the aide", () => {
     expect(digest).toContain(`## What its author said of it\n${ONE_CHANGE.summary}`);
     expect(digest).not.toContain("## Plan");
     expect(digest).not.toContain("What the reviewer would still change");
+    // Where the harness went back to an earlier draft, that is the one whose account counts.
+    const [draft] = result.events.filter((event) => event.type === "artifact.accepted" && event.kind === "change_set") as Extract<RunEvent, { type: "artifact.accepted" }>[];
+    const at = result.events.indexOf(draft as RunEvent) + 1;
+    const later = { ...draft, artifact: { ...ONE_CHANGE, summary: "Another try." } } as RunEvent;
+    const kept = { ...later, type: "draft.kept", taskId: "T-0", agent: "developer-1", draft: 1, why: "the tests fail with what came after it" } as RunEvent;
+    expect(runDigest([...result.events.slice(0, at), later, ...result.events.slice(at)])).toContain("## What its author said of it\nAnother try.");
+    const back = runDigest([...result.events.slice(0, at), later, kept, ...result.events.slice(at)]);
+    expect(back).toContain(`## What its author said of it\n${ONE_CHANGE.summary}`);
+    expect(back).toContain("## What went on as an earlier draft had it\nThe harness went back to a draft that had passed.\n- The one agent's change, draft 1: the tests fail with what came after it");
+    // The drafts are counted with those that were gone back to, and one that comes after that is what counts then.
+    const again = { ...later, artifact: { ...ONE_CHANGE, summary: "A third try." } } as RunEvent;
+    expect(runDigest([...result.events.slice(0, at), later, kept, again, { ...kept, draft: 3 } as RunEvent, ...result.events.slice(at)])).toContain(`## What its author said of it\n${ONE_CHANGE.summary}`);
+    const third = runDigest([...result.events.slice(0, at), later, kept, again, ...result.events.slice(at)]);
+    expect(third).toContain("## What its author said of it\nA third try.");
+    expect(third).not.toContain("as an earlier draft had it");
     const went = runDigest((await runShop(smallShopScript(), undefined, { team: "sized" })).result.events);
     expect(went).toContain(`## Before the team\nOne agent had the job first, and gave it to the team: ${FOR_THE_TEAM.hand_over}`);
     expect(went).toContain("## Plan\n- T-1 Discount codes");
@@ -296,6 +311,8 @@ describe("talking with the aide", () => {
     const dead = runDigest([first, { ...plain, unrun: { files: ["spec/a.test.js"] } }] as unknown as RunEvent[]);
     expect(dead).toContain("## Tests that are never run\nThe tests that this work brings in spec/a.test.js are never run by the test command. They prove nothing yet.");
     expect(both).not.toContain("never run");
+    const hollow = runDigest([first, { ...plain, unrun: { files: ["test/a.test.js"], passes: true } }] as unknown as RunEvent[]);
+    expect(hollow).toContain("## Tests that hold nothing new\nThe tests that this work brings in test/a.test.js pass without it as well. They hold nothing that is new.");
   });
 
   it("spends from the same day as the runs, and stops when the day is used up", async () => {

@@ -4,7 +4,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildDocument, cannotDo, changesNothing, inkOf, outcomeOf, statusLine, type Draft } from "../src/model/document.js";
-import { handedOverEvents, oneAgentEvents, remarkEvents, smallEvents, startedAnewEvents } from "./small.js";
+import { handedOverEvents, keptEvents, oneAgentEvents, remarkEvents, smallEvents, startedAnewEvents } from "./small.js";
 
 async function demoEvents(): Promise<RunEvent[]> {
   const workspace = await Workspace.open(await mkdtemp(path.join(tmpdir(), "ensemble-doc-")));
@@ -283,11 +283,34 @@ describe("the case file built from a run's events", () => {
     const unrun: Draft = { ...first, sentBackBy: "harness", trial: { ...trial, unrun: { files: ["spec/a.js"] } } };
     expect(outcomeOf(unrun, [unrun, { ...draft(2, "approved", "a.js"), trial, remarks: 1 }])).toBe("Put right by a later draft");
     expect(outcomeOf(unrun, [unrun, { ...draft(2, "approved", "a.js"), trial: unrun.trial as NonNullable<Draft["trial"]> }])).toBe("Let through later all the same");
+    // Its tests are run by now and hold nothing: what it was sent back for is put right, and that is something else.
+    const hollow = { ...trial, unrun: { files: ["test/a.js"], passes: true as const } };
+    expect(outcomeOf(unrun, [unrun, { ...draft(2, "approved", "a.js"), trial: hollow }])).toBe("Put right by a later draft");
+    const empty: Draft = { ...unrun, trial: hollow };
+    expect(outcomeOf(empty, [empty, { ...draft(2, "approved", "a.js"), trial: hollow }])).toBe("Let through later all the same");
     // Nothing has become of it yet, or what was let through came before it.
     expect(outcomeOf(first, [first, draft(2, "sent_back")])).toBeUndefined();
     expect(outcomeOf(first, [first, draft(2)])).toBeUndefined();
     expect(outcomeOf(draft(2, "sent_back"), [draft(1, "approved"), draft(2, "sent_back")])).toBeUndefined();
     expect([changesNothing(draft(1)), changesNothing(first), changesNothing({ edits: [], deletes: ["a.js"] })]).toEqual([true, false, false]);
+  });
+
+  it("has a draft that the harness went back to as the one that was read and landed, and says so of those it left for it", async () => {
+    const log = await keptEvents();
+    const drafts = buildDocument(log).one?.task.drafts ?? [];
+    expect(drafts.map(({ n, verdict, sentBackBy, again }) => [n, verdict, sentBackBy, again?.draft])).toEqual([[1, "sent_back", "harness", undefined], [2, "sent_back", "harness", undefined], [3, "sent_back", "harness", undefined], [4, "approved", undefined, 1]]);
+    const [first, second, third, last] = drafts as [Draft, Draft, Draft, Draft];
+    expect(last).toMatchObject({ summary: first.summary, files: first.files, trial: { passed: true, unrun: first.trial?.unrun }, again: { draft: 1, why: "what came after it failed its trial, since the project's tests passed before the change and fail with it" } });
+    // It was tried once more by then, and has that trial.
+    expect(last.trial?.seq).toBeGreaterThan(last.seq);
+    expect([first, second, third].map((draft) => outcomeOf(draft, drafts))).toEqual(["Let through later all the same", "Dropped for draft 1, which had passed", "Dropped for draft 1, which had passed"]);
+    // Its reviewer has it before it, from the moment the harness goes back, and until that is over the trial it had passed.
+    const until = buildDocument(log.slice(0, log.findIndex((event) => event.type === "draft.kept") + 1)).one?.task;
+    expect([until?.state, until?.drafts.at(-1)?.verdict, until?.drafts.at(-1)?.trial]).toEqual(["in_review", undefined, first.trial]);
+    // The log counts the drafts as they are shown here, with those that were gone back to. One that is not there is passed over.
+    const [kept] = log.filter((event) => event.type === "draft.kept") as RunEvent[];
+    const twice = buildDocument([...log.slice(0, -1), { ...(kept as object), draft: 4 } as RunEvent, { ...(kept as object), draft: 9 } as RunEvent]).one?.task.drafts ?? [];
+    expect(twice.map(({ n, again }) => [n, again?.draft])).toEqual([[1, undefined], [2, undefined], [3, undefined], [4, 1], [5, 4]]);
   });
 
   it("tells tests that pass from tests that pass only as the work has them started, in each trial, at the end, and in one line", async () => {
@@ -339,6 +362,19 @@ describe("the case file built from a run's events", () => {
     expect(statusLine(doc)).toBe("Finished. Every check passed. The tests that this work brings in a file of its own are never run by the test command.");
     const plain = buildDocument(log);
     for (const one of [plain, plain.testRuns[0], plain.one?.task.drafts[0]?.trial]) expect(one).not.toHaveProperty("unrun");
+  });
+
+  it("tells whether they pass without the work, in the trial of the draft and at the end", async () => {
+    const log = await oneAgentEvents();
+    const files = ["test/slug.test.mjs"];
+    // As the run itself found it: they do not, and that is as it should be.
+    const doc = buildDocument(log);
+    expect(doc.one?.task.drafts[0]?.trial).toMatchObject({ passed: true, held: { files } });
+    expect(doc.testRuns).toMatchObject([{ passed: true, held: { files } }]);
+    expect(statusLine(doc)).toBe("Finished. Every check passed.");
+    const unrun = { files, passes: true as const };
+    const none = buildDocument(log.map((event) => (event.type === "run.finished" ? { ...event, unrun } : event)));
+    expect(statusLine(none)).toBe("Finished. Every check passed. The tests that this work brings in a file of its own pass without it as well.");
   });
 
   it("tells a command of an agent's own that failed from one that was not run", () => {

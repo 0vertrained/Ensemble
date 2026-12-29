@@ -55,7 +55,7 @@ describe.concurrent("a change with which the project's tests pass only as it has
     expect(second).not.toHaveProperty("oldStart");
     expect(ofType(result.events, "rework.requested")).toMatchObject([{ source: "trial", round: 1, reasons: ["the project's tests fail with it once they are started as before (package.json)"] }]);
     const told = prompts(provider, "developer")[1] ?? "";
-    expect(told).toContain(`The tests pass with it, as they did before it. The change has the project's tests started another way than before: ${SAID}. So the harness put that back as it was, left the tests out that came with the work, and ran the others once more on another copy: they fail.`);
+    expect(told).toContain(`The tests pass with it. Those the project had passed before it as well. The change has the project's tests started another way than before: ${SAID}. So the harness put that back as it was, left the tests out that came with the work, and ran the others once more on another copy: they fail.`);
     expect(told).toContain("The tests the project had have to pass started as they were. Put back what your change alters of that, and make your code pass them. Only where what you were asked for cannot be done with the tests started as before, or changes what fails, leave your change as it is: send no files, edits or deletes, and say why in the summary.");
     // What they printed is of the run that failed, and not of the one that passed.
     expect(told).toContain("total multiplies price by quantity");
@@ -187,9 +187,22 @@ describe.concurrent("a change that has the tests started another way and breaks 
   });
 
   it("is not run the old way on the work as it landed either where it fails as it is, and is still its author's when that goes on", async () => {
-    // What is in the harness's own folder is not copied, so the tests fail in the project and at no desk.
-    const here = await scripted("test ! -e .ensemble/broken && node --test");
-    await here.write([{ path: ".ensemble/broken", content: "yes" }]);
+    // What is in the harness's own folder is not copied, so the tests fail in the project and at no desk. That is where they are run once, since no copy could be made of the work as it landed.
+    const real = await scripted("test ! -e .ensemble/broken && node --test");
+    await real.write([{ path: ".ensemble/broken", content: "yes" }]);
+    let isFull = true;
+    const here = new Proxy(real, {
+      get(target, key) {
+        if (key === "copyTo")
+          return async (...to: Parameters<Workspace["copyTo"]>) => {
+            if (!isFull || (await target.read("src/discount.js")) === null) return target.copyTo(...to);
+            isFull = false;
+            throw new Error("no space left on the disk");
+          };
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === "function" ? (value as (...of: unknown[]) => unknown).bind(target) : value;
+      },
+    });
     const both = { ...ONE_CHANGE, edits: [...CART_EDITS, { path: "package.json", find: "&& node --test", replace: "&& node --test test/cart.test.js test/discount.test.js" }] };
     const more = { taskId: "T-0", summary: "And ten more", edits: [{ path: "src/discount.js", find: "SAVE10: 0.1", replace: "SAVE10: 0.1, SAVE20: 0.2" }] };
     const { result, provider } = await runOnly({ "change_set:T-0": [both, more], "review:T-0": [approve] }, here, { ...config, limits: { testRounds: 1 } });
@@ -201,7 +214,17 @@ describe.concurrent("a change that has the tests started another way and breaks 
   });
 
   it("is told to the owner of a run that makes no copies of the project, though nothing was tried", async () => {
-    const { result } = await runOnly({ "change_set:T-0": [breaks], "review:T-0": [approve] }, await scripted(), { ...config, trial: false });
+    let copies = 0;
+    const watched = new Proxy(await scripted(), {
+      get(target, key) {
+        if (key === "copyTo") copies += 1;
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === "function" ? (value as (...of: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const { result } = await runOnly({ "change_set:T-0": [breaks], "review:T-0": [approve] }, watched, { ...config, trial: false });
+    // Its tests are run in the project itself then.
+    expect(copies).toBe(0);
     expect(result.reason).toBeUndefined();
     expect(ofType(result.events, "run.finished")[0]?.start).toEqual({ altered: [{ path: "package.json", said: expect.stringContaining("test/discount.test.js` now") }] });
     expect(ofType(result.events, "command.ran")[0]).not.toHaveProperty("oldStart");
@@ -227,7 +250,8 @@ describe.concurrent("a project that is put together in its own way", () => {
     const put = { ...mended, edits: [(mended.edits[0] as object), { path: "package.json", find: JSON.stringify(ONLY_ITS_OWN), replace: '"node --test test.js"' }] } as ScriptedReply;
     const { result } = await runOnly({ "change_set:T-0": [cut, put], "review:T-0": [approve] }, top, config);
     expect(result.reason).toBeUndefined();
-    expect(ofType(result.events, "trial.ran").map((event) => [event.exitCode, event.oldStart?.exitCode])).toEqual([[0, 1], [0, undefined]]);
+    // The command runs that one file and gives no count. Of the new tests, which it never comes to, nobody can say anything then.
+    expect(ofType(result.events, "trial.ran").map((event) => [event.exitCode, event.oldStart?.exitCode, event.unrun])).toEqual([[0, 1, undefined], [0, undefined, undefined]]);
     // A crate has them in the code itself, and none of its files is called a test.
     const crate = await scripted("sh all.sh");
     await crate.remove(["test/cart.test.js"]);
@@ -276,8 +300,8 @@ describe.concurrent("a project that is put together in its own way", () => {
     expect(ofType(result.events, "trial.ran")).toMatchObject([{ oldStart: { exitCode: 0 } }]);
     // Of the project as it was, as the change has it, and as its tests were started before: only the desk is left.
     expect(there).toHaveLength(1);
-    // The work as it landed is held to the old way at one more.
-    expect(copies).toHaveLength(4);
+    // The work as it landed is run at one more, and held to the old way at another.
+    expect(copies).toHaveLength(5);
     expect(copies.filter((at) => existsSync(at))).toEqual([]);
   });
 
@@ -556,12 +580,12 @@ describe.concurrent("a project whose test runner says how many tests it ran", ()
     expect(asked(result.events)).toHaveLength(1);
     expect(ofType(result.events, "command.ran")[1]).not.toHaveProperty("lost");
     expect(ofType(result.events, "run.finished")).toMatchObject([{ status: "succeeded", start: { altered: [], still: { unfelt: "test/cart.test.js" } } }]);
-    // A run that touches nothing of the kind has one fail once, at the end, and nobody hears of it.
+    // A run that touches nothing of the kind has one fail once, at the end, and nobody hears of it. The tests that came with it are run without it once as well.
     const seen: string[] = [];
     const { result: plainly } = await runOnly({ "change_set:T-0": [plain], "review:T-0": [approve] }, counting(await project(), seen), config);
     expect(plainly.reason).toBeUndefined();
     expect(ofType(plainly.events, "command.ran")[0]).not.toHaveProperty("still");
-    expect(seen).toHaveLength(4);
+    expect(seen).toHaveLength(5);
   });
 
   it("is not taken in by what was built of a test that is not to be there", async () => {
@@ -806,7 +830,7 @@ describe.concurrent("a project whose test runner says how many tests it ran", ()
     const made = await world("node go.js");
     const go = 'import { spawnSync } from "node:child_process";\nconst { status, stdout } = spawnSync(process.execPath, ["--test"], { encoding: "utf8" });\nconsole.log(stdout);\nprocess.exit(stdout.includes("SAVE10") ? status : 5);\n';
     await made.write([{ path: "go.js", content: go.replace("SAVE10", "total") }]);
-    const one = 'import { test } from "node:test";\n\ntest("SAVE10 is known", () => {});\n';
+    const one = 'import { test } from "node:test";\nimport { applyDiscount } from "../src/discount.js";\n\ntest("SAVE10 is known", () => applyDiscount(1, "SAVE10"));\n';
     const change = { ...ONE_CHANGE, files: [ONE_CHANGE.files[0], { path: "test/discount.test.js", content: one }, { path: "go.js", content: go }], deletes: ["test/more.test.js"], edits: CART_EDITS } as ScriptedReply;
     const { result } = await runOnly({ "change_set:T-0": [change], "review:T-0": [approve] }, made, config);
     expect(result.reason).toBeUndefined();

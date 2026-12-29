@@ -69,7 +69,8 @@ export interface Scenario {
   config: TeamConfigInput;
   script: () => Record<string, ScriptedReply[]>;
   workspace: () => Promise<Workspace>;
-  tests: Tests;
+  /** Left out, they are run. */
+  tests?: Tests;
 }
 
 export interface Life {
@@ -105,10 +106,11 @@ export async function live(
   return { result, provider };
 }
 
-/** What is said of tests that are started another way than before the run, and of how many of them are run. */
-const anew = ({ start, oldStart, still, lost, startNeeded, sinceTheRun }: Pick<Extract<RunEvent, { type: "command.ran" }>, "start" | "oldStart" | "still" | "lost" | "startNeeded" | "sinceTheRun">): string =>
+/** What is said of tests that are started another way than before the run, of how many of them are run, and of those that came with the work. */
+const anew = ({ start, oldStart, still, lost, startNeeded, sinceTheRun, unrun, oldCode }: Pick<Extract<RunEvent, { type: "command.ran" }>, "start" | "oldStart" | "still" | "lost" | "startNeeded" | "sinceTheRun" | "unrun" | "oldCode">): string =>
   `${start === undefined ? "" : ` started anew: ${start.map((one) => `${one.path} ${one.said}`).join("; ")} -> ${oldStart?.exitCode ?? "not tried"}${startNeeded === true ? ", and needed" : ""}`}` +
-  `${still === undefined ? "" : ` ${still.runs} of ${still.had} run, ${still.unfelt ?? "and felt"}${lost === true ? ", which is held against it" : ""}`}${sinceTheRun === undefined ? "" : ` and since the run ${sinceTheRun.exitCode}`}`;
+  `${still === undefined ? "" : ` ${still.runs} of ${still.had} run, ${still.unfelt ?? "and felt"}${lost === true ? ", which is held against it" : ""}`}${sinceTheRun === undefined ? "" : ` and since the run ${sinceTheRun.exitCode}`}` +
+  `${unrun === undefined ? "" : ` for nothing: ${unrun.files.join(",")}${unrun.passes === true ? ", which pass without it" : ""}`}${oldCode === undefined ? "" : ` and without it ${oldCode.exitCode}: ${oldCode.files.join(",")}`}`;
 
 /** What the pipeline itself wrote, with developers made alike: which of two free developers takes a task is luck. */
 export const steps = (events: readonly RunEvent[]): string[] =>
@@ -140,6 +142,8 @@ export const steps = (events: readonly RunEvent[]): string[] =>
           return [`${e.type} ${e.size} ${e.by}`];
         case "handed.over":
           return [`${e.type} ${e.by} ${e.why}`];
+        case "draft.kept":
+          return [`${e.type} ${e.taskId} ${e.draft} ${e.why}`];
         case "plan.made":
           return [`${e.type} ${e.plan.tasks.map((task) => task.id).join(",")}`];
         case "trial.ran":
@@ -158,7 +162,10 @@ export const answers = (events: readonly RunEvent[]): string[] =>
     .sort();
 
 /** How a run ended, with all that its end says for the owner to read. */
-const ending = (events: readonly RunEvent[]): object[] => ofType(events, "run.finished").map(({ status, reason, cause, cannotDo, testsChanged, remarks, start }) => ({ status, reason, cause, cannotDo, testsChanged, remarks, start }));
+const ending = (events: readonly RunEvent[]): object[] => ofType(events, "run.finished").map(({ status, reason, cause, cannotDo, testsChanged, remarks, start, unrun }) => ({ status, reason, cause, cannotDo, testsChanged, remarks, start, unrun }));
+
+/** What is handed in with the work, but for which run it was and what that cost: a call that a cut lost was paid for. */
+const handedIn = ({ pullRequest }: RunResult): object | undefined => pullRequest && { ...pullRequest, body: pullRequest.body.replace(/\n## Run\n[^#]*$/, "") };
 
 /** Calls that were made for work the log does not show finished: they are the ones a cut loses. */
 export function lostCalls(events: readonly RunEvent[]): number {
@@ -168,6 +175,8 @@ export function lostCalls(events: readonly RunEvent[]): number {
     if (e.type === "artifact.accepted") open.set(`${e.kind} ${e.subject ?? ""}`, 0);
     // One agent's turn at a job is over when the job goes to the team, and it is not asked again.
     if (e.type === "handed.over") open.set("change_set T-0", 0);
+    // So is its author's where the work goes on as an earlier draft had it.
+    if (e.type === "draft.kept") open.set(`change_set ${e.taskId}`, 0);
   }
   return [...open.values()].reduce((sum, n) => sum + n, 0);
 }
@@ -210,6 +219,7 @@ export async function endsAsItWouldHave(scenario: Scenario): Promise<RunEvent[]>
     expect(answers(log), where).toEqual(answers(whole.log));
     expect(ofType(log, "agent.called").length, where).toBe(ofType(whole.log, "agent.called").length + lost);
     expect(result.modelCalls, where).toBe(ofType(log, "agent.called").length);
+    expect(handedIn(result), where).toEqual(handedIn(reference.result));
   }
   return whole.log;
 }

@@ -71,6 +71,10 @@ export interface RunCommandOptions {
   network?: boolean;
   /** Ends the command, and everything it started, when aborted. */
   signal?: AbortSignal;
+  /** Variables for this command alone. */
+  env?: Readonly<Record<string, string>>;
+  /** A folder of the harness's for this command to have as its home, in place of the one that commands here share. */
+  home?: string;
 }
 
 const OUTPUT_TAIL_BYTES = 16_000;
@@ -131,6 +135,11 @@ export class Workspace {
   configure(setting: ProjectSetting): void {
     this.env = { ...setting.env };
     this.ignored = [...(setting.ignore ?? [])];
+  }
+
+  /** The names of what is no part of the project's source, as a .gitignore has them. A repository's own folder is none of them. */
+  get leavesOut(): readonly string[] {
+    return [...[...SKIPPED_DIRS].filter((name) => name !== ".git"), ...this.ignored];
   }
 
   /** True for a path that is no part of the project's source: dependencies, build output, and what the project itself leaves out. */
@@ -300,8 +309,7 @@ export class Workspace {
   async run(command: string, timeoutMs: number, options: RunCommandOptions = {}): Promise<CommandResult> {
     // Tools such as npm write caches and logs under HOME. An empty folder outside the workspace keeps those
     // out of the repository and still hides the real home directory from the command.
-    this.home ??= await realpath(await mkdtemp(path.join(tmpdir(), "ensemble-home-")));
-    const home = this.home;
+    const home = options.home ?? (this.home ??= await realpath(await mkdtemp(path.join(tmpdir(), "ensemble-home-"))));
     // Throws when isolation is required here and cannot be had: better no test run than an exposed one.
     const wrapped = this.sandbox.wrap({ command, workspace: this.root, home, network: options.network ?? false, ...(this.copyOf === undefined ? {} : { seenAt: this.copyOf }) });
     // The path the command finds the project at: its own, or for a copy, where the sandbox can, the path it was copied from.
@@ -327,6 +335,7 @@ export class Workspace {
           ...toolchainEnv(),
           ...Object.fromEntries(Object.entries(this.env).map(([name, value]) => [name, value.replaceAll("{root}", seen).replaceAll("{home}", home)])),
           ...wrapped.env,
+          ...options.env,
         },
         stdio: ["ignore", "pipe", "pipe"],
         detached: true,

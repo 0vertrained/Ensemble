@@ -95,11 +95,25 @@ export interface StillRun {
 }
 
 /**
- * Files of tests that the work brings and that the test command never runs, since it looks in other places or for files by
- * other names. They prove nothing, however many of the others pass.
+ * Files of tests that the work brings and that prove nothing, however many of the others pass. The test command never runs
+ * them, since it looks in other places or for files by other names. Or, with `passes`, they pass on the code as it was
+ * before the work as well, and would not notice if that were taken out again.
  */
 export interface Unrun {
   files: string[];
+  passes?: true;
+}
+
+/** How the tests ended on the code as it was before a piece of work, with those that came with it, where some of these fail, as it should be. */
+export interface OnOldCode {
+  /** The files of tests that it brings something to. */
+  files: string[];
+  exitCode: number | null;
+  /** Set where they did not come to an end there, and were stopped. */
+  timedOut?: true;
+  /** How many ran, where the test runner says so. */
+  tests?: TestCount;
+  outputTail: string;
 }
 
 /** How the tests a project had ended when they were started as before the run, with everything else of the work in place. */
@@ -214,6 +228,12 @@ export type EventBody =
    * `taskId` is "tests" where what goes back is QA's change to tests the project already had.
    */
   | { type: "rework.requested"; taskId: string; source: "review" | "tests" | "trial"; round: number; reasons: string[] }
+  /**
+   * The harness goes on with an earlier draft of a change, one that passed its trial and went back only for what its tests
+   * hold, since what came after it is no good. Its reviewer reads that one next. `draft` counts the drafts of the task in
+   * this log, from one: what its author sent, and those that the harness went back to.
+   */
+  | { type: "draft.kept"; taskId: string; agent: string; draft: number; why: string }
   /** `removed` are the files a change took away. Absent from logs written before a change could remove one. */
   | { type: "files.written"; agent: string; paths: string[]; removed?: string[] }
   /**
@@ -266,8 +286,10 @@ export type EventBody =
       lost?: true;
       /** Set where `oldStart` failed and hides nothing: all of them are run the new way, and one that fails counts. The work needs the new way then. */
       startNeeded?: true;
-      /** Tests that the work brings and that are not run with the change. */
+      /** Tests that the change brings and that prove nothing. */
       unrun?: Unrun;
+      /** How the tests ended on the code as it was before it, where some of its own fail there. */
+      oldCode?: OnOldCode;
     }
   /**
    * QA changed a test file the project already had, and the harness ran it on a copy of the project as it was
@@ -351,8 +373,10 @@ export type EventBody =
       lost?: true;
       /** Set where `oldStart` failed and hides nothing, as in a trial. */
       startNeeded?: true;
-      /** Tests that the work brings and that are not run. That is held against nothing by then, and told. */
+      /** Tests that the work brings and that prove nothing. That is held against nothing by then, and told. */
       unrun?: Unrun;
+      /** As in a trial, for the tests of a whole team, which come once all of its work has landed. */
+      oldCode?: OnOldCode;
       /** Where a reviewer had let another way through: how they ended once they were started as before the run. It is held against nothing, and told. */
       sinceTheRun?: StartedBefore;
     }

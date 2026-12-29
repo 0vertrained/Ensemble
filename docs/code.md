@@ -21,6 +21,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | [`core/src/test-start.ts`](../packages/core/src/test-start.ts) | What decides which of a project's tests run, for each kind of project, and what a change alters of it |
 | [`core/src/still-run.ts`](../packages/core/src/still-run.ts) | Whether the tests a project had are all still run with the work, and those that came with it, by counting them on copies of it |
 | [`core/src/test-count.ts`](../packages/core/src/test-count.ts) | How many tests a run ran, read off what test runners print |
+| [`core/src/old-code.ts`](../packages/core/src/old-code.ts) | Whether the tests that come with a change pass without it, by running them on the code as it was |
 | [`core/src/test-break.ts`](../packages/core/src/test-break.ts) | A file of tests with one of them made to fail, to see that a failure still counts |
 | [`core/src/one-agent.ts`](../packages/core/src/one-agent.ts) | One agent with a job to itself: what it is told, when it gives the job away, what it is asked before that, and how much a job for one may come to |
 | [`core/src/artifacts.ts`](../packages/core/src/artifacts.ts) | Schemas for every handoff |
@@ -40,6 +41,7 @@ benchmarks      tasks with hidden checks and reference solutions
 | [`core/src/workspace.ts`](../packages/core/src/workspace.ts) | Path-safe file access and command execution |
 | [`core/src/sandbox.ts`](../packages/core/src/sandbox.ts) | The sandbox every command of a run executes in |
 | [`core/src/desk.ts`](../packages/core/src/desk.ts) | A desk: the copy of the project a change is tried at, and where a developer's commands and its reviewer's run |
+| [`core/src/as-it-was.ts`](../packages/core/src/as-it-was.ts) | The project as it was when a desk was copied from it, in git, for whoever runs commands there to compare with |
 | [`core/src/ledger.ts`](../packages/core/src/ledger.ts) | Landed work as commits on the run's own branch, in a repository kept beside the workspace, and that one branch pushed somewhere else |
 | [`core/src/home.ts`](../packages/core/src/home.ts) | A finished run's work put on a new branch in the folder its project was copied from: where the branch starts, what is not on it, and every reason it cannot be added |
 | [`core/src/git.ts`](../packages/core/src/git.ts) | How git is called, every time: with fixed arguments, an environment of its own, no hooks, and nobody's settings |

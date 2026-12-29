@@ -18,10 +18,12 @@ describe("a run whose work has the tests started another way, cut off at any poi
     return made;
   };
   // What the shop's tests would say, read off its files, so that a run cut at every event starts no processes.
+  /** Whether the change's own tests are there without the code they are of. They cannot pass then. */
+  const isLeftAlone = async (at: Workspace): Promise<boolean> => (await at.read("test/discount.test.js")) !== null && (await at.read("src/discount.js")) === null;
   const tests: Tests = async (at: Workspace) => {
     const { scripts } = JSON.parse((await at.read("package.json")) ?? "{}") as { scripts?: { test?: string } };
     const text = ((await at.read("src/cart.js")) ?? "").includes("String(");
-    const failing = text && scripts?.test === "node --test";
+    const failing = (text && scripts?.test === "node --test") || (await isLeftAlone(at));
     return { exitCode: failing ? 1 : 0, outputTail: failing ? "not ok - total multiplies price by quantity" : "ok" };
   };
   const TEXT = "code === undefined ? String(sum) : applyDiscount(sum, code)";
@@ -93,7 +95,8 @@ describe("a run whose work has the tests started another way, cut off at any poi
     const only = ((await at.read("run.js")) ?? "").includes("only");
     const files = await Promise.all(["test/cart.test.js", "test/more.test.js", "test/discount.test.js"].map((path) => at.read(path)));
     const there = files.map((content, n) => (content === null || (n > 0 && only) ? 0 : ([1, 2, 2][n] ?? 0)));
-    const failed = files.filter((content, n) => (there[n] ?? 0) > 0 && content?.includes("broken on purpose") === true).length;
+    const alone = await isLeftAlone(at);
+    const failed = files.filter((content, n) => (there[n] ?? 0) > 0 && (content?.includes("broken on purpose") === true || (n === 2 && alone))).length;
     const all = there.reduce((sum, one) => sum + one, 0);
     return { exitCode: failed > 0 ? 1 : 0, outputTail: `# pass ${all - failed}`, tests: { passed: all - failed, failed } };
   };
