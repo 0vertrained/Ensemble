@@ -20,7 +20,7 @@
  * cannot be delivered, nothing is switched on.
  */
 import { randomBytes } from "node:crypto";
-import { PROJECT_TESTS, stillInShort } from "@ensemble/core";
+import { PROJECT_TESTS, stillInShort, unrunSaid } from "@ensemble/core";
 import { RunError, type Heard } from "./runs.js";
 import type { SettingsStore } from "./settings.js";
 
@@ -270,7 +270,8 @@ export function messageFor(heard: Heard, names: boolean): Outgoing | undefined {
         const remarks = left === 0 ? "" : ` The reviewer left ${left === 1 ? "one remark" : `${left} remarks`} for you to judge.`;
         // Names of files are the project's business, and stay on the page.
         const start = event.start === undefined ? "" : ` ${event.start.altered.length === 0 ? "Not all of your tests count with it" : `It has your tests started another way than before${event.start.before === "failed" ? ", and started as before some of them fail" : ""}`}${event.start.still === undefined ? ": check" : `. ${stillInShort(event.start.still, "you had")} Check`} that none you count on is left out.`;
-        return { kind: "ended", title: "A run finished", text: `${run}: the work is done and ready for you to read${short ? ". Part of what was asked was not done, as the team said before you approved the plan" : ""}.${tests}${start}${remarks}`, path };
+        const unrun = event.unrun === undefined ? "" : ` ${unrunSaid(event.unrun, false)}`;
+        return { kind: "ended", title: "A run finished", text: `${run}: the work is done and ready for you to read${short ? ". Part of what was asked was not done, as the team said before you approved the plan" : ""}.${tests}${start}${unrun}${remarks}`, path };
       }
       const cause = event.cause;
       // What the owner did themselves is not news to them.

@@ -3,7 +3,7 @@
  * run goes by it is in held-up.test.ts.
  */
 import { describe, expect, it } from "vitest";
-import { Review, holding, itsTests, questionsFor, toAuthor, type ReviewRule } from "../src/index.js";
+import { Review, holding, isQuoted, itsTests, notAskedFor, questionsFor, toAuthor, WORTH_IT, type ReviewRule } from "../src/index.js";
 import { CART_TEST, DISCOUNT_TESTS } from "./shop.js";
 
 const isTest = (path: string): boolean => path.startsWith("test/");
@@ -49,6 +49,23 @@ describe("what a review holds a change up for", () => {
     expect(asks(no({ ...cover, shows: undefined }), { shown: true })).toEqual([]);
     expect(asks(review("approve", cover), { shown: true })).toEqual([]);
     expect(asks(review("approve", cover, code), { shown: true })).toEqual([expect.stringContaining("You approve this change with a finding above minor")]);
+  });
+
+  it("is, when no round is left and the request is known, what that asks for or what is as bad, and no requirement of the team's own", () => {
+    const rule: ReviewRule = { shown: true, last: true, tests, request: "Read a key after a blank line\nBoth should be read without errors. Everything that works today must keep working." };
+    // What a real reviewer held a change to three times, and what the request says of it is nothing.
+    const real = { severity: "major", comment: "AC-12 is not met. The change drops the IMPOSSIBLE error.", about: "code", shows: "Input '[3]'. AC-12 requires that the same error as before is reported." };
+    expect(held(no({ ...real, against: "neither" }, code), rule)).toEqual(["code"]);
+    // A reviewer that does not say may mean what was asked for: the team's criteria are drawn from that.
+    expect(held(no(real), rule)).toHaveLength(1);
+    for (const [against, holds] of [["neither", false], ["before", true], ["rules", true], ["harm", true], ["request", false]] as const) {
+      expect(held(no({ ...real, against }), rule), against).toHaveLength(holds ? 1 : 0);
+      expect(held(no({ ...code, against }), rule), against).toHaveLength(holds ? 1 : 0);
+    }
+    expect(held(no({ ...real, against: "request", asked: "both should be read without errors" }), rule)).toHaveLength(1);
+    // Only then, and only of the code. A test that was there before is held to the end, and what tests may not hold is not.
+    for (const other of [{ ...rule, last: false }, { shown: true, last: true, tests }, { ...rule, broken: true }]) expect(held(no({ ...real, against: "neither" }), other)).toHaveLength(1);
+    expect(held(no({ ...old, against: "neither" }, { ...cover, against: "request", asked: "Both should be read" }), rule)).toEqual(["old"]);
   });
 
   it("is all that a reviewer finds in a change that breaks tests, and all above minor in a run that began before", () => {
@@ -240,5 +257,75 @@ describe("a review as a model sends it", () => {
     // One that holds the change up as it is, as where the change breaks tests or comes without any.
     expect(toAuthor(unshown, false)).toBe("[major] src/a.js: doubt");
     expect(toAuthor(no(small).findings[0] as Review["findings"][number], false)).toBe("[minor] small");
+  });
+});
+
+describe("what a finding goes against", () => {
+  const rule: ReviewRule = { shown: true, last: true, tests, request: "Add discount codes\nSAVE10 takes 10% off." };
+
+  it("is asked for once where no round is left, and only where it decides", () => {
+    expect(asks(no(code), rule)).toEqual([WORTH_IT]);
+    expect(asks(no(code, code, small), rule)).toEqual([WORTH_IT]);
+    // One that says it holds the work up, whatever is said of the others.
+    expect(asks(no(code, { ...code, against: "before" }), rule)).toEqual([]);
+    expect(asks(no(code, old), rule)).toEqual([]);
+    expect(asks(no({ ...code, against: "neither" }), rule)).toEqual([]);
+    expect(asks(no({ ...code, against: "request" }), rule)).toEqual([WORTH_IT]);
+    expect(asks(no({ ...code, against: "request", asked: "SAVE10 takes 10% off" }), rule)).toEqual([]);
+    // Not while there are rounds, not where the tests fail, and not where nobody was shown the request.
+    for (const other of [{ ...rule, last: false }, { ...rule, broken: true }, { shown: true, last: true, tests }]) expect(asks(no(code), other)).toEqual([]);
+    // One that nothing shows is asked for that first, and one that approves is asked which it means.
+    expect(asks(no(doubt), rule)).toEqual([expect.stringContaining("You ask for changes and show nothing")]);
+    expect(asks(yes(code), rule)).toEqual([expect.stringContaining("You approve this change with a finding above minor"), WORTH_IT]);
+    // One that lets it through, and says that nobody asked for what it found, has done as it was told.
+    expect(asks(yes({ ...code, against: "neither" }), rule)).toEqual([]);
+    expect(asks(yes({ ...code, against: "neither" }), { ...rule, last: false })).toEqual([expect.stringContaining("You approve this change with a finding above minor")]);
+    expect(asks(yes({ ...code, against: "neither" }, code), rule)).toEqual([expect.stringContaining("You approve this change with a finding above minor"), WORTH_IT]);
+    expect(asks(yes(code), { ...rule, broken: true })).toEqual([expect.stringContaining("You approve this change with a finding above minor")]);
+    // Beside what is said of tests it is asked by itself, and there the second question says what holds the work up.
+    expect(asks(no(code, cover), rule)).toEqual([WORTH_IT]);
+    expect(asks(no({ ...code, comment: "AC-3 is not met." }, cover), rule)).toEqual([WORTH_IT]);
+    expect(asks(no(cover), rule)).toEqual([expect.stringContaining("The second holds the work up, and so does the first where `against` says what for.")]);
+    expect(asks(no(cover), { shown: true, last: true, tests })).toEqual([expect.stringContaining("Either holds the work up.")]);
+    // One that has tried nothing is put to that as well.
+    expect(asks(no(code), { ...rule, desk: { ran: () => false, pass: true } })).toEqual([expect.stringContaining("Try it before you say it"), WORTH_IT]);
+  });
+
+  it("is told to whoever has the work, where they had not asked for what it asks for", () => {
+    const criteria = [{ id: "AC-1", statement: "It is one." }, { id: "AC-12", statement: "It logs the code." }];
+    const finding = { about: "code" as const, against: "neither" as const, comment: "AC-12 is not met.", shows: "nothing is logged" };
+    const said = "The reviewer says that your request does not ask for this.";
+    expect(notAskedFor(finding, criteria)).toBe(`${said} AC-12, which the team wrote, says: "It logs the code."`);
+    expect(notAskedFor({ ...finding, about: undefined }, criteria)).toBe(`${said} AC-12, which the team wrote, says: "It logs the code."`);
+    expect(notAskedFor({ ...finding, comment: "It should log." }, criteria)).toBe(said);
+    // Which of two is meant, nobody can tell. One in what shows it counts where the finding itself names none.
+    expect(notAskedFor({ ...finding, comment: "AC-12 is not met, though AC-1 is." }, criteria)).toBe(said);
+    expect(notAskedFor({ ...finding, comment: "Nothing is logged.", shows: "AC-1 asks for it" }, criteria)).toBe(`${said} AC-1, which the team wrote, says: "It is one."`);
+    expect(notAskedFor({ ...finding, comment: "AC-12 is not met.", shows: "AC-1 is" }, criteria)).toBe(`${said} AC-12, which the team wrote, says: "It logs the code."`);
+    // Never on the harness's own account: a reviewer that does not say may mean what was asked for.
+    expect(notAskedFor({ ...finding, against: undefined }, criteria)).toBe("");
+    // Not of what the request asks for or may ask for, nor of what tests hold.
+    for (const other of [{ against: "request" as const }, { against: "before" as const }, { about: "tests" as const }, { about: "old_tests" as const, against: undefined }]) expect(notAskedFor({ ...finding, ...other }, criteria)).toBe("");
+  });
+
+  it("is read as it is meant, and left out where nobody can tell", () => {
+    const read = (against: unknown): unknown => no({ ...code, against }).findings[0]?.against;
+    for (const [said, is] of [["request", "request"], ["The request itself", "request"], ["the owner's request", "request"], ["request (AC-4)", "request"], ["a requirement of the request", "request"], ["the original request", "request"], ["before (AC-3)", "before"], ["It worked before the change (AC-1)", "before"], ["harm (AC-5)", "harm"], ["rules, and AC-2", "rules"], ["before", "before"], ["It worked before", "before"], ["regression", "before"], ["rules", "rules"], ["a project rule", "rules"], ["harm", "harm"], ["security", "harm"], ["neither", "neither"], ["neither the request nor a rule", "neither"], ["AC-4", "neither"], ["the requirements", "neither"], ["acceptance criterion", "neither"], ["the architecture", "neither"]]) expect(read(said), String(said)).toBe(is);
+    for (const said of [undefined, null, "", "yes", 3, true]) expect(read(said)).toBeUndefined();
+    expect(no({ ...code, asked: null }).findings[0]?.asked).toBeUndefined();
+    expect(no({ ...code, asked: ["SAVE10", "10% off"] }).findings[0]?.asked).toBe("SAVE10, 10% off");
+  });
+
+  it("is the request's where its words stand there, give or take a few, and with a line break written either way", () => {
+    const request = "A key after a blank line is not read\nPut a blank line before that key and it is not: parse('1: 2\\n\\n[3]: 4') reports errors. Both should be read without errors as a map.";
+    for (const quote of ["Both should be read without errors", "both should be read  WITHOUT errors as a map", "Put a blank line before that key … Both should be read", "Put a blank line ... reports errors", "parse('1: 2\n\n[3]: 4') reports errors", "'1: 2\n\n[3]: 4'", "`Both should be read without an error`", "a map"]) expect(isQuoted(quote, request), quote).toBe(true);
+    // Part of a sentence, where words are not set apart.
+    expect([isQuoted("SAVE10は大文字と小文字", "割引コードSAVE10は大文字と小文字を区別しない。"), isQuoted("コードを記録する必要がある", "割引コードSAVE10は大文字と小文字を区別しない。")]).toEqual([true, false]);
+    // Its very words in quotation marks, whatever is said of them outside.
+    for (const quote of ['"reported as errors, both of them" and so on in the last sentence of what the owner wrote', "'both should be read' (the last sentence of the request, and what this does not do)", "“Both should be read without errors” is what the owner wants of a map, of a list and of all else"]) expect([quote, isQuoted(quote, `${request}\nThey are reported as errors, both of them.`)]).toEqual([quote, true]);
+    for (const quote of ['"both of them should be read" is what the owner wants of a map, of a list and of all else', '"a map" is what the owner wants logged with its time, and that is not there', "It isn't logged, and the owner's word is that it should be, isn't it"]) expect([quote, isQuoted(quote, request)]).toEqual([quote, false]);
+    // Put together from several places, whatever stands between them, and with what its reviewer says around it.
+    for (const quote of ['"A key after a blank line is not read" and "Both should be read without errors"', "Both should be read without errors; put a blank line before that key", 'The request says: "Both should be read without errors as a map"', "Both should be read without errors\nPut a blank line before that key"]) expect(isQuoted(quote, request), quote).toBe(true);
+    for (const quote of [undefined, "", "…", "The same error has to be reported as before", "Every key is logged", "errors map blank key", "It has to be read, and a key is read, without a line that is before the errors of it"]) expect(isQuoted(quote, request), String(quote)).toBe(false);
   });
 });

@@ -22,7 +22,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import type { RunEvent, StartedNow, StillRun } from "@ensemble/core";
+import type { RunEvent, StartedNow, StillRun, Unrun } from "@ensemble/core";
 import type { ChatEvent, ChatSummary, DraftView, OfferStanding, OrderView, OrdersView, RunSummary, SaidOnDraft, Taking, Went } from "@ensemble/server";
 
 /** The commit this copy was handed out at. The app writes it in when it serves the file; a copy run from the code has none. */
@@ -460,6 +460,9 @@ export function stillInShort({ had, runs, atMost, untouched, packages, silent, u
 /** And where that is, or how the harness knows of a failure that does not count. */
 export const whereItIs = ({ unfelt, files = 1, short }: StillRun): string =>
   short !== undefined ? ` ${short.files.length === 1 ? "It is" : "They are"} ${short.files.slice(0, 3).join(", ")}${short.files.length > 3 ? ` and ${short.files.length - 3} more` : ""}.` : unfelt === undefined ? "" : ` The harness made one in ${unfelt}${files === 1 ? "" : `, and one in ${files === 2 ? "another file" : `each of ${files - 1} other files`},`} fail on purpose, and the test command passed all the same.`;
+/** What is said of tests that the work brings and that are not run. */
+export const unrunSaid = ({ files }: Unrun): string => `The tests that this work brings in ${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more files` : ""} are never run by the test command.`;
+export const unrunTold = (unrun: Unrun): string => `${unrunSaid(unrun)} They prove nothing yet.`;
 /** What the work does to how your tests are run, and what became of them once they were started as before it. The same words as in the pull request. */
 export const startedSaid = ({ altered }: Pick<StartedNow, "altered">, whose = "your"): string => (altered.length > 0 ? `This work has ${whose} tests started another way than before.` : `Not all of ${whose} tests count with this work.`);
 export const oldWaySaid = ({ altered, before }: Pick<StartedNow, "altered" | "before">): string =>
@@ -474,6 +477,8 @@ export const oldWaySaid = ({ altered, before }: Pick<StartedNow, "altered" | "be
           : "How they end as they were started before is not known.";
 /** The same on the end of a line, where not all of them are run any more, or one that fails does not count. */
 const stillIn = (still: StillRun | undefined): string => (still === undefined || (still.runs >= still.had && still.unfelt === undefined && still.short === undefined) ? "" : ` ${stillInShort(still)}`);
+/** The same of tests that are not run. */
+const unrunIn = (unrun: Unrun | undefined): string => (unrun === undefined ? "" : `. ${clip(oneLine(unrunSaid(unrun)), 300).replace(/\.$/, "")}`);
 /** Whether a run of the tests passed. */
 const endedWell = (one: { exitCode: number | null; timedOut: boolean }): boolean => one.exitCode === 0 && !one.timedOut;
 
@@ -564,7 +569,7 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     }
     case "trial.ran":
       return {
-        text: `  the harness tried ${workOf(event.taskId)} at a desk: ${clip(oneLine(event.command), 60)} ${event.exitCode === 0 && !event.timedOut ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}${event.before === "failed" ? ", and was failing before it" : ""}, ${(event.durationMs / 1000).toFixed(1)} s${(event.asBefore ?? []).length > 0 ? `, with ${clip((event.asBefore ?? []).map(oneLine).join(", "), 100)} as before the run` : ""}${(event.leftOut ?? []).length > 0 ? `, without ${clip((event.leftOut ?? []).map(oneLine).join(", "), 100)}, which waits for another task` : ""}${(event.unfinished ?? []).length > 0 ? `, and ${clip((event.unfinished ?? []).map(oneLine).join(", "), 100)} waits for another task` : ""}${(event.onlyOwn ?? []).length > 0 ? `. It fails only for its own test files: ${clip((event.onlyOwn ?? []).map(oneLine).join(", "), 100)}` : ""}${(event.start ?? []).length > 0 ? `. ${(event.start ?? []).every((one) => one.landed === true) ? "Earlier work has" : "It has"} your tests started another way, in ${clip((event.start ?? []).map((one) => oneLine(one.path)).join(", "), 100)}${event.oldStart === undefined ? "" : `. Started as before, ${endedWell(event.oldStart) ? "they pass as well" : event.startNeeded === true ? "the command fails, which hides none of them" : "they fail"}`}` : ""}${stillIn(event.still) === "" ? "" : `.${stillIn(event.still).slice(0, -1)}`}`,
+        text: `  the harness tried ${workOf(event.taskId)} at a desk: ${clip(oneLine(event.command), 60)} ${event.exitCode === 0 && !event.timedOut ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}${event.before === "failed" ? ", and was failing before it" : ""}, ${(event.durationMs / 1000).toFixed(1)} s${(event.asBefore ?? []).length > 0 ? `, with ${clip((event.asBefore ?? []).map(oneLine).join(", "), 100)} as before the run` : ""}${(event.leftOut ?? []).length > 0 ? `, without ${clip((event.leftOut ?? []).map(oneLine).join(", "), 100)}, which waits for another task` : ""}${(event.unfinished ?? []).length > 0 ? `, and ${clip((event.unfinished ?? []).map(oneLine).join(", "), 100)} waits for another task` : ""}${(event.onlyOwn ?? []).length > 0 ? `. It fails only for its own test files: ${clip((event.onlyOwn ?? []).map(oneLine).join(", "), 100)}` : ""}${(event.start ?? []).length > 0 ? `. ${(event.start ?? []).every((one) => one.landed === true) ? "Earlier work has" : "It has"} your tests started another way, in ${clip((event.start ?? []).map((one) => oneLine(one.path)).join(", "), 100)}${event.oldStart === undefined ? "" : `. Started as before, ${endedWell(event.oldStart) ? "they pass as well" : event.startNeeded === true ? "the command fails, which hides none of them" : "they fail"}`}` : ""}${stillIn(event.still) === "" ? "" : `.${stillIn(event.still).slice(0, -1)}`}${unrunIn(event.unrun)}`,
       };
     case "update.tried":
       // Nothing else has been changed there, so a test that holds the change fails. That is what is hoped for.
@@ -584,7 +589,7 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
     case "pull_request.updated":
       return { text: `${plural(event.commits, "commit")} pushed to pull request ${event.number} on ${oneLine(event.repo)}: ${clip(oneLine(event.url), 160)}`, loud: true };
     case "command.ran":
-      return { text: `  ran ${clip(oneLine(event.command), 60)}: ${event.exitCode === 0 ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}, ${(event.durationMs / 1000).toFixed(1)} s${event.oldStart === undefined ? "" : `. With your tests started as before the work, ${endedWell(event.oldStart) ? "they pass as well" : event.startNeeded === true ? "the command fails, which hides none of them" : "they fail"}`}${stillIn(event.still) === "" ? "" : `.${stillIn(event.still).slice(0, -1)}`}` };
+      return { text: `  ran ${clip(oneLine(event.command), 60)}: ${event.exitCode === 0 ? "passed" : event.timedOut ? "timed out" : `failed (exit ${event.exitCode ?? "?"})`}, ${(event.durationMs / 1000).toFixed(1)} s${event.oldStart === undefined ? "" : `. With your tests started as before the work, ${endedWell(event.oldStart) ? "they pass as well" : event.startNeeded === true ? "the command fails, which hides none of them" : "they fail"}`}${stillIn(event.still) === "" ? "" : `.${stillIn(event.still).slice(0, -1)}`}${unrunIn(event.unrun)}` };
     case "project.read": {
       // Where a command came from is said only when it is not simply the usual one for the stack.
       const how = (command: { command: string; from: "you" | "rules" | "stack" | "default" }): string =>
@@ -636,7 +641,7 @@ export function eventLine(event: RunEvent): { text: string; loud?: boolean } | u
       return {
         text:
           event.status === "succeeded"
-            ? `Finished. Every check passed.${(event.cannotDo ?? 0) > 0 ? " Part of what was asked was not done: /plan says which." : ""}${(event.testsChanged ?? 0) > 0 ? ` ${testFiles(event.testsChanged ?? 0)} you already had ${event.testsChanged === 1 ? "was" : "were"} changed for it.` : ""}${(event.remarks ?? 0) > 0 ? ` The reviewer left ${plural(event.remarks ?? 0, "remark")} for you to judge: /run reads ${event.remarks === 1 ? "it" : "them"}.` : ""}${event.start === undefined ? "" : ` ${event.start.altered.length === 0 ? "Not all of your tests count with it" : `It has your tests started another way than before${event.start.before === "failed" ? ", and started as before some of them fail" : ""}`}${stillIn(event.start.still) === "" ? ":" : `.${stillIn(event.start.still)}`} /run says ${stillIn(event.start.still) === "" ? "how" : "more"}.`}`
+            ? `Finished. Every check passed.${(event.cannotDo ?? 0) > 0 ? " Part of what was asked was not done: /plan says which." : ""}${(event.testsChanged ?? 0) > 0 ? ` ${testFiles(event.testsChanged ?? 0)} you already had ${event.testsChanged === 1 ? "was" : "were"} changed for it.` : ""}${(event.remarks ?? 0) > 0 ? ` The reviewer left ${plural(event.remarks ?? 0, "remark")} for you to judge: /run reads ${event.remarks === 1 ? "it" : "them"}.` : ""}${event.start === undefined ? "" : ` ${event.start.altered.length === 0 ? "Not all of your tests count with it" : `It has your tests started another way than before${event.start.before === "failed" ? ", and started as before some of them fail" : ""}`}${stillIn(event.start.still) === "" ? ":" : `.${stillIn(event.start.still)}`} /run says ${stillIn(event.start.still) === "" ? "how" : "more"}.`}${event.unrun === undefined ? "" : " It brings tests that are never run: /run says which."}`
             : `Stopped: ${clip(oneLine(event.reason ?? "it could not go on"), 300)}`,
         loud: true,
       };
@@ -649,6 +654,8 @@ interface Remark {
   file?: string;
   comment: string;
   shows?: string;
+  /** Set where its reviewer says that nothing its owner asked for goes against it. */
+  beyond?: true;
 }
 
 interface PlanTask {
@@ -680,6 +687,8 @@ export function readRun(events: readonly RunEvent[]): {
   remarks: Remark[];
   /** What finished work alters of how the project's tests are started, and how those it had end once they are started as before. */
   start?: StartedNow;
+  /** Tests that finished work brings and that are never run. */
+  unrun?: Unrun;
   /** Roles left off the team, which only a benchmark does. */
   without: readonly string[];
   last?: RunEvent;
@@ -701,6 +710,7 @@ export function readRun(events: readonly RunEvent[]): {
   const left = new Map<string | undefined, Remark[]>();
   const asks = new Map<string, { id: string; agent: string; server: string; tool: string; arguments: string }>();
   let start: ReturnType<typeof readRun>["start"];
+  let unrun: Unrun | undefined;
   for (const event of events) {
     if (event.type === "run.started") {
       title = event.request.title;
@@ -735,8 +745,8 @@ export function readRun(events: readonly RunEvent[]): {
       said.set(
         event.subject,
         (Array.isArray(found) ? found : []).flatMap((one: unknown) => {
-          const { severity, file, comment, shows } = (one ?? {}) as Record<string, unknown>;
-          return typeof comment === "string" && severity !== "minor" ? [{ comment, ...(typeof file === "string" ? { file } : {}), ...(typeof shows === "string" ? { shows } : {}) }] : [];
+          const { severity, file, comment, shows, against } = (one ?? {}) as Record<string, unknown>;
+          return typeof comment === "string" && severity !== "minor" ? [{ comment, ...(typeof file === "string" ? { file } : {}), ...(typeof shows === "string" ? { shows } : {}), ...(against === "neither" ? { beyond: true as const } : {}) }] : [];
         }),
       );
     } else if (event.type === "gate.evaluated" && event.gate === "review") left.set(event.subject, shown && event.passed && event.subject !== "tests" ? (said.get(event.subject) ?? []) : []);
@@ -747,12 +757,13 @@ export function readRun(events: readonly RunEvent[]): {
     if (event.type === "run.finished" || event.type === "run.resumed") {
       asks.clear();
       start = event.type === "run.finished" ? event.start : undefined;
+      unrun = event.type === "run.finished" ? event.unrun : undefined;
     }
   }
   const last = events.at(-1);
   // On a team without QA nobody changes them, unless the job is small and its developer does.
   if (without.includes("qa") && team?.size !== "small") outdated = [];
-  return { title, body, ...(plan === undefined ? {} : { plan }), ...(one === undefined ? {} : { one }), ...(wentToTheTeam === undefined ? {} : { wentToTheTeam }), ...(team === undefined ? {} : { team }), planWaits, asks: [...asks.values()], cannotDo, outdated, remarks: [...left.values()].flat(), ...(start === undefined ? {} : { start }), without, ...(last === undefined ? {} : { last }) };
+  return { title, body, ...(plan === undefined ? {} : { plan }), ...(one === undefined ? {} : { one }), ...(wentToTheTeam === undefined ? {} : { wentToTheTeam }), ...(team === undefined ? {} : { team }), planWaits, asks: [...asks.values()], cannotDo, outdated, remarks: [...left.values()].flat(), ...(start === undefined ? {} : { start }), ...(unrun === undefined ? {} : { unrun }), without, ...(last === undefined ? {} : { last }) };
 }
 
 /** Where a person gave an answer, when that was not the app itself. */
@@ -1109,10 +1120,11 @@ export class Terminal {
     if (run.status === "succeeded" && read.remarks.length > 0) {
       // The work passed every test, and whoever takes it is to know what its reviewer still had against it.
       this.say(this.paint.bold(wrap(`The reviewer left ${plural(read.remarks.length, "remark")} for you to judge.`, this.width)));
-      this.note(`${read.remarks.length === 1 ? "It" : "They"} did not hold the work up. ${read.remarks.length === 1 ? "It is" : "They are"} what the reviewer suspects and did not show, or would like the tests to hold as well.`);
+      this.note(`${read.remarks.length === 1 ? "It" : "They"} did not hold the work up. ${read.remarks.length === 1 ? "It is" : "They are"} what the reviewer suspects and did not show, would like the tests to hold as well, or asks for beyond your request.`);
       for (const one of read.remarks) {
         this.say(wrap(`- ${one.file === undefined ? "" : `${oneLine(one.file)}: `}${clip(oneLine(one.comment), 600)}`, this.width, "  ").trimStart());
         if (one.shows !== undefined) this.say(this.paint.dim(wrap(clip(oneLine(one.shows), 400), this.width, "  ")));
+        if (one.beyond === true) this.say(this.paint.dim("  The reviewer says that your request does not ask for this."));
       }
     }
     if (run.status === "succeeded" && read.start !== undefined) {
@@ -1124,6 +1136,7 @@ export class Terminal {
       if (still !== undefined) this.say(wrap(oneLine(`${stillInShort(still)}${whereItIs(still)}`), this.width));
       this.note(`${oldWaySaid(read.start)} Check that no test you count on is left out.`);
     }
+    if (run.status === "succeeded" && read.unrun !== undefined) this.say(this.paint.bold(wrap(oneLine(unrunTold(read.unrun)), this.width)));
     if (run.live && read.planWaits) this.loud("Its plan waits for you. /plan reads it.");
     for (const ask of run.live ? read.asks : []) this.loud(`${ask.agent} asks to use ${oneLine(ask.tool)} on ${oneLine(ask.server)}. /asks shows what would be sent.`);
     if (!run.live && run.canContinue) this.note("It can be picked up where it stopped: /continue.");

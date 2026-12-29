@@ -3,7 +3,7 @@
  * so is its test command: it runs what run.json has it run, says how many that were, and ends as they do.
  */
 import { describe, expect, it } from "vitest";
-import { calledATest, movedTests, stillRun, testsOn, type Copies, type StillRun, type TouchedFile, type Work } from "../src/index.js";
+import { calledATest, movedTests, skippedIn, stillRun, testsOn, testsRun, unrunSaid, unrunTold, type Copies, type StillRun, type TouchedFile, type Unrun, type Work } from "../src/index.js";
 
 type Files = Record<string, string>;
 /** What the test command goes by. */
@@ -29,6 +29,8 @@ interface Runs {
   wants?: true;
   /** A table in the code has that many entries less than the tests that go over it had rows. */
   less?: number;
+  /** Tests by these names are skipped, and it says how many. */
+  skips?: string;
 }
 
 /** `it("a")` passes. `it("a", 2)` is run twice, and `it("a", "ten")` holds the code to that. What names no test itself is run as often as it says. */
@@ -43,7 +45,7 @@ function command(files: ReadonlyMap<string, string>) {
   if ((how.given ?? []).some((path) => !files.has(path))) return ends(1, "not found");
   const [folders, broke] = [new Set<string>(), new Set<string>()];
   const said: string[] = [];
-  let [passed, failed] = [0, 0];
+  let [passed, failed, skipped] = [0, 0, 0];
   for (const [path, content] of files) {
     if (how.given === undefined ? !new RegExp(how.files ?? "^test/|\\.rs$").test(path) : !how.given.includes(path)) continue;
     const lines = content.split("\n");
@@ -51,6 +53,10 @@ function command(files: ReadonlyMap<string, string>) {
     if (loop !== null) (loop[2] === undefined || code.includes(loop[2]) ? (passed += Number(loop[1])) : (failed += 1));
     for (const { name, line } of testsOn(content)) {
       if (!new RegExp(how.names ?? "").test(name)) continue;
+      if (how.skips !== undefined && new RegExp(how.skips).test(name)) {
+        skipped += 1;
+        continue;
+      }
       const own = `${lines[line]}\n${lines[line + 1] ?? ""}`;
       const expects = / expects (\w+)/.exec(own)?.[1];
       const fails = own.includes("broken on purpose") || (expects !== undefined && !code.includes(expects));
@@ -65,7 +71,7 @@ function command(files: ReadonlyMap<string, string>) {
   passed -= how.less ?? 0;
   if (how.wants === true && passed + failed === 0) return ends(1, "nothing to run");
   if (how.packages === true) [passed, failed] = [[...folders].filter((one) => !broke.has(one)).length, broke.size];
-  return ends(how.drops === true ? 0 : failed > 0 || passed < (how.covers ?? 0) ? 1 : 0, how.prints === true ? said.join("\n") : "", { passed, failed });
+  return ends(how.drops === true ? 0 : failed > 0 || passed < (how.covers ?? 0) ? 1 : 0, how.prints === true ? said.join("\n") : how.skips === undefined ? "" : `OK (skipped=${skipped})`, { passed, failed });
 }
 
 interface Asked {
@@ -76,6 +82,19 @@ interface Asked {
 
 /** What comes out for a project and work on it. In `now` is what the work has, and undefined is a file that is gone. */
 async function ask(was: Files, now: Record<string, string | undefined>, more: Partial<Work> = {}): Promise<Asked> {
+  const { copies, work, runs } = given(was, now, more);
+  return { still: await stillRun(copies, work), runs };
+}
+
+/** The same for the tests that the work brings, with what was run for that beside what was run to count the others. */
+async function askOfNew(was: Files, now: Record<string, string | undefined>, more: Partial<Work> = {}): Promise<{ unrun: Unrun | undefined; runs: string[] }> {
+  const { runs: before } = await ask(was, now, more);
+  const { copies, work, runs } = given(was, now, more);
+  const { unrun } = await testsRun(copies, work);
+  return { unrun, runs: runs.slice(before.length) };
+}
+
+function given(was: Files, now: Record<string, string | undefined>, more: Partial<Work>): { copies: Copies; work: Work; runs: string[] } {
   const [before, after] = [new Map(Object.entries(was)), new Map(Object.entries(was))];
   const touched: TouchedFile[] = Object.entries(now).map(([path, content]) => ({ path, was: was[path] ?? null, now: content ?? null }));
   const put = (files: Map<string, string>, all: Iterable<readonly [string, string | null]>): Map<string, string> => {
@@ -99,8 +118,7 @@ async function ask(was: Files, now: Record<string, string | undefined>, more: Pa
   expect(stood.exitCode, "the project's tests pass before the work").toBe(0);
   const ran = command(put(work, asBefore.map((path) => [path, was[path] ?? null] as const)));
   expect(ran.exitCode, "and with it").toBe(0);
-  const still = await stillRun(copies, { stood: stood.tests ?? { passed: 0, failed: 0 }, ran, touched, asBefore, suspicious: now["run.json"] !== undefined, ...more });
-  return { still, runs };
+  return { copies, work: { stood: stood.tests ?? { passed: 0, failed: 0 }, ran, touched, asBefore, suspicious: now["run.json"] !== undefined, ...more }, runs };
 }
 
 const json = (runs: Runs): string => JSON.stringify(runs);
@@ -463,5 +481,139 @@ describe("counting the tests a project had", () => {
 
   it("asks nothing of a project that had no test", async () => {
     expect(await ask({ "src/code.js": "", "run.json": json({}) }, { ...NEW, "run.json": json({ names: "." }) })).toEqual({ still: undefined, runs: [] });
+  });
+});
+
+describe("tests that the work brings", () => {
+  const none = { unrun: undefined, runs: [] };
+  /** Where the test command does not look. */
+  const APART = { "spec/new.test.js": test("new") + test("newer") };
+  const SPEC = { files: ["spec/new.test.js"] };
+  /** One of them is made to fail. The project has none like it, but for a name that ends as all of them do. */
+  const SURE = ["the work !spec/new.test.js"];
+
+  it("are taken to be run where as many ran as there should be, for which nothing is run", async () => {
+    expect(await askOfNew(SHOP, NEW)).toEqual(none);
+    expect(await askOfNew(SHOP, { ...NEW, "test/cart.test.js": test("adds") })).toEqual(none);
+    expect(await askOfNew(SHOP, { "src/code.js": "ten and more" })).toEqual(none);
+    // A file with none in it, and one that was there, are no such file.
+    expect(await askOfNew(SHOP, { "spec/data.js": "export const ROWS = [];\n", "test/cart.test.js": SHOP["test/cart.test.js"] + test("more") })).toEqual(none);
+  });
+
+  it("are found not to be run by the number, where they are in a place that the test command does not look, and that is made sure of", async () => {
+    // As it was in a real run: as many ran as before, with three more there. Counting the others has said that already.
+    expect(await askOfNew(SHOP, APART)).toEqual({ unrun: SPEC, runs: SURE });
+    expect(await askOfNew(SHOP, APART, { last: true })).toEqual({ unrun: SPEC, runs: SURE });
+    // Beside a file of the project's that the work changes, it takes one run more.
+    const dated = { "src/code.js": "twelve", "test/tax.test.js": test("tax", "twelve") };
+    expect(await askOfNew(SHOP, { ...dated, ...APART })).toEqual({ unrun: SPEC, runs: ["the work -spec/new.test.js", ...SURE] });
+  });
+
+  it("are left alone where some of a file are run: what is read as one more may be a helper that is called like a test", async () => {
+    expect(await askOfNew(SHOP, { "test/new.test.js": test("new") + test("other"), "run.json": json({ names: "^(?!other)" }) })).toEqual(none);
+    expect((await askOfNew(SHOP, { ...NEW, "test/more.test.js": test("more") + test("other"), "run.json": json({ names: "^(?!other)" }) })).unrun).toBeUndefined();
+  });
+
+  it("are left alone where one that fails is felt, whatever the number says", async () => {
+    // As where what is counted are programs, and all the tests are in one. The number is the same with the file and without it.
+    const { copies, work, runs } = given({ ...SHOP, "run.json": json({ packages: true }) }, { ...NEW }, {});
+    const plain = ({ tests, ...ended }: Awaited<ReturnType<Copies["run"]>>) => ({ ...ended, ...(tests === undefined ? {} : { tests: { passed: tests.passed, failed: tests.failed } }) });
+    const programs: Copies = { ...copies, run: async (on, put) => plain(await copies.run(on, put)) };
+    expect(await testsRun(programs, { ...work, stood: { passed: 1, failed: 0 }, ran: plain(work.ran) })).not.toHaveProperty("unrun");
+    expect(runs.at(-1)).toBe("the work !test/new.test.js");
+  });
+
+  it("are told apart by their files, as far as that takes a few runs", async () => {
+    const [mixed, apart] = [{ ...NEW, ...APART }, { unrun: SPEC, runs: ["the work -test/new.test.js", "the work -spec/new.test.js", ...SURE] }];
+    expect(await askOfNew(SHOP, mixed)).toEqual(apart);
+    // With more files than that nobody can say which, and nothing is said.
+    const many = Object.fromEntries([1, 2, 3, 4].map((n) => [`test/n${n}.test.js`, test(`n${n}`)]));
+    expect(await askOfNew(SHOP, { ...many, ...APART })).toEqual(none);
+  });
+
+  it("are held against nothing where not all of the project's own are run, which is worse", async () => {
+    expect((await askOfNew(SHOP, { ...APART, "run.json": json({ names: "tax" }) })).unrun).toBeUndefined();
+  });
+
+  it("are for whoever wrote them, where that is not the author of the change that is tried", async () => {
+    const both = { ...APART, "lib/new.test.js": test("newest") };
+    expect((await askOfNew(SHOP, both)).unrun).toEqual({ files: ["spec/new.test.js", "lib/new.test.js"] });
+    expect((await askOfNew(SHOP, both, { brought: new Set(["lib/new.test.js", "src/code.js"]) })).unrun).toEqual({ files: ["lib/new.test.js"] });
+    expect(await askOfNew(SHOP, both, { brought: new Set(["src/code.js"]) })).toEqual(none);
+  });
+
+  it("are left alone where a file says itself that not all of it is run, and not for a name that sounds like it", async () => {
+    const all = `${test("new")}${test("newer")}`;
+    for (const why of ["it.skip('x', () => {});", "it.todo('later')", "describe.skipIf(!isolated)('x', () => {});", "xit('x', () => {});", "if (process.env.CI) return;", "@pytest.mark.skipif(True, reason='')", "pytest.importorskip('numpy')", "if sys.platform == 'win32': pass", "#[ignore]", "t.Skip()", "@Disabled", "it('x', { skip: true }, () => {});", "//go:build integration", "Assume.assumeTrue(x)", "it.only('x', () => {});"]) {
+      expect((await askOfNew(SHOP, { "spec/new.test.js": `${why}\n${all}` })).unrun, why).toBeUndefined();
+    }
+    for (const name of ["skips a blank line", "keeps what is to do", "is the only one", "assumes nothing", "ignores case"]) {
+      expect((await askOfNew(SHOP, { "spec/new.test.js": `${test(name)}if (__name__ == "__main__") { main(); }\n` })).unrun, name).toEqual(SPEC);
+    }
+    // Such a file beside another says nothing of that one, and makes up for none of its tests.
+    expect(await askOfNew(SHOP, { ...APART, "test/ci.test.js": `if (process.env.CI) return;\n${test("ci")}${test("cd")}` })).toEqual({ unrun: SPEC, runs: ["the work -spec/new.test.js", ...SURE] });
+  });
+
+  it("are left alone where the command finds them and skips them, as for want of a package", async () => {
+    const wants = { ...SHOP, "run.json": json({ skips: "^needs|^new" }), "test/more.test.js": test("needs a browser") };
+    expect((await askOfNew(wants, NEW)).unrun).toBeUndefined();
+    expect((await askOfNew(wants, APART)).unrun).toEqual(SPEC);
+  });
+
+  it("belong where they are when the project has some like them that the command does not run either", async () => {
+    const browser = { ...SHOP, "e2e/login.test.js": test("logs in") };
+    expect(await askOfNew(browser, { "e2e/new.test.js": test("new") })).toEqual({ unrun: undefined, runs: ["the work !e2e/new.test.js", "as it was !e2e/login.test.js"] });
+    // In another folder beside it, where each has one of its own.
+    expect((await askOfNew({ ...SHOP, "e2e/auth/login.test.js": test("logs in") }, { "e2e/pay/new.test.js": test("new") })).unrun).toBeUndefined();
+    // By what their names end on, with others in the same folder that are run.
+    const [java, ends] = [{ ...Object.fromEntries(["Account", "Cart", "Item", "Offer"].map((name) => [`test/${name}Test.java`, test(name)])), "test/StoreIT.java": test("stores") }, json({ files: "Test\\.java$" })];
+    expect((await askOfNew({ "src/code.js": "ten", "run.json": ends, ...java }, { "test/OrdersIT.java": test("orders") })).unrun).toBeUndefined();
+    expect((await askOfNew({ ...SHOP, "run.json": json({ files: "^test/\\w+\\.test\\.js$" }), "test/login.e2e.js": test("logs in") }, { "test/new.e2e.js": test("new") })).unrun).toBeUndefined();
+    // And do not where those like them are run, or there are none.
+    const both = { "test/new.spec.js": test("new"), "run.json": json({ files: "^test/.*\\.test\\.js$" }) };
+    expect(await askOfNew(SHOP, both)).toEqual({ unrun: { files: ["test/new.spec.js"] }, runs: ["the work !test/new.spec.js", "as it was !test/cart.test.js", "as it was !test/tax.test.js"] });
+    expect(await askOfNew(SHOP, { "spec/new.js": test("new") })).toEqual({ unrun: { files: ["spec/new.js"] }, runs: ["the work !spec/new.js"] });
+  });
+
+  it("are not taken for new where they only have another place by now", async () => {
+    expect((await askOfNew(SHOP, { "test/cart.test.js": undefined, "test/unit/cart.test.js": SHOP["test/cart.test.js"], ...APART })).unrun).toEqual(SPEC);
+    expect((await askOfNew(SHOP, { "test/cart.test.js": undefined, "spec/cart.test.js": SHOP["test/cart.test.js"] })).unrun).toBeUndefined();
+  });
+
+  it("are made to fail where the command says no number, and are run where that is felt", async () => {
+    const quiet = { ...SHOP, "run.json": json({ quiet: true }) };
+    const first = "the work !test/new.test.js";
+    expect(await askOfNew(quiet, NEW)).toEqual({ unrun: undefined, runs: [first] });
+    expect(await askOfNew(quiet, APART)).toEqual({ unrun: SPEC, runs: [...SURE, "the work !test/cart.test.js !test/tax.test.js"] });
+    // Where no failure is felt at all, that they are not says nothing of them. Nor where the project has no others.
+    expect((await askOfNew({ ...SHOP, "run.json": json({ quiet: true, drops: true }) }, APART)).unrun).toBeUndefined();
+    expect((await askOfNew({ "src/code.js": "ten", "run.json": json({ quiet: true }) }, APART)).unrun).toBeUndefined();
+    expect((await askOfNew({ ...quiet, "e2e/login.test.js": test("logs in") }, { "e2e/new.test.js": test("new") })).unrun).toBeUndefined();
+  });
+
+  it("are looked for in the code itself, where nothing may name the file they are in", async () => {
+    const rust = (name: string): string => `#[cfg(test)]\nmod tests {\n    #[test]\n    fn ${name}() {\n        assert!(true);\n    }\n}\n`;
+    const crate = { "src/lib.rs": `mod a;\n${rust("first")}`, "run.json": json({ given: ["src/lib.rs"] }) };
+    expect((await askOfNew(crate, { "src/csv.rs": rust("reads_csv") })).unrun).toEqual({ files: ["src/csv.rs"] });
+    expect((await askOfNew(crate, { "src/csv.rs": rust("reads_csv"), "run.json": json({ given: ["src/lib.rs", "src/csv.rs"] }) })).unrun).toBeUndefined();
+  });
+
+  it("are counted from nothing in a project that had none, and not where it is packages that are counted", async () => {
+    const empty = { "src/code.js": "ten", "run.json": json({}) };
+    expect(await askOfNew(empty, APART)).toEqual({ unrun: SPEC, runs: SURE });
+    expect(await askOfNew(empty, NEW)).toEqual(none);
+    const go = { ...SHOP, "run.json": json({ packages: true }) };
+    expect(await askOfNew(go, APART, { stood: { passed: 1, failed: 0, coarse: true } })).toEqual(none);
+  });
+
+  it("are known to be skipped by what each runner prints of that", () => {
+    for (const [output, n] of [["Ran 1169 tests in 5s\n\nOK (skipped=36)", 36], ["1324 passed, 21 skipped, 1 xfailed in 2.48s", 21], ["# pass 4\n# skipped 2\n# todo 1", 3], ["ℹ pass 4\nℹ skipped 0\nℹ todo 0", 0], ["      Tests  2 skipped | 5 passed (7)", 2], ["Tests:       2 skipped, 5 passed, 7 total", 2], ["test result: ok. 5 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out", 1], ["Tests run: 5, Failures: 0, Errors: 0, Skipped: 1", 1], ["5 examples, 0 failures, 2 pending", 2], ["5 passed, 2 deselected in 0.02s", 2], ["5 tests, 0 failures, 3 excluded", 3], ["5 runs, 7 assertions, 0 failures, 0 errors, 1 skips", 1], ["OK, but some tests were skipped!\nTests: 5, Assertions: 7, Skipped: 1.", 1], ["--- SKIP: TestA (0.00s)\n    a_test.go:4: later\n--- PASS: TestB (0.00s)", 1], ["ok  shop 0.2s", 0]] as const) expect(skippedIn(output), output).toBe(n);
+  });
+
+  it("are told of in one sentence, with the files or without", () => {
+    expect(unrunSaid({ files: ["tests/a.py"] })).toBe("The tests that this work brings in tests/a.py are never run by the test command.");
+    expect(unrunSaid({ files: ["a", "b", "c", "d", "e"] })).toBe("The tests that this work brings in a, b, c and 2 more files are never run by the test command.");
+    expect([["a"], ["a", "b"]].map((files) => unrunSaid({ files }, false))).toEqual(["The tests that this work brings in a file of its own are never run by the test command.", "The tests that this work brings in 2 files of its own are never run by the test command."]);
+    expect(unrunTold({ files: ["a"] })).toBe("The tests that this work brings in a are never run by the test command. They prove nothing yet.");
   });
 });

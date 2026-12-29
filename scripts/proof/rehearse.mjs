@@ -14,7 +14,7 @@ import { cp, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { answersAtOnce, cutsTheTests, givesItAway, guesses, putRight, rewords, saysNothing, startStandIn, takesItBack, wrongTest } from "./stand-in-model.mjs";
+import { answersAtOnce, cutsTheTests, givesItAway, guesses, losesItsTest, putRight, rewords, saysNothing, startStandIn, takesItBack, wrongTest } from "./stand-in-model.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 let failed = false;
@@ -248,13 +248,14 @@ check(
 // and the team what it gives away. Without, the command asks before it writes to the folder it works in, so the team
 // plans first: there is nobody here to answer, and the run ends at its plan with nothing written.
 const about = ["--title", "Add an about command", "--body", "`about` prints one line that names the app."];
-const [oneDid, gaveAway, unasked, doubted, cut, tookBack] = await Promise.all([
+const [oneDid, gaveAway, unasked, doubted, cut, tookBack, lost] = await Promise.all([
   onSample({}, [...about, "--yes"]),
   onSample({ one: givesItAway, prd: answersAtOnce }, [...about, "--yes"]),
   onSample({ prd: answersAtOnce }, about),
   onSample(wrongTest, [...about, "--yes"]),
   onSample(cutsTheTests, [...about, "--yes"]),
   onSample(takesItBack, [...about, "--yes"]),
+  onSample(losesItsTest, [...about, "--yes"]),
 ]);
 check(
   "a small job is done by one agent and read by a reviewer, from the command to the files, with no plan to approve",
@@ -276,6 +277,9 @@ check(
     gaveAway.said.includes("TEAM   takes over from the one agent, which says: It leaves open what the line should say, and the owner has to decide that\n") &&
     ["prd", "architecture", "task_plan", "change_set", "review", "test_suite", "security_review", "release_note"].every((kind) => gaveAway.asked.includes(kind)) &&
     gaveAway.said.indexOf("takes over from the one agent") < gaveAway.said.indexOf("APPROVED") &&
+    // It is asked once whether it is sure, with its own reason in front of it.
+    gaveAway.asked.slice(0, 3).join(" ") === "change_set change_set prd" &&
+    gaveAway.said.includes('You are about to give this job away: "It leaves open what the line should say, and the owner has to decide that".') &&
     gaveAway.cli.includes('case "about":'),
   `${gaveAway.asked.join(" ")}\n${gaveAway.said.slice(-1800)}`,
 );
@@ -319,6 +323,25 @@ check(
     cut.said.includes("Of the 10 tests the project had, 4 are still run. Started as they were before, they pass as well.") &&
     !["started another way", "tests count with"].some((said) => oneDid.said.includes(said)),
   cut.said.slice(-2500),
+);
+// What a model leaves behind when it falls back on another way of calling its tools.
+check(
+  "an agent that asks for a tool in tags gets it where that says which, and is told how to ask where it does not",
+  lost.code === 0 &&
+    lost.of("tool.used").map((used) => `${used.tool} ${used.target} ${used.ok}`).join() === "read_file src/cli.js true" &&
+    lost.of("artifact.rejected").map((sent) => sent.errors.join().split(". ")[0]).join("\n") === "reply sets out to use a tool and does not say which, or for what\nNothing in your change is a test" &&
+    // Neither is a failed attempt, and an agent has only so many of those.
+    lost.of("agent.called").every((call) => call.attempt === 1),
+  `${lost.asked.join(" ")}\n${lost.said.slice(-2500)}`,
+);
+check(
+  "a test of its own that nothing runs sends its change back once, and the owner is told where it stays so",
+  lost.of("trial.ran").map((trial) => `${trial.exitCode} ${trial.unrun?.files}`).join() === "0 spec/about.js,0 spec/about.js" &&
+    lost.of("rework.requested").map((sent) => `${sent.source}: ${sent.reasons[0]}`).join() === "trial: the tests that this work brings in spec/about.js are never run by the test command" &&
+    lost.said.includes("DONE   succeeded. The tests that this work brings in spec/about.js are never run by the test command") &&
+    lost.said.includes("- The tests that this work brings in spec/about.js are never run by the test command. They prove nothing yet.") &&
+    !oneDid.said.includes("never run by the test command"),
+  `${lost.asked.join(" ")}\n${lost.said.slice(-2500)}`,
 );
 // Where commands are not shut in, no agent is given any, and a reviewer has only the files to go by.
 if (tookBack.of("trial.ran")[0]?.sandbox === "none") console.log("     (no sandbox on this machine, so a reviewer cannot run anything here, and that is not rehearsed)");

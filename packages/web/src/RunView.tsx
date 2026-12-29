@@ -28,7 +28,7 @@ import {
   type RunSummary,
   type SaidOnDraft,
 } from "./data.js";
-import { oldWaySaid, startedSaid, stillSaid } from "@ensemble/core/test-count";
+import { oldWaySaid, startedSaid, stillSaid, unrunSaid, unrunTold } from "@ensemble/core/test-count";
 import { stopChoices } from "./model/stopped.js";
 import { AskFirst, Key, Labelled, Meter, Panel, Robot, Tag, jumpTo, number, plural, type Stance } from "./lcd/ui.js";
 import {
@@ -438,6 +438,7 @@ function Trial({ trial, n }: { trial: DraftTrial; n: number }) {
         {trial.onlyOwn !== undefined && `. Run once more without ${trial.onlyOwn.join(", ")} as the draft has ${trial.onlyOwn.length === 1 ? "it" : "them"}, nothing fails`}
         {trial.unfinished !== undefined && `. Part of what ${trial.unfinished.join(", ")} ${trial.unfinished.length === 1 ? "expects" : "expect"} now is for another task to do, so this is held against nobody yet`}
         {trial.start !== undefined && <Anew start={trial.start} />}
+        {trial.unrun !== undefined && `${trial.start === undefined ? "." : ""} ${unrunSaid(trial.unrun)}`}
       </span>
       {!trial.passed && (
         <details className="more">
@@ -472,6 +473,7 @@ function FindingList({ findings }: { findings: Finding[] }) {
                 {finding.shows}
               </span>
             )}
+            {finding.against === "neither" && <span className="shows">The reviewer says that your request does not ask for this.</span>}
           </span>
         </li>
       ))}
@@ -496,7 +498,7 @@ function LetThrough({ findings, remarks: left = 0 }: { findings: Finding[]; rema
       </p>
       {left > 0 && (
         <p className="prose sm">
-          {left === 1 ? "It did" : "They did"} not hold the work up. {left === 1 ? "It is" : "They are"} what the reviewer suspects and did not show, or would like the tests to hold as well.
+          {left === 1 ? "It did" : "They did"} not hold the work up. {left === 1 ? "It is" : "They are"} what the reviewer suspects and did not show, would like the tests to hold as well, or asks for beyond your request.
         </p>
       )}
       <FindingList findings={findings} />
@@ -816,6 +818,7 @@ function Seal({ run, n }: { run: TestRun; n: number }) {
         {run.command} / {(run.durationMs / 1000).toFixed(1)} s / run by the harness
         {run.isolated === undefined ? "" : run.isolated ? ", shut in a sandbox with no network" : ", not isolated from this machine"}
         {run.start !== undefined && <Anew start={run.start} />}
+        {run.unrun !== undefined && `${run.start === undefined ? "." : ""} ${unrunSaid(run.unrun)}`}
       </span>
       {held && (
         <details className="more">
@@ -2533,6 +2536,12 @@ export function RunView({ id }: { id: string }) {
                   . {doc.start.still !== undefined && `${stillSaid(doc.start.still, "you had")} `}
                   {oldWaySaid(doc.start)} Check that no test you count on is left out.
                 </span>
+              </p>
+            )}
+            {doc.status === "succeeded" && doc.unrun !== undefined && (
+              // Every test that ran passed, and these were not among them.
+              <p className="notice">
+                <span>{unrunTold(doc.unrun)}</span>
               </p>
             )}
             {doc.status === "succeeded" && doc.remarks !== undefined && (

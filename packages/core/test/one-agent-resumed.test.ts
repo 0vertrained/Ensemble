@@ -4,7 +4,7 @@
  * then run beside.
  */
 import { describe, expect, it } from "vitest";
-import { snapshotWorkspace, type RunEvent, type ScriptedReply, type Workspace } from "../src/index.js";
+import { Replay, snapshotWorkspace, type RunEvent, type ScriptedReply, type Workspace } from "../src/index.js";
 import { answers, endsAsItWouldHave, live, type Scenario, type Tests } from "./cuts.js";
 import { CART_EDITS, FOR_THE_TEAM, ONE_CHANGE, oneAgentScript, shop, smallShopScript } from "./shop.js";
 
@@ -106,6 +106,19 @@ describe("a run that one agent had first, cut off at any point and continued", (
     const failed = await endsAsItWouldHave({ ...scenario, config: { ...config, limits: { trialRounds: 1 } }, script: () => thenTheTeam([text, { ...number, edits: [{ path: "src/cart.js", find: "String(applyDiscount(sum, code))", replace: "String(applyDiscount(sum,  code))" }] }]) });
     expect(ofType(failed, "handed.over")).toMatchObject([{ by: "harness", why: "the project's tests still failed with its change after 2 tries" }]);
   }, 240_000);
+
+  it("ends as it would have: what the agent was asked once is not asked again, wherever it was cut", async () => {
+    // Asked whether it is sure, it sends a change. That fails its trial, and it gives the job away after all.
+    const log = await endsAsItWouldHave({ ...scenario, config, script: () => thenTheTeam([FOR_THE_TEAM, text, FOR_THE_TEAM, number]) });
+    expect(ofType(log, "artifact.rejected").filter((event) => event.subject === "T-0").map((event) => event.errors)).toEqual([[expect.stringMatching(/^You are about to give this job away: /)]]);
+    expect(ofType(log, "handed.over")).toMatchObject([{ by: "agent", why: FOR_THE_TEAM.hand_over }]);
+  }, 240_000);
+
+  it("knows what was asked from the turns that came to an end, and not from one that was cut off and began anew", () => {
+    const [asked, cut, sent] = [{ type: "artifact.rejected", kind: "change_set", subject: "T-0", errors: ["Are you sure?"] }, { type: "run.resumed", by: "you", limits: {} }, { type: "artifact.accepted", kind: "change_set", subject: "T-0", artifact: ONE_CHANGE }];
+    const told = (...events: object[]): readonly string[] => new Replay(events.map((event, seq) => ({ ...event, seq, runId: "r", at: "" })) as unknown as RunEvent[]).told("change_set", "T-0");
+    expect([told(asked, sent), told(asked), told(asked, cut, sent), told(asked, cut, asked, sent), told(asked, sent, cut)]).toEqual([["Are you sure?"], [], [], ["Are you sure?"], ["Are you sure?"]]);
+  });
 
   it("goes on as it began, whatever the machine is set to by then", async () => {
     // Began with one agent, and picked up where every job now goes to the whole team.

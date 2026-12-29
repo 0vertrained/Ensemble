@@ -123,6 +123,27 @@ describe.skipIf(!isolated)("a reviewer with a desk", () => {
     expect(told).not.toContain("The code takes nothing off.");
   });
 
+  it("is still asked to try it where what it sent to do so came out garbled, and can take back what it said", async () => {
+    // The first two are what a real reviewer sent when it was asked. The question was gone after that, and it said the same again untried.
+    const nothing = "\n<invoke_placeholder>\n</invoke_placeholder>";
+    const { result, provider } = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [no(wrong), nothing, approve] }, undefined, config);
+    expect(result.reason).toBeUndefined();
+    const said = prompts(provider, "reviewer");
+    expect(said).toHaveLength(3);
+    expect(said[2]).toContain(TRY);
+    expect(said[2]).toContain("The code takes nothing off.");
+    expect(said[2]).toContain("Nothing was run or looked up. You set out to use a tool");
+    expect(passed(result.events)).toEqual([true]);
+
+    // One that says what it wants is run, however it is written.
+    const tagged = `I'll run the inputs at my desk before answering.\n\n\n<invoke_tool>\n${JSON.stringify(run(price("SAVE10")))}\n</invoke_tool>\nelse`;
+    const tried = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [no(wrong), tagged, approve] }, undefined, config);
+    expect(ran(tried.result.events)).toEqual([["reviewer", price("SAVE10")]]);
+    expect(prompts(tried.provider, "reviewer")[2]).toContain("total 900\n[exit code 0]");
+    expect(prompts(tried.provider, "reviewer")[2]).toContain(TRY);
+    expect(passed(tried.result.events)).toEqual([true]);
+  });
+
   it("has a few lookups when it is asked, though it had used up all it had", async () => {
     const look = { use_tools: [{ tool: "search", text: "total" }] };
     const { result, provider } = await runOnly({ "change_set:T-0": [ONE_CHANGE], "review:T-0": [look, no(wrong), run(price("SAVE10")), run(price("save10")), run("ls"), approve] }, undefined, { ...config, limits: { lookups: 1 } });

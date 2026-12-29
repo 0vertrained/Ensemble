@@ -47,6 +47,15 @@ describe("tests the project had, on the command line", () => {
     expect(line(event({ type: "run.finished", status: "succeeded", start: { altered: many } }))).toMatch(/p5\/package\.json no longer has `test: a`; and 3 more$/);
   });
 
+  it("says where tests that the work brings are never run", () => {
+    const unrun = { files: ["spec/a.test.js", "spec/b.test.js"] };
+    const ran = { exitCode: 0, timedOut: false, durationMs: 90, outputTail: "", unrun };
+    const said = "The tests that this work brings in spec/a.test.js, spec/b.test.js are never run by the test command";
+    expect(line(event({ type: "trial.ran", taskId: "T-2", agent: "developer-1", round: 1, command: "npm test", ...ran, before: "passed" }))).toBe(`  TRIED  T-2 at a desk: \`npm test\` -> exit 0 in 90 ms (passed before the change. ${said})`);
+    expect(line(event({ type: "command.ran", command: "npm test", ...ran }))).toBe(`  RAN \`npm test\` -> exit 0 in 90 ms. ${said}`);
+    expect(line(event({ type: "run.finished", status: "succeeded", unrun }))).toBe(`DONE   succeeded. ${said}`);
+  });
+
   it("says how many of the tests the project had are run, where that is not all, or one that fails does not count", () => {
     const [fewer, unfelt, all] = [{ had: 12, runs: 10 }, { had: 12, runs: 12, unfelt: "test/a.test.js" }, { had: 12, runs: 12 }];
     const ran = { exitCode: 0, timedOut: false, durationMs: 90, outputTail: "" };

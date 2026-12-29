@@ -17,15 +17,16 @@ benchmarks      tasks with hidden checks and reference solutions
 | File | What it holds |
 | --- | --- |
 | [`core/src/engine.ts`](../packages/core/src/engine.ts) | The pipeline, gates and rework loops |
-| [`core/src/review-rule.ts`](../packages/core/src/review-rule.ts) | What a review holds a change up for, and what its reviewer is asked before it is taken |
+| [`core/src/review-rule.ts`](../packages/core/src/review-rule.ts) | What a review holds a change up for, what is enough to give work up for, and what its reviewer is asked before it is taken |
 | [`core/src/test-start.ts`](../packages/core/src/test-start.ts) | What decides which of a project's tests run, for each kind of project, and what a change alters of it |
-| [`core/src/still-run.ts`](../packages/core/src/still-run.ts) | Whether the tests a project had are all still run with the work, by counting them on copies of it |
+| [`core/src/still-run.ts`](../packages/core/src/still-run.ts) | Whether the tests a project had are all still run with the work, and those that came with it, by counting them on copies of it |
 | [`core/src/test-count.ts`](../packages/core/src/test-count.ts) | How many tests a run ran, read off what test runners print |
 | [`core/src/test-break.ts`](../packages/core/src/test-break.ts) | A file of tests with one of them made to fail, to see that a failure still counts |
-| [`core/src/one-agent.ts`](../packages/core/src/one-agent.ts) | One agent with a job to itself: what it is told, when it gives the job away, and how much a job for one may come to |
+| [`core/src/one-agent.ts`](../packages/core/src/one-agent.ts) | One agent with a job to itself: what it is told, when it gives the job away, what it is asked before that, and how much a job for one may come to |
 | [`core/src/artifacts.ts`](../packages/core/src/artifacts.ts) | Schemas for every handoff |
 | [`core/src/roles.ts`](../packages/core/src/roles.ts) | Role charters and capabilities |
 | [`core/src/agent.ts`](../packages/core/src/agent.ts) | One agent turn: prompt, lookups, call, validate, retry; pausing, boosting and notes |
+| [`core/src/replies.ts`](../packages/core/src/replies.ts) | What is in a model's reply: the JSON object it is meant to be, and the tools it asks for, however it wrote that |
 | [`core/src/tools.ts`](../packages/core/src/tools.ts) | The tools that only read: the repository, the wiki and the web; which addresses a page may be read from; several sets of tools handed over as one |
 | [`core/src/web.ts`](../packages/core/src/web.ts) | Searching the web and reading a page, through Ollama's web search |
 | [`core/src/mcp.ts`](../packages/core/src/mcp.ts) | A client for the Model Context Protocol: connect to a tool server, list its tools, call one, over a program's streams or HTTP |

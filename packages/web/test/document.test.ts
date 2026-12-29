@@ -273,6 +273,16 @@ describe("the case file built from a run's events", () => {
     expect(outcomeOf(first, [first, draft(2, "approved")])).toBe("Let through as it was");
     expect(outcomeOf(first, [first, draft(2, "sent_back", "a.js"), draft(3, "approved")])).toBe("Put right by a later draft");
     expect(outcomeOf(first, [first, draft(2, "sent_back"), draft(3, "approved"), draft(4, "sent_back", "a.js")])).toBe("Let through as it was");
+    // The one that was let through has remarks of the reviewer's, which may be the very things this was sent back for.
+    const held: Draft = { ...first, sentBackBy: "reviewer" };
+    expect(outcomeOf(held, [held, { ...draft(2, "approved", "a.js"), remarks: 1 }])).toBe("Let through later, with a remark");
+    expect(outcomeOf(held, [held, draft(2, "sent_back", "a.js"), { ...draft(3, "approved", "a.js"), remarks: 2 }])).toBe("Let through later, with 2 remarks");
+    expect(outcomeOf(held, [held, draft(2, "approved", "a.js")])).toBe("Put right by a later draft");
+    // What the harness found is put right all the same, unless it still says it.
+    const trial = { seq: 1, command: "npm test", passed: true, before: "passed" as const, timedOut: false, durationMs: 1, output: "" };
+    const unrun: Draft = { ...first, sentBackBy: "harness", trial: { ...trial, unrun: { files: ["spec/a.js"] } } };
+    expect(outcomeOf(unrun, [unrun, { ...draft(2, "approved", "a.js"), trial, remarks: 1 }])).toBe("Put right by a later draft");
+    expect(outcomeOf(unrun, [unrun, { ...draft(2, "approved", "a.js"), trial: unrun.trial as NonNullable<Draft["trial"]> }])).toBe("Let through later all the same");
     // Nothing has become of it yet, or what was let through came before it.
     expect(outcomeOf(first, [first, draft(2, "sent_back")])).toBeUndefined();
     expect(outcomeOf(first, [first, draft(2)])).toBeUndefined();
@@ -317,6 +327,18 @@ describe("the case file built from a run's events", () => {
     expect(plain).not.toHaveProperty("start");
     expect(plain.testRuns[0]).not.toHaveProperty("start");
     expect(plain.one?.task.drafts[0]?.trial).not.toHaveProperty("start");
+  });
+
+  it("tells of tests that came with the work and are never run, in the trial of the draft, at the end, and in one line", async () => {
+    const log = await oneAgentEvents();
+    const unrun = { files: ["spec/slug.test.mjs"] };
+    const doc = buildDocument(log.map((event) => (event.type === "trial.ran" || event.type === "command.ran" || event.type === "run.finished" ? { ...event, unrun } : event)));
+    expect(doc.one?.task.drafts[0]?.trial).toMatchObject({ passed: true, unrun });
+    expect(doc.testRuns).toMatchObject([{ passed: true, unrun }]);
+    expect(doc.unrun).toEqual(unrun);
+    expect(statusLine(doc)).toBe("Finished. Every check passed. The tests that this work brings in a file of its own are never run by the test command.");
+    const plain = buildDocument(log);
+    for (const one of [plain, plain.testRuns[0], plain.one?.task.drafts[0]?.trial]) expect(one).not.toHaveProperty("unrun");
   });
 
   it("tells a command of an agent's own that failed from one that was not run", () => {

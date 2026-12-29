@@ -8,10 +8,14 @@ import type { AgentCall, ContextSection } from "./agent.js";
 import type { Architecture, Change, DesignSpec, FileWrite, OutdatedTests, Prd, Task, TestUpdate } from "./artifacts.js";
 import { renderChange } from "./diff.js";
 import { renderTestFile } from "./outdated.js";
-import type { ItsTests } from "./review-rule.js";
+import { WORTH_IT, type ItsTests } from "./review-rule.js";
+
+type Criterion = Prd["acceptanceCriteria"][number];
 
 export interface Spec {
   prd: Prd;
+  /** Criteria that nobody is held to any more, which `prd` is without: see `letGo` in review-rule.ts. */
+  letGo?: readonly Criterion[];
   architecture: Architecture;
   design?: DesignSpec | undefined;
 }
@@ -25,6 +29,8 @@ const onOneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 /** The heading every role after the product owner sees over what the team said it cannot do. */
 export const LEFT_OUT = "Asked for and left out of this work";
+/** The heading over the criteria that work landed without. */
+export const LET_GO = "Criteria that nobody is held to any more";
 
 /**
  * The requirements, as every role after the product owner is shown them.
@@ -34,8 +40,10 @@ export const LEFT_OUT = "Asked for and left out of this work";
  * search it must not make, and wrote the fact from memory in its place: the plan that went to the owner named
  * a release line nobody had looked up, and it was the wrong one. So the list comes with what it means. The
  * thing is left out, the rest is still done, and nothing is put where it would have been.
+ *
+ * A criterion that a reviewer let go is out of it as well, and said beside it: the plan and the code may still name it.
  */
-export function requirementSections(prd: Prd): ContextSection[] {
+export function requirementSections(prd: Prd, letGo: readonly Criterion[] = []): ContextSection[] {
   const { cannotDo, ...rest } = prd;
   const sections: ContextSection[] = [{ title: "Requirements (PRD)", body: json(rest) }];
   if (cannotDo.length > 0) {
@@ -51,11 +59,20 @@ export function requirementSections(prd: Prd): ContextSection[] {
         cannotDo.map((one) => `- ${onOneLine(one.asked)} (${onOneLine(one.why)})`).join("\n"),
     });
   }
+  if (letGo.length > 0) {
+    sections.push({
+      title: LET_GO,
+      body:
+        "These were among the requirements, and the work landed without what they say. Its reviewer found that the request " +
+        "does not ask for it, and the owner is told. Write no code and no test for it, hold nothing up for it, and do not " +
+        `say that the work does it.\n${letGo.map(({ id, statement }) => `- ${id}: ${onOneLine(statement)}`).join("\n")}`,
+    });
+  }
   return sections;
 }
 
 export function specSections(spec: Spec): ContextSection[] {
-  const sections: ContextSection[] = [...requirementSections(spec.prd), { title: "Architecture", body: json(spec.architecture) }];
+  const sections: ContextSection[] = [...requirementSections(spec.prd, spec.letGo), { title: "Architecture", body: json(spec.architecture) }];
   if (spec.design) sections.push({ title: "Design spec", body: json(spec.design) });
   return sections;
 }
@@ -79,7 +96,12 @@ interface UnderReview {
   desk?: boolean;
   /** The project's own instructions for agents, when it has them: the reviewer holds the change to them. */
   rules?: ContextSection;
+  /** No round is left for the change, and it fails nothing. What holds it up then has work thrown away that passes every test. */
+  last?: boolean;
 }
+
+/** The request, as whoever is held to it is shown it. */
+const requested = ({ title, body }: { title: string; body: string }): ContextSection => ({ title: "The request", body: `${title}\n\n${body}`, untrusted: true });
 
 /** The change, what came before it, and what the harness found when it tried it. */
 function underReview(change: Pick<Change, "files" | "deletes">, options: UnderReview): ContextSection[] {
@@ -212,10 +234,12 @@ export function reviewCall(
      * design names no test file, and "qa" a job for the whole team, where QA writes them once the work has landed.
      */
     tests?: ItsTests | "nobody" | "qa";
+    /** What the owner asked for, in their words. The requirements are a reading of it, and only somebody who has both can tell them apart. */
+    request?: { title: string; body: string };
   } = {},
 ): AgentCall<"review"> {
   const before = options.before ?? new Map<string, string>();
-  const context: ContextSection[] = [...specSections(spec), ...(options.rules === undefined ? [] : [options.rules]), { title: "The task under review", body: json(task) }];
+  const context: ContextSection[] = [...(options.request === undefined ? [] : [requested(options.request)]), ...specSections(spec), ...(options.rules === undefined ? [] : [options.rules]), { title: "The task under review", body: json(task) }];
   if (otherTasks.length > 0) {
     // Without this the reviewer holds one task responsible for the whole PRD and sends it back for work it does not own.
     context.push({
@@ -239,6 +263,10 @@ export function reviewCall(
       `such as the machine it runs on, breaks the criterion whatever the architecture says. A different way of ` +
       `writing the same computation is not a defect, and neither is a preference about style or wording: record ` +
       `those as minor, and approve.` +
+      (options.request === undefined
+        ? ""
+        : ` The request that the requirements were written from is shown as well. Where a criterion goes against it, or ` +
+          `against another criterion, go by the request, and write down as minor that they do not agree.`) +
       whatHoldsUp(false) +
       readingOf(change, options) +
       (options.trial !== undefined
@@ -263,7 +291,8 @@ export function reviewCall(
                   `whatever the code does.${ITS_TESTS}`) +
               oldTests(options.tests, before, "a criterion contradicts") +
               ABOUT) +
-      aroundIt(options),
+      aroundIt(options) +
+      (options.last === true ? ` ${WORTH_IT}` : ""),
     context,
   };
 }
@@ -322,9 +351,10 @@ export function oneAgentReviewCall(
           `so is a test that works its expectation out the way the code does: it passes whatever the code does.${ITS_TESTS}`) +
       oldTests(tests, before, "the request contradicts") +
       ABOUT +
-      aroundIt(options),
+      aroundIt(options) +
+      (options.last === true ? ` ${WORTH_IT}` : ""),
     context: [
-      { title: "The request", body: `${request.title}\n\n${request.body}`, untrusted: true },
+      requested(request),
       ...(options.rules === undefined ? [] : [options.rules]),
       ...(options.security === undefined
         ? []

@@ -94,6 +94,14 @@ export interface StillRun {
   files?: number;
 }
 
+/**
+ * Files of tests that the work brings and that the test command never runs, since it looks in other places or for files by
+ * other names. They prove nothing, however many of the others pass.
+ */
+export interface Unrun {
+  files: string[];
+}
+
 /** How the tests a project had ended when they were started as before the run, with everything else of the work in place. */
 export interface StartedBefore {
   exitCode: number | null;
@@ -258,6 +266,8 @@ export type EventBody =
       lost?: true;
       /** Set where `oldStart` failed and hides nothing: all of them are run the new way, and one that fails counts. The work needs the new way then. */
       startNeeded?: true;
+      /** Tests that the work brings and that are not run with the change. */
+      unrun?: Unrun;
     }
   /**
    * QA changed a test file the project already had, and the harness ran it on a copy of the project as it was
@@ -341,6 +351,8 @@ export type EventBody =
       lost?: true;
       /** Set where `oldStart` failed and hides nothing, as in a trial. */
       startNeeded?: true;
+      /** Tests that the work brings and that are not run. That is held against nothing by then, and told. */
+      unrun?: Unrun;
       /** Where a reviewer had let another way through: how they ended once they were started as before the run. It is held against nothing, and told. */
       sinceTheRun?: StartedBefore;
     }
@@ -462,7 +474,7 @@ export type EventBody =
    * it finished and the project's tests are started another way than before, unless a count of them says that all of
    * them are run all the same and that says all there is to say of it, or not all of them are run or count.
    */
-  | { type: "run.finished"; status: RunStatus; reason?: string; cause?: EndCause; cannotDo?: number; testsChanged?: number; remarks?: number; start?: StartedNow };
+  | { type: "run.finished"; status: RunStatus; reason?: string; cause?: EndCause; cannotDo?: number; testsChanged?: number; remarks?: number; start?: StartedNow; unrun?: Unrun };
 
 export type RunEvent = EventBody & { seq: number; runId: string; at: string };
 

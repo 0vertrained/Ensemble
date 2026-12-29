@@ -198,4 +198,5 @@ export const times = (provider: { requests: readonly Asked[] }, kind: string, su
 /** What a piece of work was sent back for, in the order it was. */
 export const sentBack = (events: readonly RunEvent[], taskId: string): string[] => ofType(events, "rework.requested").filter((e) => e.taskId === taskId).map((e) => `${e.source} ${e.round}: ${e.reasons.join("; ")}`);
 /** What was refused of the replies of one kind, or put to their author. */
-export const refused = (events: readonly RunEvent[], kind: string): string[] => ofType(events, "artifact.rejected").filter((e) => e.kind === kind).map((e) => e.errors.join("\n"));
+/** Not counting the one agent that has the job first, and is asked whether it is sure when it gives it away. */
+export const refused = (events: readonly RunEvent[], kind: string): string[] => ofType(events, "artifact.rejected").filter((e) => e.kind === kind && e.subject !== "T-0").map((e) => e.errors.join("\n"));

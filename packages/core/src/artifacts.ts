@@ -172,6 +172,21 @@ const aboutWhat = (value: unknown): unknown => {
 };
 
 /**
+ * "The request itself" and "it worked before" are read as what they mean, and so is "AC-4", which is the team's own. One
+ * that names a criterion beside something else, as "before (AC-3)" does, means the other: the work is not to be let go for it.
+ */
+const againstWhat = (value: unknown): unknown => {
+  if (typeof value !== "string") return undefined;
+  if (/\bneither\b/i.test(value)) return "neither";
+  if (/^\W*(?:the\s+)?(?:owner'?s\s+)?request\b/i.test(value)) return "request";
+  if (/\bbefore\b|regress/i.test(value)) return "before";
+  if (/\brules?\b/i.test(value)) return "rules";
+  if (/\bharm|secur|unsafe/i.test(value)) return "harm";
+  if (/\brequest\b/i.test(value)) return "request";
+  return /\bAC-?\d|criteri|requirement|design|architect/i.test(value) ? "neither" : undefined;
+};
+
+/**
  * What a reviewer finds in a change. What shows it decides whether it holds the change up: see review-rule.ts. A review
  * is not refused for a field that was filled in with nothing, since models fill in every field there is.
  */
@@ -183,6 +198,12 @@ const ReviewFinding = Finding.extend({
   shows: z
     .preprocess((value) => given(inWords(value)), Text.optional())
     .describe("For a blocker or a major finding: an input or an action, what the change gives for it, and what it should give. About tests: what could break with every test still passing"),
+  against: z
+    .preprocess(againstWhat, z.enum(["request", "before", "rules", "harm", "neither"]).optional())
+    .describe("Only where you are asked for it: what the finding goes against"),
+  asked: z
+    .preprocess((value) => given(inWords(value)), Text.optional())
+    .describe("Only with `request` in `against`: the words of the request that the change goes against, exactly as they stand there"),
 });
 export type ReviewFinding = z.infer<typeof ReviewFinding>;
 

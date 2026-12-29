@@ -16,8 +16,9 @@
  * asks of it.
  */
 import { z } from "zod";
-import { extractJson, type ContextSection } from "./agent.js";
+import type { ContextSection } from "./agent.js";
 import type { ModelProvider } from "./provider.js";
+import { afterTags, askedOfTools, extractJson, setsOutInTags, type Asked } from "./replies.js";
 import { SkillError, type Skills } from "./skills.js";
 import { WikiError, type Wiki } from "./wiki.js";
 
@@ -169,15 +170,25 @@ export function buildChatPrompt(
   return { system: [...SYSTEM.slice(0, -1), ...(options.guidance ?? []), SYSTEM.at(-1)].join("\n"), prompt: parts.join("\n\n") };
 }
 
-/** The tool requests in a reply, or undefined when the reply is an answer. A reply that only mentions JSON is an answer. */
-function requestsIn(text: string): Record<string, unknown>[] | undefined {
+/** How many words after the last tag of such a reply are taken for an answer, and not for what else is left of it. */
+const ANSWER_WORDS = 3;
+/** How many replies in a row may set out to ask with nobody able to tell for what, before the turn ends with that. */
+const UNREAD_ROUNDS = 3;
+
+/**
+ * The tool requests in a reply and how many beside them cannot be read, "garbled" where it sets out to ask and nobody can
+ * tell for what, or undefined when the reply is an answer. A reply that only mentions JSON or tags is an answer, and so is
+ * one that shows tags in a block of code.
+ */
+function requestsIn(text: string, tools: readonly ChatTool[]): { requests: Asked[]; lost: number } | "garbled" | undefined {
   const trimmed = text.trim();
-  if (!trimmed.startsWith("{") && !trimmed.startsWith("```")) return undefined;
-  const json = extractJson(trimmed);
-  if (!json.ok || typeof json.value !== "object" || json.value === null || Array.isArray(json.value)) return undefined;
-  const value = json.value as Record<string, unknown>;
-  const list = "use_tools" in value ? (Array.isArray(value["use_tools"]) ? value["use_tools"] : [value["use_tools"]]) : typeof value["tool"] === "string" ? [value] : undefined;
-  return list?.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null && !Array.isArray(item));
+  const inTags = setsOutInTags(trimmed);
+  const inBlock = trimmed.startsWith("```") && /"(?:use_tools|tool|name)"\s*:/.test(trimmed);
+  if (!trimmed.startsWith("{") && !inBlock && !inTags) return undefined;
+  const asked = askedOfTools(trimmed, new Set(tools.map((tool) => tool.name)));
+  // A line of markup that only looks like a part of a call is what the answer is about.
+  if (asked === undefined || asked === "garbled") return trimmed.startsWith("{") || setsOutInTags(trimmed, true) ? asked : undefined;
+  return { requests: asked.requests.filter((item): item is Asked => typeof item === "object" && item !== null && !Array.isArray(item)), lost: asked.lost };
 }
 
 /** One turn of a conversation: the person has spoken, and the aide looks things up until it can answer. */
@@ -187,6 +198,7 @@ export async function chatTurn(options: ChatTurnOptions): Promise<ChatTurnResult
   const uses: ToolUse[] = [];
   const result: ChatTurnResult = { text: "", uses, calls: 0, inputTokens: 0, outputTokens: 0 };
   let left = READ_BUDGET;
+  let unread = 0;
 
   for (let round = 0; ; round++) {
     if (options.signal?.aborted === true) throw new Error("stopped");
@@ -209,12 +221,19 @@ export async function chatTurn(options: ChatTurnOptions): Promise<ChatTurnResult
     // A backup may have taken the call, and the conversation's log names the model that wrote the reply.
     options.onCall?.({ model: response.model ?? options.model, inputTokens: response.inputTokens, outputTokens: response.outputTokens });
 
-    const requests = requestsIn(response.text);
-    if (requests === undefined || requests.length === 0) {
+    const asked = requestsIn(response.text, options.tools);
+    if (asked === undefined || (asked !== "garbled" && asked.requests.length === 0)) {
       result.text = response.text.trim();
       return result;
     }
-    if (round >= rounds) {
+    unread = asked === "garbled" ? unread + 1 : 0;
+    // Words that come a second time after what is left of a tag, or where nothing more can be asked, are the answer.
+    const words = unread > 1 || (unread === 1 && round >= rounds) ? afterTags(response.text) : "";
+    if (words.split(/\s+/).length >= ANSWER_WORDS && !words.includes("{")) {
+      result.text = words;
+      return result;
+    }
+    if (round >= rounds || unread >= UNREAD_ROUNDS) {
       // Told to answer and still asking for tools: say so, and show the person no JSON.
       options.onRestart?.();
       result.text = "I used every step I had on looking things up and did not get to an answer. Ask again, or ask for less at once.";
@@ -222,6 +241,12 @@ export async function chatTurn(options: ChatTurnOptions): Promise<ChatTurnResult
     }
     // What was streamed was a request for tools, not something to show as the answer.
     options.onRestart?.();
+    if (asked === "garbled") {
+      seen.push({ request: "use_tools", output: "Nothing was run: your reply set out to use a tool, and could not be read. Reply with only the JSON object, written out as text and with no tags, or with your answer." });
+      continue;
+    }
+    const { requests, lost } = asked;
+    if (lost > 0) seen.push({ request: "use_tools", output: `${lost === 1 ? "One more request was" : `${lost} more requests were`} not run: what stands there is not valid JSON.` });
     if (requests.length > REQUESTS_PER_ROUND) seen.push({ request: "use_tools", output: `Only the first ${REQUESTS_PER_ROUND} of your ${requests.length} requests were run.` });
     for (const request of requests.slice(0, REQUESTS_PER_ROUND)) {
       const name = typeof request["tool"] === "string" ? request["tool"] : "";

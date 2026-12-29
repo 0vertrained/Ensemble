@@ -56,7 +56,99 @@ export interface ReviewRule {
   oldStartFails?: boolean;
   /** Set beside that where none of them fails that way, or nobody can say: not all of them are run with the change, or one that fails does not count. */
   lost?: boolean;
+  /** The request the work is for, in its owner's words, where its reviewer is shown it. With no round left, work that passes every test is given up only for what that asks for, or for what is as bad. */
+  request?: string;
 }
+
+/** The words of a text, as it is compared by, and the letters one by one of a script that puts no space between words. A line break may be written out in one and not in the other. */
+const wordsOf = (text: string): string[] => text.replace(/\\[nrt]/g, " ").toLowerCase().match(/\p{Lo}|[\p{Lu}\p{Ll}\p{Lt}\p{Lm}\p{N}_$]+/gu) ?? [];
+
+/** How much of a quote has to stand in what it is quoted from, and in runs of how many words at least. */
+const QUOTED_SHARE = 0.6;
+const QUOTED_RUN = 3;
+/** What stands in quotation marks, whichever they are. An apostrophe in a word is none. */
+const IN_MARKS = /"([^"]+)"|“([^”]+)”|«([^»]+)»|`([^`]+)`|(?<![\p{L}\p{N}])'([^']+)'(?![\p{L}\p{N}])/gu;
+
+/** How many of these words stand in what they are taken from, in runs of `least` or more. */
+function standing(words: readonly string[], there: readonly string[], least: number): number {
+  let found = 0;
+  for (let from = 0; from < words.length; ) {
+    let longest = 0;
+    for (let at = 0; at < there.length; at += 1) {
+      let run = 0;
+      while (from + run < words.length && there[at + run] === words[from + run]) run += 1;
+      longest = Math.max(longest, run);
+    }
+    const counts = longest >= least;
+    if (counts) found += longest;
+    from += counts ? longest : 1;
+  }
+  return found;
+}
+
+/**
+ * Whether what a reviewer quotes stands in the request. A few words may be left out or be other ones, it may be put
+ * together from several places, and it may come with a remark: what matters is that it was looked up and not made up.
+ */
+export function isQuoted(quote: string | undefined, request: string): boolean {
+  const words = wordsOf(quote ?? "");
+  const there = wordsOf(request);
+  const enough = Math.ceil(words.length * QUOTED_SHARE);
+  // A quote of a word or two has to stand there as it is.
+  if (words.length > 0 && standing(words, there, Math.min(QUOTED_RUN, enough)) >= enough) return true;
+  return [...(quote ?? "").matchAll(IN_MARKS)].some((marked) => {
+    const said = wordsOf(marked.slice(1).find((one) => one !== undefined) ?? "");
+    return said.length >= QUOTED_RUN && standing(said, there, said.length) === said.length;
+  });
+}
+
+/**
+ * Whether what a finding goes against is enough to give work up for that passes every test. The requirements are the team's
+ * reading of the request, and a model wrote them. In a real run one of them had something that was an error go on being the
+ * very same error, which nobody had asked for. The change was right. Its reviewer held it to that for three rounds, and it
+ * was thrown away. A reviewer that does not say, though it was asked, may mean what was asked for: then it is enough.
+ */
+const isWorthIt = ({ against, asked }: ReviewFinding, request: string): boolean => (against === "request" ? isQuoted(asked, request) : against !== "neither");
+
+/** Whether a finding is about the code and, by its reviewer's own word, goes against nothing that the owner asked for. */
+const isBeyond = ({ about = "code", against }: Pick<ReviewFinding, "about" | "against">): boolean => about === "code" && against === "neither";
+
+/** The criterion a finding speaks of, where it names no other beside it. */
+function criterionOf<C extends { id: string }>({ comment, shows = "" }: Pick<ReviewFinding, "comment" | "shows">, criteria: readonly C[]): C | undefined {
+  for (const text of [comment, shows]) {
+    const named = criteria.filter(({ id }) => new RegExp(`\\b${id}\\b`).test(text));
+    if (named.length > 0) return named.length === 1 ? named[0] : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * What whoever has the work is told beside a finding of the code that did not hold it up, since its reviewer says that they
+ * had not asked for it. `criteria` are the ones the team wrote.
+ */
+export function notAskedFor(finding: Pick<ReviewFinding, "about" | "against" | "comment" | "shows">, criteria: readonly { id: string; statement: string }[] = []): string {
+  if (!isBeyond(finding)) return "";
+  const named = criterionOf(finding, criteria);
+  return `The reviewer says that your request does not ask for this.${named === undefined ? "" : ` ${named.id}, which the team wrote, says: "${named.statement}"`}`;
+}
+
+/**
+ * The criteria that work lands without, since its reviewer found that nobody had asked for them. Whoever comes after is not
+ * held to them either: QA would write a test for one, that would fail, and the work would come back to where it was let go.
+ */
+export const letGo = <C extends { id: string }>(findings: readonly ReviewFinding[], criteria: readonly C[]): C[] =>
+  findings.filter(isBeyond).flatMap((finding) => criterionOf(finding, criteria) ?? []);
+
+/** What a reviewer is told of that, where no round is left. */
+export const WORTH_IT =
+  "No round is left for this change. If you hold it up now, all of this work is thrown away. That is right only for what its owner would throw it away for, so say in `against` what each finding above minor goes against. " +
+  "`request`: the request itself asks for what is wrong or missing, or its owner did in a note since. Quote those words in `asked`, exactly as they stand there. " +
+  "`before`: something gave a right result before this work, and does not with it. " +
+  "`rules`: a rule the project has written down. " +
+  "`harm`: it lets someone do harm. " +
+  "`neither`: only the team's requirements, the design or you ask for it. They are a reading of the request, and can ask for more than it does. " +
+  "That everything has to keep working is `before`, and is about what gave a right result: what was an error before this work, and is one still, is `neither`. " +
+  "What is `neither` does not hold the work up: it lands, and its owner reads what you found.";
 
 const aboveMinor = (review: Review): ReviewFinding[] => review.findings.filter((finding) => finding.severity !== "minor");
 
@@ -76,7 +168,9 @@ export function holding(review: Review, rule: ReviewRule, isTest: (path: string)
   // Of a change that breaks tests, a reviewer that asks for changes is taken at its word, whatever it calls what it finds.
   if (rule.broken === true) return review.verdict === "approve" ? serious : review.findings;
   return serious.filter((finding) => {
-    if (aboutOf(finding, rule, isTest) !== "tests") return finding.shows !== undefined;
+    const about = aboutOf(finding, rule, isTest);
+    if (about === "code" && rule.last === true && rule.request !== undefined && !isWorthIt(finding, rule.request)) return false;
+    if (about !== "tests") return finding.shows !== undefined;
     if (rule.tests === undefined) return false;
     // That code comes with no test at all is plain to see, and it is not let through at the end either.
     return (rule.tests.brought.length === 0 && rule.tests.code) || (finding.shows !== undefined && rule.last !== true);
@@ -125,8 +219,16 @@ export function questionsFor(review: Review, rule: ReviewRule, isTest: (path: st
   const about = (finding: ReviewFinding): string => aboutOf(finding, rule, isTest);
   // What is said of tests to somebody who writes none holds nothing up, whatever it is called.
   const serious = aboveMinor(review);
-  const counts = rule.tests === undefined && rule.broken !== true ? serious.filter((finding) => about(finding) !== "tests") : serious;
+  const { last, request } = rule;
+  const isDecided = last === true && request !== undefined && rule.broken !== true;
+  const isLetGo = (finding: ReviewFinding): boolean => isDecided && about(finding) === "code" && finding.against === "neither";
+  const counts = serious.filter((finding) => !isLetGo(finding) && (rule.tests !== undefined || rule.broken === true || about(finding) !== "tests"));
   if (!rule.shown) return [];
+  // What it goes against decides only where nothing else holds the work up.
+  const ofTheCode = isDecided ? serious.filter((finding) => about(finding) === "code" && finding.shows !== undefined && finding.against !== "neither") : [];
+  const isSaid = (finding: ReviewFinding): boolean => finding.against !== undefined && (finding.against !== "request" || isQuoted(finding.asked, request ?? ""));
+  const isOpen = ofTheCode.length > 0 && !ofTheCode.some(isSaid) && holding(review, rule, isTest).every((finding) => ofTheCode.includes(finding));
+  const worth = isOpen ? [WORTH_IT] : [];
   const anew = rule.oldStartFails === true && (review.verdict === "approve" || holding(review, rule, isTest).length === 0) ? [rule.lost === true ? NOT_ALL_OF_THEM : ONLY_THE_NEW_WAY] : [];
   if (serious.length === 0) return anew;
   if (review.verdict === "approve") {
@@ -134,6 +236,7 @@ export function questionsFor(review: Review, rule: ReviewRule, isTest: (path: st
     return [
       ...anew,
       `You approve this change with ${count(counts.length, "a finding", "findings")} above minor, and what is above minor holds a change up. If you can show it, ask for changes and say in \`shows\` what shows it. If you cannot, make it minor.`,
+      ...worth,
     ];
   }
   const holds = holding(review, rule, isTest);
@@ -150,6 +253,7 @@ export function questionsFor(review: Review, rule: ReviewRule, isTest: (path: st
     );
   }
   if (claims) asks.push(tryIt(rule));
+  asks.push(...worth);
   const unsure = holds.map((finding) => (finding.shows === undefined ? undefined : NOT_FOUND_OUT.exec(finding.shows)));
   const first = unsure[0];
   if (!claims && first != null && unsure.every((found) => found != null)) {
@@ -162,11 +266,11 @@ export function questionsFor(review: Review, rule: ReviewRule, isTest: (path: st
   // decides. So it is asked for in so many words: a defect of the code would go by for one, and the work for another.
   const { altered = [] } = rule.tests ?? {};
   const byItsWord = serious.filter((finding) => finding.shows !== undefined && (about(finding) === "tests" ? !holds.includes(finding) : about(finding) === "old_tests" && altered.length === 0));
-  if ((rule.last === true || rule.tests === undefined) && byItsWord.length > 0 && holds.every((finding) => byItsWord.includes(finding))) {
+  if (!isOpen && (rule.last === true || rule.tests === undefined) && byItsWord.length > 0 && holds.every((finding) => byItsWord.includes(finding))) {
     asks.push(
       `${rule.tests === undefined ? "What you show is about tests, and whoever made this change writes none, so nothing would be put right by sending it back." : "No round is left for this change, and what you show is about tests."} ` +
         `If the code does what was asked, say \`tests\` in \`about\`: the work lands, and its owner reads your findings. ` +
-        `A finding about what the code does has to say \`code\`, and one about what the change does to a test that was there before the work \`old_tests\`. Either holds the work up. ` +
+        `A finding about what the code does has to say \`code\`, and one about what the change does to a test that was there before the work \`old_tests\`. ${last === true && request !== undefined ? "The second holds the work up, and so does the first where `against` says what for." : "Either holds the work up."} ` +
         (altered.length === 0 ? "The change touches nothing that the test files held before." : `The change alters or takes away tests that were there before in ${altered.join(", ")}.`),
     );
   }

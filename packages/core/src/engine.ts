@@ -58,15 +58,15 @@ import { Desk, Still, type DeskChange } from "./desk.js";
 import { renderChange } from "./diff.js";
 import { resolveChange } from "./edits.js";
 import { RunStopped } from "./errors.js";
-import { MemoryEventStore, Recorder, type AlteredStart, type EndCause, type EventBody, type EventStore, type RunEvent, type RunStatus, type StageName, type StartedBefore, type StillRun } from "./events.js";
+import { MemoryEventStore, Recorder, type AlteredStart, type EndCause, type EventBody, type EventStore, type RunEvent, type RunStatus, type StageName, type StartedBefore, type Unrun, type StillRun } from "./events.js";
 import { CodeMap } from "./codemap.js";
-import { holding, questionsFor, itsTests, toAuthor, type ReviewRule } from "./review-rule.js";
+import { holding, letGo, notAskedFor, questionsFor, itsTests, toAuthor, type ReviewRule } from "./review-rule.js";
 import { filesNamedIn, isCode, missingTests, nameInFile, onlyTakesAway, renderTestFile, switchedOff, testsIn, testsTouched } from "./outdated.js";
 import { calledAfter, nearestTests, sentencesOf, showNearest, testsMeant, type ShownTests } from "./nearest.js";
-import { movedTests, stillRun, type Copies, type Put } from "./still-run.js";
-import { isWorse, oldWaySaid, ranIn, startedSaid, stillSaid, type TestCount } from "./test-count.js";
+import { movedTests, testsRun, type Copies, type Put } from "./still-run.js";
+import { isWorse, oldWaySaid, ranIn, startedSaid, stillSaid, unrunSaid, unrunTold, type TestCount } from "./test-count.js";
 import { calledATest, calledThrough, startChanges, touchesWhatStarts, type StartChange, type TouchedFile } from "./test-start.js";
-import { HAND_OVER, ONE_AGENT_FRAMING, ONE_AGENT_LOOKS, ONE_AGENT_TASK, oneAgentInstructions, sizeOf, SMALL_LINES } from "./one-agent.js";
+import { askedAlready, HAND_OVER, isAllOfThat, ONE_AGENT_FRAMING, ONE_AGENT_LOOKS, ONE_AGENT_TASK, oneAgentInstructions, sizeOf, SMALL_LINES, sureToHandOver } from "./one-agent.js";
 import { computeWaves, planProblems } from "./plan.js";
 import type { Embedder } from "./retrieval.js";
 import { isTestPath, whereTestsGo, type Origin, type PassedOver } from "./project.js";
@@ -319,6 +319,8 @@ export interface Trial {
   lost?: true;
   /** Set where they fail as they were started before, and that hides nothing: all of them are run as the change has them started, and one that fails counts. */
   needed?: true;
+  /** Tests that the work brings and that are not run with the change. */
+  unrun?: Unrun;
   /** Set on a trial from the log of a run that is being continued, where the change went back to its developer for it. */
   sentBack?: true;
   /** Set once a reviewer has read what failed: what sends the change back now, its findings, or only the tests that fail. */
@@ -333,6 +335,9 @@ const failsTheOldWay = (trial: Trial | undefined): boolean => trial?.oldStart?.p
  * before, not all of them are run any more, or one that fails does not count.
  */
 const onlyTheNewWay = (trial: Trial | undefined): boolean => trial?.passed === true && (trial.lost === true || failsTheOldWay(trial));
+
+/** Whether a change that passes its trial brings tests that are never run. It goes back for that once, and after that whoever reads it is told. */
+const bringsUnrun = (trial: Trial | undefined): trial is Trial & { unrun: Unrun } => trial?.passed === true && !onlyTheNewWay(trial) && trial.unrun !== undefined;
 
 /** Whether an author that is shown a trial may answer that its change stays as it is. Where only its own tests fail, or its reviewer has judged already, it is not told that it may. */
 const mayStandBy = (shown: Trial | undefined): boolean => shown !== undefined && shown.onlyOwn === undefined && shown.judged === undefined;
@@ -359,18 +364,45 @@ const alteredStart = (start: readonly AlteredStart[]): string =>
 /** The files that is altered in. */
 const filesOf = (start: readonly AlteredStart[]): string => `${start.slice(0, START_FILES_SAID).map(({ path }) => path).join(", ")}${start.length > START_FILES_SAID ? ` and ${start.length - START_FILES_SAID} more` : ""}`;
 
+/** A sentence as it stands inside another. */
+const inside = (said: string): string => `${said.charAt(0).toLowerCase()}${said.slice(1).replace(/\.$/, "")}`;
+
 /** What a trial that sends a change back found, in a phrase for the log. */
 const whatFailed = (trial: Trial): string => {
+  if (bringsUnrun(trial)) return inside(unrunSaid(trial.unrun));
   if (onlyTheNewWay(trial) && failsTheOldWay(trial)) return `the project's tests fail with it once they are started as before (${filesOf(trial.start ?? [])})`;
   if (onlyTheNewWay(trial) && trial.still !== undefined) {
     const said = stillSaid(trial.still, "the project had");
-    return trial.still.unfelt === undefined ? `with it, ${said.charAt(0).toLowerCase()}${said.slice(1, -1)}` : "a test that fails does not count with it";
+    return trial.still.unfelt === undefined ? `with it, ${inside(said)}` : "a test that fails does not count with it";
   }
   const own = (trial.onlyOwn ?? []).join(", ");
   if (trial.codeless === true) return `the tests fail with it, and it changes nothing but its own test files (${own})`;
   if (trial.onlyOwn !== undefined) return `the tests fail only for what the change does in its own test files (${own}): without that, every test passes`;
   return trial.before === "passed" ? "the project's tests passed before the change and fail with it" : "the project's tests still fail with the change";
 };
+
+/**
+ * What an author is asked where its change leaves nothing in a file that has something in it. A real agent sent such a
+ * file along with one it had changed: it had meant to leave it as it was, and would have wiped it.
+ */
+function leftEmpty(files: readonly FileWrite[], had: ReadonlyMap<string, string>): { path: string; said: string }[] {
+  const isEmpty = (content: string): boolean => content.trim() === "";
+  return files.flatMap(({ path, content }) => {
+    const was = had.get(path) ?? "";
+    if (!isEmpty(content) || isEmpty(was)) return [];
+    const lines = was.trimEnd().split("\n").length;
+    const said =
+      `${path} has nothing in it with your change, and has ${lines === 1 ? "one line" : `${lines} lines`} now. To leave it as it is, leave it out of your change. ` +
+      `To change part of it, use edits. To take it away, name it in deletes. If it is to be there with nothing in it, send the same change again.`;
+    return [{ path, said }];
+  });
+}
+
+/** What a reviewer is told beside that where the change brings tests that are not run, though its author was told of it. */
+const saidOfUnrun = (trial: Trial, standsBy: boolean): string =>
+  !bringsUnrun(trial)
+    ? ""
+    : ` They prove nothing that way.${standsBy ? " Its author was shown this and left the change as it is: read in its summary why." : ""} That is a major finding about \`tests\`, unless they are there for another command.`;
 
 /** The heading of a pull request's part on what its reviewer still had against the work. */
 export const REMARKS = "What the reviewer would still change";
@@ -436,7 +468,8 @@ export function trialSaid(trial: Trial, command: string, bare = false): string {
         (trial.oldStart === undefined
           ? ""
           : ` So the harness put that back as it was, left the tests out that came with the work, and ran the others once more on another copy: ${trial.oldStart.passed ? "they pass that way as well" : trial.needed === true ? "the command fails. That hides nothing, since all of them are run the new way and one that fails counts, but it says that the work needs the new way" : "they fail"}.`);
-  if (trial.passed) return `${ran} ${trial.before === "passed" ? "The tests pass with it, as they did before it." : "The tests were failing before the change, and pass with it."}${more.join("")}${starts}`;
+  const unrun = trial.unrun === undefined ? "" : ` ${unrunSaid(trial.unrun)}`;
+  if (trial.passed) return `${ran} ${trial.before === "passed" ? "The tests pass with it, as they did before it." : "The tests were failing before the change, and pass with it."}${more.join("")}${starts}${unrun}`;
   if (trial.onlyOwn !== undefined) {
     const files = trial.onlyOwn.join(", ");
     // An agent of a real run took its code back in the end and left its tests. That nothing else fails says nothing then.
@@ -819,8 +852,14 @@ class TeamRun {
   private lostAtEnd = false;
   /** Whether all of them are run on it, where there was anything to look into and a count tells. */
   private stillAtEnd: StillRun | undefined;
+  /** Tests that the work brought and that are not run on what has landed. */
+  private unrunAtEnd: Unrun | undefined;
   /** What the last review of each piece of work still had against it when it was let through, for the owner to judge. */
   private readonly remarks = new Map<string, readonly ReviewFinding[]>();
+  /** Criteria that work landed without, by their names, with the finding that says so: its reviewer found that nobody had asked for them. */
+  private readonly landedWithout = new Map<string, { criterion: Prd["acceptanceCriteria"][number]; subject: string; finding: ReviewFinding }>();
+  /** What the owner has told the team since the request, which counts as asked for just as that does. */
+  private readonly notesSaid: string[] = [];
   /** What the person running the team tells each role for every job. */
   private readonly instructions: RoleInstructions;
 
@@ -913,6 +952,7 @@ class TeamRun {
     const team = teamOf(this.config.developers).map((member) => member.agent);
     this.agents.restore(replay, team);
     const note = cleanNote(resume.note ?? "");
+    this.notesSaid.push(...replay.notes.map(({ text }) => text), ...(note === "" ? [] : [note]));
     if (note !== "") for (const agent of team) this.agents.tell(agent, note);
     this.recorder.emit({
       type: "run.resumed",
@@ -961,6 +1001,7 @@ class TeamRun {
     const testsChanged = status === "succeeded" ? (await this.changedTests()).length : 0;
     // Nor that they passed, when they are started another way by now, and may leave some of the tests out.
     const start = status === "succeeded" ? await this.startTold() : undefined;
+    const unrun = status === "succeeded" ? this.unrunAtEnd : undefined;
     // Nor is it that a reviewer had nothing left to say: what it made much of and did not show is the owner's to read.
     const remarks = status === "succeeded" ? [...this.remarks.values()].flat().length : 0;
     this.recorder.emit({
@@ -972,6 +1013,7 @@ class TeamRun {
       ...(testsChanged > 0 ? { testsChanged } : {}),
       ...(remarks > 0 ? { remarks } : {}),
       ...(start === undefined ? {} : { start }),
+      ...(unrun === undefined ? {} : { unrun }),
     });
 
     const result: RunResult = {
@@ -1036,6 +1078,7 @@ class TeamRun {
         const note = cleanNote(text);
         if (note === "") throw new ControlError("Write the note to send.");
         this.agents.tell(agent, note);
+        this.notesSaid.push(note);
         this.emit({ type: "operator.message", agent, text: note });
         return note;
       },
@@ -1314,7 +1357,7 @@ class TeamRun {
     const task: Task = { id: ONE_AGENT_TASK, title, description: body.trim() === "" ? title : body, files: [], dependsOn: [], criteria: [] };
     this.plan = { tasks: [task] };
     this.developerOf.set(task.id, agent);
-    const own: OwnWork = { now: new Map(), before: new Map(), asked: new Set() };
+    const own: OwnWork = { now: new Map(), before: new Map(), asked: new Set(askedAlready(this.replay?.told("change_set", task.id) ?? [])) };
     let handedOver = false;
     await this.stage("one_agent", async () => {
       this.emit({ type: "task.assigned", taskId: task.id, agent });
@@ -1409,7 +1452,15 @@ class TeamRun {
           subject: task.id,
           framing: ONE_AGENT_FRAMING,
           lookups: this.config.limits.lookups * ONE_AGENT_LOOKS,
-          ...(own.landed === undefined ? { handOver: HAND_OVER } : {}),
+          ...(own.landed === undefined
+            ? {
+                handOver: {
+                  when: HAND_OVER,
+                  // One that is asked about the size of its change and gives the job away for that has answered.
+                  sure: (why: string) => (own.asked.has("hand_over") || own.asked.has("size") ? undefined : (own.asked.add("hand_over"), sureToHandOver(why))),
+                },
+              }
+            : {}),
           instructions:
             oneAgentInstructions({
               again: own.now.size > 0,
@@ -1444,7 +1495,13 @@ class TeamRun {
             const once = (what: string, said: readonly string[]): readonly string[] => (said.length === 0 || own.asked.has(what) ? [] : (own.asked.add(what), said));
             // A test file that its own change made says nothing about what was there before.
             const wasThere = new Map([...[...base].filter(([path]) => !own.now.has(path)), ...own.before]);
+            const gone = [...own.now].flatMap(([path, content]) => (content === null ? [path] : []));
+            const comesTo = sizeOf({ files: [...files].map(([path, content]) => ({ path, content })), deletes: [...new Set([...gone, ...(resolved.change.deletes ?? [])])].filter((path) => !files.has(path)) }, wasThere, isTest);
+            const emptied = leftEmpty(resolved.change.files, base).flatMap(({ path, said }) => once(`empty ${path}`, [said]));
             return [
+              ...emptied,
+              // A file that was emptied by mistake is reason enough for a change to come out large.
+              ...(own.landed !== undefined || comesTo.lines <= SMALL_LINES || emptied.length > 0 ? [] : once("size", [isAllOfThat(comesTo.lines, comesTo.files)])),
               ...(tests.length > 0 || ![...files.keys(), ...(resolved.change.deletes ?? [])].some(isCode)
                 ? []
                 : once("tests", [
@@ -1454,6 +1511,8 @@ class TeamRun {
               ...this.testsAltered([...wasThere.keys()].filter(isTest), wasThere, files, own.asked),
             ];
           },
+          // What it makes of one of them can come to more than a job for one has, or be a file with nothing in it.
+          insists: 2,
           ...this.kit("developer", looks, commands),
         });
         await readBase(namedIn(submitted));
@@ -1504,6 +1563,13 @@ class TeamRun {
             throw new HandedOver(broke === trialRound + 1 || !this.onlyShown ? `the project's tests still failed with its change after ${trialRound === 0 ? "one try" : `${trialRound + 1} tries`}` : "the project's tests failed with its change, and its tries had run out", "harness");
           }
         }
+        if (this.goesBackUnrun(trial, own.asked, trialRound)) {
+          trialRound += 1;
+          fromTrial = trial;
+          tried = change;
+          this.emit({ type: "rework.requested", taskId: task.id, source: "trial", round: trialRound, reasons: [whatFailed(trial)] });
+          continue;
+        }
         fromTrial = undefined;
 
         const lookedUp = this.lookedUpOutside();
@@ -1512,11 +1578,12 @@ class TeamRun {
         const desk = this.toReview(task, change, trial !== undefined);
         // Where the project's own tests fail, that shows by itself what is wrong with the change.
         const canTry = desk.ran === undefined || (failedIt && trial.onlyOwn === undefined) ? {} : { desk: { ran: desk.ran, pass: trial?.passed === true } };
-        const rule: ReviewRule = { shown: this.onlyShown, broken: failedIt, last, tests, ...canTry, oldStartFails: onlyTheNewWay(trial), ...(failsTheOldWay(trial) ? {} : { lost: onlyTheNewWay(trial) }) };
+        const rule: ReviewRule = { shown: this.onlyShown, broken: failedIt, last, tests, ...canTry, oldStartFails: onlyTheNewWay(trial), ...(failsTheOldWay(trial) ? {} : { lost: onlyTheNewWay(trial) }), request: this.requestText() };
         const asking = this.agents.produce({
           ...oneAgentReviewCall({ title, body }, task.id, change, tests, {
             inRepository: this.tools !== undefined,
             desk: desk.ran !== undefined,
+            last: last && !failedIt,
             before: own.before,
             ...(failed === undefined ? {} : { reopenedFor: [failed] }),
             earlierFindings,
@@ -1524,7 +1591,7 @@ class TeamRun {
               ? {}
               : {
                   trial: {
-                    said: `${trialSaid(trial, this.config.testCommand, this.projectTests().length === 0)}${failedIt && standsBy ? " Its author was shown this and sent the same change again, which says that what fails is not its doing. Judge whether that is so." : ""}`,
+                    said: `${trialSaid(trial, this.config.testCommand, this.projectTests().length === 0)}${failedIt && standsBy ? " Its author was shown this and sent the same change again, which says that what fails is not its doing. Judge whether that is so." : saidOfUnrun(trial, standsBy)}`,
                     ...(trial.passed && !onlyTheNewWay(trial) ? {} : { output: printedBy(trial) }),
                     ...(trial.onlyOwn === undefined ? {} : { onlyOwn: trial.onlyOwn }),
                     ...(trial.start === undefined && trial.lost !== true ? {} : { startsAnew: (trial.start ?? []).every((one) => one.landed === true) && trial.lost !== true ? ("before it" as const) : ("by it" as const) }),
@@ -1600,6 +1667,12 @@ class TeamRun {
 
   // ---- context shared by several roles -------------------------------------------------
 
+  /** What the owner asked for, in their words, for a check that what is said of it stands there. What they told the team since is asked for as well. */
+  private requestText(): string {
+    const { title, body } = this.options.request;
+    return [title, body, ...this.notesSaid].join("\n");
+  }
+
   private requestSection(): ContextSection {
     const { title, body } = this.options.request;
     return { title: "The request", body: `${title}\n\n${body}`, untrusted: true };
@@ -1650,12 +1723,29 @@ class TeamRun {
     return tools === undefined ? {} : { tools };
   }
 
-  private spec(): Spec {
-    return { prd: this.must(this.prd), architecture: this.must(this.architecture), design: this.design };
+  private spec(task?: Task): Spec {
+    return { prd: this.heldTo(task), letGo: this.gone(task), architecture: this.must(this.architecture), design: this.design };
   }
 
-  private specSections(): ContextSection[] {
-    return specSections(this.spec());
+  /**
+   * The criteria that nobody is held to any more. Were it all of them, or all that a task is there for that is still to be
+   * done, nobody could tell what is left to do, and they stay.
+   */
+  private gone(task?: Task): Prd["acceptanceCriteria"] {
+    const leaves = (ids: readonly string[]): boolean => ids.some((id) => !this.landedWithout.has(id));
+    const isDone = task === undefined || task.criteria.length === 0 || this.approved.has(task.id);
+    return leaves((this.prd?.acceptanceCriteria ?? []).map(({ id }) => id)) && (isDone || leaves(task.criteria)) ? [...this.landedWithout.values()].map(({ criterion }) => criterion) : [];
+  }
+
+  /** The requirements as the work is held to them by now, or one task of it. */
+  private heldTo(task?: Task): Prd {
+    const prd = this.must(this.prd);
+    const gone = this.gone(task);
+    return gone.length === 0 ? prd : { ...prd, acceptanceCriteria: prd.acceptanceCriteria.filter((one) => !gone.includes(one)) };
+  }
+
+  private specSections(task?: Task): ContextSection[] {
+    return specSections(this.spec(task));
   }
 
   // ---- write access --------------------------------------------------------------------
@@ -1946,7 +2036,7 @@ class TeamRun {
         // What lands meanwhile would be in some of those runs and not in others. At the end all of it is looked into once more.
         const isSame = (): boolean => base !== undefined || opened.landings === this.landings;
         const looked = this.startHeld && before === "passed" && passes(result) && isSame() ? await this.lookInto({ change, from: base?.workspace ?? this.workspace }, ran, stand, stood, altered) : undefined;
-        const { told, oldStart, still, needed } = looked !== undefined && isSame() ? looked : { told: altered };
+        const { told, oldStart, still, needed, unrun } = looked !== undefined && isSame() ? looked : { told: altered };
         const start = opened.start.filter(({ path }) => told.some((one) => one.path === path));
         found = {
           ...result,
@@ -1959,6 +2049,7 @@ class TeamRun {
           ...(start.length > 0 ? { start } : {}),
           ...(oldStart === undefined ? {} : { oldStart, ...(needed === undefined ? {} : { startNeeded: needed }) }),
           ...(still === undefined ? {} : { still, ...(this.isLost(still) ? { lost: true as const } : {}) }),
+          ...(unrun === undefined ? {} : { unrun }),
         };
       } catch {
         // Nobody can say what is on it by now.
@@ -1981,6 +2072,7 @@ class TeamRun {
       ...(found.oldStart === undefined ? {} : { oldStart: { passed: found.oldStart.exitCode === 0 && !found.oldStart.timedOut, outputTail: found.oldStart.outputTail } }),
       ...(found.startNeeded === undefined ? {} : { needed: found.startNeeded }),
       ...(found.still === undefined ? {} : { still: found.still, ...(found.lost === undefined ? {} : { lost: found.lost }) }),
+      ...(found.unrun === undefined ? {} : { unrun: found.unrun }),
       ...(this.updated.size > 0 ? { updated: { owed: mine(stand.due), asBefore, leftOut, unfinished, open: stand.open } } : {}),
     };
   }
@@ -2118,23 +2210,24 @@ class TeamRun {
    * nothing is said but of what a count cannot tell. Where they fail the old way and all of that holds, the work needs
    * the new way and hides nothing by it, unless what was altered is there to let a failure pass.
    */
-  private async lookInto(tried: Tried, ran: AtDesk, stand: Stand, stood: TestCount | undefined, altered: readonly StartChange[]): Promise<{ told: readonly StartChange[]; oldStart?: StartedBefore; still?: StillRun; needed?: true }> {
+  private async lookInto(tried: Tried, ran: AtDesk, stand: Stand, stood: TestCount | undefined, altered: readonly StartChange[]): Promise<{ told: readonly StartChange[]; oldStart?: StartedBefore; still?: StillRun; needed?: true; unrun?: Unrun }> {
     const oldStart = altered.length === 0 ? undefined : await this.startedAsBefore(altered, tried, stand, stood).catch(() => undefined);
-    const still = stood === undefined ? undefined : await this.stillRun(tried, ran, stood, altered.some((one) => one.apart !== true)).catch(() => undefined);
+    const { still, unrun } = stood === undefined ? {} : await this.testsRun(tried, ran, stood, altered.some((one) => one.apart !== true)).catch((): { still?: StillRun; unrun?: Unrun } => ({}));
     const isWhole = still !== undefined && !isWorse(still);
     const fails = oldStart !== undefined && !passes(oldStart);
     const told = isWhole && !fails ? altered.filter(isToldAnyway) : altered;
     const needed = isWhole && fails && !altered.some(({ hides }) => hides === true);
-    return { told, ...(oldStart === undefined || told.length === 0 ? {} : { oldStart }), ...(still === undefined ? {} : { still }), ...(needed ? { needed: true as const } : {}) };
+    return { told, ...(oldStart === undefined || told.length === 0 ? {} : { oldStart }), ...(still === undefined ? {} : { still }), ...(needed ? { needed: true as const } : {}), ...(unrun === undefined ? {} : { unrun }) };
   }
 
   /**
-   * Whether the tests the project had are all run with the work, `change` included, and one that fails counts: see
-   * still-run.ts. `ran` is how they ended with it just now, and `stood` how many there were before the run.
+   * Whether the tests the project had are all run with the work, `change` included, and one that fails counts, and
+   * whether those are run that it brings: see still-run.ts. `ran` is how they ended with it just now, and `stood` how
+   * many there were before the run.
    */
-  private async stillRun(tried: Tried, ran: AtDesk, stood: TestCount, altered: boolean): Promise<StillRun | undefined> {
+  private async testsRun(tried: Tried, ran: AtDesk, stood: TestCount, altered: boolean): Promise<{ still?: StillRun; unrun?: Unrun }> {
     // Fewer run where some of them wait for what another task is to do.
-    if (ran.leftOut.length + ran.unfinished.length > 0) return undefined;
+    if (ran.leftOut.length + ran.unfinished.length > 0) return {};
     const { change, from } = tried;
     const toStart = await this.filesOfIts(change);
     const isAtTheEnd = change.files.length + (change.deletes ?? []).length === 0;
@@ -2152,7 +2245,7 @@ class TeamRun {
         return known;
       },
     };
-    return stillRun(copies, {
+    return testsRun(copies, {
       stood,
       ran: ran.result,
       touched: await this.touchedFiles(change, from),
@@ -2161,6 +2254,8 @@ class TeamRun {
       suspicious: altered || this.lostAtEnd || touchesWhatStarts(this.config.testCommand, toStart) || (this.stillGiven !== undefined && isAtTheEnd),
       last: isAtTheEnd,
       given: this.stillGiven,
+      // A test file of somebody else's is not for the author of this change to move.
+      brought: isAtTheEnd ? undefined : new Set(change.files.map((file) => file.path)),
     });
   }
 
@@ -2191,6 +2286,19 @@ class TeamRun {
     const own = trial.onlyOwn !== undefined;
     const anew = onlyTheNewWay(trial);
     const bare = this.projectTests().length === 0;
+    if (bringsUnrun(trial) && trial.judged === undefined) {
+      const near = this.foldersOfTestsLike(trial.unrun.files[0] ?? "").slice(0, 3);
+      return {
+        title: "What happened when the harness tried your change",
+        body:
+          `${trialSaid(trial, this.config.testCommand, bare)}\nA test that is never run proves nothing. Put yours where the test command finds them${near.length === 0 ? "" : `: the project's own are in ${near.join(", ")}`}. ` +
+          `Look at what the files, classes and functions beside them are called, and at how the command picks them. A new folder may need a file of its own to be looked into. To move a file, name the old one in deletes and put it in files under its new name.` +
+          `${desk ? " You can run the command yourself at your desk, which holds your change, to see how many tests it runs." : ""} ` +
+          `Only where they are there for another command, as tests that need a browser are, ${LEAVE_IT}\n\n` +
+          `What the tests printed, from the end:\n${printedBy(trial)}`,
+        untrusted: true,
+      };
+    }
     const landing = own ? " Your change cannot land while they fail." : " Your change has to make them pass.";
     const todo =
       trial.judged === "review"
@@ -2274,7 +2382,11 @@ class TeamRun {
       instructions:
         "Write the PRD for the request. Number the acceptance criteria AC-1, AC-2, and so on. Each criterion " +
         "states behavior someone could observe by using the result: for a given input or action, what happens. " +
-        "Give every capability in the request at least one criterion, including its edge cases. Where a " +
+        "Give every capability in the request at least one criterion, including the edge cases that it speaks of " +
+        "or that plainly follow from it. Write none for what the request does not ask for: a criterion that goes " +
+        "beyond it holds up work that is right. That what works today has to keep working is about what gives a " +
+        "right result: how something that is an error today goes on being one gets a criterion only where the " +
+        "request speaks of it. Where a " +
         "criterion fixes an exact value that can be checked letter for letter, such as a name, a number, a " +
         "version or a message, write that value in single quotes, and not in brackets or as an example: the " +
         "design and the tests are held to what is quoted. Do not write " +
@@ -2564,7 +2676,7 @@ class TeamRun {
 
     try {
       for (;;) {
-        const context: ContextSection[] = [...this.specSections(), ...this.projectRules, ...this.wikiPages, { title: "Your task", body: json(task) }];
+        const context: ContextSection[] = [...this.specSections(task), ...this.projectRules, ...this.wikiPages, { title: "Your task", body: json(task) }];
         // What the task's own files define is shown in full below. The map is for what is around them.
         context.push(...(await this.mapSection(`${task.title}\n${task.description}`, { allowed: (path) => !task.files.includes(path) })));
         const upstream = await this.existingFiles(
@@ -2651,25 +2763,24 @@ class TeamRun {
             const resolved = resolveChange(c, base);
             return resolved.ok ? [] : resolved.problems;
           },
-          // The tests it wrote are held to what the requirements state, as QA's are. Put to it once: the check reads text.
-          ...(ownTests.length === 0
-            ? {}
-            : {
-                insist: (c: ChangeSet) => {
-                  const resolved = resolveChange(c, base);
-                  if (!resolved.ok) return [];
-                  const now = new Map(base);
-                  for (const file of resolved.change.files) now.set(file.path, file.content);
-                  for (const path of resolved.change.deletes ?? []) now.delete(path);
-                  // Once for the task, and not once more in every round: what was answered then was taken.
-                  const unproven = asked.has("values") ? [] : unprovenValues(this.must(this.prd).acceptanceCriteria, ownTests.flatMap((path) => (now.has(path) ? [{ content: now.get(path) as string }] : [])));
-                  if (unproven.length > 0) asked.add("values");
-                  return [
-                    ...unproven,
-                    ...this.testsAltered(ownTests, wasThere, now, asked),
-                  ];
-                },
-              }),
+          insist: (c: ChangeSet) => {
+            const resolved = resolveChange(c, base);
+            if (!resolved.ok) return [];
+            const emptied = leftEmpty(resolved.change.files, base).map(({ said }) => said);
+            if (ownTests.length === 0) return emptied;
+            const now = new Map(base);
+            for (const file of resolved.change.files) now.set(file.path, file.content);
+            for (const path of resolved.change.deletes ?? []) now.delete(path);
+            // The tests it wrote are held to what the requirements state, as QA's are. Put to it once: the check reads text.
+            // Once for the task, and not once more in every round: what was answered then was taken.
+            const unproven = asked.has("values") ? [] : unprovenValues(this.heldTo(task).acceptanceCriteria, ownTests.flatMap((path) => (now.has(path) ? [{ content: now.get(path) as string }] : [])));
+            if (unproven.length > 0) asked.add("values");
+            return [
+              ...emptied,
+              ...unproven,
+              ...this.testsAltered(ownTests, wasThere, now, asked),
+            ];
+          },
           ...this.kit("developer", this.tools, commands),
         });
         const resolved = resolveChange(submitted, base);
@@ -2709,6 +2820,14 @@ class TeamRun {
           });
           continue;
         }
+        if (this.goesBackUnrun(trial, asked, trialRound)) {
+          trialRound += 1;
+          fromTrial = trial;
+          tried = change;
+          reworking = true;
+          this.emit({ type: "rework.requested", taskId: task.id, source: "trial", round: trialRound, reasons: [whatFailed(trial)] });
+          continue;
+        }
         fromTrial = undefined;
 
         const landIt = async (): Promise<void> => {
@@ -2727,11 +2846,13 @@ class TeamRun {
         const last = reviewRound >= this.config.limits.reviewRounds;
         const desk = this.toReview(task, change, trial !== undefined);
         const canTry = desk.ran === undefined || (failedIt && trial.onlyOwn === undefined) ? {} : { desk: { ran: desk.ran, pass: trial?.passed === true } };
-        const rule: ReviewRule = { shown: this.onlyShown, broken: failedIt, last, ...(tests === undefined ? {} : { tests }), ...canTry, oldStartFails: onlyTheNewWay(trial), ...(failsTheOldWay(trial) ? {} : { lost: onlyTheNewWay(trial) }) };
+        const rule: ReviewRule = { shown: this.onlyShown, broken: failedIt, last, ...(tests === undefined ? {} : { tests }), ...canTry, oldStartFails: onlyTheNewWay(trial), ...(failsTheOldWay(trial) ? {} : { lost: onlyTheNewWay(trial) }), request: this.requestText() };
         const asking = this.agents.produce({
-          ...reviewCall(this.spec(), task, change, plan.tasks.filter((t) => t.id !== task.id), {
+          ...reviewCall(this.spec(task), task, change, plan.tasks.filter((t) => t.id !== task.id), {
             inRepository: this.tools !== undefined,
             desk: desk.ran !== undefined,
+            last: last && !failedIt,
+            request: this.options.request,
             before,
             reopenedFor,
             earlierFindings,
@@ -2740,7 +2861,7 @@ class TeamRun {
               ? {}
               : {
                   trial: {
-                    said: `${trialSaid(trial, this.config.testCommand, this.projectTests().length === 0)}${failedIt && standsBy ? " Its developer was shown this and sent the same change again, which says that what fails is not this task's doing. Judge whether that is so." : ""}`,
+                    said: `${trialSaid(trial, this.config.testCommand, this.projectTests().length === 0)}${failedIt && standsBy ? " Its developer was shown this and sent the same change again, which says that what fails is not this task's doing. Judge whether that is so." : saidOfUnrun(trial, standsBy)}`,
                     ...(trial.passed && !onlyTheNewWay(trial) ? {} : { output: printedBy(trial) }),
                     ...(trial.onlyOwn === undefined ? {} : { onlyOwn: trial.onlyOwn }),
                     ...(trial.start === undefined && trial.lost !== true ? {} : { startsAnew: (trial.start ?? []).every((one) => one.landed === true) && trial.lost !== true ? ("before it" as const) : ("by it" as const) }),
@@ -2778,6 +2899,35 @@ class TeamRun {
     }
   }
 
+  /**
+   * Whether a change goes back to its author for the tests it brings that are never run. It does once for each task, while
+   * there is a round left for what a trial found.
+   */
+  private goesBackUnrun(trial: Trial | undefined, asked: Set<string>, round: number): trial is Trial & { unrun: Unrun } {
+    if (!bringsUnrun(trial)) return false;
+    const isFirst = !asked.has("unrun");
+    asked.add("unrun");
+    return isFirst && round < this.config.limits.trialRounds;
+  }
+
+  /** Where the project keeps its own tests of the same kind as a file, those nearest to it first: in a folder of the same name, or not far from it. */
+  private foldersOfTestsLike(path: string): string[] {
+    const folder = (of: string): string => of.slice(0, of.lastIndexOf("/") + 1);
+    const kind = path.slice(path.lastIndexOf("."));
+    const count = new Map<string, number>();
+    const like = this.projectTests().filter((one) => one.endsWith(kind) && folder(one) !== folder(path));
+    // Beside the tests there may be files with none in them, which have nothing to do with where a test is found.
+    const called = like.filter((one) => calledATest(one.slice(one.lastIndexOf("/") + 1)));
+    for (const one of called.length > 0 ? called : like) count.set(folder(one), (count.get(folder(one)) ?? 0) + 1);
+    const parts = folder(path).split("/").slice(0, -1);
+    const nearness = (one: string): number => {
+      const its = one.split("/").slice(0, -1);
+      const shared = parts.findIndex((part, n) => part !== its[n]);
+      return (its.at(-1) !== undefined && its.at(-1) === parts.at(-1) ? 100 : 0) + (shared < 0 ? parts.length : shared) * 10 + Math.min(count.get(one) ?? 0, 9);
+    };
+    return [...count.keys()].sort((a, b) => nearness(b) - nearness(a)).map((one) => (one === "" ? "the top folder" : one));
+  }
+
   /** Whether the tests the project had are held to the way they were started before the run. A run that is continued goes as it began. */
   private get startHeld(): boolean {
     return this.replay === undefined || this.replay.startHeld;
@@ -2801,7 +2951,13 @@ class TeamRun {
     const by = lands || holds.length > 0 || failing.length === 0 ? "review" : "trial";
     const serious = review.findings.filter((finding) => finding.severity !== "minor");
     const left = lands && rule.shown ? serious : [];
-    this.remarks.set(subject, left);
+    // What is only suspected may well be there. What is shown to be missing is what the work lands without.
+    const criteria = this.prd?.acceptanceCriteria ?? [];
+    const without = left.filter((finding) => finding.shows !== undefined).flatMap((finding) => letGo([finding], criteria).map((criterion) => ({ criterion, subject, finding })));
+    for (const one of without) this.landedWithout.set(one.criterion.id, one);
+    // The review of a later version says nothing more of a criterion that was let go, and its owner is still to hear of it.
+    const before = [...this.landedWithout.values()].filter((one) => one.subject === subject && !left.includes(one.finding)).map(({ finding }) => finding);
+    this.remarks.set(subject, [...left, ...before]);
     this.emit({
       type: "gate.evaluated",
       gate: "review",
@@ -2812,7 +2968,7 @@ class TeamRun {
           ? `nothing was found that holds it up, and the tests fail for its own test files: ${failing.join(", ")}`
           : `${Math.max(holds.length, 1)} finding(s)`
         : left.length > 0
-          ? `let through, with ${left.length} remark(s) for the owner to judge`
+          ? `let through, with ${left.length} remark(s) for the owner to judge${without.length === 0 ? "" : `, and without ${without.map(({ criterion }) => criterion.id).join(", ")}, which the request does not ask for by the reviewer's word`}`
           : review.verdict === "approve"
             ? `approved${rule.oldStartFails !== true ? "" : rule.lost === true ? ", though not all of the tests the project had count with it" : ", though the tests the project had fail as they were started before the work"}`
             : `approved: ${review.findings.length} minor finding(s) noted, none blocking`,
@@ -2898,7 +3054,7 @@ class TeamRun {
    */
   private async outdatedProblems(outdated: readonly OutdatedTests[], otherwise: string): Promise<string[]> {
     const problems: string[] = [];
-    const criteria = this.must(this.prd).acceptanceCriteria.map((c) => c.id);
+    const criteria = this.heldTo().acceptanceCriteria.map((c) => c.id);
     for (const one of outdated) {
       const { file, tests, criterion } = one;
       if (!this.projectTests().includes(file)) {
@@ -3021,7 +3177,7 @@ class TeamRun {
     if (!resolved.ok) return resolved.problems;
 
     const problems: string[] = [];
-    const criteria = this.must(this.prd).acceptanceCriteria.map((c) => c.id);
+    const criteria = this.heldTo().acceptanceCriteria.map((c) => c.id);
     const nameOf = (file: string, test: string): string | undefined => nameInFile(base.get(file) ?? "", test);
     const said = namesOf(update.changed, base);
     const left = namesOf(update.stands, base);
@@ -3436,7 +3592,7 @@ class TeamRun {
 
   /** QA writes tests from the requirements and contracts. The implementation is deliberately not in its context. */
   private async writeSuite(corrections: readonly string[]): Promise<void> {
-    const prd = this.must(this.prd);
+    const prd = this.heldTo();
     const owned = new Set(this.must(this.plan).tasks.flatMap((t) => t.files));
     const previous = this.suite;
     // Tests that were here before the run and are named after the files being changed, or failing that, any one.
@@ -3493,6 +3649,7 @@ class TeamRun {
         }
         const covered = new Set(s.covers.map((c) => c.criterion));
         for (const c of prd.acceptanceCriteria) if (!covered.has(c.id)) problems.push(`no test covers ${c.id}`);
+        for (const { id } of this.gone()) if (covered.has(id)) problems.push(`nobody is held to ${id} any more, since the request does not ask for it: leave its test out`);
         // Traceability that can be checked: the named test has to exist in the files.
         for (const c of s.covers) {
           if (!s.files.some((f) => f.content.includes(c.test))) {
@@ -3517,13 +3674,14 @@ class TeamRun {
     // A test run the log already holds is not run again: what it found is what the run went on from.
     const found = this.replay?.command() ?? (await this.testsAsLanded());
     this.emit({ type: "command.ran", command: this.config.testCommand, ...found });
-    const { start = [], oldStart, still, lost, startNeeded, sinceTheRun, ...result } = found;
+    const { start = [], oldStart, still, lost, startNeeded, sinceTheRun, unrun, ...result } = found;
     // The tests the project had are held to the way they were started, or to the one that a reviewer let through.
     const fails = oldStart !== undefined && !passes(oldStart) && startNeeded !== true;
     // What was let through has them started otherwise already, so what is told of before the run is what was tried for that.
     const before = this.startGiven.size > 0 ? sinceTheRun : oldStart;
     this.asBefore = before === undefined ? undefined : passes(before) ? "passed" : before === oldStart && startNeeded === true ? "needed" : "failed";
     this.stillAtEnd = still;
+    this.unrunAtEnd = unrun;
     if (lost === true) this.lostAtEnd = true;
     this.testReport = fails
       ? { ...result, ...oldStart, passed: false, startedAsBefore: start }
@@ -3544,7 +3702,7 @@ class TeamRun {
     if (!passes(result) || !this.config.trial || !(await this.stoodAtStart().passed.catch(() => false))) return { ...result, ...told(altered) };
     const landed: Tried = { change: { files: [] }, from: this.workspace };
     const stood = await this.testsItHad().catch(() => undefined);
-    const { told: start, oldStart, still, needed } = await this.lookInto(landed, { result, asBefore: [], leftOut: [], unfinished: [] }, NOTHING_WAITS, stood, altered);
+    const { told: start, oldStart, still, needed, unrun } = await this.lookInto(landed, { result, asBefore: [], leftOut: [], unfinished: [] }, NOTHING_WAITS, stood, altered);
     // What a reviewer let through is held against nothing here, and whoever has the work is told how it stands with it now.
     const since = this.startGiven.size > 0 ? await this.startAltered("the run") : [];
     const sinceTheRun = since.length === 0 ? undefined : await this.startedAsBefore(since, landed, NOTHING_WAITS, stood).catch(() => undefined);
@@ -3553,6 +3711,7 @@ class TeamRun {
       ...told(start),
       ...(oldStart === undefined ? {} : { oldStart, ...(needed === undefined ? {} : { startNeeded: needed }) }),
       ...(still === undefined ? {} : { still, ...(this.isLost(still) ? { lost: true as const } : {}) }),
+      ...(unrun === undefined ? {} : { unrun }),
       ...(sinceTheRun === undefined ? {} : { sinceTheRun }),
     };
   }
@@ -3589,7 +3748,7 @@ class TeamRun {
           ? " Files that already existed are shown as a diff: lines starting with - were removed and lines starting with + were added."
           : ""),
       context: [
-        ...requirementSections(this.must(this.prd)),
+        ...requirementSections(this.heldTo(), this.gone()),
         { title: "The combined change", body: renderChange(files, existing, gone), untrusted: true },
       ],
     });
@@ -3624,7 +3783,7 @@ class TeamRun {
         (started.length > 0 ? ` Where there is a section "${TESTS_STARTED}", say in the summary that the project's tests are started another way with this work, and why.` : ""),
       context: [
         this.requestSection(),
-        ...requirementSections(this.must(this.prd)),
+        ...requirementSections(this.heldTo(), this.gone()),
         { title: "Approved changes", body: json(changes) },
         this.suite === undefined
           ? { title: "Tests", body: this.ownTests.length === 0 ? "No tests were written for this change. The project's own tests pass with it." : `Written with the change, by its developer: ${this.ownTests.map((file) => file.path).join(", ")}` }
@@ -3697,6 +3856,7 @@ class TeamRun {
               : `- A small job: one developer wrote the change and its tests (${this.ownTests.map((file) => file.path).join(", ")}), and a reviewer read both. No tester who had not seen the code wrote tests for it.`,
           ]
         : this.suite.covers.map((c) => `- ${c.criterion}: ${c.test}`)),
+      ...(this.unrunAtEnd === undefined ? [] : [`- ${unrunTold(this.unrunAtEnd)}`]),
     ];
     // Passing tests say less where they are started another way by now: some of them may not be run any more.
     if (start !== undefined) lines.push("", `## ${TESTS_STARTED}`, `${startedSaid(start, "the project's")} Check that no test you count on is left out.`, ...this.startLines(start));
@@ -3717,7 +3877,7 @@ class TeamRun {
     }
     // What the tests' author was asked for once and left as it was. It is said here because the tests passing
     // says nothing about it: a test without the value passes whether or not the result has it.
-    const unheld = unheldValues(this.prd?.acceptanceCriteria ?? [], this.suite?.files ?? this.ownTests);
+    const unheld = unheldValues(this.prd === undefined ? [] : this.heldTo().acceptanceCriteria, this.suite?.files ?? this.ownTests);
     if (unheld.length > 0) {
       lines.push(
         "",
@@ -3731,8 +3891,8 @@ class TeamRun {
       lines.push(
         "",
         `## ${REMARKS}`,
-        "Every test passes, and none of this held the work up. It is what the reviewer suspects and did not show, or would like the tests to hold as well, and it is for you to judge.",
-        ...remarks.map((f) => `- ${f.file === undefined ? "" : `${f.file}: `}${f.comment}${f.shows === undefined ? "" : ` What shows it: ${f.shows}`}`.replace(/\s+/g, " ")),
+        "Every test passes, and none of this held the work up. It is what the reviewer suspects and did not show, would like the tests to hold as well, or asks for beyond the request, and it is for you to judge.",
+        ...remarks.map((f) => `- ${f.file === undefined ? "" : `${f.file}: `}${f.comment}${f.shows === undefined ? "" : ` What shows it: ${f.shows}`} ${notAskedFor(f, this.prd?.acceptanceCriteria)}`.replace(/\s+/g, " ").trimEnd()),
       );
     }
     if (note.risks.length > 0) lines.push("", "## Risks", ...note.risks.map((r) => `- ${r}`));
