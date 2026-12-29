@@ -1,0 +1,10 @@
+### src/parse/parser.ts
+@@ -698,7 +698,7 @@
+                 })
+                 return
+               }
+-            } else if (atMapIndent) {
++            } else if (atMapIndent && (it.value || it.sep || it.explicitKey)) {
+               map.items.push({ start })
+             }
+             this.stack.push(bv)

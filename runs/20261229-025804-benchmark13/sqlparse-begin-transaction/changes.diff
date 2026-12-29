@@ -1,0 +1,67 @@
+### sqlparse/engine/statement_splitter.py
+@@ -21,6 +21,8 @@
+         self._is_create = False
+         self._begin_depth = 0
+         self._seen_begin = False
++        self._pending_block = None
++        self._transaction_word = False
+ 
+         self.consume_ws = False
+         self.tokens = []
+@@ -81,6 +83,23 @@
+         # Default
+         return 0
+ 
++    def _defers_block(self, ttype, value):
++        """Whether a BEGIN or END keyword waits for the next token"""
++        if ttype not in T.Keyword:
++            return False
++        unified = value.upper()
++        if unified == 'BEGIN':
++            return True
++        # END inside CASE is never deferred: it closes the CASE at once
++        return unified == 'END' and not self._in_case
++
++    @staticmethod
++    def _is_transaction_word(value):
++        """Whether a word after BEGIN or END makes it a transaction keyword"""
++        return value.upper() in ('TRANSACTION', 'WORK', 'TRAN',
++                                 'DISTRIBUTED', 'DEFERRED', 'IMMEDIATE',
++                                 'EXCLUSIVE')
++
+     def process(self, stream):
+         """Process the stream"""
+         EOS_TTYPE = T.Whitespace, T.Comment.Single
+@@ -97,8 +116,30 @@
+                 # Reset filter and prepare to process next statement
+                 self._reset()
+ 
+-            # Change current split level (increase, decrease or remain equal)
+-            self.level += self._change_splitlevel(ttype, value)
++            # BEGIN and END may open or close a transaction instead of a
++            # block. Their effect waits for the next significant token, which
++            # tells whether the keyword is followed by a transaction word.
++            significant = ttype not in T.Whitespace and ttype not in T.Comment
++            if self._pending_block is not None and significant:
++                if self._is_transaction_word(value):
++                    # Keep waiting: a transaction is BEGIN/END, words, ';'
++                    self._transaction_word = True
++                else:
++                    is_transaction = (self._transaction_word
++                                      and ttype is T.Punctuation
++                                      and value == ';')
++                    pending_ttype, pending_value = self._pending_block
++                    self._pending_block = None
++                    self._transaction_word = False
++                    if not is_transaction:
++                        self.level += self._change_splitlevel(pending_ttype,
++                                                              pending_value)
++
++            if self._defers_block(ttype, value):
++                self._pending_block = (ttype, value)
++            else:
++                # Change current split level (increase, decrease or remain equal)
++                self.level += self._change_splitlevel(ttype, value)
+ 
+             # Append the token to the current statement
+             self.tokens.append(sql.Token(ttype, value))

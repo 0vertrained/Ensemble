@@ -1,0 +1,75 @@
+### sqlparse/cli.py
+@@ -140,6 +140,13 @@
+         help='Insert linebreak before comma (default False)')
+ 
+     group.add_argument(
++        '--compact',
++        dest='compact',
++        action='store_true',
++        default=False,
++        help='keep CASE expressions on one line when reindenting')
++
++    group.add_argument(
+         '--encoding',
+         dest='encoding',
+         default='utf-8',
+
+### sqlparse/filters/reindent.py
+@@ -12,7 +12,7 @@
+ class ReindentFilter:
+     def __init__(self, width=2, char=' ', wrap_after=0, n='\n',
+                  comma_first=False, indent_after_first=False,
+-                 indent_columns=False):
++                 indent_columns=False, compact=False):
+         self.n = n
+         self.width = width
+         self.char = char
+@@ -21,6 +21,7 @@
+         self.wrap_after = wrap_after
+         self.comma_first = comma_first
+         self.indent_columns = indent_columns
++        self.compact = compact
+         self._curr_stmt = None
+         self._last_stmt = None
+         self._last_func = None
+@@ -189,6 +190,13 @@
+         self._process_default(tlist)
+ 
+     def _process_case(self, tlist):
++        if self.compact:
++            # Keep the CASE expression on one line: no breaks before
++            # WHEN/ELSE/END and no keyword splits inside it. Nested
++            # sublists (e.g. subqueries) are still reindented.
++            for sgroup in tlist.get_sublists():
++                self._process(sgroup)
++            return
+         iterable = iter(tlist.get_cases())
+         cond, _ = next(iterable)
+         first = next(cond[0].flatten())
+
+### sqlparse/formatter.py
+@@ -43,6 +43,11 @@
+         raise SQLParseError('Invalid value for strip_whitespace: '
+                             '{!r}'.format(strip_ws))
+ 
++    compact = options.get('compact', False)
++    if compact not in [True, False]:
++        raise SQLParseError('compact requires a boolean value')
++    options['compact'] = compact
++
+     truncate_strings = options.get('truncate_strings')
+     if truncate_strings is not None:
+         try:
+@@ -171,7 +176,8 @@
+                 indent_after_first=options['indent_after_first'],
+                 indent_columns=options['indent_columns'],
+                 wrap_after=options['wrap_after'],
+-                comma_first=options['comma_first']))
++                comma_first=options['comma_first'],
++                compact=options['compact']))
+ 
+     if options.get('reindent_aligned', False):
+         stack.enable_grouping()
+
+### x
+

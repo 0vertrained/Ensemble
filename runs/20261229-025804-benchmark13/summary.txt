@@ -1,0 +1,36 @@
+Models    strong=switchyard/ensemble fast=switchyard/ensemble
+Answered  by switchyard/anthropic/claude-haiku-5-5
+Solved    27 of 27 tasks (every hidden check passed)
+Checks    55 of 55 passed
+Reported  the team called 27 of 27 runs a success; 0 of those failed a hidden check
+Cost      208 model calls, 2738494 tokens
+Jobs      27 done by one agent and a reviewer
+Desks     39 change(s) tried before review, 3 of them failing the project's tests; 46 command(s) run by agents
+
+  SOLVED  click-command-suggestions: 3/3 checks, run succeeded, 8 calls, 176382 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  click-default-map-nargs: 2/2 checks, run succeeded, 8 calls, 89312 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  click-func-type-message: 2/2 checks, run succeeded, 8 calls, 57430 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  click-prompt-ansi: 2/2 checks, run succeeded, 4 calls, 51315 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  cobra-completion-os-args: 2/2 checks, run succeeded, 6 calls, 52470 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  cobra-no-duplicate-args: 2/2 checks, run succeeded, 3 calls, 24466 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  commander-help-group-conflict: 2/2 checks, run succeeded, 7 calls, 107406 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  commander-inspect-ipv6: 2/2 checks, run succeeded, 3 calls, 29627 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  commander-unicode-variadic: 2/2 checks, run succeeded, 4 calls, 32185 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  expr-aggregate-scope: 2/2 checks, run succeeded, 13 calls, 266370 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  expr-disable-env: 2/2 checks, run succeeded, 6 calls, 84352 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  expr-groupby-noncomparable: 2/2 checks, run succeeded, 7 calls, 74953 tokens, 2 rework round(s), by one agent and a reviewer
+  SOLVED  goyaml-empty-sequence-item: 2/2 checks, run succeeded, 8 calls, 93363 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  goyaml-omitzero-unexported: 2/2 checks, run succeeded, 11 calls, 78085 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  markdown-abbr-empty: 2/2 checks, run succeeded, 4 calls, 28305 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  markdown-codehilite-escape: 2/2 checks, run succeeded, 5 calls, 48299 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  markdown-toc-bare-label: 2/2 checks, run succeeded, 5 calls, 36839 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  ron-char-apostrophe: 2/2 checks, run succeeded, 8 calls, 97694 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  ron-implicit-some: 2/2 checks, run succeeded, 11 calls, 153978 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-begin-transaction: 2/2 checks, run succeeded, 15 calls, 294228 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-compact: 2/2 checks, run succeeded, 4 calls, 39943 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-dotted-names: 2/2 checks, run succeeded, 6 calls, 62590 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  sqlparse-escape-backslashes: 2/2 checks, run succeeded, 9 calls, 105117 tokens, 1 rework round(s), by one agent and a reviewer
+  SOLVED  ufo-base-prefix: 2/2 checks, run succeeded, 4 calls, 34173 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  ufo-leading-slashes: 2/2 checks, run succeeded, 4 calls, 26629 tokens, 0 rework round(s), by one agent and a reviewer
+  SOLVED  yaml-empty-value-newlines: 2/2 checks, run succeeded, 27 calls, 436086 tokens, 2 rework round(s), by one agent and a reviewer
+  SOLVED  yaml-flow-key-blank-line: 2/2 checks, run succeeded, 10 calls, 156897 tokens, 0 rework round(s), by one agent and a reviewer

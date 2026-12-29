@@ -1,0 +1,39 @@
+### src/utils.ts
+@@ -292,7 +292,7 @@
+     return input;
+   }
+   const _base = withoutTrailingSlash(base);
+-  if (input.startsWith(_base)) {
++  if (hasBasePrefix(input, _base)) {
+     return input;
+   }
+   return joinURL(_base, input);
+@@ -316,11 +316,27 @@
+     return input;
+   }
+   const _base = withoutTrailingSlash(base);
+-  if (!input.startsWith(_base)) {
++  if (!hasBasePrefix(input, _base)) {
+     return input;
+   }
+   const trimmed = input.slice(_base.length);
+   return trimmed[0] === "/" ? trimmed : "/" + trimmed;
++}
++
++/**
++ * Checks whether a path is under a base, given the base without its trailing slash.
++ * The base must be followed in the path by nothing, a "/" or a "?".
++ * An empty base matches every input, as a plain prefix check does.
++ */
++function hasBasePrefix(input: string, _base: string): boolean {
++  if (_base === "") {
++    return true;
++  }
++  if (!input.startsWith(_base)) {
++    return false;
++  }
++  const next = input[_base.length];
++  return next === undefined || next === "/" || next === "?";
+ }
+ 
+ /**

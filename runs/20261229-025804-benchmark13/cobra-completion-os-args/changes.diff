@@ -1,0 +1,13 @@
+### completions.go
+@@ -314,6 +314,11 @@
+ }
+ 
+ func (c *Command) getCompletions(args []string) (*Command, []Completion, ShellCompDirective, error) {
++	// Work on a copy of the caller's arguments. Several steps below append to
++	// subslices, which share spare capacity with the caller's array; writing
++	// through them would change the caller's arguments (for example os.Args).
++	args = append([]string(nil), args...)
++
+ 	// The last argument, which is not completely typed by the user,
+ 	// should not be part of the list of arguments
+ 	toComplete := args[len(args)-1]

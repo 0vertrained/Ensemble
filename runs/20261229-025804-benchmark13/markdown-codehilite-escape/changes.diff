@@ -1,0 +1,11 @@
+### markdown/extensions/codehilite.py
+@@ -179,7 +179,8 @@
+             txt = txt.replace('"', '&quot;')
+             classes = []
+             if self.lang:
+-                classes.append('{}{}'.format(self.lang_prefix, self.lang))
++                from markdown.serializers import _escape_attrib_html
++                classes.append('{}{}'.format(self.lang_prefix, _escape_attrib_html(self.lang)))
+             if self.options['linenos']:
+                 classes.append('linenums')
+             class_str = ''

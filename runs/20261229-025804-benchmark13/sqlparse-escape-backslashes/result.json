@@ -1,0 +1,43 @@
+{
+  "id": "sqlparse-escape-backslashes",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "Python and PHP output can be broken out of with a backslash",
+  "source": {
+    "repo": "andialbrecht/sqlparse",
+    "link": "https://github.com/andialbrecht/sqlparse/commit/53ff44b53e27cff78259acc1af015506fea60f63"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "Backslashes are escaped in Python and PHP output",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 9,
+  "tokens": 105117,
+  "lookups": 5,
+  "rejectedArtifacts": 2,
+  "reworkRounds": 1,
+  "testRuns": 1,
+  "trials": {
+    "made": 2,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 122,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "sqlparse/filters/output.py"
+  ],
+  "size": "one",
+  "round": 1
+}

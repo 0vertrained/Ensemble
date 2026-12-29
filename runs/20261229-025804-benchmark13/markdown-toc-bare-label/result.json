@@ -1,0 +1,43 @@
+{
+  "id": "markdown-toc-bare-label",
+  "crew": "team",
+  "kind": "bugfix",
+  "title": "The table of contents fails on a heading with a valueless data-toc-label",
+  "source": {
+    "repo": "Python-Markdown/markdown",
+    "link": "https://github.com/Python-Markdown/markdown/issues/1712"
+  },
+  "status": "succeeded",
+  "checks": [
+    {
+      "name": "The project's original tests still pass",
+      "passed": true
+    },
+    {
+      "name": "A valueless data-toc-label is treated like a missing one",
+      "passed": true
+    }
+  ],
+  "solved": true,
+  "overclaimed": false,
+  "modelCalls": 5,
+  "tokens": 36839,
+  "lookups": 7,
+  "rejectedArtifacts": 0,
+  "reworkRounds": 1,
+  "testRuns": 1,
+  "trials": {
+    "made": 2,
+    "failed": 0
+  },
+  "commands": 0,
+  "durationSec": 89,
+  "models": [
+    "switchyard/anthropic/claude-haiku-5-5"
+  ],
+  "filesChanged": [
+    "markdown/extensions/toc.py"
+  ],
+  "size": "one",
+  "round": 1
+}

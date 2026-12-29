@@ -1,0 +1,58 @@
+### vm/utils.go
+@@ -46,6 +46,44 @@
+ 
+ type groupBy = map[any][]any
+ 
++// isComparableKey reports whether key can be used as a Go map key without
++// the runtime panicking while hashing it. nil is allowed.
++func isComparableKey(key any) bool {
++	if key == nil {
++		return true
++	}
++	return isComparableValue(reflect.ValueOf(key))
++}
++
++// isComparableValue checks v and, for structs, arrays and interfaces, the
++// values inside it, since a comparable Go type can still hold a value that
++// panics when hashed.
++func isComparableValue(v reflect.Value) bool {
++	if !v.Type().Comparable() {
++		return false
++	}
++	switch v.Kind() {
++	case reflect.Interface:
++		return v.IsNil() || isComparableValue(v.Elem())
++	case reflect.Struct:
++		for i := 0; i < v.NumField(); i++ {
++			if !isComparableValue(v.Field(i)) {
++				return false
++			}
++		}
++		return true
++	case reflect.Array:
++		for i := 0; i < v.Len(); i++ {
++			if !isComparableValue(v.Index(i)) {
++				return false
++			}
++		}
++		return true
++	default:
++		return true
++	}
++}
++
+ type Span struct {
+ 	Name       string  `json:"name"`
+ 	Expression string  `json:"expression"`
+
+### vm/vm.go
+@@ -578,6 +578,9 @@
+ 		case OpGroupBy:
+ 			scope := vm.currScope
+ 			key := vm.pop()
++			if !isComparableKey(key) {
++				panic(fmt.Sprintf("cannot use %T as a key for groupBy: type is not comparable", key))
++			}
+ 			scope.Acc.(groupBy)[key] = append(scope.Acc.(groupBy)[key], scope.Item())
+ 
+ 		case OpSortBy:
