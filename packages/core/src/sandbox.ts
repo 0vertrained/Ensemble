@@ -114,9 +114,10 @@ export const MAX_PROCESSES = 4096;
 
 /**
  * Run inside the sandbox, in front of the command. It marks the command as the first thing the kernel should
- * end when memory runs out (a process may always raise its own score), then hands over.
+ * end when memory runs out (a process may always raise its own score), then hands over, in a session of the
+ * command's own: a script that ends all it started with `kill 0` ends nothing outside then.
  */
-const FIRST_TO_GO = 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$@"';
+const FIRST_TO_GO = 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; command -v setsid >/dev/null && exec setsid "$@"; exec "$@"';
 
 class Bubblewrap implements Sandbox {
   readonly status: SandboxStatus = { kind: "bubblewrap" };
@@ -144,8 +145,10 @@ class Bubblewrap implements Sandbox {
       "--unshare-all",
       "--unshare-user",
       ...(this.noNestedNamespaces ? ["--disable-userns"] : []),
+      // Not with a new session: whoever starts this gives it one, which keeps it from this terminal, and all of it is
+      // ended through that. With another one in here, a command that was stopped as it began went on inside, one time in
+      // a hundred, and whoever had stopped it waited for that.
       "--die-with-parent",
-      "--new-session",
       "--cap-drop",
       "ALL",
       "--ro-bind",

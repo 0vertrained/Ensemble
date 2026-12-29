@@ -415,6 +415,29 @@ describe.skipIf(!isolated)("inside the sandbox", () => {
     expect((await ws.run("echo fine", 20_000)).outputTail.trim()).toBe("fine");
   }, 90_000);
 
+  it("stops all of a command that is stopped as it begins, whatever of it is there by then", async () => {
+    const began = Date.now();
+    let next = 0;
+    const some = async (): Promise<void> => {
+      while (next < 400) {
+        const stop = new AbortController();
+        setTimeout(() => stop.abort(), ((next++ * 7) % 60) / 2);
+        await ws.run("sleep 600", 600_000, { signal: stop.signal });
+      }
+    };
+    // One of a hundred went on inside when the sandbox had a session of its own, and nothing after it was ever run.
+    await Promise.all(Array.from({ length: 6 }, some));
+    expect(Date.now() - began).toBeLessThan(50_000);
+  }, 60_000);
+
+  it("lets a command end all that it started by the group they are in, and goes by how it ends itself", async () => {
+    // As scripts do that start a server for their tests.
+    const ended = await ws.run("sleep 600 & trap '' TERM; kill 0; wait; echo over; exit 3", 30_000);
+    expect([ended.exitCode, ended.outputTail]).toEqual([3, "over\n"]);
+    // It has no terminal, which is how it stays without a say in this one.
+    expect((await ws.run("(echo x > /dev/tty) 2>/dev/null || echo none", 30_000)).outputTail).toBe("none\n");
+  });
+
   it("stops everything the command started when it runs out of time", async () => {
     const result = await ws.run("sleep 31337 & sleep 31337", 400);
     expect(result.timedOut).toBe(true);

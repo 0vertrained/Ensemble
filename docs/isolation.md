@@ -9,6 +9,7 @@ A run executes two kinds of command: the one that installs a project, and the te
 - Other programs are out of sight and out of reach: their environment cannot be read, and they cannot be signalled.
 - There are no privileges to gain: a program that would run as the administrator is refused.
 - A command may start only so many processes, which stops a fork bomb.
+- A command has no terminal, and ends with all that it started: when it is over, when its time is up, and when you stop the run, however early in it that is.
 
 The two systems differ in a few things:
 
