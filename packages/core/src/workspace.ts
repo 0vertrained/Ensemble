@@ -5,7 +5,7 @@
  * (see sandbox.ts), so secrets in the host process never reach model-written
  * code.
  */
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, statfs, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -30,6 +30,19 @@ export interface CommandResult {
 
 /** A command is not started, and a running one is ended, when the disk it writes to has less than this free. */
 export const DISK_FLOOR_BYTES = 1_000_000_000;
+
+/**
+ * Copy what is called so in `from` to the folder `to` with the system's own program, which takes a tenth of the time that
+ * Node does: each trial of a change needs a few copies of all that a project installed. Gives back whether that is done.
+ * It is asked for by options that only the one of Linux knows. What it cannot do, such as a name that is no text or more
+ * names than a command may have, is left to Node.
+ */
+const copied = (from: string, names: readonly string[], to: string): Promise<boolean> =>
+  new Promise<boolean>((resolve) => {
+    if (process.platform !== "linux" || names.length === 0) return resolve(false);
+    // Whose the files are is not kept: a copy is of whoever made it, and what is somebody else's cannot be written to in the sandbox.
+    execFile("cp", ["-dR", "--preserve=mode,timestamps", "--reflink=auto", "--", ...names, to], { cwd: from }, (error) => resolve(error === null));
+  }).catch(() => false);
 
 export interface WorkspaceOptions {
   /** How commands are isolated. Left out, the one this process found (ENSEMBLE_SANDBOX). */
@@ -145,14 +158,19 @@ export class Workspace {
   async copyTo(dir: string): Promise<Workspace> {
     await mkdir(dir, { recursive: true });
     const dest = await realpath(dir);
-    await cp(this.root, dest, {
-      recursive: true,
-      verbatimSymlinks: true,
-      preserveTimestamps: true,
-      mode: constants.COPYFILE_FICLONE,
-      // The harness's own folder is not part of the project.
-      filter: (from) => path.relative(this.root, from).split(path.sep)[0] !== ".ensemble",
-    });
+    // The harness's own folder is not part of the project.
+    const names = (await readdir(this.root)).filter((name) => name !== ".ensemble");
+    if (!(await copied(this.root, names, dest))) {
+      // It may have done a part.
+      await rm(dest, { recursive: true, force: true });
+      await cp(this.root, dest, {
+        recursive: true,
+        verbatimSymlinks: true,
+        preserveTimestamps: true,
+        mode: constants.COPYFILE_FICLONE,
+        filter: (from) => path.relative(this.root, from).split(path.sep)[0] !== ".ensemble",
+      });
+    }
     const copy = new Workspace(dest, this.sandbox, this.diskFloorBytes, this.diskCheckMs);
     copy.configure({ env: this.env, ignore: this.ignored });
     copy.copyOf = this.copyOf ?? this.root;

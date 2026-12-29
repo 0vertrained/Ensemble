@@ -47,7 +47,7 @@ What has not been tried, what has only met a stand-in, and what it cannot do. Wh
 ## Desks and trials
 
 - A desk is a copy of the whole project folder, with what was installed and built. On a disk that cannot share data between copies, a build folder of several gigabytes is copied in full for every change that is tried. On a Mac, a Rust project builds what it depends on again at every desk.
-- A desk is a whole copy of the project, what it installed included. On a large project that takes time and disk for every task. `ENSEMBLE_DESKS=off` turns trials and commands off for a machine too small for it.
+- A desk is a whole copy of the project, what it installed included. On a large project that takes time and disk for every task. On Linux the system's own program makes it: 8,000 files of 126 MB took a fifth of a second here. On a Mac it is Node that does, which took ten times as long when that was tried on Linux. `ENSEMBLE_DESKS=off` turns trials and commands off for a machine too small for it.
 - A trial runs the project's whole test command. It cannot run only the tests a change touches.
 - A developer's commands have no network, so it cannot install a package it wants to use.
 - At a desk there is no git, and nothing holds the project as it was before the change. A reviewer of a real run that wanted to compare the two ran the changed code twice without noticing, and said twice that new tests pass without the fix that they were written for.

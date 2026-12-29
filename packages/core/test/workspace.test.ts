@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat, statfs, symlink, utimes } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readlink, rm, stat, statfs, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -97,6 +97,69 @@ describe("workspace", () => {
     // A file the copy is then given is newer than what was built from the old one.
     await copy.write([{ path: "src/lib.rs", content: "pub fn two() {}\n" }]);
     expect((await stat(path.join(copy.root, "src/lib.rs"))).mtime.getTime()).toBeGreaterThan(built.getTime());
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("copies whatever is there as it is: links, programs, empty folders and names of any kind, but for the harness's own folder", async () => {
+    const ws = await tempWorkspace();
+    const names = ["-rf", " a b\t.txt", "$(touch pwned)", "größe.js", ".hidden", "a\nb"];
+    await ws.write([...names.map((name) => ({ path: name, content: `${name}\n` })), { path: "bin/run.sh", content: "#!/bin/sh\necho it runs\n" }, { path: ".ensemble/events.jsonl", content: "{}\n" }, { path: "src/.ensemble/kept.txt", content: "kept\n" }]);
+    await chmod(path.join(ws.root, "bin/run.sh"), 0o755);
+    await mkdir(path.join(ws.root, "empty"));
+    await symlink("../src", path.join(ws.root, "bin", "to-src"));
+    await symlink("/nowhere/at/all", path.join(ws.root, "broken"));
+    const dir = await mkdtemp(path.join(tmpdir(), "ensemble-copy-"));
+    const copy = await ws.copyTo(path.join(dir, "project"));
+    expect(await Promise.all(names.map((name) => copy.read(name)))).toEqual(names.map((name) => `${name}\n`));
+    expect((await readdir(copy.root)).sort()).toEqual([...names, "bin", "broken", "empty", "src"].sort());
+    expect([await readlink(path.join(copy.root, "bin/to-src")), await readlink(path.join(copy.root, "broken"))]).toEqual(["../src", "/nowhere/at/all"]);
+    expect(await copy.read("src/.ensemble/kept.txt")).toBe("kept\n");
+    expect((await copy.run("./bin/run.sh", 10_000)).outputTail).toBe("it runs\n");
+    // It is a copy: what is done to it is done to nothing else.
+    await copy.write([{ path: ".hidden", content: "changed\n" }]);
+    expect(await ws.read(".hidden")).toBe(".hidden\n");
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it.skipIf(process.platform !== "linux")("has the system's program copy it, which takes a tenth of the time", async () => {
+    const [ws, tool] = [await tempWorkspace(), await tempWorkspace()];
+    await ws.write([{ path: "src/a.js", content: "a\n" }]);
+    // One that says it is done, and has left word that it was asked.
+    await tool.write([{ path: "cp", content: '#!/bin/sh\nfor to; do :; done\necho "$@" > "$to/asked.txt"\n' }]);
+    await chmod(path.join(tool.root, "cp"), 0o755);
+    const dir = await mkdtemp(path.join(tmpdir(), "ensemble-copy-"));
+    const usual = process.env["PATH"];
+    try {
+      process.env["PATH"] = `${tool.root}:${usual}`;
+      const copy = await ws.copyTo(path.join(dir, "project"));
+      expect(await copy.list()).toEqual(["asked.txt"]);
+      expect(await copy.read("asked.txt")).toBe(`-dR --preserve=mode,timestamps --reflink=auto -- src ${copy.root}\n`);
+    } finally {
+      process.env["PATH"] = usual;
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("copies it with Node alone where the system's program is not there or does not know how", async () => {
+    const ws = await tempWorkspace();
+    await ws.write([{ path: "src/a.js", content: "export const a = 1;\n" }]);
+    await symlink("src/a.js", path.join(ws.root, "link.js"));
+    const [dir, old] = [await mkdtemp(path.join(tmpdir(), "ensemble-copy-")), await tempWorkspace()];
+    // As an older or a smaller one goes: it does half of it, and then says that it cannot.
+    await old.write([{ path: "cp", content: '#!/bin/sh\nfor to; do :; done\nmkdir -p "$to/src" && echo half > "$to/src/a.js" && echo half > "$to/src/b.js"\nexit 1\n' }]);
+    await chmod(path.join(old.root, "cp"), 0o755);
+    const usual = process.env["PATH"];
+    try {
+      for (const [n, only] of [`${old.root}:${usual}`, "/nowhere"].entries()) {
+        process.env["PATH"] = only;
+        const copy = await ws.copyTo(path.join(dir, `project-${n}`));
+        expect(await copy.read("src/a.js")).toBe("export const a = 1;\n");
+        expect(await readlink(path.join(copy.root, "link.js"))).toBe("src/a.js");
+        expect(await copy.list()).toEqual(["src/a.js"]);
+      }
+    } finally {
+      process.env["PATH"] = usual;
+    }
     await rm(dir, { recursive: true, force: true });
   });
 
