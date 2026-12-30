@@ -33,6 +33,7 @@ import {
   loadBenchmark,
   machineOf,
   projectRun,
+  projectSandbox,
   readJsonl,
   readWorkspace,
   resolveConfig,
@@ -54,6 +55,7 @@ import {
   type KeyCheck,
   type LoadedTask,
   type OutsideHarness,
+  type Sandbox,
   type TeamConfigInput,
 } from "@ensemble/core";
 import { ChatManager, DiscordBot, Notifier, Offering, OutsideAccess, Owner, RunManager, StandingInstructions, StandingOrders, WikiEmbedding, readCommit, readInstructions, startUiServer } from "@ensemble/server";
@@ -161,8 +163,9 @@ const USAGE = `ensemble <command>
         installed, and on macOS, they run isolated: no network, nothing
         outside the run's copy can be changed, and secrets are out of
         sight. The sandbox is tested on this machine before it is trusted.
-        ENSEMBLE_SANDBOX chooses: auto (isolate when possible, the default),
-        required (run nothing that cannot be isolated) or off.
+        ENSEMBLE_SANDBOX chooses: required (run nothing that cannot be
+        isolated, the default for everything but the demo), auto (isolate
+        when possible) or off.
 
   ui [--port <n>] [--data <path>] [--listen <address>] [--allow-host <name>]
         Open the web app on this computer: start runs, watch the team write,
@@ -177,9 +180,10 @@ const USAGE = `ensemble <command>
         because it does not encrypt its own traffic and counts on a private
         network to do so. --allow-host (or ENSEMBLE_ALLOW_HOSTS) adds a name
         it may be addressed by, such as the name Tailscale gives this
-        machine. When the app listens beyond this computer, it asks for the
-        owner's password: the first person to open it chooses one.
-        ENSEMBLE_SIGN_IN=on asks for it here too.
+        machine. The app asks for the owner's password: the first person to
+        open it chooses one. ENSEMBLE_SIGN_IN=off asks for none, where only
+        this computer can reach the app. Any program here can use it then,
+        what a project runs to install itself among them.
 
   setup [--data <path>] [--if-needed]
         Set the app up on this computer, by answering a few questions: which
@@ -345,14 +349,14 @@ function describeModels(settings: ModelSettings): string {
 const modelsIn = (settings: ModelSettings): string[] => [settings.models.strong, settings.models.fast, ...Object.values(settings.roleModels)];
 
 /** One line saying how commands will run. Stops the command when they must be isolated and cannot be. */
-async function isolation(): Promise<string> {
-  const { status } = await defaultSandbox();
+async function isolation(found: Promise<Sandbox> = projectSandbox()): Promise<string> {
+  const { status } = await found;
   if (status.kind === "none" && status.refuses) throw new Error(describeSandbox(status));
   return describeSandbox(status);
 }
 
 async function sandboxCommand(): Promise<number> {
-  const { status } = await defaultSandbox();
+  const { status } = await projectSandbox();
   console.log(describeSandbox(status));
   return status.kind === "none" ? 1 : 0;
 }
@@ -765,8 +769,9 @@ async function ui(argv: string[]): Promise<number> {
   embedding.limitBy(() => manager.mayEmbed());
   // Found before the first page is served, so the page can say how runs are isolated.
   const sandbox = await manager.sandbox();
-  const signIn = (env["ENSEMBLE_SIGN_IN"] ?? "").trim().toLowerCase();
-  if (signIn !== "" && signIn !== "on") throw new Error('ENSEMBLE_SIGN_IN can only be "on". The password cannot be switched off where the app listens beyond this computer.');
+  const signIn = (env["ENSEMBLE_SIGN_IN"] ?? "").trim().toLowerCase() || "on";
+  if (signIn !== "on" && signIn !== "off") throw new Error('ENSEMBLE_SIGN_IN can be "on", as it is where nothing is said, or "off".');
+  const owner = await Owner.open(dataDir);
   const commit = await readCommit(root);
   const server = await startUiServer({
     manager,
@@ -784,8 +789,8 @@ async function ui(argv: string[]): Promise<number> {
     github,
     discord,
     roles,
-    owner: await Owner.open(dataDir),
-    ...(signIn === "on" ? { requireSignIn: true } : {}),
+    owner,
+    requireSignIn: signIn === "on",
     defaultModel,
     allowHosts,
     ...(commit === undefined ? {} : { commit }),
@@ -799,16 +804,23 @@ async function ui(argv: string[]): Promise<number> {
   if (access.dailyTokens > 0) console.log(`All runs together may use ${access.dailyTokens.toLocaleString("en-US")} tokens a day.`);
   if (access.dailyUsd > 0) console.log(`Runs stop once the model account has used $${access.dailyUsd.toFixed(2)} in a day.`);
   const listensBeyond = !["127.0.0.1", "::1", "localhost"].includes((values.listen ?? env["ENSEMBLE_LISTEN"] ?? "127.0.0.1").trim());
-  if (listensBeyond || signIn === "on") console.log("It asks for the owner's password. The first person to open it chooses one.");
+  if (signIn === "off") console.log("It asks for no password (ENSEMBLE_SIGN_IN=off), so any program on this computer can use it, what a project runs to install itself among them.");
+  else console.log(`It asks for the owner's password.${owner.configured ? "" : " The first person to open it chooses one, and nothing starts by itself until then."}`);
   console.log(listensBeyond ? "It answers the devices on its private network. Press Ctrl+C to close it." : "It answers this computer only. Press Ctrl+C to close it.");
-  // A run that was going when the app last stopped goes on from its log: a restart costs it only the replies
-  // that were being written.
-  const picked = await manager.recover();
-  if (picked.length > 0) console.log(`Picked up ${picked.length === 1 ? "the run" : `${picked.length} runs`} that ${picked.length === 1 ? "was" : "were"} going when the app last stopped.`);
-  // Only now does anything start by itself: an order waits for the run it started, and that run is going again.
-  orders.start();
-  // The line to Discord is opened if the owner had it on. Nothing listens here: the app calls out.
-  discord.start();
+  const wake = async (): Promise<void> => {
+    // A run that was going when the app last stopped goes on from its log: a restart costs it only the replies
+    // that were being written.
+    const picked = await manager.recover();
+    if (picked.length > 0) console.log(`Picked up ${picked.length === 1 ? "the run" : `${picked.length} runs`} that ${picked.length === 1 ? "was" : "were"} going when the app last stopped.`);
+    // Only now does anything start by itself: an order waits for the run it started, and that run is going again.
+    orders.start();
+    // The line to Discord is opened if the owner had it on. Nothing listens here: the app calls out.
+    discord.start();
+  };
+  // Until there is a password, whoever asks first chooses it. So no command of a run is started before that: a
+  // project being installed could ask first.
+  if (signIn === "off" || owner.configured) await wake();
+  else void owner.whenChosen().then(wake).catch((error: unknown) => console.error(`What was going when the app last stopped was not picked up: ${error instanceof Error ? error.message : String(error)}`));
   // Whether the model service makes embeddings is found out by asking it for one. The app does not wait for the answer.
   void wiki.prepareSearch().then(
     (search) => console.log(search.meaning ? `The wiki is searched by meaning as well as by words, with ${search.model}.` : `The wiki is searched by its words. ${search.reason ?? ""}`.trim()),
@@ -831,7 +843,8 @@ async function ui(argv: string[]): Promise<number> {
 
 async function demo(dirArg: string | undefined): Promise<number> {
   const dir = dirArg ? path.resolve(dirArg) : await mkdtemp(path.join(tmpdir(), "ensemble-demo-"));
-  console.log(`Isolation  ${await isolation()}\n`);
+  // What the demo runs is this app's own code, so it runs wherever it can.
+  console.log(`Isolation  ${await isolation(defaultSandbox())}\n`);
   const workspace = await Workspace.open(dir);
   const log = path.join(workspace.root, ".ensemble", "events.jsonl");
   const result = await runTeam({

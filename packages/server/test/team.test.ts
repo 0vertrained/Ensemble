@@ -38,7 +38,7 @@ async function boot(script: () => Record<string, ScriptedReply[]> = smallShopScr
       return provider;
     },
   });
-  server = await startUiServer({ manager });
+  server = await startUiServer({ requireSignIn: false, manager });
   const url = server.url;
   const token = server.token;
   const post = (route: string, body: unknown = {}) => fetch(`${url}${route}`, { method: "POST", headers: { "content-type": "application/json", "x-ensemble-token": token }, body: JSON.stringify(body) });

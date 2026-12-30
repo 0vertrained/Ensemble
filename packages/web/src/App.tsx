@@ -167,7 +167,7 @@ function Home() {
       {state && !isStatic && state.sandbox.refuses && (
         <Notice>
           <span>
-            No run can start on this machine. {state.sandbox.detail} <a href="#settings">See Settings</a>.
+            {state.sandbox.detail} <a href="#settings">See Settings</a>.
           </span>
         </Notice>
       )}

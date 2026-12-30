@@ -41,7 +41,7 @@ The demo needs no key. A script plays the model, and the rest is real: the check
 git clone https://github.com/0vertrained/Ensemble
 cd Ensemble
 npm install
-npm run ui      # the app, at http://localhost:4317: press Watch the demo
+npm run ui      # the app, at http://localhost:4317: choose a password, then press Watch the demo
 npm run demo    # or the same run in the terminal, in a few seconds
 ```
 

@@ -311,7 +311,8 @@ export class Workspace {
     // out of the repository and still hides the real home directory from the command.
     const home = options.home ?? (this.home ??= await realpath(await mkdtemp(path.join(tmpdir(), "ensemble-home-"))));
     // Throws when isolation is required here and cannot be had: better no test run than an exposed one.
-    const wrapped = this.sandbox.wrap({ command, workspace: this.root, home, network: options.network ?? false, ...(this.copyOf === undefined ? {} : { seenAt: this.copyOf }) });
+    const network = options.network ?? false;
+    const wrapped = this.sandbox.wrap({ command, workspace: this.root, home, network, ...(network ? { keepOffMachine: true } : {}), ...(this.copyOf === undefined ? {} : { seenAt: this.copyOf }) });
     // The path the command finds the project at: its own, or for a copy, where the sandbox can, the path it was copied from.
     const seen = wrapped.root ?? this.root;
     const sandbox = this.sandbox.status.kind;

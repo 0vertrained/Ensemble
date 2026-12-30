@@ -71,7 +71,7 @@ async function boot(options: Boot = {}) {
   const provider = new ScriptedProvider({ ...demoScript(), ...options.script }, { chunkChars: 400, delayMs: 0 });
   const manager = new RunManager({ dataDir, wiki, samples: { notes }, sandbox, provider: () => provider, defaultModel: "app-model", dailyTokens: () => 0, demoPace: { chunkChars: 400, delayMs: 0 }, outside: (request) => outside.forRun(request), ...(options.cloneUrl === undefined ? {} : { cloneUrl: options.cloneUrl }) });
   const chats = new ChatManager({ dataDir, wiki, skills, runs: manager, outside, model: () => "test-model", provider: () => provider });
-  const server: UiServer = await startUiServer({ manager, chats, wiki, skills, outside });
+  const server: UiServer = await startUiServer({ requireSignIn: false, manager, chats, wiki, skills, outside });
   closing.push(() => outside.close(), () => server.close());
   const post = (route: string, body: unknown = {}): Promise<Response> =>
     fetch(`${server.url}${route}`, { method: "POST", headers: { "content-type": "application/json", "x-ensemble-token": server.token }, body: JSON.stringify(body) });

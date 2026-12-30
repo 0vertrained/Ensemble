@@ -160,7 +160,7 @@ async function boot() {
     cloneUrl: (repo) => host.url(repo),
   });
   const github = new Offering({ store, runs: manager, fetch: answer, pushUrl: (repo) => host.url(repo) });
-  const server: UiServer = await startUiServer({ manager, github });
+  const server: UiServer = await startUiServer({ requireSignIn: false, manager, github });
   closing.push(async () => {
     for (const run of await manager.list()) if (run.live) manager.stop(run.id);
     await until(async () => (await manager.list()).every((run) => !run.live), "the runs to stop");

@@ -36,7 +36,7 @@ const manage = (dataDir: string, provider?: () => ModelProvider, dailyTokens = 0
 async function boot(provider?: () => ModelProvider) {
   const { dataDir, shop } = await folders();
   const manager = manage(dataDir, provider);
-  server = await startUiServer({ manager });
+  server = await startUiServer({ requireSignIn: false, manager });
   const url = server.url;
   const token = server.token;
   const post = (route: string, body: unknown = {}) =>

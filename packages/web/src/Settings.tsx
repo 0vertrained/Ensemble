@@ -428,7 +428,7 @@ export function Settings() {
               {state.sandbox.isolated
                 ? "This covers the command that installs a project and every test run. Installing is the one step that may use the network. The sandbox was tried on this machine when the app started, and held."
                 : state.sandbox.refuses
-                  ? "This machine is set to run nothing it cannot isolate, so no run can start until that is fixed."
+                  ? "The app runs nothing on a project that it cannot isolate. Linux needs bubblewrap installed for the sandbox; macOS has what it needs; on Windows, run the app inside WSL."
                   : "The tests a run writes then execute as the account this app runs under, and can read what that account can. Use it only on projects and models you trust. Linux needs bubblewrap installed for the sandbox; macOS has what it needs; on Windows, run the app inside WSL."}
             </p>
           </Panel>
@@ -543,7 +543,7 @@ export function Settings() {
 
           {session?.required && (
             <Panel title="Password">
-              <p className="prose">This app runs where other devices can reach it, so it asks for a password. This browser is signed in for thirty days.</p>
+              <p className="prose">This app asks who is there, since other devices and programs can reach it. This browser is signed in for thirty days.</p>
               <form onSubmit={(event) => void submitPassword(event)} noValidate>
                 <input type="text" name="username" autoComplete="username" value="owner" readOnly hidden />
                 <div className="fld">

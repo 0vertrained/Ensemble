@@ -42,19 +42,19 @@ describe("the terminal app, as the server hands it out", () => {
   it("is not there on a server that was given no file, or whose file is missing, and the commit is left as it was where none is known", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "ensemble-terminal-file-"));
     const manager = new RunManager({ dataDir: path.join(root, "data"), sandbox: await detectSandbox({ mode: "off" }) });
-    const without = await startUiServer({ manager });
+    const without = await startUiServer({ requireSignIn: false, manager });
     closing.push(() => without.close());
     const none = await fetch(`${without.url}/ensemble.mjs`);
     expect(none.status).toBe(404);
     expect(((await none.json()) as { error: string }).error).toBe("This server does not hand out the terminal app.");
 
-    const missing = await startUiServer({ manager, terminalFile: path.join(root, "not-built.js") });
+    const missing = await startUiServer({ requireSignIn: false, manager, terminalFile: path.join(root, "not-built.js") });
     closing.push(() => missing.close());
     expect((await fetch(`${missing.url}/ensemble.mjs`)).status).toBe(404);
 
     const built = path.join(root, "term.js");
     await writeFile(built, 'const HANDED_OUT_AT = "__ENSEMBLE_COMMIT__";\n');
-    const unknown = await startUiServer({ manager, terminalFile: built });
+    const unknown = await startUiServer({ requireSignIn: false, manager, terminalFile: built });
     closing.push(() => unknown.close());
     expect(await (await fetch(`${unknown.url}/ensemble.mjs`)).text()).toBe('const HANDED_OUT_AT = "__ENSEMBLE_COMMIT__";\n');
   });

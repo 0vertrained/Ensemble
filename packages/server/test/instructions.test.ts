@@ -91,7 +91,7 @@ async function boot() {
       return provider;
     },
   });
-  server = await startUiServer({ manager, roles });
+  server = await startUiServer({ requireSignIn: false, manager, roles });
   const url = server.url;
   const token = server.token;
   const post = (route: string, body: unknown = {}, withToken = true) =>

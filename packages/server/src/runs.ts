@@ -36,7 +36,7 @@ import {
   isIgnoredBy,
   isTeamChoice,
   machineOf,
-  parseSandboxMode,
+  projectSandbox,
   patchCommand,
   projectEvent,
   projectRun,
@@ -417,11 +417,18 @@ export class RunManager {
 
   /** How this manager's runs execute commands. */
   sandbox(): Promise<Sandbox> {
-    this.found ??=
-      this.options.sandbox !== undefined
-        ? Promise.resolve(this.options.sandbox)
-        : detectSandbox({ mode: parseSandboxMode(process.env["ENSEMBLE_SANDBOX"]), hide: [this.options.dataDir] });
+    this.found ??= this.options.sandbox !== undefined ? Promise.resolve(this.options.sandbox) : projectSandbox([this.options.dataDir]);
     return this.found;
+  }
+
+  /** The same for one run, or a refusal where its commands may not run. What the demo runs is this app's own, so it needs a sandbox only where one was asked for. */
+  private async sandboxFor(demo: boolean): Promise<Sandbox> {
+    const sandbox = await this.sandbox();
+    const { status } = sandbox;
+    if (status.kind !== "none" || !status.refuses) return sandbox;
+    if (demo && status.unasked === true) return detectSandbox({ mode: "off" });
+    const instead = status.unasked === true ? " To run them as your own account instead, start the app with ENSEMBLE_SANDBOX=auto." : "";
+    throw new RunError(503, `Runs are switched off on this machine: the commands of a run must be isolated here, and ${status.reason}.${instead}`);
   }
 
   /** Count something else's tokens toward the day, as well as the runs'. */
@@ -1056,10 +1063,7 @@ export class RunManager {
       await this.mayFollow(follow, repo);
     }
     // Every run executes a test command. Where that must be isolated and cannot be, nothing starts.
-    const sandbox = await this.sandbox();
-    if (sandbox.status.kind === "none" && sandbox.status.refuses) {
-      throw new RunError(503, `Runs are switched off on this machine: the commands of a run must be isolated here, and ${sandbox.status.reason}.`);
-    }
+    const sandbox = await this.sandboxFor(demo);
     if (follow !== undefined) {
       if (this.answering.has(follow.of)) throw new RunError(409, "A run that answers this draft is starting.");
       this.answering.add(follow.of);
@@ -1333,11 +1337,8 @@ export class RunManager {
     const request = from.request;
     const note = typeof options.note === "string" ? options.note : "";
 
-    const sandbox = await this.sandbox();
-    if (sandbox.status.kind === "none" && sandbox.status.refuses) {
-      throw new RunError(503, `Runs are switched off on this machine: the commands of a run must be isolated here, and ${sandbox.status.reason}.`);
-    }
     const demo = request.source === "demo";
+    const sandbox = await this.sandboxFor(demo);
     const run: ActiveRun = { events: [...events], listeners: new Set(), abort: new AbortController(), asks: new Map(), allowance: 0, continuedAt: events.length };
     // The day's limits hold for a run that goes on as they do for one that starts.
     if (!demo) await this.admit(run);

@@ -55,11 +55,12 @@ export interface UiServerOptions {
   discord?: DiscordBot;
   /** What the owner tells each role of the team for every run. Left out, the roles are told only what the harness tells them. */
   roles?: StandingInstructions;
-  /** The owner's password. Needed wherever the app listens beyond this computer. */
+  /** The owner's password. Needed wherever it is asked for. */
   owner?: Owner;
   /**
-   * Ask for the owner's password. Left out, it is asked for whenever the app listens on anything but this
-   * computer's own loopback address, and not otherwise.
+   * Ask for the owner's password. Left out, it is asked for. This computer's own address is no exception: a
+   * project being installed has the network, and with it every program that listens here. It can be switched off
+   * only where nothing beyond this computer can reach the app.
    */
   requireSignIn?: boolean;
   defaultModel?: string;
@@ -151,9 +152,12 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServer>
     throw new Error(`${listen} is not localhost or a Tailscale address. This app does not encrypt its own traffic, so it only listens where a private network does that for it.`);
   }
   const owner = options.owner;
-  const requireSignIn = options.requireSignIn ?? !isLoopback(listen);
+  const requireSignIn = options.requireSignIn ?? true;
+  if (!requireSignIn && (!isLoopback(listen) || (options.allowHosts ?? []).length > 0)) {
+    throw new Error("The password cannot be switched off where the app can be reached from beyond this computer.");
+  }
   if (requireSignIn && owner === undefined) {
-    throw new Error(`Listening on ${listen} needs the owner's password, and this server was started without a place to keep one.`);
+    throw new Error("The app asks for the owner's password, and this server was started without a place to keep one.");
   }
   const token = randomBytes(24).toString("hex");
   let allowedHosts = new Set<string>();

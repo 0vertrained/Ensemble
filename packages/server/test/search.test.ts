@@ -60,7 +60,7 @@ async function boot(options: { service?: ReturnType<typeof embeddingService>; ke
   const manager = new RunManager({ dataDir, wiki, dailyTokens: () => access.dailyTokens, ...(options.now ? { now: options.now } : {}) });
   manager.countAlso((since) => embedding.tokensSince(since));
   embedding.limitBy(() => manager.mayEmbed());
-  server = await startUiServer({ manager, wiki, access });
+  server = await startUiServer({ requireSignIn: false, manager, wiki, access });
   const url = server.url;
   const token = server.token;
   const post = (route: string, body: unknown = {}) =>

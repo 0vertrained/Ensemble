@@ -59,7 +59,7 @@ async function boot(made?: Made) {
     dailyTokens: () => 0,
     demoPace: { chunkChars: 400, delayMs: 0 },
   });
-  const server = await startUiServer({ manager });
+  const server = await startUiServer({ requireSignIn: false, manager });
   closing.push(async () => {
     for (const run of await manager.list()) if (run.live) manager.stop(run.id);
     await until(async () => (await manager.list()).every((run) => !run.live), "the runs to stop");
